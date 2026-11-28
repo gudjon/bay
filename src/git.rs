@@ -151,8 +151,41 @@ static CONFIG_WRITES: AtomicU64 = AtomicU64::new(0);
 static SNAPSHOTS: std::sync::LazyLock<Mutex<std::collections::HashMap<PathBuf, Option<Snapshot>>>> =
     std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
+/// G969: the answer of one directory, held for the whole process once it is known. Two threads
+/// that ask at once take turns, so the second takes the first one's answer (a measurement,
+/// 2026-11-28: the side-by-side sections of one status each asked the same directory).
+type Answer<T> = std::sync::Arc<Mutex<Option<T>>>;
+
 /// G200: the common directory of each directory a handle asked, by the path it was given.
-static COMMON_DIRS: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
+static COMMON_DIRS: Mutex<BTreeMap<PathBuf, Answer<String>>> = Mutex::new(BTreeMap::new());
+
+/// G969: the work tree's top level of each directory a handle asked, by the path it was given.
+static TOPLEVELS: Mutex<BTreeMap<PathBuf, Answer<Vec<u8>>>> = Mutex::new(BTreeMap::new());
+
+/// The answer `answers` holds for `dir`, or `ask`'s, kept when it is one. A directory that is
+/// gone is asked each time, so its error is Git's.
+fn once_per_dir<T: Clone>(
+    answers: &Mutex<BTreeMap<PathBuf, Answer<T>>>,
+    dir: &Path,
+    ask: impl FnOnce() -> Result<T, GitError>,
+) -> Result<T, GitError> {
+    if !dir.is_dir() {
+        return ask();
+    }
+    let answer = answers
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(dir.to_path_buf())
+        .or_default()
+        .clone();
+    let mut held = answer.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = held.as_ref() {
+        return Ok(known.clone());
+    }
+    let asked = ask()?;
+    *held = Some(asked.clone());
+    Ok(asked)
+}
 
 /// 0.7.0: the bay origin of a store (`[origin]`): the calls it serves go there instead of to the
 /// hosted remote. The hosted remote's URLs, as its config names them, are rewritten to the
@@ -328,8 +361,11 @@ type RefRead = (PathBuf, Vec<String>);
 
 /// G706 (a measurement, 2026-11-12: a hook before each tool call ran 15 Git calls, 9 of them
 /// the same reads of the trunk's name and tip): the ref reads of a hook process, kept from its
-/// first read until it runs a Git command that may move a ref. `None` outside a hook.
-static HOOK_READS: Mutex<Option<BTreeMap<RefRead, Vec<u8>>>> = Mutex::new(None);
+/// first read until it runs a Git command that may move a ref. `None` outside a hook. G969: each
+/// read's answer is a cell its first reader fills, so a thread that asks while another reads waits
+/// for that answer (a measurement, 2026-11-28: five threads of one listing read the registry's
+/// tip in the same 4 ms).
+static HOOK_READS: Mutex<Option<BTreeMap<RefRead, Answer<Vec<u8>>>>> = Mutex::new(None);
 
 /// G709 (a measurement, 2026-11-13: one `bay status <change>` ran 266 Git calls, about 150 of
 /// them one `cat-file` each for a talk's entries and its root commit): objects read ahead in one
@@ -656,13 +692,15 @@ impl Drop for RefReadsKept {
     }
 }
 
-/// Whether `args` reads one ref: `symbolic-ref -q <ref>` or `rev-parse --verify -q <rev>`. A
-/// `for-each-ref` listing is never kept: a runner's pass lists refs again after its own child
-/// processes moved them, and a kept listing then answered with refs that had moved (G773).
+/// Whether `args` reads one ref: `symbolic-ref -q <ref>` or `rev-parse --verify -q <rev>`, or
+/// (G969) a remote's URL, `remote get-url <remote>`, which a Git command that drops the kept
+/// reads moves, as it does a ref. A `for-each-ref` listing is never kept: a runner's pass lists
+/// refs again after its own child processes moved them, and a kept listing then answered with
+/// refs that had moved (G773).
 fn ref_read(args: &[&str]) -> bool {
     matches!(
         args,
-        ["symbolic-ref", "-q", _] | ["rev-parse", "--verify", "-q", _]
+        ["symbolic-ref", "-q", _] | ["rev-parse", "--verify", "-q", _] | ["remote", "get-url", _]
     )
 }
 
@@ -679,6 +717,9 @@ fn reads_only(args: &[&str]) -> bool {
         Some("symbolic-ref") => {
             args.len() <= 3 && args.contains(&"-q") || args.contains(&"--short")
         }
+        // G969: a remote's URL read. One status read a URL three times, and each read dropped
+        // the reads kept before it.
+        Some("remote") => args.get(1) == Some(&"get-url"),
         Some("config") => args.iter().any(|arg| {
             matches!(
                 *arg,
@@ -980,20 +1021,18 @@ impl Git {
     ///
     /// See [`Git::run`].
     pub fn common_dir(&self) -> Result<String, GitError> {
-        if self.dir.is_dir()
-            && let Some(known) = COMMON_DIRS
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(&self.dir)
-        {
-            return Ok(known.clone());
-        }
-        let common = self.run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-        COMMON_DIRS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(self.dir.clone(), common.clone());
-        Ok(common)
+        once_per_dir(&COMMON_DIRS, &self.dir, || {
+            self.run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        })
+    }
+
+    /// G969 (a measurement, 2026-11-28: one `bay status` asked `rev-parse --show-toplevel` 7
+    /// times): the top level of this handle's work tree, asked once per process for each
+    /// directory a handle is given, as [`Git::common_dir`] is.
+    fn toplevel(&self, timeout: std::time::Duration) -> Result<Vec<u8>, GitError> {
+        once_per_dir(&TOPLEVELS, &self.dir, || {
+            self.run_bytes_uncached(&["rev-parse", "--show-toplevel"], &[], None, timeout)
+        })
     }
 
     /// The answer of the read [`Git::read_ahead`] started with `args`, taken once; `None` when
@@ -1154,6 +1193,9 @@ impl Git {
         {
             return Ok(out[end + 1..end + 1 + size].to_vec());
         }
+        if envs.is_empty() && input.is_none() && args == ["rev-parse", "--show-toplevel"] {
+            return self.toplevel(timeout);
+        }
         // G720, G721: a query of fixed objects is answered once, for this process and the next.
         if envs.is_empty() && !self.writes_tree && fixed_query(args, input) {
             return self.run_fixed(args, input, timeout);
@@ -1167,41 +1209,35 @@ impl Git {
             )
         });
         let mut cache = HOOK_READS.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut answer = None;
         if let Some(reads) = cache.as_mut() {
-            match &key {
-                Some(key) => {
-                    if let Some(kept) = reads.get(key) {
-                        // G739: a ref read and found absent is kept as no answer.
-                        if kept.is_empty() {
-                            return Err(GitError::Failed {
-                                args: args.join(" "),
-                                stderr: String::new(),
-                            });
-                        }
-                        return Ok(kept.clone());
-                    }
-                }
+            match key {
+                Some(key) => answer = Some(reads.entry(key).or_default().clone()),
                 None if !reads_only(args) => reads.clear(),
                 None => {}
             }
         }
         drop(cache);
-        let read = self.run_bytes_uncached(args, envs, input, timeout);
-        if let Some(key) = key
-            && let Some(reads) = HOOK_READS
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_mut()
-        {
-            match &read {
-                Ok(out) if !out.is_empty() => {
-                    reads.insert(key, out.clone());
-                }
-                Err(GitError::Failed { .. }) => {
-                    reads.insert(key, Vec::new());
-                }
-                _ => {}
+        let Some(answer) = answer else {
+            return self.run_bytes_uncached(args, envs, input, timeout);
+        };
+        // G969: the first reader holds the cell while it asks; a read of it after waits.
+        let mut kept = answer.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(kept) = kept.as_ref() {
+            // G739: a ref read and found absent is kept as no answer.
+            if kept.is_empty() {
+                return Err(GitError::Failed {
+                    args: args.join(" "),
+                    stderr: String::new(),
+                });
             }
+            return Ok(kept.clone());
+        }
+        let read = self.run_bytes_uncached(args, envs, input, timeout);
+        match &read {
+            Ok(out) if !out.is_empty() => *kept = Some(out.clone()),
+            Err(GitError::Failed { .. }) => *kept = Some(Vec::new()),
+            _ => {}
         }
         read
     }
@@ -1752,11 +1788,16 @@ impl Git {
     /// up from its directory (a linked work tree's names its directory), and that directory's
     /// `commondir` when it has one.
     fn store_dir(&self) -> Option<PathBuf> {
-        if let Some(known) = COMMON_DIRS
+        // G969: an answer another thread is still asking for is not waited for.
+        let answer = COMMON_DIRS
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&self.dir)
-        {
+            .cloned();
+        if let Some(known) = answer.and_then(|answer| {
+            let held = answer.try_lock().ok()?;
+            held.clone()
+        }) {
             return Some(PathBuf::from(known));
         }
         let git_dir = if self.bare_dir {
@@ -1846,7 +1887,10 @@ impl Git {
                     format!("{name}^{{object}}"),
                 ],
             );
-            reads.insert(key, format!("{object}\n").into_bytes());
+            reads.insert(
+                key,
+                std::sync::Arc::new(Mutex::new(Some(format!("{object}\n").into_bytes()))),
+            );
         }
     }
 
@@ -2625,7 +2669,8 @@ pub(crate) fn trace(cmd: &Command, started: Instant, code: Option<i32>) {
 
 /// [`trace`] of a spawn that read `input` on stdin: the line also names the thread that ran it
 /// and how many lines of input it read, with their hash, so a trace shows which calls of a
-/// command repeat the same read (G624).
+/// command repeat the same read (G624), and (G969) the process that ran it, as `pid` names the
+/// command a child process works for.
 fn trace_input(cmd: &Command, started: Instant, code: Option<i32>, input: Option<&[u8]>) {
     let Some(file) = trace_file() else {
         return;
@@ -2646,6 +2691,7 @@ fn trace_input(cmd: &Command, started: Instant, code: Option<i32>, input: Option
         "end": end,
         "exit": code,
         "pid": trace_pid(),
+        "process": std::process::id(),
         "thread": format!("{:?}", thread::current().id()),
         "input": input.map(|bytes| {
             use std::hash::{Hash as _, Hasher as _};

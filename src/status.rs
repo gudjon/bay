@@ -851,6 +851,10 @@ struct Refreshed {
     talk_accept: Option<Value>,
     /// G619: the `stale_read` warning of a read past its deadline.
     stale: Option<Value>,
+    /// G969: the ref reads [`local_read`] kept, kept on through the listing, which reads the
+    /// store as that read left it (a measurement, 2026-11-28: the listing began with none kept
+    /// and read the trunk, the registry and each chain again).
+    kept: Option<std::sync::Arc<crate::git::RefReadsKept>>,
 }
 
 /// Fetches what a status read judges: the trunk first, then at once each set of refs that no
@@ -903,6 +907,7 @@ fn fetch_all(repo: &Repo, named: Option<String>) -> Result<Refreshed, String> {
         targets,
         talk_accept,
         stale: None,
+        kept: None,
     })
 }
 
@@ -1169,8 +1174,8 @@ fn local_read(
     targets: bool,
     talk: impl FnOnce(&Repo) -> Option<Value>,
 ) -> Option<Refreshed> {
-    // G739: the read keeps its ref reads once its sweep is done, and only while it runs.
-    let _kept = crate::git::ref_reads_kept();
+    // G739: the read keeps its ref reads once its sweep is done, and (G969) its listing after it.
+    let kept = crate::git::ref_reads_kept();
     let trunk = held?;
     let chain = Chain::new(&repo.git);
     let ids = match (listed, named) {
@@ -1195,6 +1200,7 @@ fn local_read(
         targets,
         talk_accept: talk(repo),
         stale: None,
+        kept: Some(std::sync::Arc::new(kept)),
     })
 }
 
@@ -1449,6 +1455,7 @@ fn settle_swept(
         targets: targets_fetched,
         talk_accept,
         stale: None,
+        kept: None,
     };
     Ok((repo, refreshed))
 }
@@ -1514,6 +1521,7 @@ fn listing(
         targets: targets_fetched,
         talk_accept,
         stale,
+        kept: _kept,
     } = refreshed;
     // The runtime adapter is asked only for a change this read names: a listing of every
     // change stays bounded however many have landed.
