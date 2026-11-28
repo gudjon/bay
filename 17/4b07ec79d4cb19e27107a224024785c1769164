@@ -44,5 +44,28 @@
     "verdict": "pass",
     "at": "2026-11-28T14:50:56Z",
     "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWo6IrM4HWKEiywi56LHy96qcm5\n8ohKN/vT3gFKAJ5cUAAAAMYmF5LXByb2R1Y2VyAAAAAAAAAAZzaGE1MTIAAABTAAAAC3Nz\naC1lZDI1NTE5AAAAQPh85R7BeudsT0AxSDdh/MkickBmvbn349F/jCHYRBAuvfEmls2nX9\njDUW/In5B/M8SOQbe0yIjDsEt1JDdn8ws=\n-----END SSH SIGNATURE-----\n"
+  },
+  {
+    "schema": "bay.evidence/1",
+    "id": "linux-2/check-windows-linux-x86_64-git2.56.1-2b4f65a14cfd",
+    "kind": "check",
+    "subject": {
+      "tree": "174b07ec79d4cb19e27107a224024785c1769164",
+      "commit": "2b4f65a14cfd4d62dfc24a69b5fb9b5cdf2769e2",
+      "base_tree": "b01e7df15ed74cbb7403943f59daafa59ac6d808"
+    },
+    "check": {
+      "id": "check-windows",
+      "environment": "linux-x86_64-git2.56.1"
+    },
+    "policy_revision": 0,
+    "manifest_digest": "gate",
+    "producer": {
+      "name": "linux-2",
+      "version": "0.7.57"
+    },
+    "verdict": "pass",
+    "at": "2026-11-28T14:50:57Z",
+    "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWo6IrM4HWKEiywi56LHy96qcm5\n8ohKN/vT3gFKAJ5cUAAAAMYmF5LXByb2R1Y2VyAAAAAAAAAAZzaGE1MTIAAABTAAAAC3Nz\naC1lZDI1NTE5AAAAQGzMp3cZbKjF4lhwfEPuOjolAyveYFrRj7x6h8mQ5x49TOMknpudjX\n4sSslUduQoFfGadf1Sptz0xmYdWDDLMQQ=\n-----END SSH SIGNATURE-----\n"
   }
 ]
