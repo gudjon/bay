@@ -1,0 +1,25 @@
+[
+  {
+    "schema": "bay.evidence/1",
+    "id": "linux-2/fmt-linux-x86_64-git2.56.1-ba895c310194",
+    "kind": "check",
+    "subject": {
+      "tree": "1dee69f8297fcc268e9bf749b5b4470df11b13ba",
+      "commit": "ba895c3101944a546bcc0ee067699717062a9232",
+      "base_tree": "ce6722d9171bd0af22f852481b293b4b7acf6e7e"
+    },
+    "check": {
+      "id": "fmt",
+      "environment": "linux-x86_64-git2.56.1"
+    },
+    "policy_revision": 0,
+    "manifest_digest": "gate",
+    "producer": {
+      "name": "linux-2",
+      "version": "0.7.57"
+    },
+    "verdict": "pass",
+    "at": "2026-11-28T12:33:02Z",
+    "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWo6IrM4HWKEiywi56LHy96qcm5\n8ohKN/vT3gFKAJ5cUAAAAMYmF5LXByb2R1Y2VyAAAAAAAAAAZzaGE1MTIAAABTAAAAC3Nz\naC1lZDI1NTE5AAAAQMRg1csPgJt6kpPmRGihHYKLRu8dF2nU2E4E3iveKaJXN/yeuMkTCg\nEM95oH+8w+Jjn00wBMUMkqPCu+KN4ckg8=\n-----END SSH SIGNATURE-----\n"
+  }
+]
