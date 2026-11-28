@@ -1524,6 +1524,9 @@ fn timeline(book: &Book, journal: &Journal, began: Instant) -> Vec<Value> {
                         "visit_s": landed.visit_s,
                         "check_s": number(split.check),
                         "publish_s": number(split.publish),
+                        "publish_mark_s": number(split.mark),
+                        "publish_push_s": number(split.push),
+                        "publish_tell_s": number(split.tell),
                         "head_cycle_s": number(split.head_cycle),
                         "pushes_refused": journal.refused.get(&landed.head).copied().unwrap_or(0),
                     })
@@ -1602,7 +1605,12 @@ struct Split {
     queue_wait: Option<f64>,
     head_cycle: Option<f64>,
     check: Option<f64>,
+    /// The whole publish, and its three steps (G964): the records before the push, the push,
+    /// and the records and wakes after it. A line without them gives the whole as `publish`.
     publish: Option<f64>,
+    mark: Option<f64>,
+    push: Option<f64>,
+    tell: Option<f64>,
 }
 
 impl Landed {
@@ -1617,6 +1625,7 @@ impl Landed {
         let step = |name: &str| {
             (!self.steps.is_empty()).then(|| self.steps.get(name).copied().unwrap_or(0.0))
         };
+        let (mark, push, tell) = (step("mark"), step("publish"), step("tell"));
         Split {
             head_taken,
             queue_wait: head_taken
@@ -1626,7 +1635,13 @@ impl Landed {
                 .zip(at(change.landed))
                 .map(|(taken, seen)| seen - taken),
             check: step("check"),
-            publish: step("publish"),
+            publish: mark
+                .zip(push)
+                .zip(tell)
+                .map(|((mark, push), tell)| mark + push + tell),
+            mark,
+            push,
+            tell,
         }
     }
 }
@@ -1805,9 +1820,10 @@ fn visit_times(tail: &str) -> (Option<f64>, BTreeMap<String, f64>) {
 }
 
 /// The parts of the landed changes' leads, in seconds: the queue wait, the head cycle, the head's
-/// visit, its check and its publish; and how many landed changes no log tells of.
-fn lead_parts(book: &Book, journal: &Journal, began: Instant) -> ([Vec<f64>; 5], usize) {
-    let mut parts: [Vec<f64>; 5] = Default::default();
+/// visit, its check, its publish and the publish's three steps; and how many landed changes no
+/// log tells of.
+fn lead_parts(book: &Book, journal: &Journal, began: Instant) -> ([Vec<f64>; 8], usize) {
+    let mut parts: [Vec<f64>; 8] = Default::default();
     let mut unread = 0;
     for change in book.changes.iter().filter(|c| c.landed.is_some()) {
         let Some(landed) = change.id.as_deref().and_then(|id| journal.landed.get(id)) else {
@@ -1821,6 +1837,9 @@ fn lead_parts(book: &Book, journal: &Journal, began: Instant) -> ([Vec<f64>; 5],
             landed.visit_s,
             split.check,
             split.publish,
+            split.mark,
+            split.push,
+            split.tell,
         ];
         for (part, value) in parts.iter_mut().zip(values) {
             part.extend(value);
@@ -1871,6 +1890,9 @@ fn lead_split(book: &Book, journal: &Journal, began: Instant) -> (Value, String)
         "head_visit_s",
         "check_s",
         "publish_s",
+        "publish_mark_s",
+        "publish_push_s",
+        "publish_tell_s",
     ];
     for (name, part) in names.into_iter().zip(&parts) {
         value[name] = spread(part);
@@ -1898,6 +1920,9 @@ fn lead_split(book: &Book, journal: &Journal, began: Instant) -> (Value, String)
         "the head's visit, by its line",
         "its check",
         "its publish",
+        "its publish: the records before its push",
+        "its publish: the push",
+        "its publish: the records and wakes after it",
     ];
     for (label, part) in labels
         .into_iter()
@@ -2149,4 +2174,24 @@ fn a_visit_of_a_placed_change_is_no_landing() {
     assert_eq!(landed.head, "c1.1");
     assert_eq!(journal.batch("c1.1"), 2);
     assert_eq!(journal.heads.len(), 1, "c1.1 is the only head");
+}
+
+/// G964: a landing's publish is its three steps on the runner's line, and each is a part of the
+/// lead split; a step under a second, which the line leaves out, counts 0.
+#[test]
+fn a_landings_publish_is_its_three_steps() {
+    let line = "c1.1 [load change 1] merged (19s: claim 2s, batch 7s, check 3s, mark 4s, tell 6s; git: rev-parse 3.8s x558 max 0.0s)";
+    let mut journal = Journal::default();
+    journal.read_line(0, 873.440, line, &mut HashMap::new());
+    let split = journal.landed["c1"].split(&Change::default(), Instant::now());
+    assert_eq!(split.check, Some(3.0));
+    assert_eq!(
+        (split.mark, split.push, split.tell),
+        (Some(4.0), Some(0.0), Some(6.0))
+    );
+    assert_eq!(
+        split.publish,
+        Some(10.0),
+        "the whole publish is its three steps"
+    );
 }

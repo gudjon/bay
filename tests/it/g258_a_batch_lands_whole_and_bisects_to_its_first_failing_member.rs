@@ -14,6 +14,9 @@
 //! change is checked alone), `throughput::Bisect::record` (record every prefix as a pass: the
 //! culprit lands), `throughput::roles` (accept a partial batch), and the rate test in
 //! `batch_plan` (never refuse a batch).
+//!
+//! G964: the `mark` step in `batch_with_records` (`src/publish.rs`; drop it and the records before
+//! a batch's push count as the step before them, so the head's line names no `mark`).
 
 // Each case runs shell scripts (the check adapter, the relay), so these run on Unix only.
 #![cfg(unix)]
@@ -21,6 +24,7 @@
 use crate::support;
 
 use serde_json::Value;
+use std::time::{Duration, Instant};
 
 use support::PRODUCER;
 use support::queued::{Check, Held, host, ran_for};
@@ -196,4 +200,56 @@ fn above_the_failure_rate_no_batch_forms() {
         assert!(ran_for(&pass, id)["detail"]["batch"].is_null(), "{pass}");
     }
     assert_eq!(batch_trailers(&held, 3), Vec::<String>::new());
+}
+
+/// G964: a batch's publish is three steps on the runner's line. Held at its push for two
+/// seconds, the head's line names the records before the push as its `mark` step, so a load run
+/// reads which part of a publish grows with the batch.
+#[test]
+fn a_batchs_line_names_its_records_before_the_push_as_mark() {
+    let held = batching("");
+    let ids = [held.queue("one", "src"), held.queue("two", "src")];
+    let executor = held.executor("exec", PRODUCER);
+    let release = held.test_box.path().join("release");
+    let child = held
+        .test_box
+        .bay_process(&executor)
+        .env("BAY_TEST_PAUSE_AT", "before-publish")
+        .env("BAY_TEST_PAUSE_FILE", &release)
+        .args(["--json", "runner", "run", "--once"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let paused = held.test_box.path().join("release.paused");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !paused.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the batch never reached its push"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    std::fs::write(&release, "go").unwrap();
+    let output = child.wait_with_output().unwrap();
+    let pass: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(output.status.success(), "{pass}");
+    assert_eq!(
+        ran_for(&pass, &ids[1])["detail"]["batch"]["position"],
+        2,
+        "{pass}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let line = stderr
+        .lines()
+        .find(|line| {
+            line.contains(&ids[0]) && line.contains("merged") && !line.contains("'s batch")
+        })
+        .unwrap_or_else(|| panic!("no merged line for the head: {stderr}"));
+    assert!(
+        line.split(['(', ',', ':'])
+            .any(|part| part.trim_start().starts_with("mark ")),
+        "the records before the push are the mark step: {line}"
+    );
 }

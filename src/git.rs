@@ -2428,11 +2428,11 @@ thread_local! {
     /// network Git commands count toward.
     static STEP: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
     /// G864: this thread's time in each network Git command since [`take_step_times`] last ran,
-    /// by step, and how many ran.
+    /// by step, and how many ran. G964: and in its local Git commands, as one entry, `local`.
     static STEP_TIMES: std::cell::RefCell<StepTimes> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
-/// G864: network Git time by step and command, and how many ran.
+/// G864: network Git time by step and command, and how many ran; G964: local commands as one.
 type StepTimes = BTreeMap<(&'static str, String), (std::time::Duration, u32)>;
 
 /// G864: the Git commands that talk to the remote.
@@ -2452,7 +2452,10 @@ pub fn current_step() -> &'static str {
 /// G864 (a fleet measurement, 2026-11-23: a runner's line said a landing spent 31 s publishing
 /// and 41 s in pushes, and not which step made which push): this thread's network Git time in
 /// each step since the last call, longest first, and starts anew: `publish` →
-/// `push 11.0s x2, fetch 1.5s x1`.
+/// `push 11.0s x2, fetch 1.5s x1`. G964 (a load run, 2026-11-27: a batch of 24 spent 14 s in
+/// its publish, 0.5 s of it in its push, and its line named 192 `commit-tree` calls in all): the
+/// local commands of a step as one entry, `local 9.8s x1100`, so a line says how much of a step
+/// is the many short Git calls it makes.
 #[must_use]
 pub fn take_step_times() -> BTreeMap<&'static str, String> {
     let times = STEP_TIMES.take();
@@ -2538,14 +2541,17 @@ pub fn process_times() -> Vec<(String, std::time::Duration, u32)> {
 
 fn record_time(args: &[&str], spent: std::time::Duration) {
     let command = args.first().copied().unwrap_or_default().to_owned();
-    if NETWORK.contains(&command.as_str()) {
-        let step = STEP.get();
-        STEP_TIMES.with_borrow_mut(|times| {
-            let entry = times.entry((step, command.clone())).or_default();
-            entry.0 += spent;
-            entry.1 += 1;
-        });
-    }
+    let named = if NETWORK.contains(&command.as_str()) {
+        command.clone()
+    } else {
+        "local".to_owned()
+    };
+    let step = STEP.get();
+    STEP_TIMES.with_borrow_mut(|times| {
+        let entry = times.entry((step, named)).or_default();
+        entry.0 += spent;
+        entry.1 += 1;
+    });
     {
         let mut all = PROCESS_TIMES.lock().unwrap_or_else(PoisonError::into_inner);
         let entry = all.entry(command.clone()).or_default();
@@ -3945,8 +3951,8 @@ mod times {
         assert!(!line.contains("push"), "{line}");
     }
 
-    /// G864: a step's network Git time is named with the step, longest first; a local command is
-    /// not, and a step that ends gives the thread back to the step it began in.
+    /// G864: a step's network Git time is named with the step, longest first, and a step that
+    /// ends gives the thread back to the step it began in. G964: its local commands as one entry.
     #[test]
     fn each_step_names_its_time_talking_to_the_remote() {
         let _ = take_step_times();
@@ -3963,13 +3969,17 @@ mod times {
         record_time(&["push"], Duration::from_secs(3));
         record_time(&["fetch"], Duration::from_secs(1));
         record_time(&["rev-parse"], Duration::from_secs(9));
+        record_time(&["cat-file"], Duration::from_millis(500));
 
         let steps = take_step_times();
 
         assert_eq!(steps["check"], "push 2.0s x1, fetch 1.5s x1", "{steps:?}");
         assert_eq!(steps["batch"], "ls-remote 0.5s x1", "{steps:?}");
         assert_eq!(steps["probe"], "push 0.5s x1", "{steps:?}");
-        assert_eq!(steps["publish"], "push 3.0s x1, fetch 1.0s x1", "{steps:?}");
+        assert_eq!(
+            steps["publish"], "local 9.5s x2, push 3.0s x1, fetch 1.0s x1",
+            "{steps:?}"
+        );
         assert!(take_step_times().is_empty());
     }
 }

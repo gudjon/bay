@@ -3123,6 +3123,7 @@ fn publish_checked(
         Ok(landed) => return Ok(Some(landed)),
         Err(refused) => refused,
     };
+    ctx.step.set("publish");
     // BACKLOG 294 (a fleet measurement, 2026-11-25: solo landings made four publishing pushes, not
     // one, and no record said why the first was refused): the runner's journal names the refusal.
     if !records_apart() {
@@ -3167,6 +3168,7 @@ fn publish_checked(
     ) {
         Ok(()) => {
             kill_point("after-publish");
+            ctx.step.set("tell");
             ctx.pushed_landing = Some(attempt.commit.clone());
             derive_landed(ctx, op_id, revision, &attempt.commit).map(Some)
         }
@@ -4146,6 +4148,7 @@ fn land_batch<'a>(
         WithRecords::Unsent => None,
         WithRecords::Refused(error) => Some(error),
     };
+    ctx.step.set("publish");
     for (index, member) in members.iter().enumerate() {
         let owner = member_ctx(ctx, others, index);
         if still_owner(owner, &member.op_id, &member.revision)?.is_some() {
@@ -4186,6 +4189,7 @@ fn land_batch<'a>(
         return Err(format!("batch {id} was refused: {error}"));
     }
     kill_point("after-publish");
+    ctx.step.set("tell");
     drop(anchors);
     // G860: every member's landed record goes in one push ([`push_landed`]).
     ctx.push_mode = PushMode::Defer;
@@ -4239,6 +4243,9 @@ fn batch_with_records<'a>(
     if records_apart() {
         return Ok(WithRecords::Unsent);
     }
+    // G964: a batch's publish is three steps on the runner's line: its records before the push,
+    // the push, and its records and wakes after it, so a load run says which grows per member.
+    ctx.step.set("mark");
     let repo = ctx.repo;
     let pushes = batch_pushes(ctx, others, members, built, signer)?;
     kill_point("before-publish");
@@ -4262,6 +4269,7 @@ fn batch_with_records<'a>(
         marked.iter().map(|mark| mark.terminal.clone()).collect();
     let tip = &built[members.len() - 1].commit;
     let executor = ctx.executor_name();
+    ctx.step.set("publish");
     let answer = crate::log::ride(repo, &executor, signer, &terminals, |log| {
         riding.specs.push(log.to_owned());
         publish_batch_push(repo, tip, &pushes, &riding)
@@ -4282,6 +4290,7 @@ fn batch_with_records<'a>(
         });
     }
     kill_point("after-publish");
+    ctx.step.set("tell");
     if leased {
         lease_released(ctx);
     }
@@ -11862,6 +11871,8 @@ fn land_with_records(
         return Ok(Err("the test keeps the landing's records apart".to_owned()));
     }
     kill_point("before-publish");
+    // G964: as a batch's publish is, three steps on the runner's line ([`batch_with_records`]).
+    ctx.step.set("mark");
     let marked = match mark_landed(ctx, op_id, revision, commit) {
         Ok(marked) => marked,
         Err(why) => return Ok(Err(why)),
@@ -11885,6 +11896,7 @@ fn land_with_records(
     };
     let id = ctx.id.clone();
     let terminal = std::slice::from_ref(&marked.terminal);
+    ctx.step.set("publish");
     let pushed = crate::log::ride(repo, &executor, signer.as_ref(), terminal, |log| {
         riding.specs.push(log.to_owned());
         kill_point("landing-marked");
@@ -11908,6 +11920,7 @@ fn land_with_records(
         ctx.evidence_rides = None;
     }
     kill_point("after-publish");
+    ctx.step.set("tell");
     if leased {
         lease_released(ctx);
     }
