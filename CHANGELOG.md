@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.59
+
+- A pinned file deleted in a view leaves the manifest, so the next fill does not fetch it back.
+- A worker wait names every environment its candidate needs, and each check the change's own policy moves.
+- An environment only one machine can serve is declared with `git config bay.singleMachineEnvironment`; the warning leaves it out.
+- A host hook reads bay's keys from its config snapshot, and an absent file costs no failed Git call.
+- A batch plan reads each entry ahead of it once a pass.
+- A compaction push moves whole shards, its own first, and holds until they fill a batch.
+
 ## 0.7.58
 
 - A wait left to another runner holds while that runner steps on the change's chain.
