@@ -1027,6 +1027,27 @@ impl Served {
     }
 }
 
+/// G974: the box's declaration that no other machine can serve an environment, because only this
+/// machine reaches what the environment's checks need: Git config, one value per environment, read
+/// like [`ENVIRONMENT_KEY`]. `bay status` does not warn of an environment as served by one machine
+/// when every runner that serves it declares it so.
+pub const SINGLE_MACHINE_KEY: &str = "bay.singleMachineEnvironment";
+
+/// The environments this box declares by [`SINGLE_MACHINE_KEY`], empty values left out; none when
+/// the key is unset or Git cannot read it, so an unknown is never a declaration.
+#[must_use]
+pub fn single_machine(git: &Git) -> Vec<String> {
+    match git.run_status(&["config", "--get-all", SINGLE_MACHINE_KEY]) {
+        Ok((0, values, _)) => values
+            .lines()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// The environments of `policy`'s checks required of a candidate that changes `changed`, outside
 /// `finished`, that `served` does not serve: sorted, each once. A pair with evidence already (a
 /// resume, or reuse) needs no worker.

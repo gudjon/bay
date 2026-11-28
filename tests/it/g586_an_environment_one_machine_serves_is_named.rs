@@ -7,16 +7,22 @@
 //! that only one machine's runners serve, that machine, its runners and the checks. A fleet on
 //! one machine is never warned, and a warning is never a refusal.
 //!
+//! G974 (ws-oe, 2026-11-28: only one machine reached the box an environment's checks run on,
+//! and the warning named that topology as a fault). An environment every runner that serves it
+//! declares by `bay.singleMachineEnvironment` is left out; one runner that does not declare it
+//! brings the warning back, and `bay doctor` names the declaration.
+//!
 //! Guards to mutate, in `src/presence.rs`: `runner_warnings` without the
 //! `single_machine_environments` chain (no warning); `machines.len() < 2` as `< 1` (a
-//! one-machine fleet is warned).
+//! one-machine fleet is warned); G974's `all` as `any` (one declaring runner silences the
+//! warning), and the G974 skip removed (a declared environment is warned).
 
 use crate::support;
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use support::{TestBox, check_files, passing_result, result_json};
+use support::{TestBox, check_files, passing_result, result_json, row};
 
 fn single(result: &Value) -> Option<&Value> {
     result["detail"]["warnings"]
@@ -109,4 +115,51 @@ fn queued_work_names_the_environment_one_machine_serves() {
     pass(&test_box, &two);
     let status = queue_and_read(&test_box, &repo);
     assert!(single(&status).is_none(), "{status}");
+}
+
+#[test]
+fn an_environment_only_one_machine_can_serve_is_declared_not_warned() {
+    let test_box = TestBox::new();
+    let repo = test_box.repo_any("repo");
+    let remote = test_box.path().join("repo-remote.git");
+    test_box.seed_with_check(
+        &repo,
+        &[("src/a.rs", "fn a() {}\n")],
+        &check_files("true", &passing_result(1), 1, 60),
+    );
+    let one = runner(&test_box, &remote, "one", "box-a", &["local"]);
+    let two = runner(&test_box, &remote, "two", "box-b", &["elsewhere"]);
+    test_box.git_ok(
+        &one,
+        &["config", "--add", "bay.singleMachineEnvironment", "local"],
+    );
+    pass(&test_box, &one);
+    pass(&test_box, &two);
+
+    // The one runner that serves `local` says no other machine can: no warning.
+    let status = queue_and_read(&test_box, &repo);
+    assert!(single(&status).is_none(), "{status}");
+    let (_, doctor) = result_json(test_box.bay(&one).args(["doctor", "--role", "runner"]));
+    let environments = row(&doctor, "environments");
+    assert_eq!(environments["single_machine"], json!(["local"]), "{doctor}");
+
+    // A second runner on box-a serves `local` and declares nothing of it: the warning is back.
+    let three = runner(&test_box, &remote, "three", "box-a", &["local"]);
+    pass(&test_box, &three);
+    let status = queue_and_read(&test_box, &repo);
+    let warning = single(&status).unwrap_or_else(|| panic!("no warning: {status}"));
+    let environments = warning["environments"].as_array().unwrap();
+    assert_eq!(environments.len(), 1, "{status}");
+    assert_eq!(environments[0]["environment"], "local", "{status}");
+    assert_eq!(
+        environments[0]["runners"],
+        json!(["one", "three"]),
+        "{status}"
+    );
+    assert!(
+        warning["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("bay.singleMachineEnvironment")),
+        "{status}"
+    );
 }

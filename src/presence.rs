@@ -245,7 +245,11 @@ impl Beat {
             "producer": named_producer(keys),
             "bay": crate::version::BAY,
             "git": self.git,
-            "environments": {"source": served.source(), "declared": served.declared()},
+            "environments": {
+                "source": served.source(),
+                "declared": served.declared(),
+                "single_machine": crate::check::single_machine(&repo.git),
+            },
             "at": crate::clock::now_rfc3339(),
             "cadence_s": self.interval_s.max(repo.config.heartbeat().as_secs()),
             "holding": holding,
@@ -836,7 +840,8 @@ pub fn runner_warnings(repo: &Repo, queued: usize, trunk: &str) -> Vec<Value> {
 /// warning when operations are queued, live runners answer from two or more machines, and the
 /// runners that serve an environment a check of the policy at `trunk` runs in are all on one
 /// machine. A live runner that declares nothing serves every environment; an environment no live
-/// runner serves is [`unserved_environments`]'s.
+/// runner serves is [`unserved_environments`]'s. G974: an environment every runner that serves it
+/// declares by `bay.singleMachineEnvironment` is left out: one machine serves it by topology.
 #[must_use]
 pub fn single_machine_environments(repo: &Repo, queued: usize, trunk: &str) -> Option<Value> {
     if queued == 0 {
@@ -866,6 +871,11 @@ pub fn single_machine_environments(repo: &Repo, queued: usize, trunk: &str) -> O
                 .as_array()
                 .is_some_and(|declared| declared.iter().any(|served| served == environment))
     };
+    let single_here = |environments: &Value, environment: &str| {
+        environments["single_machine"]
+            .as_array()
+            .is_some_and(|named| named.iter().any(|it| it == environment))
+    };
     let policy = crate::policy::load_at(&repo.git, trunk).ok()??;
     let mut checks: Vec<(&str, &str)> = policy
         .checks
@@ -880,15 +890,21 @@ pub fn single_machine_environments(repo: &Repo, queued: usize, trunk: &str) -> O
         if at > 0 && checks[at - 1].0 == *environment {
             continue;
         }
-        let serving: Vec<(&str, &str)> = live
+        let serving: Vec<(&str, &str, &Value)> = live
             .iter()
             .filter(|(_, _, environments)| serves(environments, environment))
-            .map(|(executor, machine, _)| (*executor, *machine))
+            .copied()
             .collect();
-        let Some((_, machine)) = serving.first() else {
+        let Some((_, machine, _)) = serving.first() else {
             continue;
         };
-        if serving.iter().any(|(_, other)| other != machine) {
+        if serving.iter().any(|(_, other, _)| other != machine) {
+            continue;
+        }
+        if serving
+            .iter()
+            .all(|(_, _, environments)| single_here(environments, environment))
+        {
             continue;
         }
         let ids: Vec<&str> = checks
@@ -896,7 +912,7 @@ pub fn single_machine_environments(repo: &Repo, queued: usize, trunk: &str) -> O
             .filter(|(other, _)| other == environment)
             .map(|(_, check)| *check)
             .collect();
-        let runners: Vec<&str> = serving.iter().map(|(executor, _)| *executor).collect();
+        let runners: Vec<&str> = serving.iter().map(|(executor, _, _)| *executor).collect();
         single.push(json!({
             "environment": environment,
             "machine": machine,
@@ -911,7 +927,7 @@ pub fn single_machine_environments(repo: &Repo, queued: usize, trunk: &str) -> O
         "code": "single_machine_environment",
         "environments": single,
         "machines": machines,
-        "note": "only one machine serves these environments, so their checks wait while it is busy or stopped: add each with git config --add bay.checkEnvironment <environment> in a runner's clone on another machine, then restart that runner",
+        "note": "only one machine serves these environments, so their checks wait while it is busy or stopped: add each with git config --add bay.checkEnvironment <environment> in a runner's clone on another machine, then restart that runner; when no other machine can reach what the checks need, git config --add bay.singleMachineEnvironment <environment> in each runner's clone that serves it",
     }))
 }
 

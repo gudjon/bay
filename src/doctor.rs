@@ -1429,6 +1429,11 @@ fn environments_row(git: &Git, config: &Config, executor: bool, report: &mut Rep
             crate::check::ENVIRONMENT_KEY
         ));
     }
+    // G974: the environments this box says no other machine can serve.
+    let single = crate::check::single_machine(git);
+    if !single.is_empty() {
+        row["single_machine"] = json!(single);
+    }
     let unserved: Vec<&String> = needed
         .iter()
         .filter(|environment| !served.serves(environment))
