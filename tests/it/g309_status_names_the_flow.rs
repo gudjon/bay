@@ -2,10 +2,11 @@
 //!
 //! `detail.flow` is derived on read from the change chains this repository holds, never
 //! stored: `live`, the changes that have not ended, as the WIP limit counts them, and
-//! `by_actor`, each actor's live changes beside the policy's `[agent] max_live_changes`; `landed`,
-//! the changes landed in the last 7 days; `cycle_time_s`, the p50 and p90 from start to landing
-//! of those landed in the last 30 (null when none); `oldest_live`, the live change that started
-//! first and its age; and `waiting_approval`, how many live changes wait for a person's approval.
+//! `by_actor`, each actor's live changes beside the policy's `[agent] max_live_changes`, and
+//! (G965) that actor's own landings and cycle time, an actor with landings and no live change
+//! too; `landed`, the changes landed in the last 7 days; `cycle_time_s`, the p50 and p90 from
+//! start to landing of those (null when none); `oldest_live`, the live change that started first
+//! and its age; and `waiting_approval`, how many live changes wait for a person's approval.
 //!
 //! Guards to mutate (each makes a case here fail):
 //! - `src/flow.rs` `flow`: `.filter(|held| crate::overlap::counts_live(held, &landed))` (drop
@@ -15,6 +16,10 @@
 //! - `src/flow.rs` `flow`: `.filter(|(_, at)| at.saturating_add(CYCLE_DAYS * DAY_S) >= now)`
 //!   (make it `.filter(|_| false)`: `cycle_time_s` is null);
 //! - `src/status.rs` `run`: `"flow": flow,` (drop it: there is no `detail.flow`);
+//! - `src/flow.rs` `by_actor`: `actors.entry(name(held)).or_default().landed += 1;` (drop it:
+//!   alice's `merged` is 0);
+//! - `src/flow.rs` `by_actor`: `actors.entry(name(held)).or_default().cycles.push(*cycle);` (drop
+//!   it: alice's `cycle_time_s` is null);
 //! - `src/flow.rs` `started`: read each line's commit before its time (`rev-list --timestamp`
 //!   prints the time first: no change has a start, each times from its head, and the cycle
 //!   time is 0).
@@ -87,15 +92,19 @@ fn status_counts_live_by_actor_landings_cycle_time_and_the_oldest_live_change() 
     let status = test_box.bay_ok(&repo, &["status"]);
     let flow = &status["detail"]["flow"];
     assert_eq!(flow["live"], 2, "{flow}");
+    assert_eq!(flow["merged"], 1, "{flow}");
+    // G965: each actor's own landings and cycle time; alice's one landing is the flow's.
     assert_eq!(
         flow["by_actor"],
         json!([
-            {"actor": "alice", "live": 1, "limit": 3},
-            {"actor": "bob", "live": 1, "limit": 3},
+            {
+                "actor": "alice", "live": 1, "limit": 3,
+                "merged": 1, "cycle_time_s": flow["cycle_time_s"],
+            },
+            {"actor": "bob", "live": 1, "limit": 3, "merged": 0, "cycle_time_s": null},
         ]),
         "{flow}"
     );
-    assert_eq!(flow["merged"], 1, "{flow}");
 
     let cycle = &flow["cycle_time_s"];
     assert_eq!(cycle["merged"], 1, "{flow}");
@@ -113,6 +122,34 @@ fn status_counts_live_by_actor_landings_cycle_time_and_the_oldest_live_change() 
     assert_eq!(
         flow["waiting_approval"],
         json!({"count": 0, "oldest": Value::Null, "age_s": Value::Null}),
+        "{flow}"
+    );
+}
+
+/// G965: an actor whose changes all landed is listed with no live change, beside its landings.
+#[test]
+fn an_actor_with_landings_and_no_live_change_is_listed() {
+    let test_box = TestBox::new();
+    let repo = seeded(&test_box);
+    let (_landing, view) = start(&test_box, &repo, "alice", "CARD-1", "src/one.rs");
+    let (code, landed) = result_json(
+        test_box
+            .bay(&view)
+            .env("BAY_ACTOR", "alice")
+            .args(["merge", "--wait"]),
+    );
+    assert_eq!(code, 0, "{landed}");
+
+    let status = test_box.bay_ok(&repo, &["status"]);
+    let flow = &status["detail"]["flow"];
+    assert_eq!(flow["live"], 0, "{flow}");
+    assert!(flow["cycle_time_s"]["p50"].is_u64(), "{flow}");
+    assert_eq!(
+        flow["by_actor"],
+        json!([{
+            "actor": "alice", "live": 0, "limit": 3,
+            "merged": 1, "cycle_time_s": flow["cycle_time_s"],
+        }]),
         "{flow}"
     );
 }

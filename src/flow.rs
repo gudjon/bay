@@ -77,8 +77,10 @@ pub fn review_queue(repo: &Repo, except: Option<&str>) -> Result<Review, String>
 ///
 /// - `live`: how many changes are live (not landed, abandoned or superseded; a lane change
 ///   counts), as the WIP limit counts them;
-/// - `by_actor`: for each actor holding a live change, in name order, `{actor, live, limit}`,
-///   `limit` the policy's `[agent] max_live_changes` (null when it sets none);
+/// - `by_actor`: for each actor holding a live change or with a change landed in the last 7
+///   days, in name order, `{actor, live, limit, landed, cycle_time_s}`: `limit` the policy's
+///   `[agent] max_live_changes` (null when it sets none), and `landed` and `cycle_time_s` as
+///   below, of that actor's changes alone (G965);
 /// - `landed`: how many changes landed in the last 7 days;
 /// - `cycle_time_s`: `{p50, p90, landed}`, the median and 90th percentile in seconds from start
 ///   to landing of the changes landed in the last 7 days, and how many those are; null when
@@ -145,14 +147,17 @@ pub fn flow(repo: &Repo, trunk: &str) -> Result<Value, String> {
         .chain(recent.iter().map(|(held, _)| *held))
         .collect();
     let started = started(&repo.git, &to_time);
-    let landed_count = ended
+    let landed_lately: Vec<&HeldChain> = ended
         .iter()
         .filter(|(_, at)| at.saturating_add(LANDED_DAYS * DAY_S) >= now)
-        .count();
-    let mut cycles: Vec<u64> = recent
-        .iter()
-        .map(|&(held, at)| at.saturating_sub(start_of(&started, held)))
+        .map(|(held, _)| *held)
         .collect();
+    let landing_cycles: Vec<(&HeldChain, u64)> = recent
+        .iter()
+        .map(|&(held, at)| (held, at.saturating_sub(start_of(&started, held))))
+        .collect();
+    let landed_count = landed_lately.len();
+    let mut cycles: Vec<u64> = landing_cycles.iter().map(|(_, cycle)| *cycle).collect();
     let recent_ids: BTreeSet<&str> = recent.iter().map(|(held, _)| held.id.as_str()).collect();
     let published = crate::log::published_of(&repo.git, &recent_ids)?;
     let oldest_live = live
@@ -166,7 +171,7 @@ pub fn flow(repo: &Repo, trunk: &str) -> Result<Value, String> {
     let review = review_of(&waiting, &times, now);
     Ok(json!({
         "live": live.len(),
-        "by_actor": by_actor(repo, trunk, &live)?,
+        "by_actor": by_actor(repo, trunk, &live, &landed_lately, &landing_cycles)?,
         "landed": landed_count,
         "cycle_time_s": spread(&mut cycles, "landed"),
         "queue_wait_s": queue_wait(&published),
@@ -291,20 +296,53 @@ pub fn serving(rows: &[Value], environment: &str) -> (u64, u64) {
 }
 
 /// `by_actor` of [`flow`]: each actor's live changes, in name order, beside the WIP limit of the
-/// policy at `trunk` ([`crate::policy::max_live_changes_at`], what `bay start` enforces). The
-/// policy is read only when some change is live.
-fn by_actor(repo: &Repo, trunk: &str, live: &[&HeldChain]) -> Result<Vec<Value>, String> {
-    if live.is_empty() {
+/// policy at `trunk` ([`crate::policy::max_live_changes_at`], what `bay start` enforces); and
+/// G965 (a fleet ask, 2026-11-28: a person's panel shows their flow through bay from the one
+/// `bay status` it already reads, and derives no bay figure of its own), how many of the actor's
+/// changes landed in the last 7 days (`landed`) and the cycle time of those (`cycle_time_s`,
+/// each change's from `timed`), as [`flow`] gives them for all actors. An actor with no live
+/// change and one landed is listed with `live` 0. The policy is read only when an actor is listed.
+fn by_actor(
+    repo: &Repo,
+    trunk: &str,
+    live: &[&HeldChain],
+    landed: &[&HeldChain],
+    timed: &[(&HeldChain, u64)],
+) -> Result<Vec<Value>, String> {
+    #[derive(Default)]
+    struct Actor {
+        live: u64,
+        landed: u64,
+        cycles: Vec<u64>,
+    }
+    fn name(held: &HeldChain) -> &str {
+        held.record.actor.name.as_str()
+    }
+    let mut actors: std::collections::BTreeMap<&str, Actor> = std::collections::BTreeMap::new();
+    for held in live {
+        actors.entry(name(held)).or_default().live += 1;
+    }
+    for held in landed {
+        actors.entry(name(held)).or_default().landed += 1;
+    }
+    for (held, cycle) in timed {
+        actors.entry(name(held)).or_default().cycles.push(*cycle);
+    }
+    if actors.is_empty() {
         return Ok(Vec::new());
     }
     let limit = crate::policy::max_live_changes_at(&repo.git, trunk)?;
-    let mut counts: std::collections::BTreeMap<&str, u64> = std::collections::BTreeMap::new();
-    for held in live {
-        *counts.entry(held.record.actor.name.as_str()).or_insert(0) += 1;
-    }
-    Ok(counts
+    Ok(actors
         .into_iter()
-        .map(|(actor, count)| json!({"actor": actor, "live": count, "limit": limit}))
+        .map(|(actor, mut counts)| {
+            json!({
+                "actor": actor,
+                "live": counts.live,
+                "limit": limit,
+                "landed": counts.landed,
+                "cycle_time_s": spread(&mut counts.cycles, "landed"),
+            })
+        })
         .collect())
 }
 
