@@ -3,14 +3,21 @@
 //! store's status costs what a fresh store's does, however many changes moved into the shard
 //! indexes before it.
 //!
-//! Each time is the least of several runs, the two stores in turn, each run with its own sweep
+//! The fresh store's host holds every ref the compacted host holds but its shard indexes: the
+//! same main, evidence and registry, so the two differ by compaction alone. G968 (BACKLOG 387): a
+//! host with no change ever made has no landing and no evidence to read either, so a bound of a
+//! tenth measured that history, and failed under load (14 % in a release gate, 4 more git calls).
+//!
+//! The bound is on the median of paired runs, one status of each store back to back, so each pair
+//! shares the load of its moment; each run has its own sweep
 //! (`BAY_TEST_SWEPT_S=0`). The case of 50,000 changes writes their records into the host's shards
 //! directly, as old compactions left them, and is ignored by default: run it with
 //! `cargo test --test it g924 -- --ignored`.
 //!
 //! Guard to mutate: in `src/status.rs`, `Plan::of` asking for the shard indexes in the sweep
-//! (`crate::compact::refspec()`): the case of 50,000 changes fails, each listing asking for every
-//! shard.
+//! (`crate::compact::refspec()`): a listing in a store that holds no shard index brings in their
+//! objects, and as a sweep writes no ref of them, each listing brings them again. Time does not
+//! show it: a store that holds the shards fetches nothing new.
 
 #![cfg(unix)]
 
@@ -21,26 +28,34 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use support::shards::{TwoRunners, index, pass, path, remaining, shard, two_runners, write_shards};
-use support::{TestBox, check_files, passing_result, result_json};
+use support::{TestBox, result_json};
 
-/// Runs of each store's status; the least time counts.
-const RUNS: usize = 11;
+/// Pairs of runs; the median ratio counts. G968: under load, the least times of 11 runs of two
+/// like stores were from 10 % below to 8 % above each other.
+const RUNS: usize = 21;
 
-/// A store of a host with no change ever made, configured as [`two_runners`]'s.
-fn fresh_store(test_box: &TestBox) -> PathBuf {
-    let host = test_box.path().join("fresh.git");
-    test_box.host_init(&host);
-    let repo = test_box.repo_without_remote_any("fresh-repo");
-    test_box.add_origin(&repo, &host);
-    let mut files = check_files("true", &passing_result(1), 1, 60);
-    files.push((
-        ".bay/config.toml".to_owned(),
-        "[retention]\nwindow_s = 0\nref_budget = 1\n".to_owned(),
-    ));
-    test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
-    let keys = test_box.keys();
-    test_box.enroll(&repo, &keys);
-    test_box.clone_of(&host, "fresh-store")
+/// A store of a host holding every ref `host` holds but its shard indexes: the same main,
+/// evidence and registry, and no compacted change.
+fn fresh_store(test_box: &TestBox, host: &Path) -> PathBuf {
+    let fresh = test_box.path().join("fresh.git");
+    test_box.host_init(&fresh);
+    test_box.git_bare(
+        &fresh,
+        &["fetch", "-q", host.to_str().unwrap(), "+refs/*:refs/*"],
+    );
+    let shards = test_box.git_bare(
+        &fresh,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/bay/landed-index/",
+        ],
+    );
+    assert!(!shards.is_empty(), "the host compacted no change");
+    for shard in shards.lines() {
+        test_box.git_bare(&fresh, &["update-ref", "-d", shard]);
+    }
+    test_box.clone_of(&fresh, "fresh-store")
 }
 
 /// Merged and abandoned changes on [`two_runners`]'s host, moved into its shards by its first
@@ -82,37 +97,70 @@ fn status_time(test_box: &TestBox, dir: &Path) -> Duration {
     took
 }
 
-/// The least status time of `fresh` and of `old`, each warmed by one run first.
-fn least_times(test_box: &TestBox, fresh: &Path, old: &Path) -> (Duration, Duration) {
+/// The median of `old`'s status time over `fresh`'s in [`RUNS`] pairs, each store warmed by
+/// one run first and each pair's first store in turn, with the least time of each.
+fn paired(test_box: &TestBox, fresh: &Path, old: &Path) -> (f64, Duration, Duration) {
     status_time(test_box, fresh);
     status_time(test_box, old);
     let (mut least_fresh, mut least_old) = (Duration::MAX, Duration::MAX);
-    for _ in 0..RUNS {
-        least_fresh = least_fresh.min(status_time(test_box, fresh));
-        least_old = least_old.min(status_time(test_box, old));
+    let mut ratios = Vec::with_capacity(RUNS);
+    for run in 0..RUNS {
+        let (fresh_time, old_time) = if run % 2 == 0 {
+            let fresh_time = status_time(test_box, fresh);
+            (fresh_time, status_time(test_box, old))
+        } else {
+            let old_time = status_time(test_box, old);
+            (status_time(test_box, fresh), old_time)
+        };
+        least_fresh = least_fresh.min(fresh_time);
+        least_old = least_old.min(old_time);
+        ratios.push(old_time.as_secs_f64() / fresh_time.as_secs_f64());
     }
-    (least_fresh, least_old)
+    ratios.sort_by(f64::total_cmp);
+    (ratios[RUNS / 2], least_fresh, least_old)
 }
 
-/// Asserts `old`'s status time is within 10 % of `fresh`'s.
+/// Asserts `old`'s status time is within 10 % of `fresh`'s, as the median of paired runs.
 fn within_a_tenth(test_box: &TestBox, fresh: &Path, old: &Path, changes: usize) {
-    let (fresh_time, old_time) = least_times(test_box, fresh, old);
+    let (ratio, fresh_time, old_time) = paired(test_box, fresh, old);
     eprintln!(
-        "G924: status of a fresh store {fresh_time:?}, of a store with {changes} compacted changes {old_time:?}"
+        "G924: status of a store with {changes} compacted changes over a fresh one's, median of {RUNS} pairs {ratio:.3} (least {old_time:?}, {fresh_time:?})"
     );
     assert!(
-        old_time.as_secs_f64() <= fresh_time.as_secs_f64() * 1.10,
-        "with {changes} compacted changes status took {old_time:?}, a fresh store's {fresh_time:?}"
+        ratio <= 1.10,
+        "with {changes} compacted changes status took {ratio:.3} times a fresh store's (least {old_time:?}, {fresh_time:?})"
     );
 }
 
 #[test]
 fn a_status_with_compacted_changes_costs_what_a_fresh_one_does() {
     let test_box = TestBox::new();
-    let fresh = fresh_store(&test_box);
     let runners = compacted(&test_box);
+    let fresh = fresh_store(&test_box, &runners.host);
     let old = old_store(&test_box, &runners.host);
     within_a_tenth(&test_box, &fresh, &old, runners.changes.len());
+    // AND a listing in a store of the compacted host that holds no shard index brings in none
+    let plain = test_box.clone_of(&runners.host, "plain-store");
+    status_time(&test_box, &plain);
+    let shards = test_box.git_bare(
+        &runners.host,
+        &[
+            "for-each-ref",
+            "--format=%(objectname)",
+            "refs/bay/landed-index/",
+        ],
+    );
+    for shard in shards.lines() {
+        let held = test_box
+            .git(&plain)
+            .args(["cat-file", "-e", shard])
+            .status()
+            .unwrap();
+        assert!(
+            !held.success(),
+            "a listing brought in the shard index {shard}"
+        );
+    }
 }
 
 /// The base-32 change id of `n`.
@@ -128,9 +176,9 @@ fn id_of(n: usize) -> String {
 fn a_status_with_50000_compacted_changes_costs_what_a_fresh_one_does() {
     const CHANGES: usize = 50_000;
     let test_box = TestBox::new();
-    let fresh = fresh_store(&test_box);
     let runners = compacted(&test_box);
     let host = &runners.host;
+    let fresh = fresh_store(&test_box, host);
     // Each old change keeps the records of a compacted change of this host, under its own names.
     let like = &runners.changes[0];
     let entries_of = |prefix: &str| -> Vec<(String, String)> {
