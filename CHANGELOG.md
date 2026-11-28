@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.58
+
+- A wait left to another runner holds while that runner steps on the change's chain.
+- A status asks each work tree's top level and each remote's URL once per process.
+- A listing status builds its listing once: its sweep no longer builds it again to save it.
+
 ## 0.7.57
 
 - A runner's line splits a landing's publish into mark, publish and tell, each with its local Git time.
