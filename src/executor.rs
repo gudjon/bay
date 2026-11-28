@@ -1709,15 +1709,23 @@ const STAND_KEPT: Duration = Duration::from_secs(600);
 
 impl Parked {
     /// Keeps only the waits whose every chain holds, in `chains`, the head it held at the visit,
-    /// none of them one in `unread`, which this pass could not read from the remote.
+    /// none of them one in `unread`, which this pass could not read from the remote. G967
+    /// (BACKLOG 386): an operation left to another runner is that runner's to step on, so its own
+    /// chain moves while it waits there; its wait holds while that chain holds the operation
+    /// under way (`OpState::next`). A new draft is another operation.
     fn keep(&mut self, chains: &[HeldChain], unread: &HashSet<String>) {
-        let heads: HashMap<&str, &str> = chains
-            .iter()
-            .map(|held| (held.id.as_str(), held.head.as_str()))
-            .collect();
-        self.0.retain(|_, read| {
+        let held: HashMap<&str, &HeldChain> =
+            chains.iter().map(|held| (held.id.as_str(), held)).collect();
+        let stands = &self.1;
+        self.0.retain(|op_id, read| {
+            let left = stands
+                .get(op_id)
+                .is_some_and(|stand| matches!(stand.under, Under::Left { .. }));
             read.iter().all(|(change, head)| {
-                !unread.contains(change) && heads.get(change.as_str()) == Some(&head.as_str())
+                !unread.contains(change)
+                    && held.get(change.as_str()).is_some_and(|chain| {
+                        chain.head == *head || (left && under_way(&chain.record, op_id))
+                    })
             })
         });
         let parked = &self.0;
@@ -1894,6 +1902,14 @@ impl Parked {
             }
         }
     }
+}
+
+/// G967: whether `record` holds the operation `op_id` under way: neither ended nor blocked.
+fn under_way(record: &ChangeRecord, op_id: &str) -> bool {
+    record
+        .operations
+        .iter()
+        .any(|op| op.op_id == op_id && op.state.next().is_some())
 }
 
 /// G801: the environments `row`, a visit's, left its operation to another live runner for,
@@ -2869,7 +2885,7 @@ fn probe(repo: &Repo, trunk: &str, revision: &str) -> Result<Option<EarlyConflic
 
 #[cfg(test)]
 mod tests {
-    use super::{Parked, in_pass_order, op_line};
+    use super::{Main, Parked, Stand, Under, in_pass_order, op_line};
     use crate::change::{ChangeRecord, HeldChain};
     use crate::queue::{Entry, Queue};
     use crate::result::{BayResult, Decision, Reason};
@@ -3250,5 +3266,58 @@ mod tests {
         let mut gone = parked();
         gone.keep(&chains("d1")[1..], &HashSet::new());
         assert!(!gone.holds("w.1"), "its own chain is gone");
+    }
+
+    /// G967 (BACKLOG 386): a wait left to another runner holds across a move of its own chain
+    /// while the chain holds its operation under way; it ends once the operation ended, and a
+    /// wait in line ends on any move.
+    #[test]
+    fn a_wait_left_to_another_runner_holds_while_that_runner_steps_on_its_chain() {
+        use std::time::{Duration, Instant};
+        let chain = |head: &str, state: &str| {
+            let mut own = held("w", state, 0);
+            own.head = head.to_owned();
+            vec![own]
+        };
+        let parked = |left: bool| {
+            let mut parked = Parked::default();
+            parked
+                .0
+                .insert("w.1".to_owned(), vec![("w".into(), "w1".into())]);
+            let under = if left {
+                Under::Left {
+                    head: None,
+                    main: Main::Rules(None, Vec::new()),
+                    environments: vec!["env-b".to_owned()],
+                }
+            } else {
+                Under::Queued {
+                    head: None,
+                    main: Main::Commit(None),
+                    repairs: Vec::new(),
+                }
+            };
+            let until = Instant::now() + Duration::from_secs(60);
+            parked.1.insert("w.1".to_owned(), Stand { under, until });
+            parked
+        };
+        let mut stepped = parked(true);
+        stepped.keep(&chain("w2", "running"), &HashSet::new());
+        assert!(
+            stepped.holds("w.1"),
+            "the runner it was left to stepped on it"
+        );
+        let mut ended = parked(true);
+        ended.keep(&chain("w2", "published"), &HashSet::new());
+        assert!(!ended.holds("w.1"), "its operation ended");
+        let mut blocked = parked(true);
+        blocked.keep(&chain("w2", "blocked"), &HashSet::new());
+        assert!(!blocked.holds("w.1"), "its operation was blocked");
+        let mut queued = parked(false);
+        queued.keep(&chain("w2", "running"), &HashSet::new());
+        assert!(!queued.holds("w.1"), "a wait in line ends on any move");
+        let mut unread = parked(true);
+        unread.keep(&chain("w2", "running"), &HashSet::from(["w".to_owned()]));
+        assert!(!unread.holds("w.1"), "its chain could not be read");
     }
 }

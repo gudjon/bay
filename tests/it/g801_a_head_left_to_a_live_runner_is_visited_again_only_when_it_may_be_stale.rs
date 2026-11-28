@@ -16,6 +16,12 @@
 //! may read stale, though that runner beats); `Main::at` reading main's commit for a leave too
 //! (the head is visited again each time main moves); `Main::at` reading no policy (the head is
 //! not visited again once main's policy changed).
+//!
+//! G967 (BACKLOG 386, a fleet finding 2026-11-28: a runner that serves none of a change's checks
+//! declined it again a median 31 s after the last, 230 times for 113 operations in 24 h, each
+//! after the runner it was left to stepped on its chain): the head is not visited again while
+//! the live runner takes it and steps on its chain, its operation under way. Guard to mutate:
+//! `Parked::keep` ending a wait left to another runner on any move of its chain.
 
 #![cfg(unix)]
 
@@ -44,18 +50,27 @@ fn runner(test_box: &TestBox, remote: &Path, name: &str, environment: &str) -> P
 /// runner whose box serves only env-a. Returns the box, the remote, the head's operation and
 /// that clone.
 fn line() -> (TestBox, PathBuf, String, PathBuf) {
+    line_with(0)
+}
+
+/// [`line`], its check taking `check_s` seconds.
+fn line_with(check_s: u64) -> (TestBox, PathBuf, String, PathBuf) {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let remote = test_box.path().join("repo-remote.git");
-    let files: Vec<(String, String)> =
-        check_files(&test_box.relay("true"), &support::passing_result(1), 1, 60)
-            .into_iter()
-            .map(|(path, text)| (path, text.replace("\"local\"", "\"env-b\"")))
-            .chain([(
-                ".bay/config.toml".to_owned(),
-                "[runner]\nlease_s = 60\nheartbeat_s = 1\n".to_owned(),
-            )])
-            .collect();
+    let files: Vec<(String, String)> = check_files(
+        &format!("{}\nsleep {check_s}", test_box.relay("true")),
+        &support::passing_result(1),
+        1,
+        60,
+    )
+    .into_iter()
+    .map(|(path, text)| (path, text.replace("\"local\"", "\"env-b\"")))
+    .chain([(
+        ".bay/config.toml".to_owned(),
+        "[runner]\nlease_s = 60\nheartbeat_s = 1\n".to_owned(),
+    )])
+    .collect();
     test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
     let serving = runner(&test_box, &remote, "exec-b", "env-b");
     let published = test_box.bay_ok(
@@ -109,6 +124,15 @@ fn seen(test_box: &TestBox, name: &str, op: &str) -> (usize, usize) {
         .filter(|line| line.contains(&format!("{op} [")) && line.contains("waiting for worker"))
         .count();
     (visits, fetches(test_box, name, "refs/bay/changes/*"))
+}
+
+/// The runner `name`'s visits to `op`, whatever each answered.
+fn visits(test_box: &TestBox, name: &str, op: &str) -> usize {
+    std::fs::read_to_string(test_box.path().join(format!("{name}-journal")))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains(&format!("{op} [")))
+        .count()
 }
 
 /// The fetches of runner `name` whose arguments hold `what`, and not every chain unless that is
@@ -345,4 +369,52 @@ fn a_head_left_to_a_live_runner_is_visited_again_once_mains_policy_changed() {
     );
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[test]
+fn a_head_left_to_a_live_runner_is_not_visited_again_while_that_runner_steps_on_its_chain() {
+    let (test_box, remote, op, other) = line_with(20);
+    let chain = format!("refs/bay/changes/{}", op.rsplit_once('.').unwrap().0);
+    // GIVEN a looping runner that left the head to the live runner
+    let mut child = looping(&test_box, &other, "a", 0);
+    until(
+        Duration::from_secs(60),
+        "the runner never left the head to the live runner",
+        || seen(&test_box, "a", &op).0 >= 1,
+    );
+    // WHEN the live runner takes the head and steps on its chain, its check running 20 s
+    let before = test_box.git_bare(&remote, &["rev-parse", &chain]);
+    let mut serving = test_box
+        .bay_process(&test_box.path().join("exec-b"))
+        .args(["--json", "runner", "run", "--once", "--interval-s", "300"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    until(
+        Duration::from_secs(60),
+        "the live runner never stepped on the head's chain",
+        || test_box.git_bare(&remote, &["rev-parse", &chain]) != before,
+    );
+    // AND the looping runner reads the moved chain, then passes three times
+    let moved = test_box.git_bare(&remote, &["rev-parse", &chain]);
+    until(
+        Duration::from_secs(30),
+        "the runner never read the moved chain",
+        || test_box.git_ok(&other, &["rev-parse", &chain]).trim() == moved.trim(),
+    );
+    let passes = seen(&test_box, "a", &op).1;
+    until(
+        Duration::from_secs(30),
+        "the runner did not pass three times after it read the moved chain",
+        || seen(&test_box, "a", &op).1 >= passes + 3,
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = serving.kill();
+    let _ = serving.wait();
+    // THEN it visited the head once
+    let visits = visits(&test_box, "a", &op);
+    let journal = std::fs::read_to_string(test_box.path().join("a-journal")).unwrap_or_default();
+    assert_eq!(visits, 1, "{visits} visits: {journal}");
 }
