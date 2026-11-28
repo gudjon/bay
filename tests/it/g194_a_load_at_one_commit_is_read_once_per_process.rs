@@ -61,11 +61,16 @@ fn a_status_reads_the_registry_policy_and_config_at_trunk_once() {
     let log_text = log.display();
     // One record is one write: a status and its sweep run Git side by side, and a record written
     // in two parts could be split by another process's.
+    // A batch read's names go on its input (G975: a file and the tree that would name it are one
+    // read), so the wrapper records them as arguments of that call too.
     test_box.wrap_git(&format!(
-        "record=$(printf '%s\\037' \"$PPID\" \"$@\"); printf '%s\\036' \"$record\" >> '{log_text}'"
+        "batch=; for arg in \"$@\"; do [ \"$arg\" = --batch ] && batch=1; done\n\
+         names=; [ -n \"$batch\" ] && names=$(cat)\n\
+         record=$(printf '%s\\037' \"$PPID\" \"$@\" $names); printf '%s\\036' \"$record\" >> '{log_text}'\n\
+         if [ -n \"$batch\" ]; then {{ [ -z \"$names\" ] || printf '%s\\n' \"$names\"; }} | \"$real\" \"$@\"; exit $?; fi"
     ));
     // Reads are counted by the arguments the wrapper sees: none through the open reader (G719),
-    // whose names go on its input.
+    // whose names go on its input while it runs, so it is off here.
     let (code, status) = support::result_json(
         test_box
             .bay(&repo)

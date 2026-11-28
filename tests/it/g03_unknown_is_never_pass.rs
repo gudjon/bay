@@ -319,7 +319,8 @@ fn a_required_check_with_no_counted_result_is_unknown() {
 /// A required pair that no record answers at all: the policy requires `tests` in `local` and
 /// in `env-b`, and this box declares only `local` (`bay.checkEnvironment`). Nothing runs for the
 /// pair it cannot serve, so no record names it, and a required check with no record is never
-/// pass: the change waits for a worker with `CHECK_UNAVAILABLE`, and trunk does not move.
+/// pass: the change waits for a worker with `CHECK_UNAVAILABLE`, naming every environment its
+/// candidate needs (G973), and trunk does not move.
 #[test]
 fn a_required_pair_this_box_does_not_serve_is_never_pass() {
     let test_box = TestBox::new();
@@ -350,7 +351,7 @@ fn a_required_pair_this_box_does_not_serve_is_never_pass() {
     assert_eq!(result["reason"], "CHECK_UNAVAILABLE", "{result}");
     assert_eq!(
         result["detail"]["environments"],
-        serde_json::json!(["env-b"]),
+        serde_json::json!(["env-b", "local"]),
         "{result}"
     );
     assert_ne!(result["decision"], "merged", "{result}");
