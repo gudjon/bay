@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.60
+
+- A change that supersedes a landing of a red's range is not a fix of that red.
+- So it waits behind a head under a long check, and that head is not checked again.
+
 ## 0.7.59
 
 - A pinned file deleted in a view leaves the manifest, so the next fill does not fetch it back.
