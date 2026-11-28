@@ -30,11 +30,13 @@ pub const TRUNK_KEY: &str = "bay.main";
 /// The branch this host serves, whatever its name (`main`, `dev`, `master`; BACKLOG 55):
 /// git config `bay.main`, else the branch the host's `HEAD` names, which `bay host` sets
 /// to it, else `main`. A host made before `bay.main` (with `bay.trunk`) is still guarded on its
-/// own branch: `HEAD` names it.
+/// own branch: `HEAD` names it. G975: `bay.main` is read from the config snapshot
+/// ([`Git::config_get`]), so a hook that asks three times lists the config once.
 #[must_use]
 pub fn served_branch(git: &Git) -> String {
-    git.run(&["config", "--get", TRUNK_KEY])
+    git.config_get(TRUNK_KEY)
         .ok()
+        .flatten()
         .or_else(|| git.run(&["symbolic-ref", "--short", "HEAD"]).ok())
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
@@ -263,8 +265,9 @@ pub const HOOK_TIMEOUT_KEY: &str = "bay.hookTimeoutS";
 /// with `HOOK_TIMEOUT`; the publisher retries the same candidate (`INTERFACES` § 2).
 fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
     let bound = std::time::Duration::from_secs(
-        git.run(&["config", "--get", HOOK_TIMEOUT_KEY])
+        git.config_get(HOOK_TIMEOUT_KEY)
             .ok()
+            .flatten()
             .and_then(|text| text.trim().parse().ok())
             .unwrap_or(30),
     );

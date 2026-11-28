@@ -3538,11 +3538,12 @@ fn pass_over_passing(
     behind: &mut [throughput::Queued],
 ) -> Result<Vec<u64>, String> {
     let mut passed = Vec::new();
+    let kept = AheadReads::default();
     for queued in behind {
         if queued.live
             && queued.batchable
             && !queue.expedite_ahead(queued.seq)
-            && passes_unread(ctx, queue, queued.seq, trunk, &queued.revision)?
+            && passes_unread(ctx, queue, (queued.seq, trunk, &queued.revision), &kept)?
             && !repair_moved_under(ctx, queue, trunk, &queued.op_id)?
         {
             queued.batchable = false;
@@ -5583,7 +5584,7 @@ fn passes_fresh(
     trunk: &str,
     revision: &str,
 ) -> Result<bool, String> {
-    if !passes_unread(ctx, queue, place, trunk, revision)? {
+    if !passes_unread(ctx, queue, (place, trunk, revision), &AheadReads::default())? {
         return Ok(false);
     }
     let changes: Vec<String> = queue
@@ -5592,7 +5593,7 @@ fn passes_fresh(
         .map(|entry| entry.change.clone())
         .collect();
     let _ = ctx.repo.remote_chains(&changes);
-    passes_unread(ctx, queue, place, trunk, revision)
+    passes_unread(ctx, queue, (place, trunk, revision), &AheadReads::default())
 }
 
 /// How often main may move under one queue entry before no change passes it any more (G703):
@@ -5618,9 +5619,8 @@ const PASSES_PER_ENTRY: u32 = 3;
 fn passes_unread(
     ctx: &Ctx,
     queue: &crate::queue::Queue,
-    place: u64,
-    trunk: &str,
-    revision: &str,
+    (place, trunk, revision): (u64, &str, &str),
+    kept: &AheadReads,
 ) -> Result<bool, String> {
     let git = &ctx.repo.git;
     if !ctx.repo.config.evidence_reuse() {
@@ -5641,29 +5641,79 @@ fn passes_unread(
     }
     let me = ctx.executor_name();
     for entry in ahead {
-        let Some(queued) = throughput::Queued::read(git, entry) else {
-            return Ok(false);
-        };
-        if !queued.live {
-            continue;
+        let key = (entry.change.clone(), entry.op_id.clone());
+        let known = kept.0.borrow().contains_key(&key);
+        if !known {
+            let read = read_entry_ahead(ctx, queue, entry, (&policy, trunk), &me)?;
+            kept.0.borrow_mut().insert(key.clone(), read);
         }
-        if moves_under(ctx.repo, queue, entry) >= PASSES_PER_ENTRY {
-            return Ok(false);
-        }
-        // G846: an entry its holder checks in a batch reads what the whole batch changes.
-        let holder = (queued.holder.as_deref(), me.as_str());
-        let Some(batch) = batch_behind(ctx.repo, queue, entry, holder) else {
-            ctx.batch_unnamed
-                .set(held_batch(git, &entry.change, &entry.op_id).is_none());
-            return Ok(false);
-        };
-        let revisions = std::iter::once(queued.revision.as_str())
-            .chain(batch.iter().map(|member| member.revision.as_str()));
-        if !reads_none_of(git, &policy, trunk, revisions, &ours)? {
-            return Ok(false);
+        match &kept.0.borrow()[&key] {
+            AheadRead::Gone => {}
+            AheadRead::Stops { unnamed } => {
+                if let Some(unnamed) = unnamed {
+                    ctx.batch_unnamed.set(*unnamed);
+                }
+                return Ok(false);
+            }
+            AheadRead::Reads(reads) => {
+                if reads.meets(&ours) {
+                    return Ok(false);
+                }
+            }
         }
     }
     Ok(true)
+}
+
+/// G975 (BACKLOG 396: one batch plan read the head's chain three times, its lease, a merge-base
+/// and a diff-tree once for each place behind it, 100 of its 261 Git calls): what
+/// [`passes_unread`] read of each entry ahead, kept for one plan of the places behind a head.
+/// An entry ahead of several places is read once. A plan that fetches the chains again starts
+/// another.
+#[derive(Default)]
+struct AheadReads(std::cell::RefCell<std::collections::HashMap<(String, String), AheadRead>>);
+
+/// What [`passes_unread`] judged of one entry ahead.
+enum AheadRead {
+    /// Not live: it stops no change.
+    Gone,
+    /// No change passes it. `unnamed`: its holder's lease named no batch yet, as
+    /// `batch_unnamed` says.
+    Stops { unnamed: Option<bool> },
+    /// A change passes it when it changes none of what these read.
+    Reads(throughput::Reads),
+}
+
+/// [`AheadRead`] of queue place `entry`, read from its chain, its lease and its batch.
+fn read_entry_ahead(
+    ctx: &Ctx,
+    queue: &crate::queue::Queue,
+    entry: &crate::queue::Entry,
+    (policy, trunk): (&policy::Policy, &str),
+    me: &str,
+) -> Result<AheadRead, String> {
+    let git = &ctx.repo.git;
+    let Some(queued) = throughput::Queued::read(git, entry) else {
+        return Ok(AheadRead::Stops { unnamed: None });
+    };
+    if !queued.live {
+        return Ok(AheadRead::Gone);
+    }
+    if moves_under(ctx.repo, queue, entry) >= PASSES_PER_ENTRY {
+        return Ok(AheadRead::Stops { unnamed: None });
+    }
+    // G846: an entry its holder checks in a batch reads what the whole batch changes.
+    let holder = (queued.holder.as_deref(), me);
+    let Some(batch) = batch_behind(ctx.repo, queue, entry, holder) else {
+        let unnamed = held_batch(git, &entry.change, &entry.op_id).is_none();
+        return Ok(AheadRead::Stops {
+            unnamed: Some(unnamed),
+        });
+    };
+    let revisions = std::iter::once(queued.revision.as_str())
+        .chain(batch.iter().map(|member| member.revision.as_str()));
+    Ok(reads_of(git, policy, trunk, revisions)?
+        .map_or(AheadRead::Stops { unnamed: None }, AheadRead::Reads))
 }
 
 /// Whether the pre-merge checks of the changes at `revisions` on `trunk` read none of what
@@ -5677,17 +5727,26 @@ fn reads_none_of<'r>(
     revisions: impl IntoIterator<Item = &'r str>,
     ours: &throughput::Own,
 ) -> Result<bool, String> {
+    Ok(reads_of(git, policy, trunk, revisions)?.is_some_and(|reads| !reads.meets(ours)))
+}
+
+/// What the pre-merge checks of the changes at `revisions` on `trunk` read ([`reads_none_of`]);
+/// `None` when one of them changes nothing or a `.bay/` path, or one of the checks may read
+/// anything.
+fn reads_of<'r>(
+    git: &Git,
+    policy: &policy::Policy,
+    trunk: &str,
+    revisions: impl IntoIterator<Item = &'r str>,
+) -> Result<Option<throughput::Reads>, String> {
     let mut theirs = Vec::new();
     for revision in revisions {
         let Some(paths) = own_paths(git, trunk, revision)? else {
-            return Ok(false);
+            return Ok(None);
         };
         theirs.extend(paths);
     }
-    let Some(reads) = predicted_reads(git, policy, trunk, &theirs) else {
-        return Ok(false);
-    };
-    Ok(!reads.meets(ours))
+    Ok(predicted_reads(git, policy, trunk, &theirs))
 }
 
 /// The paths `revision` changes from where it meets `trunk`; `None` when it changes none, or a

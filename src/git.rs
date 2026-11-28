@@ -374,8 +374,33 @@ static HOOK_READS: Mutex<Option<BTreeMap<RefRead, Answer<Vec<u8>>>>> = Mutex::ne
 /// One object [`OBJECTS`] keeps: its directory and the name read, and its type and content.
 type Kept = std::collections::HashMap<(PathBuf, String), (String, Vec<u8>)>;
 
+/// One answer of `cat-file --batch`: the header (`<id> <type> <size>`) and the content, or
+/// `None` for a name that holds no object.
+type BatchAnswer = Option<(String, Vec<u8>)>;
+
 static OBJECTS: std::sync::LazyLock<Mutex<Kept>> =
     std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+/// G975: the id (hex) of the entry `name` in a raw tree object, whose entries are
+/// `<mode> <name>\0<id>` with ids of `id_bytes` bytes; `None` when it names none.
+fn tree_entry(tree: &[u8], name: &[u8], id_bytes: usize) -> Option<String> {
+    use std::fmt::Write as _;
+
+    let mut rest = tree;
+    while let Some(space) = rest.iter().position(|&byte| byte == b' ') {
+        let entry = &rest[space + 1..];
+        let nul = entry.iter().position(|&byte| byte == 0)?;
+        let id = entry.get(nul + 1..nul + 1 + id_bytes)?;
+        if &entry[..nul] == name {
+            return Some(id.iter().fold(String::new(), |mut hex, byte| {
+                let _ = write!(hex, "{byte:02x}");
+                hex
+            }));
+        }
+        rest = &entry[nul + 1 + id_bytes..];
+    }
+    None
+}
 
 /// The most objects [`OBJECTS`] keeps; past it, it starts again empty.
 const OBJECTS_KEPT: usize = 20_000;
@@ -390,12 +415,12 @@ fn fixed_name(name: &str) -> bool {
 }
 
 /// G719: whether `name` names one object for good: a full hex object id, then any of `~<n>`,
-/// `^<n>` or `^`, then at most one `:<path>`. No ref is read to resolve it.
+/// `^<n>` or `^`, then `^{tree}` (G975) or at most one `:<path>`. No ref is read to resolve it.
 fn fixed_object(name: &str) -> bool {
     let rev = match name.split_once(':') {
         Some((_, "")) => return false,
         Some((rev, _)) => rev,
-        None => name,
+        None => name.strip_suffix("^{tree}").unwrap_or(name),
     };
     let (id, mut walk) = rev.split_at(rev.find(['~', '^']).unwrap_or(rev.len()));
     if !matches!(id.len(), 40 | 64) || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -1911,22 +1936,42 @@ impl Git {
     /// such path (or `commit` names no tree this store holds). G104b: a path the tree names
     /// whose blob cannot be read, here or by id from a partial clone's promisor remote, is an
     /// error that names it, never `None`. The tree decides absence; no blob is read for it.
+    /// G975: the blob and the tree that would name it are asked in one batch read (this
+    /// process's open reader when `commit` is an object id), so an absent path costs no second
+    /// Git call.
     ///
     /// # Errors
     ///
     /// The tree names the file and its blob cannot be read, or a git fault.
     pub fn file_at(&self, commit: &str, path: &str) -> Result<Option<String>, GitError> {
         let spec = format!("{commit}:{path}");
-        match self.run(&["cat-file", "blob", &spec]) {
-            Ok(text) => Ok(Some(text)),
-            Err(unread @ GitError::Failed { .. }) => {
-                match self.run(&["rev-parse", "--verify", "-q", &spec]) {
-                    Ok(_) => Err(unread),
-                    Err(GitError::Failed { .. }) => Ok(None),
-                    Err(error) => Err(error),
+        let (parent, leaf) = match path.rsplit_once('/') {
+            Some((dir, leaf)) => (format!("{commit}:{dir}"), leaf),
+            None => (format!("{commit}^{{tree}}"), path),
+        };
+        let mut read = self.answers(&[spec.clone(), parent])?.into_iter();
+        let unread = |why: String| GitError::Failed {
+            args: format!("cat-file blob {spec}"),
+            stderr: why,
+        };
+        match (read.next().flatten(), read.next().flatten()) {
+            (Some((header, content)), _) if header.split(' ').nth(1) == Some("blob") => {
+                let text = String::from_utf8(content).map_err(|_| GitError::NotUtf8 {
+                    args: format!("cat-file blob {spec}"),
+                })?;
+                Ok(Some(text.trim_end().to_owned()))
+            }
+            (Some((header, _)), _) => Err(unread(format!("{spec} is not a blob: {header}"))),
+            (None, Some((header, tree))) if header.split(' ').nth(1) == Some("tree") => {
+                let id_bytes = header.split(' ').next().map_or(0, |id| id.len() / 2);
+                match tree_entry(&tree, leaf.as_bytes(), id_bytes) {
+                    Some(id) => Err(unread(format!(
+                        "bad object {id}: the tree names {path} and its blob cannot be read"
+                    ))),
+                    None => Ok(None),
                 }
             }
-            Err(error) => Err(error),
+            _ => Ok(None),
         }
     }
 
@@ -1939,6 +1984,15 @@ impl Git {
     ///
     /// A git fault, a name that holds a newline, or an answer this cannot read.
     pub fn objects(&self, names: &[String]) -> Result<Vec<Option<Vec<u8>>>, GitError> {
+        Ok(self
+            .answers(names)?
+            .into_iter()
+            .map(|answer| answer.map(|(_, content)| content))
+            .collect())
+    }
+
+    /// [`Git::objects`], each answer with its header (`<id> <type> <size>`).
+    fn answers(&self, names: &[String]) -> Result<Vec<BatchAnswer>, GitError> {
         if names.is_empty() {
             return Ok(Vec::new());
         }
@@ -1971,7 +2025,7 @@ impl Git {
                 .and_then(|size| size.parse::<usize>().ok())
                 .filter(|size| rest.len() > *size && rest[*size] == b'\n')
                 .ok_or_else(|| unreadable(format!("a malformed answer for {name}: {header}")))?;
-            read.push(Some(rest[..size].to_vec()));
+            read.push(Some((header, rest[..size].to_vec())));
             rest = &rest[size + 1..];
         }
         Ok(read)
@@ -4039,6 +4093,44 @@ mod times {
 }
 
 #[cfg(test)]
+mod tree_entries {
+    use super::tree_entry;
+
+    /// A raw tree of `entries` (`(mode, name, id byte)`), each id 20 bytes of its byte.
+    fn tree(entries: &[(&str, &str, u8)]) -> Vec<u8> {
+        let mut raw = Vec::new();
+        for (mode, name, byte) in entries {
+            raw.extend_from_slice(format!("{mode} {name}\0").as_bytes());
+            raw.extend_from_slice(&[*byte; 20]);
+        }
+        raw
+    }
+
+    #[test]
+    fn an_entry_is_found_by_its_whole_name_only() {
+        let raw = tree(&[
+            ("100644", "a.txt", 0x0a),
+            ("40000", "dir", 0x1f),
+            ("100644", "z", 0x20),
+        ]);
+        assert_eq!(tree_entry(&raw, b"a.txt", 20), Some("0a".repeat(20)));
+        assert_eq!(tree_entry(&raw, b"dir", 20), Some("1f".repeat(20)));
+        assert_eq!(tree_entry(&raw, b"z", 20), Some("20".repeat(20)));
+        assert_eq!(tree_entry(&raw, b"a", 20), None);
+        assert_eq!(tree_entry(&raw, b"removed", 20), None);
+        assert_eq!(tree_entry(&[], b"a.txt", 20), None);
+    }
+
+    #[test]
+    fn a_cut_tree_names_nothing_past_the_cut() {
+        let mut raw = tree(&[("100644", "a.txt", 0x0a), ("100644", "b.txt", 0x0b)]);
+        raw.truncate(raw.len() - 1);
+        assert_eq!(tree_entry(&raw, b"a.txt", 20), Some("0a".repeat(20)));
+        assert_eq!(tree_entry(&raw, b"b.txt", 20), None);
+    }
+}
+
+#[cfg(test)]
 mod fixed_objects {
     use super::fixed_object;
 
@@ -4052,6 +4144,8 @@ mod fixed_objects {
             format!("{ID}^1:.bay/policy.toml"),
             format!("{ID}~3^2"),
             format!("{ID}^"),
+            format!("{ID}^{{tree}}"),
+            format!("{ID}~1^{{tree}}"),
         ] {
             assert!(fixed_object(&name), "{name}");
         }
@@ -4059,6 +4153,7 @@ mod fixed_objects {
             "refs/bay/changes/abc:change.json".to_owned(),
             "HEAD".to_owned(),
             format!("{ID}:"),
+            format!("{ID}^{{tree}}x"),
             format!("{ID}@{{1}}"),
             ID[..39].to_owned(),
             format!("main:{ID}"),
