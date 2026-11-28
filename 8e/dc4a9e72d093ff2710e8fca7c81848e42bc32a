@@ -91,5 +91,29 @@
     "at": "2026-11-28T22:14:32Z",
     "sandbox": "bwrap",
     "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWo6IrM4HWKEiywi56LHy96qcm5\n8ohKN/vT3gFKAJ5cUAAAAMYmF5LXByb2R1Y2VyAAAAAAAAAAZzaGE1MTIAAABTAAAAC3Nz\naC1lZDI1NTE5AAAAQNZpJGQgJ4Lbkf2OyRNFVsCOT4qAVlSEb5qY8+EZcvuQjBbgpJjpsD\nYHFSAAqhb7bBCBHEwmfwZDECotndk6swM=\n-----END SSH SIGNATURE-----\n"
+  },
+  {
+    "schema": "bay.evidence/1",
+    "id": "linux-2/test-sha256-reftable-linux-x86_64-git2.56.1-9823c7037a74",
+    "kind": "check",
+    "subject": {
+      "tree": "8edc4a9e72d093ff2710e8fca7c81848e42bc32a",
+      "commit": "9823c7037a743279236a87f3aab3f4d654ca0848",
+      "base_tree": "ebd54682607825431aa2a00c0fa915bdba21d22c"
+    },
+    "check": {
+      "id": "test-sha256-reftable",
+      "environment": "linux-x86_64-git2.56.1"
+    },
+    "policy_revision": 0,
+    "manifest_digest": "gate",
+    "producer": {
+      "name": "linux-2",
+      "version": "0.7.59"
+    },
+    "verdict": "pass",
+    "at": "2026-11-28T22:14:32Z",
+    "sandbox": "bwrap",
+    "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWo6IrM4HWKEiywi56LHy96qcm5\n8ohKN/vT3gFKAJ5cUAAAAMYmF5LXByb2R1Y2VyAAAAAAAAAAZzaGE1MTIAAABTAAAAC3Nz\naC1lZDI1NTE5AAAAQCsAh/9iZA7nUmKgkAu6oSXpGD086febeJqLM0b8HG3pKV8dJXJQeE\nihB7mxWwPUZ13EUUavlvllbgHGBvF/qQ4=\n-----END SSH SIGNATURE-----\n"
   }
 ]
