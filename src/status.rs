@@ -2788,16 +2788,26 @@ fn carried(op: &crate::change::Operation, operation: &mut Value) {
 /// (G817); G177, a conflict with trunk the executor found while
 /// the operation waits behind the queue's head, as `MERGE_CONFLICT` with its paths, so its
 /// agent can refresh before the head reaches it.
-fn waiting(repo: &Repo, op: &crate::change::Operation, operation: &mut Value) {
-    if let Some(unavailable) = &op.unavailable {
+fn waiting(
+    repo: &Repo,
+    (record, trunk): (&ChangeRecord, &str),
+    op: &crate::change::Operation,
+    operation: &mut Value,
+) {
+    if op.unavailable.is_some() {
         operation["waiting_for"] = json!("worker");
-        operation["environments"] = json!(unavailable.environments);
+        // G973 (BACKLOG 392): every environment its candidate needs, as a runner judges it
+        // (`crate::publish::needed`), and each check its own policy moves.
+        let whole = crate::publish::waits_whole(repo, record, op, Some(trunk));
         // G817 (a fleet finding, 2026-11-20): a change waited 2.6 hours for a worker that served
         // both its environments while each live runner served one, and status said it was being
         // checked. A runner takes such a change only when its box serves every one of them.
-        operation["served_together"] = json!(
-            crate::presence::serving_until(&repo.git, "", &unavailable.environments).is_some()
-        );
+        let together = crate::presence::serving_until(&repo.git, "", &whole.environments).is_some();
+        operation["environments"] = json!(whole.environments);
+        operation["served_together"] = json!(together);
+        if !together && !whole.moved.is_empty() {
+            operation["moved"] = whole.moved_rows();
+        }
     }
     if let Some(conflict) = &op.early_conflict {
         let reason = Reason::MergeConflict;
@@ -3102,11 +3112,12 @@ fn speedups(live: &crate::eta::Live, eta: &Value, activity: Option<&Value>) -> V
 fn under_way(
     repo: &Repo,
     shared: &Shared,
-    change: &str,
+    record: &ChangeRecord,
     op: &crate::change::Operation,
     operation: &mut Value,
 ) {
-    waiting(repo, op, operation);
+    let change = record.id.as_str();
+    waiting(repo, (record, &shared.trunk), op, operation);
     operation["line"] = shared
         .places(repo)
         .and_then(|places| line_of(places, &op.op_id))
@@ -3232,7 +3243,7 @@ fn describe(
             operation["next"] = json!(next);
         }
         if !published && !op.state.is_terminal() && op.state != crate::change::OpState::Blocked {
-            under_way(repo, shared, &record.id, op, &mut operation);
+            under_way(repo, shared, record, op, &mut operation);
         }
         carried(op, &mut operation);
         // G776: a change held until others merge (`--after`) names each one and where it stands.

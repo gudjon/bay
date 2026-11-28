@@ -1468,8 +1468,9 @@ impl Reason {
                     .flatten()
                     .filter_map(Value::as_str),
             );
+            let moved = moved_clause(detail.and_then(|detail| detail.get("moved")));
             return format!(
-                "Saved, but no live runner's machine serves {environments} together, so its checks wait until one does: tell the user."
+                "Saved, but no live runner's machine serves {environments} together, so its checks wait until one does{moved}: tell the user."
             );
         }
         // T7, T12: talk is off unless main's policy turns it on; the sentence names the line.
@@ -2264,6 +2265,32 @@ fn eta_say(row: &Value) -> Option<String> {
     Some(said)
 }
 
+/// G973 (BACKLOG 392): the clause that names the checks a change's own policy moves to another
+/// environment (`moved`), when the wait names any: both policies judge it, so one machine must
+/// serve both environments.
+fn moved_clause(moved: Option<&Value>) -> String {
+    let phrases: Vec<String> = moved
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            Some(format!(
+                "{} from {} to {}",
+                row["check"].as_str()?,
+                row["from"].as_str()?,
+                row["to"].as_str()?
+            ))
+        })
+        .collect();
+    if phrases.is_empty() {
+        return String::new();
+    }
+    format!(
+        "; its own policy moves {}, and main's policy and its own both judge it",
+        crate::completion::and_list(phrases.iter().map(String::as_str))
+    )
+}
+
 /// G817: a change that waits for a worker says for which environments, and whether a live
 /// runner serves them together; its lease is the one that recorded the wait.
 fn worker_wait_say(id: &str, op: &Value) -> Option<String> {
@@ -2278,8 +2305,9 @@ fn worker_wait_say(id: &str, op: &Value) -> Option<String> {
             .filter_map(Value::as_str),
     );
     Some(if op["served_together"] == false {
+        let moved = moved_clause(op.get("moved"));
         format!(
-            "{id} waits for a runner whose machine serves {environments} together, and no live runner does: tell the user."
+            "{id} waits for a runner whose machine serves {environments} together, and no live runner does{moved}: tell the user."
         )
     } else {
         format!(

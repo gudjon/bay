@@ -600,9 +600,12 @@ fn still_running(
         "watched_s": watch.elapsed().as_secs(),
         "the run continues": true,
     });
-    if let Some(environments) = unserved_whole(repo, id, &op_id) {
-        detail["environments"] = json!(environments);
+    if let Some(whole) = unserved_whole(repo, id, &op_id) {
+        detail["environments"] = json!(whole.environments);
         detail["served_together"] = json!(false);
+        if !whole.moved.is_empty() {
+            detail["moved"] = whole.moved_rows();
+        }
         let mut result = BayResult::refused(Decision::Queued, Reason::CheckUnavailable)
             .with_change(id)
             .with_op(op_id);
@@ -620,21 +623,22 @@ fn still_running(
 /// G817: the environments operation `op_id` of change `id` waits for a worker for, when no box
 /// served them (no adapter answered) and no live runner, on the presences fetched now, serves
 /// them all together. A fetch that fails says nothing.
-fn unserved_whole(repo: &Repo, id: &str, op_id: &str) -> Option<Vec<String>> {
+fn unserved_whole(repo: &Repo, id: &str, op_id: &str) -> Option<Needed> {
     let (_, record) = Chain::new(&repo.git).read(id).ok()?;
-    let waiting = record
-        .operations
-        .iter()
-        .find(|op| op.op_id == op_id)?
-        .unavailable
-        .clone()?;
-    if waiting.adapter.is_some()
-        || !crate::presence::fetch(repo)
-        || crate::presence::serving_until(&repo.git, "", &waiting.environments).is_some()
-    {
+    let op = record.operations.iter().find(|op| op.op_id == op_id)?;
+    if op.unavailable.as_ref()?.adapter.is_some() || !crate::presence::fetch(repo) {
         return None;
     }
-    Some(waiting.environments)
+    // G973: every environment the candidate needs, not only the ones the wait names.
+    let trunk = repo
+        .git
+        .run(&["rev-parse", "--verify", &repo.trunk_tracking_ref()])
+        .ok();
+    let whole = waits_whole(repo, &record, op, trunk.as_deref());
+    if crate::presence::serving_until(&repo.git, "", &whole.environments).is_some() {
+        return None;
+    }
+    Some(whole)
 }
 
 /// Watches change `id`'s chain until operation `op_id` reached its outcome (or was blocked), at
@@ -8988,7 +8992,7 @@ fn build_and_check(
         // G956: a machine whose plugin could not answer waits for a runner on another one.
         if let Some(refusal) = asset_missing(ctx, op_id, revision, trunk, &tree)? {
             if refusal.reason == Some(Reason::CheckUnavailable) {
-                return wait_for_worker(ctx, op_id, revision, refusal).map(Err);
+                return wait_for_worker(ctx, op_id, (revision, trunk), refusal).map(Err);
             }
             return Ok(Err(refusal));
         }
@@ -9052,10 +9056,12 @@ fn build_and_check(
     let refusal = judged_outcome(ctx, op_id, &candidate_id, refusal, &judged);
     let refusal = match refusal {
         Some(waiting) if waiting.reason == Some(Reason::CheckUnavailable) => {
-            return wait_for_worker(ctx, op_id, revision, waiting).map(Err);
+            return wait_for_worker(ctx, op_id, (revision, trunk), waiting).map(Err);
         }
         Some(unknown) => match handed_to_runners(ctx, op_id, &unknown, trunk) {
-            Some(waiting) => return wait_for_worker(ctx, op_id, revision, waiting).map(Err),
+            Some(waiting) => {
+                return wait_for_worker(ctx, op_id, (revision, trunk), waiting).map(Err);
+            }
             None => Some(checked_on(ctx, unknown)),
         },
         refusal => refusal,
@@ -10342,7 +10348,7 @@ fn rejoin_gap(lease: Duration, repeats: u32) -> Duration {
 fn wait_for_worker(
     ctx: &mut Ctx,
     op_id: &str,
-    revision: &str,
+    (revision, trunk): (&str, &str),
     waiting: BayResult,
 ) -> Result<BayResult, String> {
     let detail = waiting.detail.clone().unwrap_or_default();
@@ -10394,17 +10400,29 @@ fn wait_for_worker(
         detail["kept"] = json!(place);
     }
     // G817: a wait for environments this box does not serve says whether a live runner serves
-    // them all together: a runner takes it only then.
+    // them all together: a runner takes it only then. G973: all of them is every environment the
+    // candidate needs, and a check its own policy moves is named.
     if waiting
         .detail
         .as_ref()
         .is_some_and(|detail| detail["unavailable"].is_null())
         && crate::presence::fetch(ctx.repo)
     {
+        let whole = needed_here(ctx, revision, trunk)
+            .filter(|needed| !needed.environments.is_empty())
+            .unwrap_or(Needed {
+                environments,
+                moved: Vec::new(),
+            });
         let me = crate::presence::presence_ref(&ctx.executor_name());
-        let together = crate::presence::serving_until(&ctx.repo.git, &me, &environments).is_some();
+        let together =
+            crate::presence::serving_until(&ctx.repo.git, &me, &whole.environments).is_some();
         if let Some(detail) = waiting.detail.as_mut() {
+            detail["environments"] = json!(whole.environments);
             detail["served_together"] = json!(together);
+            if !together && !whole.moved.is_empty() {
+                detail["moved"] = whole.moved_rows();
+            }
         }
     }
     Ok(waiting)
@@ -10796,18 +10814,67 @@ fn waits_for_worker(ctx: &Ctx, op_id: &str, revision: &str, trunk: &str) -> Opti
 /// `red_gate` reads them, and a post check counts only while main is red on it. Reds that
 /// cannot be read keep every environment the wait names.
 fn required_environments(ctx: &Ctx, revision: &str, trunk: &str) -> Option<Vec<String>> {
-    let git = &ctx.repo.git;
-    let mut policies = judging_policies(git, revision, trunk)?;
-    let base = git.run(&["merge-base", trunk, revision]).ok()?;
-    let changed = check::changed_paths(git, &base, revision).ok()?;
+    needed_here(ctx, revision, trunk).map(|needed| needed.environments)
+}
+
+/// [`needed`] with this run's registry, or the one at the registry's tip when the run has none.
+fn needed_here(ctx: &Ctx, revision: &str, trunk: &str) -> Option<Needed> {
     let loaded = if ctx.registry.is_some() {
         None
     } else {
-        crate::registry::Registry::current(git).ok()?
+        Registry::current(&ctx.repo.git).ok()?
     };
     let registry = ctx.registry.as_ref().or(loaded.as_ref());
+    needed(
+        &ctx.repo.git,
+        registry,
+        &ctx.record.repair_names(),
+        revision,
+        trunk,
+    )
+}
+
+/// What a candidate needs one runner to serve (§ 7, G819: one runner runs every check of it).
+///
+/// G973 (BACKLOG 392; a fleet finding, 2026-11-28: a change that moved a check from one
+/// environment to another waited two days. Its wait named only the first, the box that held it
+/// served that one, and `bay status` said a live runner would take it, while no box served
+/// both): a wait names every environment the candidate needs, and the checks its own policy
+/// moves, since the policy at trunk and its own both judge it.
+pub struct Needed {
+    /// The environment of every check the judging policies run on its paths: each once, sorted.
+    pub environments: Vec<String>,
+    /// Each check that the policy at trunk and the change's own both run, in two environments:
+    /// its id, its environment at trunk, and the one its own policy gives it.
+    pub moved: Vec<(String, String, String)>,
+}
+
+impl Needed {
+    /// `moved` as rows of `check`, `from` (its environment at trunk) and `to`.
+    #[must_use]
+    pub fn moved_rows(&self) -> serde_json::Value {
+        self.moved
+            .iter()
+            .map(|(check, from, to)| json!({"check": check, "from": from, "to": to}))
+            .collect()
+    }
+}
+
+/// [`Needed`] by a candidate of `revision` at `trunk`, judged with `registry` and the change's
+/// `repairs` (its `Fixes:`, `Reverts:` and `Supersedes:`); `None` when that cannot be read.
+#[must_use]
+pub fn needed(
+    git: &Git,
+    registry: Option<&Registry>,
+    repairs: &[&String],
+    revision: &str,
+    trunk: &str,
+) -> Option<Needed> {
+    let mut policies = judging_policies(git, revision, trunk)?;
+    let base = git.run(&["merge-base", trunk, revision]).ok()?;
+    let changed = check::changed_paths(git, &base, revision).ok()?;
     let reds = crate::red::holding(git, trunk, registry).ok()?;
-    let red: Vec<String> = crate::red::blocking(&reds, &changed, &ctx.record.repair_names())
+    let red: Vec<String> = crate::red::blocking(&reds, &changed, repairs)
         .iter()
         .map(|red| red.check.clone())
         .collect();
@@ -10815,18 +10882,69 @@ fn required_environments(ctx: &Ctx, revision: &str, trunk: &str) -> Option<Vec<S
     if let Some(at_trunk) = policies.first_mut() {
         *at_trunk = at_trunk.judging_red(&red);
     }
-    Some(
-        policies
+    let runs = |policy: &policy::Policy| -> Vec<(String, String)> {
+        policy
+            .checks
             .iter()
-            .flat_map(|policy| {
-                policy
-                    .checks
-                    .iter()
-                    .filter(|entry| policy.runs(entry, &changed))
-            })
-            .map(|entry| entry.environment.clone())
-            .collect(),
-    )
+            .filter(|entry| policy.runs(entry, &changed))
+            .map(|entry| (entry.id.clone(), entry.environment.clone()))
+            .collect()
+    };
+    let mut environments: Vec<String> = policies
+        .iter()
+        .flat_map(&runs)
+        .map(|(_, environment)| environment)
+        .collect();
+    environments.sort();
+    environments.dedup();
+    let moved = match policies.as_slice() {
+        [at_trunk, own] => {
+            let own = runs(own);
+            runs(at_trunk)
+                .into_iter()
+                .filter_map(|(id, from)| {
+                    let to = own.iter().find(|(other, _)| *other == id)?.1.clone();
+                    (to != from).then_some((id, from, to))
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    Some(Needed {
+        environments,
+        moved,
+    })
+}
+
+/// G973: what operation `op` of `record`, waiting for a worker, needs one runner to serve: what
+/// its candidate needs at `trunk` ([`needed`]), else the environments its wait names.
+#[must_use]
+pub fn waits_whole(
+    repo: &Repo,
+    record: &ChangeRecord,
+    op: &Operation,
+    trunk: Option<&str>,
+) -> Needed {
+    trunk
+        .zip(Registry::current(&repo.git).ok())
+        .and_then(|(trunk, registry)| {
+            needed(
+                &repo.git,
+                registry.as_ref(),
+                &record.repair_names(),
+                &op.revision,
+                trunk,
+            )
+        })
+        .filter(|needed| !needed.environments.is_empty())
+        .unwrap_or_else(|| Needed {
+            environments: op
+                .unavailable
+                .as_ref()
+                .map(|waiting| waiting.environments.clone())
+                .unwrap_or_default(),
+            moved: Vec::new(),
+        })
 }
 
 /// The policies a candidate of `revision` is checked by: the policy at `trunk`, and the
