@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.57
+
+- A runner's line splits a landing's publish into mark, publish and tell, each with its local Git time.
+- `bay status` gives each actor's merges in the last 7 days and their cycle time.
+- A ref listed again after its compaction is deleted with no new shard commit.
+
 ## 0.7.56
 
 - Through a pipe, bay writes its plain copy on stderr only when stderr is a terminal.
