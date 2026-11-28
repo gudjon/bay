@@ -1,15 +1,14 @@
 //! G939 (BACKLOG 353, a fleet finding, 2026-11-27: over its ref budget for 35 minutes, a store's
 //! runners lost 17 compaction pushes to each other's lease. Each took the shard of its rank among
 //! the runners it read live, and a runner whose pass outlasted its presence read as gone to the
-//! other, so both counted one rank). A runner takes the shards in an order of its own name
-//! (`crate::compact::pick`), so which runners it reads live never sends two runners to one shard:
-//! two runners that each read the other as gone pass at once, each on the shard its name orders
-//! first among the names it reads, and neither loses its lease. A pass reads the remote once; one
-//! that reads after the other's push also reads the chains that push made movable (G921).
+//! other, so both counted one rank). BACKLOG 397: a runner owns the shards where its weight is the
+//! highest among the runners whose presence the remote lists, live or not, and a runner whose last
+//! push ended inside its hold moves only its own shards, so which runners it reads live never
+//! sends two runners to one shard: two runners that each read the other as gone pass at once while
+//! each holds, each moves names of its own shards, and neither loses its lease.
 //!
-//! Guard to mutate, in `src/compact.rs`: `pick` answering the lowest shard, as the rank rule did
-//! for a runner that read no other live: both runners take one shard, and one loses its lease or
-//! moves a shard its name does not order first.
+//! Guard to mutate, in `src/compact.rs`: `owned` answering every shard, as for a runner that reads
+//! no other: a runner whose own names do not fill its batch pushes inside its hold.
 
 #![cfg(unix)]
 
@@ -20,42 +19,24 @@ use std::path::Path;
 
 use serde_json::Value;
 use support::shards::{
-    TwoRunners, movable, moved, name_shard, pass, remaining, shard, two_runners,
+    TwoRunners, listed_runners, movable, moved, owner, pass, record_push, remaining, shard,
+    two_runners,
 };
 use support::{EXECUTOR, TestBox, result_json};
 
 /// An hour on, every presence reads as stale: a runner reads no other runner live.
 const GONE: (&str, &str) = ("BAY_TEST_PRESENCE_CLOCK_SKEW_S", "3600");
+/// A hold of an hour: a runner whose last push ended inside it moves only its own shards.
+const HOLD: (&str, &str) = ("BAY_TEST_COMPACTION_HOLD_S", "3600");
 
-/// The names of `names` in shard `chosen`.
-fn in_shard(names: &[String], chosen: Option<u8>) -> BTreeSet<String> {
-    names
-        .iter()
-        .filter(|name| Some(shard(name)) == chosen)
-        .cloned()
-        .collect()
-}
-
-/// One pass of the runner in `clone`, reading every other runner as gone.
-fn pass_alone(test_box: &TestBox, clone: &Path) -> Value {
-    let (code, ran) = result_json(test_box.bay(clone).env(GONE.0, GONE.1).args([
-        "runner",
-        "run",
-        "--once",
-        "--interval-s",
-        "300",
-    ]));
-    assert_eq!(code, 0, "{ran}");
-    ran
-}
-
-/// The names the passes of the runners in `clones` moved, run at once, each reading the other as
-/// gone; neither reported an error.
-fn at_once_alone(test_box: &TestBox, clones: [&Path; 2]) -> [BTreeSet<String>; 2] {
+/// The names the passes of the runners in `clones`, run at once, moved, each reading the other as
+/// gone and holding; neither reported an error.
+fn at_once_holding(test_box: &TestBox, clones: [&Path; 2]) -> [BTreeSet<String>; 2] {
     let children = clones.map(|clone| {
         test_box
             .bay_process(clone)
             .env(GONE.0, GONE.1)
+            .env(HOLD.0, HOLD.1)
             .args(["runner", "run", "--once", "--interval-s", "300"])
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -75,6 +56,19 @@ fn at_once_alone(test_box: &TestBox, clones: [&Path; 2]) -> [BTreeSet<String>; 2
     })
 }
 
+/// One pass of the runner in `clone` inside its hold.
+fn holding(test_box: &TestBox, clone: &Path) -> Value {
+    let (code, ran) = result_json(test_box.bay(clone).env(HOLD.0, HOLD.1).args([
+        "runner",
+        "run",
+        "--once",
+        "--interval-s",
+        "300",
+    ]));
+    assert_eq!(code, 0, "{ran}");
+    ran
+}
+
 #[test]
 fn runners_that_read_each_other_as_gone_push_different_shards() {
     let test_box = TestBox::new();
@@ -89,52 +83,81 @@ fn runners_that_read_each_other_as_gone_push_different_shards() {
         let (_, errors) = moved(&pass(&test_box, runner));
         assert!(errors.is_empty(), "{errors:?}");
     }
+    let listed = listed_runners(&test_box, &host);
+    let runners: Vec<&str> = listed.iter().map(String::as_str).collect();
+    assert_eq!(runners.len(), 2, "{runners:?}");
 
-    // WHEN the two runners pass at once, each reading the other as gone, while their names order
-    // different shards first
+    // WHEN the two runners pass at once, each reading the other as gone, each holding after a
+    // push that ended now, and each owning a name it may move
     let mut together = 0;
+    let mut held = false;
     for round in 0..40 {
         let left = remaining(&test_box, &host, &changes);
         if left.is_empty() {
             break;
         }
         let now = movable(&changes, &left);
-        let firsts = [EXECUTOR, "exec-2"].map(|runner| name_shard(&now, runner));
-        if firsts[0] == firsts[1] {
-            let clone = if round % 2 == 0 { &first } else { &second };
-            let (_, errors) = moved(&pass_alone(&test_box, clone));
+        let owns = |runner: &str| {
+            now.iter()
+                .filter(|name| owner(&runners, shard(name)) == runner)
+                .count()
+        };
+        if owns(EXECUTOR) == 0 || owns("exec-2") == 0 {
+            let (_, errors) = moved(&pass(
+                &test_box,
+                if round % 2 == 0 { &first } else { &second },
+            ));
             assert!(errors.is_empty(), "{errors:?}");
             continue;
         }
-        // THEN each moves names of the shard its own name orders first among the names it read:
-        // the round's, or, read after the other's push, those the other left; and neither loses
-        // its lease to the other
-        let both = at_once_alone(&test_box, [&first, &second]);
-        for (mine, runner) in [EXECUTOR, "exec-2"].into_iter().enumerate() {
-            let (taken, other) = (&both[mine], &both[1 - mine]);
-            let after: BTreeSet<String> = left.difference(other).cloned().collect();
-            let later = movable(&changes, &after);
-            let read = [
-                (now.as_slice(), firsts[mine]),
-                (later.as_slice(), name_shard(&later, runner)),
-            ];
-            assert!(
-                !taken.is_empty()
-                    && read
-                        .iter()
-                        .any(|&(names, chosen)| taken.is_subset(&in_shard(names, chosen))),
-                "{runner} moved {taken:?}; the other moved {other:?}; its first shard of the \
-                 round, {:?}, holds {:?}; of the names the other left, {:?} holds {:?}",
-                read[0].1,
-                in_shard(read[0].0, read[0].1),
-                read[1].1,
-                in_shard(read[1].0, read[1].1),
+        if !held {
+            // AND a runner whose own names do not fill its batch moves nothing inside its hold:
+            // one push of twice one more than they in 60 s, past twice the target, halves it.
+            for (clone, runner) in [(&first, EXECUTOR), (&second, "exec-2")] {
+                record_push(clone, 2 * (owns(runner) + 1), 60_000, 0);
+                let ran = holding(&test_box, clone);
+                let (taken, errors) = moved(&ran);
+                assert!(errors.is_empty(), "{errors:?}");
+                assert!(
+                    taken.is_empty(),
+                    "{runner} moved {taken:?} inside its hold: {ran}"
+                );
+            }
+            held = true;
+        }
+        for clone in [&first, &second] {
+            // One push of 2 names in 60 s, past twice the target: the next moves one name.
+            record_push(clone, 2, 60_000, 0);
+        }
+        let both = at_once_holding(&test_box, [&first, &second]);
+        // THEN each moves one name of a shard it owns, and neither loses its lease to the other
+        for (taken, runner) in both.iter().zip([EXECUTOR, "exec-2"]) {
+            assert_eq!(
+                taken.len(),
+                1,
+                "{runner} moved {taken:?}; the round's names {now:?}"
+            );
+            let name = taken.first().unwrap();
+            assert_eq!(
+                owner(&runners, shard(name)),
+                runner,
+                "{runner} moved {name} of a shard it does not own"
             );
         }
         together += 1;
     }
     assert!(together > 0, "the runners never passed at once");
 
-    // AND together they move every ref the cut changes left
+    // AND, holding no more, together they move every ref the cut changes left
+    for round in 0..40 {
+        if remaining(&test_box, &host, &changes).is_empty() {
+            break;
+        }
+        let (_, errors) = moved(&pass(
+            &test_box,
+            if round % 2 == 0 { &first } else { &second },
+        ));
+        assert!(errors.is_empty(), "{errors:?}");
+    }
     assert_eq!(remaining(&test_box, &host, &changes), BTreeSet::new());
 }

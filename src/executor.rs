@@ -2733,7 +2733,8 @@ fn owed(repo: &Repo) -> Option<std::collections::BTreeSet<String>> {
 }
 
 /// The pass's compaction (§ 10a ref-growth budget, `crate::compact`), `over` the budget, over the
-/// chains the pass read: one shard, the first in this runner's own order (BACKLOG 332, 353).
+/// chains the pass read: whole shards in this runner's own order, its own first, once they fill a
+/// batch or its hold ends (BACKLOG 332, 353, 397).
 /// `None` when nothing moved; a failure is reported and the next pass tries again.
 fn compaction(repo: &Repo, chains: &[HeldChain], over: &crate::compact::Over) -> Option<Value> {
     let keys = Keys::load(&repo.git);
@@ -2748,17 +2749,20 @@ fn compaction(repo: &Repo, chains: &[HeldChain], over: &crate::compact::Over) ->
             } else {
                 String::new()
             };
+            let into = match pushed.indexes.as_slice() {
+                [index] => index.clone(),
+                indexes => format!("{} shards", indexes.len()),
+            };
             eprintln!(
-                "bay runner: compacted {} of at most {} names into {}{recorded} in {:.1} s",
+                "bay runner: compacted {} of at most {} names into {into}{recorded} in {:.1} s",
                 pushed.names.len(),
                 pushed.batch,
-                pushed.index,
                 pushed.took.as_secs_f64()
             );
             Some(json!({
                 "compacted": pushed.names,
                 "already_recorded": pushed.recorded,
-                "index": pushed.index,
+                "indexes": pushed.indexes,
                 "batch": pushed.batch,
                 "push_ms": u64::try_from(pushed.took.as_millis()).unwrap_or(u64::MAX),
             }))

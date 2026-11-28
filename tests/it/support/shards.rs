@@ -1,5 +1,5 @@
 //! Shard indexes in tests (ruling R11, G921, G923): where a compacted name is recorded, the
-//! shard a runner moves next, two runners over a ref budget, and shard commits written
+//! shards a runner moves next, two runners over a ref budget, and shard commits written
 //! on a host directly, past its hook, as old compactions left them.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,18 +56,120 @@ pub fn movable(changes: &[Change], left: &BTreeSet<String>) -> Vec<String> {
     names
 }
 
-/// The shard runner `runner` (its name) moves from the shards of `names` (BACKLOG 353): the one
-/// its order puts first, the highest sha256 of its presence ref, a NUL and the shard number.
+/// The weight of shard `number` in the order of runner `runner` (its name): sha256 of its
+/// presence ref, a NUL and the shard number (BACKLOG 353).
+fn weight(runner: &str, number: u8) -> [u8; 32] {
+    let mut input = format!("refs/bay/executor/{runner}").into_bytes();
+    input.extend([0, number]);
+    let mut weight = [0; 32];
+    weight.copy_from_slice(&sha2::Sha256::digest(&input));
+    weight
+}
+
+/// The runner of `runners` (their names) that owns shard `number` (BACKLOG 397): its weight
+/// there is the highest.
 #[must_use]
-pub fn name_shard(names: &[String], runner: &str) -> Option<u8> {
-    let me = format!("refs/bay/executor/{runner}");
-    names.iter().map(|name| shard(name)).max_by_key(|&number| {
-        let mut input = me.as_bytes().to_vec();
-        input.extend([0, number]);
-        let mut weight = [0; 32];
-        weight.copy_from_slice(&sha2::Sha256::digest(&input));
-        weight
-    })
+pub fn owner<'a>(runners: &[&'a str], number: u8) -> &'a str {
+    runners
+        .iter()
+        .copied()
+        .max_by_key(|runner| weight(runner, number))
+        .unwrap()
+}
+
+/// The shards of `names` in the order runner `runner` takes them among `runners` (BACKLOG 353,
+/// 397): its own first, by its weight, highest first; then the others, by their owner's weight,
+/// lowest first.
+#[must_use]
+pub fn name_order(names: &[String], runner: &str, runners: &[&str]) -> Vec<u8> {
+    let mut shards: Vec<u8> = names
+        .iter()
+        .map(|name| shard(name))
+        .collect::<BTreeSet<u8>>()
+        .into_iter()
+        .collect();
+    shards.sort_by_key(|&number| {
+        let owner = owner(runners, number);
+        let weight = weight(owner, number);
+        if owner == runner {
+            (false, weight.map(|byte| !byte))
+        } else {
+            (true, weight)
+        }
+    });
+    shards
+}
+
+/// Whether `taken` is what a push of at most `size` names by runner `runner` among `runners`
+/// takes from `names` (BACKLOG 397): whole shards in its order, the last of them perhaps in part,
+/// as many names as `size` and `names` allow; only its own shards when `own_only`. Says why
+/// not.
+pub fn takes(
+    taken: &BTreeSet<String>,
+    names: &[String],
+    (runner, runners): (&str, &[&str]),
+    size: usize,
+    own_only: bool,
+) -> Result<(), String> {
+    let mut room = size;
+    let mut seen = BTreeSet::new();
+    for number in name_order(names, runner, runners) {
+        if room == 0 || (own_only && owner(runners, number) != runner) {
+            break;
+        }
+        let here: BTreeSet<&String> = names.iter().filter(|name| shard(name) == number).collect();
+        let took = here.iter().filter(|name| taken.contains(**name)).count();
+        let want = here.len().min(room);
+        if took != want {
+            return Err(format!(
+                "{runner} took {took} of shard {number}'s {} names, not {want}: {taken:?}",
+                here.len()
+            ));
+        }
+        room -= want;
+        seen.insert(number);
+    }
+    match taken.iter().find(|name| !seen.contains(&shard(name))) {
+        Some(name) => Err(format!("{runner} took {name}, past its order: {taken:?}")),
+        None => Ok(()),
+    }
+}
+
+/// The runners whose presence `host` lists, by name.
+#[must_use]
+pub fn listed_runners(test_box: &TestBox, host: &Path) -> Vec<String> {
+    let listed = test_box.git_bare(
+        host,
+        &["for-each-ref", "--format=%(refname)", "refs/bay/executor/"],
+    );
+    listed
+        .lines()
+        .filter_map(|name| name.strip_prefix("refs/bay/executor/"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The batch a pass's compaction named, if it pushed.
+#[must_use]
+pub fn batch_of(ran: &Value) -> Option<u64> {
+    ran["detail"]["ran"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|entry| entry.get("batch").and_then(Value::as_u64))
+}
+
+/// Sets the compaction record of the runner in `clone` to one push of `names` names that took
+/// `ms` and ended `ago` seconds before now (BACKLOG 334, 397): a slow push sizes the next small,
+/// and one that ended inside the hold holds the next.
+pub fn record_push(clone: &Path, names: usize, ms: u64, ago: u64) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let record = clone.join(".git").join("bay").join("compaction-push");
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(&record, format!("{names} {ms} {} 100\n", now - ago)).unwrap();
 }
 
 /// The names of `changes` the host still holds as refs.
@@ -111,8 +213,8 @@ pub fn moved(ran: &Value) -> (BTreeSet<String>, Vec<Value>) {
     (names, errors)
 }
 
-/// A host whose changes retention cuts at once, over a ref budget of 1, with two enrolled
-/// runners `exec-1` and `exec-2` in their own clones.
+/// A host whose changes retention cuts at once, over a ref budget, with two enrolled runners
+/// `exec-1` and `exec-2` in their own clones.
 pub struct TwoRunners {
     pub host: PathBuf,
     /// The agent's clone, which made the changes.
@@ -126,6 +228,16 @@ pub struct TwoRunners {
 
 /// [`TwoRunners`] with `landed` changes merged and `abandoned` changes abandoned.
 pub fn two_runners(test_box: &TestBox, landed: usize, abandoned: usize) -> TwoRunners {
+    two_runners_under(test_box, landed, abandoned, 1)
+}
+
+/// [`two_runners`] under a ref budget of `budget` (0: none).
+pub fn two_runners_under(
+    test_box: &TestBox,
+    landed: usize,
+    abandoned: usize,
+    budget: u64,
+) -> TwoRunners {
     let host = test_box.path().join("host.git");
     test_box.host_init(&host);
     let repo = test_box.repo_without_remote_any("repo");
@@ -133,7 +245,7 @@ pub fn two_runners(test_box: &TestBox, landed: usize, abandoned: usize) -> TwoRu
     let mut files = check_files("true", &passing_result(1), 1, 60);
     files.push((
         ".bay/config.toml".to_owned(),
-        "[retention]\nwindow_s = 0\nref_budget = 1\n".to_owned(),
+        format!("[retention]\nwindow_s = 0\nref_budget = {budget}\n"),
     ));
     test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
     let keys = test_box.keys();

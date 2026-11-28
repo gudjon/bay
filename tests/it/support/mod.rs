@@ -288,6 +288,8 @@ impl TestBox {
             .env("BAY_TEST_SERVE_STALE_S", "0")
             // A read waits for its sweep: only G619 reads past a deadline.
             .env("BAY_TEST_STATUS_DEADLINE_S", "600")
+            // A compaction pass pushes what it may: only the tests of BACKLOG 397 hold a batch.
+            .env("BAY_TEST_COMPACTION_HOLD_S", "0")
             // The host's user-namespace restriction never reaches a test: see `userns_restricted`.
             .env(
                 "BAY_TEST_USERNS_RESTRICT",
@@ -311,6 +313,7 @@ impl TestBox {
             // A read past its window waits for its sweep: only G732 answers from an older one.
             .env("BAY_TEST_SERVE_STALE_S", "0")
             .env("BAY_TEST_STATUS_DEADLINE_S", "600")
+            .env("BAY_TEST_COMPACTION_HOLD_S", "0")
             // The host's user-namespace restriction never reaches a test: see `userns_restricted`.
             .env(
                 "BAY_TEST_USERNS_RESTRICT",
@@ -330,6 +333,7 @@ impl TestBox {
             // A read past its window waits for its sweep: only G732 answers from an older one.
             .env("BAY_TEST_SERVE_STALE_S", "0")
             .env("BAY_TEST_STATUS_DEADLINE_S", "600")
+            .env("BAY_TEST_COMPACTION_HOLD_S", "0")
             // The host's user-namespace restriction never reaches a test: see `userns_restricted`.
             .env(
                 "BAY_TEST_USERNS_RESTRICT",

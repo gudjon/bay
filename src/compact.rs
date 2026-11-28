@@ -13,9 +13,11 @@
 //! The executor only appends; the host takes a shard by fast-forward only, deletes a ref only with
 //! its record in the same push, and refuses a create of a name its shard records (`crate::hook`), so
 //! create-only still holds once the ref is gone. Every lookup reads the ref and then its one shard.
-//! A push moves one shard, at most [`sized`] names of it, on a runner's pass that ran no operation,
-//! and each runner takes the shards in an order of its own name ([`pick`]), so a push's cost stays
-//! near [`TARGET`] and two runners seldom race it. Under the default budget, none, every cut change
+//! A push moves at most [`sized`] names, on a runner's pass that ran no operation: whole shards in
+//! an order of the runner's own name ([`order`]), first those it owns among the runners the remote
+//! lists ([`owned`]), so a push's cost stays near [`TARGET`] and two runners seldom race one shard.
+//! BACKLOG 397: a store holds its push until the shards it owns fill a batch, or [`hold`] after its
+//! last push, so a push carries more than the names of one landing. Under the default budget, none, every cut change
 //! moves: the refs the remote holds are those of the retention window, and a store drops its copy
 //! of a ref moved elsewhere ([`forget`]). S4: over a budget, the budget is the window: a pass also
 //! cuts the oldest ended changes the remote has no room for ([`to_cut`]).
@@ -69,6 +71,10 @@ const PUSH_STANDS: std::time::Duration = std::time::Duration::from_secs(3600);
 /// compaction 85 times in 5 h, so no other name of its shard moved): how long a name the host
 /// refused to lock stays out of this store's compaction pushes ([`refused`]).
 const REFUSED_STANDS: std::time::Duration = std::time::Duration::from_hours(24);
+/// BACKLOG 397 (a fleet finding, 2026-11-28: 357 compaction pushes in 3 h on two runners moved
+/// 574 names, 1.6 a push): how long after its last push a store waits for the shards it owns to
+/// fill a batch before it pushes what it holds.
+const HOLD: std::time::Duration = std::time::Duration::from_mins(10);
 /// The namespaces whose markers are compacted: an entry is the target the marker names.
 const MARKERS: [&str; 3] = [LANDED, INTENT, LANDED_INTENT];
 /// G921: the namespaces whose refs are compacted with their record, each with the file its
@@ -451,6 +457,29 @@ fn names_of(id: &str, record: &ChangeRecord) -> Vec<String> {
     names
 }
 
+/// The refs of the changes in `cut` the remote lists that may move now by the listing alone: a
+/// chain only once the remote holds no other ref of its change, and only at the head its record
+/// was read at (a chain that moved on since waits for a pass that reads it again). BACKLOG 397: an
+/// upper bound of [`candidates`], read before this store reads its shards.
+fn listed_movable(cut: &[&HeldChain], remote: &HashMap<String, String>) -> Vec<String> {
+    let mut names = Vec::new();
+    for held in cut {
+        let chain = format!("{CHANGES}{}", held.id);
+        if remote.get(&chain).is_some_and(|head| *head != held.head) {
+            continue;
+        }
+        let refs = names_of(&held.id, &held.record);
+        let rest = refs
+            .iter()
+            .any(|name| *name != chain && remote.contains_key(name));
+        names.extend(
+            refs.into_iter()
+                .filter(|name| remote.contains_key(name) && !(rest && *name == chain)),
+        );
+    }
+    names
+}
+
 /// The refs of the changes in `cut` the remote still holds and may move now, with their targets:
 /// a chain or a request only at a target this store holds (`stored`), whose record it writes,
 /// and a claim only once its landed claim, which names the publication and so the change once the
@@ -465,36 +494,22 @@ fn candidates(
 ) -> Result<Vec<(String, String)>, String> {
     let mut names = Vec::new();
     let mut claims = Vec::new();
-    for held in cut {
-        let chain = format!("{CHANGES}{}", held.id);
-        // A chain that moved on since its record was read waits for a pass that reads it again.
-        if remote.get(&chain).is_some_and(|head| *head != held.head) {
+    for name in listed_movable(cut, remote) {
+        let Some(target) = remote.get(&name) else {
+            continue;
+        };
+        if record_file(&name).is_some() && !stored.contains(target) {
             continue;
         }
-        let refs = names_of(&held.id, &held.record);
-        let rest = refs
-            .iter()
-            .any(|name| *name != chain && remote.contains_key(name));
-        for name in refs {
-            let Some(target) = remote.get(&name) else {
-                continue;
-            };
-            if rest && name == chain {
-                continue;
+        match name.strip_prefix(INTENT) {
+            Some(claim) if !remote.contains_key(&format!("{LANDED_INTENT}{claim}")) => {
+                claims.push((
+                    name.clone(),
+                    target.clone(),
+                    format!("{LANDED_INTENT}{claim}"),
+                ));
             }
-            if record_file(&name).is_some() && !stored.contains(target) {
-                continue;
-            }
-            match name.strip_prefix(INTENT) {
-                Some(claim) if !remote.contains_key(&format!("{LANDED_INTENT}{claim}")) => {
-                    claims.push((
-                        name.clone(),
-                        target.clone(),
-                        format!("{LANDED_INTENT}{claim}"),
-                    ));
-                }
-                _ => names.push((name, target.clone())),
-            }
+            _ => names.push((name, target.clone())),
         }
     }
     let recorded = recorded_all(git, claims.iter().map(|(_, _, landed)| landed.as_str()))?;
@@ -651,18 +666,20 @@ fn cost(
     ))
 }
 
-/// A compaction push a store timed (BACKLOG 334): the names it moved, how long it took, and when
-/// it ended, in Unix seconds.
+/// A compaction push a store timed (BACKLOG 334): the names it moved, how long it took, when it
+/// ended, in Unix seconds, and the refs the remote listed then (BACKLOG 397; 0 in a line written
+/// before it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Timed {
     names: usize,
     took: std::time::Duration,
     ended: u64,
+    listed: usize,
 }
 
 /// The compaction pushes `record` holds that ended less than [`PUSH_STANDS`] before `now` (Unix
-/// seconds), oldest first, one `<names> <ms> <ended>` line each. A line that does not read, or
-/// that names no time it ended, is passed over.
+/// seconds), oldest first, one `<names> <ms> <ended> <listed>` line each. A line that does not
+/// read, or that names no time it ended, is passed over.
 fn pushes(record: &std::path::Path, now: u64) -> Vec<Timed> {
     std::fs::read_to_string(record)
         .unwrap_or_default()
@@ -673,25 +690,48 @@ fn pushes(record: &std::path::Path, now: u64) -> Vec<Timed> {
                 names: fields.next()?.parse().ok()?,
                 took: std::time::Duration::from_millis(fields.next()?.parse().ok()?),
                 ended: fields.next()?.parse().ok()?,
+                listed: fields
+                    .next()
+                    .and_then(|field| field.parse().ok())
+                    .unwrap_or(0),
             };
             (now.saturating_sub(push.ended) < PUSH_STANDS.as_secs()).then_some(push)
         })
         .collect()
 }
 
-/// Adds a push of `names` that took `took` and ended at `now` to `record`, which keeps the last
-/// [`KEPT`] of those that still stand.
-fn keep(record: &std::path::Path, names: usize, took: std::time::Duration, now: u64) {
+/// The names and the time of each of `kept`, as [`sized`] reads them.
+fn timed(kept: &[Timed]) -> Vec<(usize, std::time::Duration)> {
+    kept.iter().map(|push| (push.names, push.took)).collect()
+}
+
+/// Adds a push of `names` that took `took` and ended at `now`, against a remote that listed
+/// `listed` refs, to `record`, which keeps the last [`KEPT`] of those that still stand.
+fn keep(
+    record: &std::path::Path,
+    (names, took): (usize, std::time::Duration),
+    now: u64,
+    listed: usize,
+) {
     let mut kept = pushes(record, now);
     kept.push(Timed {
         names,
         took,
         ended: now,
+        listed,
     });
     let from = kept.len().saturating_sub(KEPT);
     let lines: Vec<String> = kept[from..]
         .iter()
-        .map(|push| format!("{} {} {}", push.names, push.took.as_millis(), push.ended))
+        .map(|push| {
+            format!(
+                "{} {} {} {}",
+                push.names,
+                push.took.as_millis(),
+                push.ended,
+                push.listed
+            )
+        })
         .collect();
     let text = lines.join("\n") + "\n";
     if let Some(dir) = record.parent()
@@ -699,6 +739,26 @@ fn keep(record: &std::path::Path, names: usize, took: std::time::Duration, now: 
     {
         let _ = std::fs::write(record, text);
     }
+}
+
+/// BACKLOG 397: how long after its last compaction push a store holds the next, unless the shards
+/// it owns fill a batch ([`run`]). `BAY_TEST_COMPACTION_HOLD_S` sets it in a test build.
+fn hold() -> std::time::Duration {
+    if crate::version::TEST_HOOKS
+        && let Some(secs) = std::env::var("BAY_TEST_COMPACTION_HOLD_S")
+            .ok()
+            .and_then(|text| text.parse().ok())
+    {
+        return std::time::Duration::from_secs(secs);
+    }
+    HOLD
+}
+
+/// BACKLOG 397: whether a store's hold is over at `now`: no push of `kept` stands, or the last
+/// of them ended [`hold`] or more before.
+fn lifted(kept: &[Timed], now: u64) -> bool {
+    kept.last()
+        .is_none_or(|last| now.saturating_sub(last.ended) >= hold().as_secs())
 }
 
 /// BACKLOG 366: the names `record` holds that the host refused to lock less than
@@ -742,34 +802,70 @@ fn refuse(record: &std::path::Path, names: &[&str], now: u64) {
     }
 }
 
-/// One compaction push: the names it moved, into which shard index, the most it could move
-/// ([`sized`]) and how long the push took.
+/// One compaction push: the names it moved, the shard indexes it appended, the most it could move
+/// ([`sized`]) and how long it took, its shard commits written and pushed.
 #[derive(Debug)]
 pub struct Pushed {
     pub names: Vec<String>,
-    /// G966: how many of `names` the shard already recorded, so only their refs went.
+    /// G966: how many of `names` their shard already recorded, so only their refs went.
     pub recorded: usize,
-    pub index: String,
+    pub indexes: Vec<String>,
     pub batch: usize,
     pub took: std::time::Duration,
 }
 
-/// The shard a runner moves in a pass, of `shards` (each shard that holds a name it may move): the
-/// first in the order of `me`, its presence ref, the shard of the highest [`weight`]. Each runner
-/// lists its own shards, from the records it holds, so a place in the list sent two runners to one
-/// shard when their lists differed (BACKLOG 339: 11 of 145 pushes refused on the shard's lease);
-/// in an order of its own, a shard keeps its place whatever else a list holds. BACKLOG 353 (a fleet
-/// finding, 2026-11-27: 17 compaction pushes in 35 minutes refused, as two runners took one
-/// shard): a shard was the runner's whose rank among the runners it read live was the shard
-/// modulo their count, and a runner whose pass outlasted its presence read as gone to the other,
-/// so both counted one rank. Its own order reads no presence: two runners meet on a shard only as
-/// their orders happen to, about once in as many shards as they list.
-#[must_use]
-pub fn pick(shards: &[u8], me: &str) -> Option<u8> {
-    shards
+/// BACKLOG 397: the runners whose presence refs `refs` names, and `me` (a presence ref too),
+/// whose first pass may not have pushed its own yet.
+fn runners<'a>(refs: impl Iterator<Item = &'a str>, me: &'a str) -> Vec<&'a str> {
+    let mut runners: Vec<&str> = refs
+        .filter(|name| name.starts_with(crate::presence::PRESENCE_PREFIX))
+        .collect();
+    if !runners.contains(&me) {
+        runners.push(me);
+    }
+    runners
+}
+
+/// BACKLOG 397: the runner of `runners` that owns `shard`, and its [`weight`] there: the
+/// highest (rendezvous hashing). Runners that list the same runners give every shard one owner,
+/// whichever of them they read live. A presence stays listed once its runner is gone for good, so
+/// its shards move only once a hold ends.
+fn owner<'a>(runners: &[&'a str], shard: u8) -> Option<(&'a str, [u8; 32])> {
+    runners
         .iter()
-        .copied()
-        .max_by_key(|&shard| weight(me, shard))
+        .map(|runner| (*runner, weight(runner, shard)))
+        .max_by_key(|(_, weight)| *weight)
+}
+
+/// BACKLOG 397: the shards `me` owns among `runners` ([`owner`]), by shard number.
+fn owned(me: &str, runners: &[&str]) -> [bool; 256] {
+    let mut owned = [false; 256];
+    for (shard, mine) in (0..=u8::MAX).zip(owned.iter_mut()) {
+        *mine = owner(runners, shard).is_some_and(|(owner, _)| owner == me);
+    }
+    owned
+}
+
+/// The order a runner moves `shards` in (each shard that holds a name it may move), `me` its
+/// presence ref among `runners`: the shards it owns first ([`owner`]), by its [`weight`],
+/// highest first; then the others, each by the weight of its owner, lowest first, so a push that
+/// runs past its own shards takes those their owners take last. Each runner lists its own shards,
+/// from the records it holds, so a place in the list sent two runners to one shard when their
+/// lists differed (BACKLOG 339: 11 of 145 pushes refused on the shard's lease); in an order of its
+/// own, a shard keeps its place whatever else a list holds. BACKLOG 353 (a fleet finding,
+/// 2026-11-27: 17 compaction pushes in 35 minutes refused, as two runners took one shard): a shard
+/// was the runner's whose rank among the runners it read live was the shard modulo their count,
+/// and a runner whose pass outlasted its presence read as gone to the other, so both counted one
+/// rank. Ownership reads the presence refs the remote lists, never which of them are live.
+#[must_use]
+pub fn order(shards: &[u8], me: &str, runners: &[&str]) -> Vec<u8> {
+    let mut order = shards.to_vec();
+    order.sort_by_cached_key(|&shard| match owner(runners, shard) {
+        Some((owner, weight)) if owner == me => (false, weight.map(|byte| !byte)),
+        Some((_, weight)) => (true, weight),
+        None => (true, [0; 32]),
+    });
+    order
 }
 
 /// Where `shard` stands in the order of `me`: sha256 of `me`, a NUL and the shard number.
@@ -854,6 +950,33 @@ impl Over {
     }
 }
 
+/// BACKLOG 397: whether a store's compaction holds this pass ([`run`]) by what the store holds
+/// alone, so that a store with no budget lists nothing: its last push ended less than [`hold`]
+/// before, and the names its cut changes leave to move, every shard's, fill no batch of the size
+/// the pushes it kept set at the refs the last one listed. An upper bound of what [`run`] counts:
+/// some of the names may be gone, and some are other runners' to move.
+fn waits(repo: &Repo, chains: &[HeldChain]) -> bool {
+    let Some(record) = state_file(repo, "compaction-push") else {
+        return false;
+    };
+    let now = crate::live::unix_now();
+    let kept = pushes(&record, now);
+    if lifted(&kept, now) {
+        return false;
+    }
+    let held_out = state_file(repo, "compaction-refused")
+        .map(|refusals| refused(&refusals, now))
+        .unwrap_or_default();
+    let names = chains
+        .iter()
+        .filter(|held| held.record.id == held.id && moves(&held.record))
+        .flat_map(|held| names_of(&held.id, &held.record))
+        .filter(|name| !held_out.contains_key(name))
+        .count();
+    let listed = kept.last().map_or(0, |push| push.listed);
+    names < sized(&timed(&kept), listed)
+}
+
 /// G695 (a fleet finding, 2026-11-10: every runner pass listed 30,000 refs, 2.3 MB and 1.7 s, to
 /// learn the remote was under a budget of 100,000): the remote's bay refs, when it holds more than
 /// the budget; `None` under it. Under the budget, the count stands while [`counted`] says so, and
@@ -868,7 +991,8 @@ pub fn over(repo: &Repo, chains: &[HeldChain]) -> Result<Option<Over>, String> {
     let cut = chains
         .iter()
         .any(|held| held.record.id == held.id && moves(&held.record));
-    if budget == 0 && !cut {
+    // BACKLOG 397: under no budget the listing serves only the compaction, so none while it holds.
+    if budget == 0 && (!cut || waits(repo, chains)) {
         return Ok(None);
     }
     let marker = state_file(repo, "under-ref-budget");
@@ -984,23 +1108,28 @@ fn settle_held(
 }
 
 /// One executor pass of compaction, `over` the budget: moves the refs of the changes in `chains`
-/// that ended and that retention cut into their shard index,
-/// one shard a push (BACKLOG 332): the shard [`pick`] gives this runner (`me`, its presence ref), at
-/// most [`sized`] of its names, in one atomic push that appends the shard under a lease on its tip
-/// and deletes each moved ref. The push's names and time are kept for the next ones to size
-/// themselves by (BACKLOG 334, 336). G921: each of those refs this store holds that the remote no
-/// longer does, and that its shard records at the target here, goes from this store first
-/// ([`forget`]), so the chains a runner holds stay the live ones and the window's. Returns the
-/// push; none when nothing moves.
+/// that ended and that retention cut into their shard indexes, at most [`sized`] names in one
+/// atomic push that appends each shard it moves under a lease on its tip and deletes each moved
+/// ref. BACKLOG 397 (a fleet finding, 2026-11-28: 357 compaction pushes in 3 h on two runners
+/// moved 574 names, 1.6 a push, as one landing's names fall in as many shards and a push moved
+/// one shard): a push takes whole shards in this runner's [`order`] (`me`, its presence ref),
+/// the shards it [`owned`] first, until the batch is full. A store pushes only when the names of
+/// the shards it owns fill a batch, and then moves only those; or once its last push ended
+/// [`hold`] before, or none stands, and then moves other runners' shards too. The push's names
+/// and time, its appends included, are kept for the next ones to size themselves by (BACKLOG 334,
+/// 336). G921: each of those refs this store holds that the remote no longer does, and that its
+/// shard records at the target here, goes from this store first ([`forget`]), so the chains a
+/// runner holds stay the live ones and the window's. Returns the push; none when nothing moves.
 ///
 /// A delete carries no lease of its own (BACKLOG 336: a lease is one more match against every
 /// remote ref, a name): the push sends the target the remote listed as the ref's old value, and
 /// the host's hook takes a delete only when the shard this push appends records that same target
 /// (`crate::hook`), or already records it (G966: a ref listed again after its compaction, which
-/// this push only deletes, with no shard commit when no name is new). A marker is create-only
-/// there, and a chain or a request moves only from the target this store holds, so the target the shard records is the one the delete removes. On a
-/// host without bay's hook a ref moved between the listing and the push is deleted at its new
-/// target while the shard records the old one.
+/// this push only deletes, with no shard commit when no name of its shard is new). A marker is
+/// create-only there, and a chain or a request moves only from the target this store holds, so
+/// the target the shard records is the one the delete removes. On a host without bay's hook a
+/// ref moved between the listing and the push is deleted at its new target while the shard
+/// records the old one.
 ///
 /// # Errors
 ///
@@ -1021,93 +1150,167 @@ pub fn run(
     let remote = &over.remote;
     let record = state_file(repo, "compaction-push");
     let refusals = state_file(repo, "compaction-refused");
+    let now = crate::live::unix_now();
     let held_out = refusals
         .as_deref()
-        .map(|refusals| refused(refusals, crate::live::unix_now()))
+        .map(|refusals| refused(refusals, now))
         .unwrap_or_default();
-    // What the shards already record is read from this repository's copy of them.
-    fetch(repo)?;
+    let kept = record
+        .as_deref()
+        .map(|record| pushes(record, now))
+        .unwrap_or_default();
+    let size = sized(&timed(&kept), remote.len());
     let names: Vec<String> = cut
         .iter()
         .flat_map(|held| names_of(&held.id, &held.record))
         .collect();
-    let stored = settle_held(&repo.git, &names, remote)?;
-    let mut shards: BTreeMap<u8, Vec<(String, String)>> = BTreeMap::new();
-    for (name, target) in candidates(&repo.git, &cut, remote, &stored)? {
-        // BACKLOG 366: a name the host could not lock stays where it is, and its shard moves on.
-        if held_out.contains_key(&name) {
-            continue;
-        }
-        shards.entry(shard(&name)).or_default().push((name, target));
-    }
-    let order: Vec<u8> = shards.keys().copied().collect();
-    let Some(chosen) = pick(&order, me) else {
-        return Ok(None);
-    };
-    let mut moved = shards.remove(&chosen).unwrap_or_default();
-    let timed: Vec<(usize, std::time::Duration)> = record
-        .as_deref()
-        .map(|record| pushes(record, crate::live::unix_now()))
-        .unwrap_or_default()
+    let listed_runners = runners(remote.keys().map(String::as_str), me);
+    let mine = owned(me, &listed_runners);
+    let hold_over = lifted(&kept, now);
+    let own = listed_movable(&cut, remote)
         .iter()
-        .map(|push| (push.names, push.took))
-        .collect();
-    let size = sized(&timed, remote.len());
-    moved.truncate(size);
-    let index = format!("{INDEX_PREFIX}{chosen}");
-    let parent = remote.get(&index).cloned();
-    let fresh = unrecorded(&repo.git, parent.as_deref(), &moved)?;
-    let commit = (!fresh.is_empty())
-        .then(|| append(&repo.git, signer, &index, parent.as_deref(), &fresh))
-        .transpose()?;
-    let args = push_args(
-        repo.remote(),
-        &index,
-        parent.as_deref(),
-        commit.as_deref(),
-        &moved,
-    );
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        .filter(|name| !held_out.contains_key(*name) && mine[usize::from(shard(name))])
+        .count();
+    if !hold_over && own < size {
+        return Ok(None);
+    }
+    // What the shards already record is read from this repository's copy of them.
+    fetch(repo)?;
+    let stored = settle_held(&repo.git, &names, remote)?;
+    // BACKLOG 366: a name the host could not lock stays where it is, and its shard moves on.
+    let movable = candidates(&repo.git, &cut, remote, &stored)?
+        .into_iter()
+        .filter(|(name, _)| !held_out.contains_key(name));
+    let taken = take(movable, (me, &listed_runners), &mine, (size, hold_over));
+    if taken.is_empty() {
+        return Ok(None);
+    }
     let began = std::time::Instant::now();
+    let fresh = fresh_of(&repo.git, remote, &taken)?;
+    let appends: Vec<Shard<'_>> = fresh
+        .iter()
+        .map(|(index, parent, entries)| Shard {
+            index,
+            parent: *parent,
+            entries,
+        })
+        .collect();
+    let commits = append(&repo.git, signer, &appends)?;
+    let appended: Vec<Appended<'_>> = fresh
+        .iter()
+        .zip(&commits)
+        .map(|((index, parent, _), commit)| (*index, *parent, commit.as_str()))
+        .collect();
+    let moved: Vec<(String, String)> = taken
+        .iter()
+        .flat_map(|(_, moved)| moved.iter().cloned())
+        .collect();
+    let args = push_args(repo.remote(), &appended, &moved);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let pushed = repo.git.run(&args);
     let took = began.elapsed();
+    let ended = crate::live::unix_now();
     // A quick refusal (a lease another runner won) says nothing of what a push costs, nor does a
     // push of deletes only.
-    if commit.is_some()
+    if !appended.is_empty()
         && (pushed.is_ok() || took > TARGET * 2)
         && let Some(record) = &record
     {
-        keep(record, moved.len(), took, crate::live::unix_now());
+        keep(record, (moved.len(), took), ended, remote.len());
     }
-    pushed.map_err(|error| {
-        let refusal = error.message();
-        let unlocked = unlockable(&refusal, &moved);
-        let mut said = format!(
-            "the compaction could not be pushed ({} names, {:.1} s): {refusal}",
-            moved.len(),
-            took.as_secs_f64(),
-        );
-        if !unlocked.is_empty()
-            && let Some(refusals) = &refusals
-        {
-            refuse(refusals, &unlocked, crate::live::unix_now());
-            let _ = write!(
-                said,
-                "; the host could not lock {}: this store leaves it out of its compaction pushes for {} h",
-                unlocked.join(", "),
-                REFUSED_STANDS.as_secs() / 3600
-            );
-        }
-        said
-    })?;
-    settle_local(&repo.git, &index, commit.as_deref(), &moved);
+    pushed.map_err(|error| refused_push(&error.message(), &moved, took, refusals.as_deref()))?;
+    settle_local(&repo.git, &appended, &moved);
+    let new: usize = fresh.iter().map(|(_, _, entries)| entries.len()).sum();
     Ok(Some(Pushed {
-        recorded: moved.len() - fresh.len(),
+        recorded: moved.len() - new,
         names: moved.into_iter().map(|(name, _)| name).collect(),
-        index,
+        indexes: appended
+            .iter()
+            .map(|(index, _, _)| (*index).to_owned())
+            .collect(),
         batch: size,
         took,
     }))
+}
+
+/// The shards a push takes from the names it may move, `movable`, in its runner's [`order`]
+/// (`me` among the listed `runners`): whole shards until `size` names, the last perhaps in part,
+/// each as its index ref and its names. Inside its hold (`hold_over` false) a runner takes only
+/// the shards it owns (`mine`).
+fn take(
+    movable: impl IntoIterator<Item = (String, String)>,
+    (me, runners): (&str, &[&str]),
+    mine: &[bool; 256],
+    (size, hold_over): (usize, bool),
+) -> Vec<(String, Vec<(String, String)>)> {
+    let mut shards: BTreeMap<u8, Vec<(String, String)>> = BTreeMap::new();
+    for (name, target) in movable {
+        shards.entry(shard(&name)).or_default().push((name, target));
+    }
+    let listed: Vec<u8> = shards.keys().copied().collect();
+    let mut room = size;
+    let mut taken = Vec::new();
+    for number in order(&listed, me, runners) {
+        // The order puts this runner's shards first; under the hold, it moves no other's.
+        if room == 0 || !(hold_over || mine[usize::from(number)]) {
+            break;
+        }
+        let mut names = shards.remove(&number).unwrap_or_default();
+        names.truncate(room);
+        room -= names.len();
+        taken.push((format!("{INDEX_PREFIX}{number}"), names));
+    }
+    taken
+}
+
+/// A shard a push records names in: its index ref, the tip the remote lists, and the names that
+/// tip does not record yet.
+type Fresh<'a> = (&'a str, Option<&'a str>, Vec<(String, String)>);
+
+/// Each shard of `taken` with the names its tip in `remote` does not record yet ([`unrecorded`]);
+/// a shard that records them all is left out, and gets no commit (G966).
+fn fresh_of<'a>(
+    git: &Git,
+    remote: &'a HashMap<String, String>,
+    taken: &'a [(String, Vec<(String, String)>)],
+) -> Result<Vec<Fresh<'a>>, String> {
+    let mut fresh = Vec::new();
+    for (index, moved) in taken {
+        let parent = remote.get(index).map(String::as_str);
+        let new = unrecorded(git, parent, moved)?;
+        if !new.is_empty() {
+            fresh.push((index.as_str(), parent, new));
+        }
+    }
+    Ok(fresh)
+}
+
+/// What a refused compaction push of `moved` that took `took` says. BACKLOG 366: each name the
+/// host could not lock goes into `refusals`, so the next pushes leave it out.
+fn refused_push(
+    refusal: &str,
+    moved: &[(String, String)],
+    took: std::time::Duration,
+    refusals: Option<&std::path::Path>,
+) -> String {
+    let unlocked = unlockable(refusal, moved);
+    let mut said = format!(
+        "the compaction could not be pushed ({} names, {:.1} s): {refusal}",
+        moved.len(),
+        took.as_secs_f64(),
+    );
+    if !unlocked.is_empty()
+        && let Some(refusals) = refusals
+    {
+        refuse(refusals, &unlocked, crate::live::unix_now());
+        let _ = write!(
+            said,
+            "; the host could not lock {}: this store leaves it out of its compaction pushes for {} h",
+            unlocked.join(", "),
+            REFUSED_STANDS.as_secs() / 3600
+        );
+    }
+    said
 }
 
 /// G966 (BACKLOG 385): the names of `moved` the shard commit `parent` does not record at the
@@ -1131,37 +1334,34 @@ fn unrecorded(
         .collect())
 }
 
-/// The compaction push to `remote`, all or none: the shard commit `commit` onto `index`,
-/// leased on `parent`, when there is one (G966: a push of names the shard records only is their
-/// deletes), and the delete of each of `moved`.
-fn push_args(
-    remote: &str,
-    index: &str,
-    parent: Option<&str>,
-    commit: Option<&str>,
-    moved: &[(String, String)],
-) -> Vec<String> {
+/// A shard commit a compaction push appends: its index, the parent its lease names (none: a new
+/// shard), and the commit.
+type Appended<'a> = (&'a str, Option<&'a str>, &'a str);
+
+/// The compaction push to `remote`, all or none: each shard commit of `appended` onto its index,
+/// leased on its parent (G966: a shard whose names it already records appends none), and the
+/// delete of each of `moved`.
+fn push_args(remote: &str, appended: &[Appended<'_>], moved: &[(String, String)]) -> Vec<String> {
     let mut args = vec!["push".to_owned(), "-q".to_owned(), "--atomic".to_owned()];
-    if let Some(commit) = commit {
-        args.push(format!(
-            "--force-with-lease={index}:{}",
-            parent.unwrap_or_default()
-        ));
-        args.push(remote.to_owned());
-        args.push(format!("{commit}:{index}"));
-    } else {
-        args.push(remote.to_owned());
-    }
+    args.extend(appended.iter().map(|(index, parent, _)| {
+        format!("--force-with-lease={index}:{}", parent.unwrap_or_default())
+    }));
+    args.push(remote.to_owned());
+    args.extend(
+        appended
+            .iter()
+            .map(|(index, _, commit)| format!("{commit}:{index}")),
+    );
     args.extend(moved.iter().map(|(name, _)| format!(":{name}")));
     args
 }
 
-/// This store's refs after a compaction push, in one `update-ref --stdin`: its shard index at
-/// `commit`, when the push made one, and each of `moved` deleted. Its fault is not the push's.
-fn settle_local(git: &Git, index: &str, commit: Option<&str>, moved: &[(String, String)]) {
-    let local: String = commit
-        .map(|commit| format!("update {index} {commit}\n"))
-        .into_iter()
+/// This store's refs after a compaction push, in one `update-ref --stdin`: each shard index of
+/// `appended` at its commit, and each of `moved` deleted. Its fault is not the push's.
+fn settle_local(git: &Git, appended: &[Appended<'_>], moved: &[(String, String)]) {
+    let local: String = appended
+        .iter()
+        .map(|(index, _, commit)| format!("update {index} {commit}\n"))
         .chain(moved.iter().map(|(name, _)| format!("delete {name}\n")))
         .collect();
     let _ = git.run_with(&["update-ref", "--stdin"], &[], Some(local.as_bytes()));
@@ -1235,17 +1435,21 @@ impl Drop for Scratch {
     }
 }
 
-/// A shard commit on `parent` whose tree is the parent's plus `entries` at their [`path`]s: a
-/// marker's target as a blob, a chain's or a request's record as a tree of its target, its record
-/// file and its step log (G921). Written through an index of its own (G923); signed when a signer
-/// is given.
-fn append(
-    git: &Git,
-    signer: Option<&Signer>,
-    index: &str,
-    parent: Option<&str>,
-    entries: &[(String, String)],
-) -> Result<String, String> {
+/// A shard a compaction push appends: its index, its tip (none: a new shard) and the entries it
+/// adds, each name with its target.
+struct Shard<'a> {
+    index: &'a str,
+    parent: Option<&'a str>,
+    entries: &'a [(String, String)],
+}
+
+/// A shard commit for each of `shards`, in order, on its parent, whose tree is the parent's plus
+/// the shard's entries at their [`path`]s: a marker's target as a blob, a chain's or a request's
+/// record as a tree of its target, its record file and its step log (G921). Written through an
+/// index of its own (G923); signed when a signer is given. BACKLOG 397: the step logs, the record
+/// files and the blobs of every shard are read and written once for the push.
+fn append(git: &Git, signer: Option<&Signer>, shards: &[Shard<'_>]) -> Result<Vec<String>, String> {
+    let entries: Vec<&(String, String)> = shards.iter().flat_map(|shard| shard.entries).collect();
     let records: Vec<String> = entries
         .iter()
         .filter(|(name, _)| record_file(name).is_some())
@@ -1261,7 +1465,7 @@ fn append(
         .map_err(|error| error.message())?
         .into_iter();
     let mut contents = Vec::new();
-    for (name, target) in entries {
+    for (name, target) in &entries {
         contents.push(format!("{target}\n"));
         if record_file(name).is_some() {
             contents.push(
@@ -1274,27 +1478,41 @@ fn append(
     }
     let scratch = Scratch::new(git)?;
     let mut blobs = scratch.blobs(git, &contents)?.into_iter();
-    let mut info = String::new();
-    for (name, target) in entries {
-        let at = path(name);
-        let blob = blobs.next().unwrap_or_default();
-        let Some(file) = record_file(name) else {
-            let _ = writeln!(info, "100644 blob {blob}\t{at}");
-            continue;
-        };
-        let step = blobs.next().unwrap_or_default();
-        let held = files
-            .next()
-            .flatten()
-            .ok_or_else(|| format!("{target} of {name} holds no {file}"))?;
-        let _ = writeln!(info, "100644 blob {blob}\t{at}/{TARGET_FILE}");
-        let _ = writeln!(info, "100644 blob {held}\t{at}/{file}");
-        let _ = writeln!(info, "100644 blob {step}\t{at}/{LOG_FILE}");
+    let mut commits = Vec::new();
+    for shard in shards {
+        let mut info = String::new();
+        for (name, target) in shard.entries {
+            let at = path(name);
+            let blob = blobs.next().unwrap_or_default();
+            let Some(file) = record_file(name) else {
+                let _ = writeln!(info, "100644 blob {blob}\t{at}");
+                continue;
+            };
+            let step = blobs.next().unwrap_or_default();
+            let held = files
+                .next()
+                .flatten()
+                .ok_or_else(|| format!("{target} of {name} holds no {file}"))?;
+            let _ = writeln!(info, "100644 blob {blob}\t{at}/{TARGET_FILE}");
+            let _ = writeln!(info, "100644 blob {held}\t{at}/{file}");
+            let _ = writeln!(info, "100644 blob {step}\t{at}/{LOG_FILE}");
+        }
+        let tree = scratch.tree(git, shard.parent, &info)?;
+        commits.push(commit(git, signer, &tree, shard)?);
     }
-    let tree = scratch.tree(git, parent, &info)?;
+    Ok(commits)
+}
+
+/// The shard commit of `tree` on the parent of `shard`, signed when a signer is given.
+fn commit(
+    git: &Git,
+    signer: Option<&Signer>,
+    tree: &str,
+    shard: &Shard<'_>,
+) -> Result<String, String> {
     let mut args: Vec<String> = signer.map(Signer::config_args).unwrap_or_default();
-    args.extend(["commit-tree".to_owned(), tree]);
-    if let Some(parent) = parent {
+    args.extend(["commit-tree".to_owned(), tree.to_owned()]);
+    if let Some(parent) = shard.parent {
         args.extend(["-p".to_owned(), parent.to_owned()]);
     }
     args.push(
@@ -1307,7 +1525,7 @@ fn append(
     );
     args.extend([
         "-m".to_owned(),
-        format!("compact {} names into {index}", entries.len()),
+        format!("compact {} names into {}", shard.entries.len(), shard.index),
     ]);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let identity: Vec<(String, String)> = signer.map_or_else(
@@ -1334,9 +1552,9 @@ mod tests {
     use std::collections::{BTreeSet, HashMap};
 
     use super::{
-        FIRST, KEPT, Over, PUSH_MAX, PUSH_MIN, REFUSED_STANDS, TARGET, batch, compactable, cost,
-        counted, index_ref, keep, name_of, path, pick, pushes, record_file, refuse, refused, shard,
-        sized, target_of, to_cut, unlockable,
+        FIRST, HOLD, KEPT, Over, PUSH_MAX, PUSH_MIN, REFUSED_STANDS, TARGET, Timed, batch,
+        compactable, cost, counted, index_ref, keep, lifted, name_of, order, owned, path, pushes,
+        record_file, refuse, refused, runners, shard, sized, target_of, to_cut, unlockable,
     };
     use crate::change::HeldChain;
     use crate::names::{CHANGES, LANDED, REQUESTS};
@@ -1396,43 +1614,132 @@ mod tests {
     }
 
     /// BACKLOG 353: a runner takes the shards in an order of its own: the shard it takes first
-    /// from every shard is the one it takes from any list that holds it, whatever else the list
-    /// holds (BACKLOG 339: two runners' lists differ), and once that shard is gone it takes the
+    /// from every shard is the one it takes first from any list that holds it, whatever else the
+    /// list holds (BACKLOG 339: two runners' lists differ), and once that shard is gone it takes the
     /// next in its order.
     #[test]
     fn a_runner_takes_the_shards_in_an_order_of_its_own() {
         let me = "refs/bay/executor/exec-1";
+        let alone = [me];
         let every: Vec<u8> = (0..=255).collect();
-        let first = pick(&every, me).unwrap();
+        let first = order(&every, me, &alone)[0];
         for list in [vec![first], vec![0, first, 255], vec![first, 7, 9, 200]] {
-            assert_eq!(pick(&list, me), Some(first), "{list:?}");
+            assert_eq!(order(&list, me, &alone)[0], first, "{list:?}");
         }
         let rest: Vec<u8> = every.iter().copied().filter(|&s| s != first).collect();
-        let next = pick(&rest, me).unwrap();
+        let next = order(&rest, me, &alone)[0];
         assert_ne!(next, first);
-        assert_eq!(pick(&[first, next], me), Some(first));
-        assert_eq!(pick(&[7], me), Some(7));
-        assert_eq!(pick(&[], me), None);
+        assert_eq!(order(&[next, first], me, &alone), [first, next]);
+        assert_eq!(order(&[7], me, &alone), [7]);
+        assert_eq!(order(&[], me, &alone), Vec::<u8>::new());
     }
 
     /// BACKLOG 353: runners of different names seldom take one shard first; no rank and no view
-    /// of the live runners sends two to one. Of 64 runners over every shard, about one pair in 256
-    /// meets: here at most one in 64.
+    /// of the live runners sends two to one. Of 64 runners over every shard, each reading only
+    /// itself, about one pair in 256 meets: here at most one in 64. BACKLOG 397: runners that list
+    /// each other and own a shard never do (one that owns none takes another's last).
     #[test]
     fn runners_of_different_names_seldom_take_one_shard() {
         let every: Vec<u8> = (0..=255).collect();
-        let firsts: Vec<u8> = (0..64)
-            .map(|n| pick(&every, &format!("refs/bay/executor/exec-{n}")).unwrap())
+        let names: Vec<String> = (0..64)
+            .map(|n| format!("refs/bay/executor/exec-{n}"))
             .collect();
-        let pairs = firsts.len() * (firsts.len() - 1) / 2;
-        let met = (0..firsts.len())
-            .flat_map(|a| (a + 1..firsts.len()).map(move |b| (a, b)))
-            .filter(|&(a, b)| firsts[a] == firsts[b])
-            .count();
+        let listed: Vec<&str> = names.iter().map(String::as_str).collect();
+        let met = |firsts: &[u8]| {
+            (0..firsts.len())
+                .flat_map(|a| (a + 1..firsts.len()).map(move |b| (a, b)))
+                .filter(|&(a, b)| firsts[a] == firsts[b])
+                .count()
+        };
+        let pairs = names.len() * (names.len() - 1) / 2;
+        let alone: Vec<u8> = names
+            .iter()
+            .map(|me| order(&every, me, &[me.as_str()])[0])
+            .collect();
         assert!(
-            met * 64 <= pairs,
-            "{met} of {pairs} pairs took one shard first"
+            met(&alone) * 64 <= pairs,
+            "{} of {pairs} pairs",
+            met(&alone)
         );
+        let together: Vec<u8> = names
+            .iter()
+            .filter(|me| owned(me, &listed).contains(&true))
+            .map(|me| order(&every, me, &listed)[0])
+            .collect();
+        assert!(together.len() > 48, "{together:?}");
+        assert_eq!(met(&together), 0, "{together:?}");
+    }
+
+    /// BACKLOG 397: the runners the remote lists own every shard, each shard one of them, whichever
+    /// of them asks; a runner whose presence the remote does not list yet counts itself, and a ref
+    /// that is no presence is no runner. A runner takes its own shards first, highest first, then
+    /// the others' in the order their owners take them, from the last.
+    #[test]
+    fn every_shard_has_one_owner_among_the_listed_runners() {
+        let names: Vec<String> = (1..=4)
+            .map(|n| format!("refs/bay/executor/exec-{n}"))
+            .collect();
+        let mut listed: Vec<&str> = names.iter().map(String::as_str).collect();
+        listed.push("refs/bay/landed/abc");
+        let all = runners(listed.iter().copied(), &names[0]);
+        assert_eq!(all, names.iter().map(String::as_str).collect::<Vec<_>>());
+        let owners: Vec<[bool; 256]> = names.iter().map(|me| owned(me, &all)).collect();
+        for shard in 0..256 {
+            let count = owners.iter().filter(|mine| mine[shard]).count();
+            assert_eq!(count, 1, "shard {shard}");
+        }
+        assert!(
+            owners
+                .iter()
+                .all(|mine| mine.iter().filter(|&&o| o).count() > 16)
+        );
+        let alone = runners(listed[1..].iter().copied(), &names[0]);
+        assert_eq!(alone.len(), 4, "{alone:?}");
+        assert_eq!(owned(&names[0], &[names[0].as_str()]), [true; 256]);
+        let every: Vec<u8> = (0..=255).collect();
+        let (me, other) = (&names[0], &names[1]);
+        let mine = order(&every, me, &all);
+        let theirs = order(&every, other, &all);
+        let own = owners[0].iter().filter(|&&o| o).count();
+        assert!(
+            mine[..own]
+                .iter()
+                .all(|&shard| owners[0][usize::from(shard)])
+        );
+        let of_other: Vec<u8> = theirs
+            .iter()
+            .copied()
+            .filter(|&shard| owners[1][usize::from(shard)])
+            .collect();
+        let taken_by_me: Vec<u8> = mine[own..]
+            .iter()
+            .copied()
+            .filter(|&shard| owners[1][usize::from(shard)])
+            .collect();
+        let mut last_first = of_other.clone();
+        last_first.reverse();
+        assert_eq!(
+            taken_by_me, last_first,
+            "its shards, from the last its owner takes"
+        );
+    }
+
+    /// BACKLOG 397: a store's hold lasts [`HOLD`] from the end of its last push that stands, and
+    /// none holds with no push standing.
+    #[test]
+    fn a_hold_ends_its_time_after_the_last_push() {
+        let now = 1_800_000_000;
+        let push = |ended: u64| Timed {
+            names: 3,
+            took: Duration::from_secs(9),
+            ended,
+            listed: 100,
+        };
+        let hold = HOLD.as_secs();
+        assert!(lifted(&[], now), "no push stands");
+        assert!(!lifted(&[push(now - 60)], now));
+        assert!(!lifted(&[push(now - hold - 60), push(now - hold + 1)], now));
+        assert!(lifted(&[push(now - 60), push(now - hold)], now));
     }
 
     /// BACKLOG 334: a push of one size is sized by its time: the first moves FIRST names; a push
@@ -1513,10 +1820,13 @@ mod tests {
             (read.len(), read[0].names, read[0].took),
             (1, 12, Duration::from_millis(8500))
         );
+        assert_eq!(read[0].listed, 0, "a line written before BACKLOG 397");
+        std::fs::write(&record, format!("12 8500 {now} 61000\n")).unwrap();
+        assert_eq!(pushes(&record, now)[0].listed, 61_000);
         std::fs::write(&record, "12 8500\n").unwrap();
         assert!(pushes(&record, now).is_empty(), "a record without its end");
         for names in 1..=KEPT + 2 {
-            keep(&record, names, Duration::from_millis(1000), now);
+            keep(&record, (names, Duration::from_millis(1000)), now, names);
         }
         let kept: Vec<usize> = pushes(&record, now).iter().map(|push| push.names).collect();
         assert_eq!(
@@ -1635,9 +1945,13 @@ mod tests {
         );
         std::fs::write(&record, format!("2 60000 {old}\n")).unwrap();
         assert_eq!(pushes(&record, now), Vec::new());
-        keep(&record, 4, ms(7000), now);
+        keep(&record, (4, ms(7000)), now, 60_000);
         let kept = std::fs::read_to_string(&record).unwrap();
-        assert_eq!(kept, format!("4 7000 {now}\n"), "the old push is not kept");
+        assert_eq!(
+            kept,
+            format!("4 7000 {now} 60000\n"),
+            "the old push is not kept"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

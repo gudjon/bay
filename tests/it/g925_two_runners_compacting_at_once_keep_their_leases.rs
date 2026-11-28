@@ -1,11 +1,12 @@
 //! G925 (plan S4, CL-1: with chains and requests moving too, runners move three times the names
 //! they did, so two of them compact at once more often). Two runners whose passes run at once
-//! each take a shard of their own, the first in the order of their own name (BACKLOG 353), from
-//! the names each may move now, so neither loses its shard's lease to the other, and together
-//! they move every ref the cut changes leave.
+//! each take the first shard of their own order (BACKLOG 353), from the names each may move now:
+//! BACKLOG 397, one it owns among the runners the remote lists, or else the one the other's order
+//! takes last, so neither loses its shard's lease to the other, and together they move every ref
+//! the cut changes leave. Each pass here moves one name: its record holds a slow push.
 //!
-//! Guard to mutate: in `src/compact.rs`, `pick` answering the first shard (both runners take one
-//! shard, and one loses its lease).
+//! Guard to mutate: in `src/compact.rs`, `order` answering the shards as listed (both runners
+//! take one shard, and one loses its lease).
 
 #![cfg(unix)]
 
@@ -15,7 +16,8 @@ use std::path::Path;
 
 use serde_json::Value;
 use support::shards::{
-    TwoRunners, index, movable, moved, name_shard, pass, path, remaining, two_runners,
+    TwoRunners, index, listed_runners, movable, moved, name_order, pass, path, record_push,
+    remaining, two_runners,
 };
 use support::{EXECUTOR, TestBox};
 
@@ -59,7 +61,7 @@ fn two_runners_compacting_at_once_keep_their_leases() {
         assert!(errors.is_empty(), "{errors:?}");
     }
 
-    // WHEN the two runners pass at once, while their names order different shards first
+    // WHEN the two runners pass at once, while their orders put different shards first
     let mut together = 0;
     for round in 0..40 {
         let left = remaining(&test_box, &host, &changes);
@@ -67,7 +69,14 @@ fn two_runners_compacting_at_once_keep_their_leases() {
             break;
         }
         let now = movable(&changes, &left);
-        if name_shard(&now, EXECUTOR) == name_shard(&now, "exec-2") {
+        for clone in [&first, &second] {
+            // One push of 2 names in 60 s, past twice the target: the next moves one name.
+            record_push(clone, 2, 60_000, 0);
+        }
+        let listed = listed_runners(&test_box, &host);
+        let runners: Vec<&str> = listed.iter().map(String::as_str).collect();
+        let firsts = [EXECUTOR, "exec-2"].map(|runner| name_order(&now, runner, &runners)[0]);
+        if firsts[0] == firsts[1] {
             let (_, errors) = moved(&pass(
                 &test_box,
                 if round % 2 == 0 { &first } else { &second },

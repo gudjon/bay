@@ -14,7 +14,7 @@ use crate::support;
 use std::collections::BTreeSet;
 
 use support::shards::{
-    TwoRunners, movable, moved, name_shard, pass, remaining, shard, two_runners,
+    TwoRunners, listed_runners, movable, moved, name_order, pass, remaining, shard, two_runners,
 };
 use support::{EXECUTOR, TestBox};
 
@@ -33,7 +33,9 @@ fn a_name_the_host_cannot_lock_is_left_out_and_the_rest_moves() {
     let (_, errors) = moved(&ran);
     assert!(errors.is_empty(), "{errors:?}");
     let before = movable(&changes, &remaining(&test_box, &host, &changes));
-    let next = name_shard(&before, EXECUTOR).unwrap();
+    let listed = listed_runners(&test_box, &host);
+    let runners: Vec<&str> = listed.iter().map(String::as_str).collect();
+    let next = name_order(&before, EXECUTOR, &runners)[0];
     let stuck = before
         .iter()
         .find(|name| shard(name) == next)
