@@ -3401,7 +3401,7 @@ fn batch_reds(ctx: &mut Ctx, members: &[throughput::Member], trunk: &str) -> Res
     // What the members behind the head change, stacked on it. Only the head's names repair a
     // red here: a member's own Fixes: makes it a repair, which runs from its own place.
     let changed = check::changed_paths(git, &head.commit, &last.commit)?;
-    for red in crate::red::blocking(&reds, &changed, &[]) {
+    for red in crate::red::blocking(&reds, &changed, &crate::red::RepairNames::default()) {
         let (id, units) = crate::bisect::red_units(git, ctx.registry.as_ref(), red)?;
         if !ctx.red_checks.iter().any(|(asked, _)| *asked == id) {
             ctx.red_checks.push((id, units));
@@ -10925,7 +10925,7 @@ impl Needed {
 pub fn needed(
     git: &Git,
     registry: Option<&Registry>,
-    repairs: &[&String],
+    repairs: &crate::red::RepairNames,
     revision: &str,
     trunk: &str,
 ) -> Option<Needed> {

@@ -1620,7 +1620,7 @@ enum Under {
     Queued {
         head: Option<String>,
         main: Main,
-        repairs: Vec<String>,
+        repairs: crate::red::RepairNames,
     },
     /// G801: a leave to another runner: the queue's head operation and main's rules, and the
     /// environments it was left for, by which each pass renews the stand from the presences.
@@ -1695,12 +1695,11 @@ impl Main {
 
 /// G814: whether `reds`, main's holding checks, hold one a change naming `repairs` answers
 /// (`crate::red::Red::answered_by`); unread reds count as one, so the change is visited again.
-fn answered(reds: Option<&[crate::red::Red]>, repairs: &[String]) -> bool {
+fn answered(reds: Option<&[crate::red::Red]>, repairs: &crate::red::RepairNames) -> bool {
     if repairs.is_empty() {
         return false;
     }
-    let names: Vec<&String> = repairs.iter().collect();
-    reds.is_none_or(|reds| reds.iter().any(|red| red.answered_by(&names)))
+    reds.is_none_or(|reds| reds.iter().any(|red| red.answered_by(repairs)))
 }
 
 /// G750: the longest a `QUEUED` operation goes unvisited while nothing it was answered under
@@ -1841,13 +1840,7 @@ impl Parked {
         let repairs = queued
             .then(|| Chain::new(&repo.git).record_at(&own).ok())
             .flatten()
-            .map(|record| {
-                record
-                    .repair_names()
-                    .into_iter()
-                    .cloned()
-                    .collect::<Vec<_>>()
-            });
+            .map(|record| record.repair_names());
         let mut read = vec![(change.to_owned(), own)];
         read.extend(waits.into_iter().map(|wait| (wait.change, wait.head)));
         self.0.insert(op_id.to_owned(), read);
@@ -3298,7 +3291,7 @@ mod tests {
                 Under::Queued {
                     head: None,
                     main: Main::Commit(None),
-                    repairs: Vec::new(),
+                    repairs: crate::red::RepairNames::default(),
                 }
             };
             let until = Instant::now() + Duration::from_secs(60);

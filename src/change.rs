@@ -313,14 +313,19 @@ pub struct StartedFrom {
 }
 
 impl ChangeRecord {
-    /// What this change names as repaired: its `Fixes:`, `Reverts:` and `Supersedes:` (a red
-    /// post check is answered by these, `crate::red::repairs`).
+    /// What this change names as repaired: its `Fixes:` and `Reverts:`, which it claims, and its
+    /// `Supersedes:`, which it follows (a red post check is answered by these,
+    /// `crate::red::repairs`; G977, `crate::red::RepairNames`).
     #[must_use]
-    pub fn repair_names(&self) -> Vec<&String> {
-        [&self.fixes, &self.reverts, &self.supersedes]
-            .into_iter()
-            .flatten()
-            .collect()
+    pub fn repair_names(&self) -> crate::red::RepairNames {
+        crate::red::RepairNames {
+            claimed: [&self.fixes, &self.reverts]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect(),
+            follows: self.supersedes.iter().cloned().collect(),
+        }
     }
 
     /// Whether operation `op_id` is finished for good: terminal, or gone from a chain the

@@ -331,16 +331,11 @@ fn told_at(repo: &Repo, red: &Red, culprit: &str) -> Result<Option<u64>, String>
 /// The names each change in line gives (`Fixes:`, `Reverts:`, `Supersedes:`): each of
 /// `records` with an operation that waits for a runner, one submitted and not yet admitted to
 /// the queue included.
-fn in_line(records: &[ChangeRecord]) -> Vec<Vec<&String>> {
+fn in_line(records: &[ChangeRecord]) -> Vec<crate::red::RepairNames> {
     records
         .iter()
         .filter(|record| record.operations.iter().any(|op| record.waits(op)))
-        .map(|record| {
-            [&record.fixes, &record.reverts, &record.supersedes]
-                .into_iter()
-                .flatten()
-                .collect()
-        })
+        .map(ChangeRecord::repair_names)
         .collect()
 }
 

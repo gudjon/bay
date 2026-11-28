@@ -51,9 +51,9 @@
 //!   only where the check was seen failing, never a proven cause; each red row's `say` says
 //!   which ([`Red::say`]).
 //! - G568, E36 (fleet findings, 2026-10-29): a landing newer than the newest failure whose
-//!   `Fixes:`, `Reverts:` or `Supersedes:` names a merge the red names (the owner, a landing of
-//!   the suspect range, or one the check was seen failing on since; [`Red::answered_by`])
-//!   answers the red: the check is then [`PENDING_FIX`] until a run at or after that landing
+//!   `Fixes:` or `Reverts:` names a merge the red names (the owner, a landing of the suspect
+//!   range, or one the check was seen failing on since; [`Red::answered_by`]), or whose
+//!   `Supersedes:` names one of the red's own names (G977, [`RepairNames`]), answers the red: the check is then [`PENDING_FIX`] until a run at or after that landing
 //!   answers it, never green before. A fix older than the newest failure landed before a run
 //!   that still failed, so it answers nothing. A quarantine of the check at trunk clears it.
 //!   E35: while it is `pending_fix`, the check holds the changes on its paths as a red does
@@ -522,9 +522,10 @@ impl Red {
             .and_then(|suspect| suspect.culprit.as_ref())
     }
 
-    /// Whether a change that names `names` (its `Fixes:`, `Reverts:` and `Supersedes:`) answers
-    /// this red: they name the owning change, a landing of its suspect range, or one the check
-    /// was seen failing on since ([`Suspect::failing`]). Fleet findings: with no culprit pinned
+    /// Whether a change that names `names` answers this red: its `Fixes:` and `Reverts:` name the
+    /// owning change, a landing of its suspect range, or one the check was seen failing on since
+    /// ([`Suspect::failing`]), or its `Supersedes:` names one of the red's own names (G977,
+    /// [`RepairNames`]). Fleet findings: with no culprit pinned
     /// the owner is the newest failure, the landing the check last ran on, so it moves with each
     /// run; three fixes naming the first failure (2026-10-28), then one naming the owner of an
     /// hour before (E36, 2026-10-29), waited behind the red they were written to clear. They
@@ -532,10 +533,8 @@ impl Red {
     /// when a pass between failures starts a new red (an intermittent check, 2026-10-29). It
     /// lets a change through; the landing a red names its fix is `fix_of`'s (E68).
     #[must_use]
-    pub fn answered_by(&self, names: &[&String]) -> bool {
-        if names.contains(&&self.check) {
-            return true;
-        }
+    pub fn answered_by(&self, names: &RepairNames) -> bool {
+        let claims = |name: &String| names.claimed.contains(name);
         let range = self.suspect.iter().flat_map(|suspect| {
             suspect
                 .landings
@@ -543,10 +542,9 @@ impl Red {
                 .chain(&suspect.failing)
                 .filter_map(|mark| mark.change.as_ref())
         });
-        self.change
-            .iter()
-            .chain(range)
-            .any(|change| names.contains(&change))
+        claims(&self.check)
+            || self.change.iter().chain(range).any(claims)
+            || self.own_name(|name| names.follows.contains(name))
     }
 
     /// E68: whether `names` name this red alone: its check, its owning change or its fix name
@@ -554,13 +552,14 @@ impl Red {
     /// failing on since: the range of another red can hold it too, and its first failure or
     /// owner can be one (a fleet finding, 2026-10-30: the fix of one red, naming that red's
     /// first failure, was named the fix of a second red that had only failed on it as well).
-    fn named_by(&self, names: &[&String]) -> bool {
-        names.contains(&&self.check)
-            || self
-                .change
-                .iter()
-                .chain(self.fixes())
-                .any(|change| names.contains(&change))
+    fn named_by(&self, names: &RepairNames) -> bool {
+        self.own_name(|name| names.all().any(|one| one == name))
+    }
+
+    /// Whether `named` holds for one of this red's own names: its check, its owning change or
+    /// its fix name ([`Red::fixes`]).
+    fn own_name(&self, named: impl Fn(&String) -> bool) -> bool {
+        named(&self.check) || self.change.iter().chain(self.fixes()).any(named)
     }
 
     /// E36: the one name a fix gives in `--fixes`, stable while the red stands: the landing
@@ -605,7 +604,36 @@ struct Landing {
     commit: String,
     tree: String,
     change: Option<String>,
-    names: Vec<String>,
+    names: RepairNames,
+}
+
+/// What a change names as repaired (G244). G977 (a fleet finding, 2026-11-28: from 15:17 to 16:19
+/// six changes ran as repairs of a red main from their own places, past heads under checks of
+/// 49 and 34 minutes, and those heads were checked again four times and three times; each was the
+/// next generation of an intent whose last change had landed while main was red). `claimed`: the
+/// changes its `Fixes:` and `Reverts:` name, which its agent chose (`start --fixes`, an undo),
+/// so they may name any merge a red names ([`Red::answered_by`]). `follows`: the changes its
+/// `Supersedes:` names, which `bay start` gives the next generation of an intent itself (G293,
+/// G272): that name claims no repair, so it answers a red only as one of the red's own names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RepairNames {
+    /// `Fixes:` and `Reverts:`.
+    pub claimed: Vec<String>,
+    /// `Supersedes:`.
+    pub follows: Vec<String>,
+}
+
+impl RepairNames {
+    /// Whether the change names no change it fixes, reverts or supersedes.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.claimed.is_empty() && self.follows.is_empty()
+    }
+
+    /// Every name, claimed or followed.
+    fn all(&self) -> impl Iterator<Item = &String> {
+        self.claimed.iter().chain(&self.follows)
+    }
 }
 
 /// G195: what a red judgement of `trunk` decided, carried in a `bay status --since` cursor so that the
@@ -739,7 +767,7 @@ pub fn repairs(
     git: &Git,
     trunk: &str,
     registry: Option<&Registry>,
-    names: &[&String],
+    names: &RepairNames,
 ) -> Result<bool, String> {
     if names.is_empty() {
         return Ok(false);
@@ -758,7 +786,7 @@ pub fn repairs(
 /// already; only its run decides, and the repair runs ahead of the line, so it never waits for
 /// it. A change that repairs nothing still waits (E35).
 #[must_use]
-pub fn blocking<'a>(reds: &'a [Red], changed: &[String], names: &[&String]) -> Vec<&'a Red> {
+pub fn blocking<'a>(reds: &'a [Red], changed: &[String], names: &RepairNames) -> Vec<&'a Red> {
     let repair = reds.iter().any(|red| red.answered_by(names));
     reds.iter()
         .filter(|red| red.covers(changed) && !red.answered_by(names))
@@ -1419,16 +1447,13 @@ fn fix_of<'l>(
     later: &'l [Landing],
     post: &crate::policy::ManifestEntry,
 ) -> Option<&'l Landing> {
-    fn names(landing: &Landing) -> Vec<&String> {
-        landing.names.iter().collect()
-    }
     later
         .iter()
         .rev()
-        .find(|landing| red.named_by(&names(landing)))
+        .find(|landing| red.named_by(&landing.names))
         .or_else(|| {
             later.iter().rev().find(|landing| {
-                red.answered_by(&names(landing))
+                red.answered_by(&landing.names)
                     && (on_paths(git, red, &landing.commit)
                         || changed_check(git, &landing.commit, post))
             })
@@ -2111,13 +2136,21 @@ fn line(git: &Git, trunk: &str, window: usize) -> Result<Line, String> {
         .into_iter()
         .filter_map(|entry| {
             let (tree, lineage) = entry.extra.split_first()?;
-            let names = lineage
-                .iter()
-                .flat_map(|field| field.split(','))
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .map(str::to_owned)
-                .collect();
+            let split = |fields: &[String]| -> Vec<String> {
+                fields
+                    .iter()
+                    .flat_map(|field| field.split(','))
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            };
+            // `Fixes:` and `Reverts:`, then `Supersedes:`.
+            let (claimed, follows) = lineage.split_at(lineage.len().min(2));
+            let names = RepairNames {
+                claimed: split(claimed),
+                follows: split(follows),
+            };
             Some(Landing {
                 tree: tree.clone(),
                 change: (!entry.change.is_empty()).then(|| entry.change.clone()),
