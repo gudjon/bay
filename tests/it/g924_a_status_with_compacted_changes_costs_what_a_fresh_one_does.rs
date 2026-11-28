@@ -8,11 +8,18 @@
 //! host with no change ever made has no landing and no evidence to read either, so a bound of a
 //! tenth measured that history, and failed under load (14 % in a release gate, 4 more git calls).
 //!
-//! The bound is on the median of paired runs, one status of each store back to back, so each pair
-//! shares the load of its moment; each run has its own sweep
-//! (`BAY_TEST_SWEPT_S=0`). The case of 50,000 changes writes their records into the host's shards
-//! directly, as old compactions left them, and is ignored by default: run it with
-//! `cargo test --test it g924 -- --ignored`.
+//! The case of a few changes compares what each status asks Git, not how long it takes. G970
+//! (BACKLOG 387, a measurement, 2026-11-28): the two stores' statuses make the same calls, 80 a
+//! status, and beside the full suite at load 44 the median of 21 paired runs of one store against
+//! itself was 0.91, so a time bound of a tenth there measured the load (a release gate read 1.36
+//! at load 74). A status of the compacted store makes no call a fresh store's does not, and no
+//! more calls than the most a fresh store's status made. Each run has its own sweep
+//! (`BAY_TEST_SWEPT_S=0`).
+//!
+//! The time bound is the case of 50,000 changes: the median of paired runs, one status of each
+//! store back to back, so each pair shares the load of its moment. It writes their records into the
+//! host's shards directly, as old compactions left them, and is ignored by default: run it with
+//! `cargo test --test it g924 -- --ignored` on a box at rest.
 //!
 //! Guard to mutate: in `src/status.rs`, `Plan::of` asking for the shard indexes in the sweep
 //! (`crate::compact::refspec()`): a listing in a store that holds no shard index brings in their
@@ -23,7 +30,7 @@
 
 use crate::support;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -88,6 +95,72 @@ fn old_store(test_box: &TestBox, host: &Path) -> PathBuf {
     old
 }
 
+/// Statuses of each store traced for their Git calls.
+const TRACED: usize = 5;
+
+/// The Git calls of [`TRACED`] statuses in `dir`, each with its own sweep, after one status
+/// not traced (a store's first status made about 20 calls more, as it saved its first listing):
+/// every call's arguments, with the test's directory and the store's name taken out, and how many
+/// calls and how many lines of input each status made.
+fn calls(test_box: &TestBox, dir: &Path) -> (BTreeSet<String>, Vec<[u64; 2]>) {
+    let root = test_box.path().to_str().unwrap().to_owned();
+    let store = dir.file_name().unwrap().to_str().unwrap().to_owned();
+    let mut shapes = BTreeSet::new();
+    let mut counts = Vec::with_capacity(TRACED);
+    status_time(test_box, dir);
+    support::sweeps_ended(dir);
+    for run in 0..TRACED {
+        let trace = test_box.path().join(format!("calls-{store}-{run}.jsonl"));
+        let (code, status) = result_json(
+            test_box
+                .bay(dir)
+                .arg("status")
+                .env("BAY_TEST_SWEPT_S", "0")
+                .env("BAY_TEST_GIT_TRACE", &trace),
+        );
+        assert_eq!(code, 0, "{status}");
+        // The sweep runs on to save the listing it built (G714): its calls are this status's.
+        support::sweeps_ended(dir);
+        let text = std::fs::read_to_string(&trace).unwrap();
+        let mut input = 0;
+        for line in text.lines() {
+            let call: serde_json::Value = serde_json::from_str(line).unwrap();
+            input += call["input"]["lines"].as_u64().unwrap_or(0);
+            shapes.insert(
+                call["args"]
+                    .to_string()
+                    .replace(&root, "~")
+                    .replace(&store, "STORE"),
+            );
+        }
+        counts.push([u64::try_from(text.lines().count()).unwrap(), input]);
+    }
+    (shapes, counts)
+}
+
+/// Asserts a status of `old` makes no Git call a status of `fresh` does not, and that its
+/// fewest calls and fewest lines of input (the objects a batch read) are no more than the most of
+/// `fresh`'s: the threads of one status may race for a read the other kept, so the count of
+/// either may be one more from run to run.
+fn same_calls(test_box: &TestBox, fresh: &Path, old: &Path) {
+    let (fresh_shapes, fresh_counts) = calls(test_box, fresh);
+    let (old_shapes, old_counts) = calls(test_box, old);
+    eprintln!("G970: calls a status, compacted {old_counts:?}, fresh {fresh_counts:?}");
+    let only_old: Vec<&String> = old_shapes.difference(&fresh_shapes).collect();
+    assert!(
+        only_old.is_empty(),
+        "a status of the compacted store made calls a fresh store's does not: {only_old:?}"
+    );
+    for (at, what) in ["calls", "lines of input"].into_iter().enumerate() {
+        let fewest_old = old_counts.iter().map(|count| count[at]).min().unwrap();
+        let most_fresh = fresh_counts.iter().map(|count| count[at]).max().unwrap();
+        assert!(
+            fewest_old <= most_fresh,
+            "a status of the compacted store made more {what} than a fresh store's (calls, lines of input): {old_counts:?} against {fresh_counts:?}"
+        );
+    }
+}
+
 /// How long one `bay status` in `dir` takes, with its own sweep.
 fn status_time(test_box: &TestBox, dir: &Path) -> Duration {
     let began = Instant::now();
@@ -138,7 +211,7 @@ fn a_status_with_compacted_changes_costs_what_a_fresh_one_does() {
     let runners = compacted(&test_box);
     let fresh = fresh_store(&test_box, &runners.host);
     let old = old_store(&test_box, &runners.host);
-    within_a_tenth(&test_box, &fresh, &old, runners.changes.len());
+    same_calls(&test_box, &fresh, &old);
     // AND a listing in a store of the compacted host that holds no shard index brings in none
     let plain = test_box.clone_of(&runners.host, "plain-store");
     status_time(&test_box, &plain);
@@ -220,6 +293,7 @@ fn a_status_with_50000_compacted_changes_costs_what_a_fresh_one_does() {
     }
     write_shards(&test_box, host, &shards);
     let old = old_store(&test_box, host);
+    same_calls(&test_box, &fresh, &old);
     within_a_tenth(&test_box, &fresh, &old, CHANGES + runners.changes.len());
     // AND a status of an old change still answers, from its one shard
     let id = like[0].trim_start_matches("refs/bay/changes/");
