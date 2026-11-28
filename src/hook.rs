@@ -568,7 +568,8 @@ impl Judge<'_> {
     }
 
     /// A marker, a chain or a request is deleted only by its compaction: the same push appends
-    /// its shard index with a record of the ref's target (§ 10a), and of a chain's or a request's
+    /// its shard index with a record of the ref's target (§ 10a), or the shard already records
+    /// that target (G966), and of a chain's or a request's
     /// record as that target holds it (G921, [`Judge::read_appended`]). Only a landed change that
     /// retention cut gives up its markers. A chain goes once its record says its change ended,
     /// landed or abandoned, and retention cut it; a request once its change's record, as this
@@ -581,7 +582,13 @@ impl Judge<'_> {
             Some(append) if !is_zero(&append.new) => self.appended(append)?,
             _ => Appended::default(),
         };
-        if records.get(&update.name) != Some(&update.old) {
+        // G966 (BACKLOG 385): or the shard, as this push leaves it, already records that target:
+        // an earlier push appended its record, and the ref was listed again after it.
+        let kept = match records.get(&update.name) {
+            Some(target) => *target == update.old,
+            None => self.recorded(&update.name)?.as_ref() == Some(&update.old),
+        };
+        if !kept {
             return Err(format!(
                 "is never deleted, except by its compaction into {index} in the same push"
             ));

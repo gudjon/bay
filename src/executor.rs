@@ -2726,8 +2726,14 @@ fn compaction(repo: &Repo, chains: &[HeldChain], over: &crate::compact::Over) ->
         Ok(None) => None,
         Ok(Some(pushed)) => {
             // BACKLOG 334: a compaction push's time is the one reading of what it costs.
+            // G966: a name its shard already recorded went with no record appended.
+            let recorded = if pushed.recorded > 0 {
+                format!(" ({} of them already recorded there)", pushed.recorded)
+            } else {
+                String::new()
+            };
             eprintln!(
-                "bay runner: compacted {} of at most {} names into {} in {:.1} s",
+                "bay runner: compacted {} of at most {} names into {}{recorded} in {:.1} s",
                 pushed.names.len(),
                 pushed.batch,
                 pushed.index,
@@ -2735,6 +2741,7 @@ fn compaction(repo: &Repo, chains: &[HeldChain], over: &crate::compact::Over) ->
             );
             Some(json!({
                 "compacted": pushed.names,
+                "already_recorded": pushed.recorded,
                 "index": pushed.index,
                 "batch": pushed.batch,
                 "push_ms": u64::try_from(pushed.took.as_millis()).unwrap_or(u64::MAX),

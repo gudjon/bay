@@ -747,6 +747,8 @@ fn refuse(record: &std::path::Path, names: &[&str], now: u64) {
 #[derive(Debug)]
 pub struct Pushed {
     pub names: Vec<String>,
+    /// G966: how many of `names` the shard already recorded, so only their refs went.
+    pub recorded: usize,
     pub index: String,
     pub batch: usize,
     pub took: std::time::Duration,
@@ -994,8 +996,9 @@ fn settle_held(
 /// A delete carries no lease of its own (BACKLOG 336: a lease is one more match against every
 /// remote ref, a name): the push sends the target the remote listed as the ref's old value, and
 /// the host's hook takes a delete only when the shard this push appends records that same target
-/// (`crate::hook`). A marker is create-only there, and a chain or a request moves only from the
-/// target this store holds, so the target the shard records is the one the delete removes. On a
+/// (`crate::hook`), or already records it (G966: a ref listed again after its compaction, which
+/// this push only deletes, with no shard commit when no name is new). A marker is create-only
+/// there, and a chain or a request moves only from the target this store holds, so the target the shard records is the one the delete removes. On a
 /// host without bay's hook a ref moved between the listing and the push is deleted at its new
 /// target while the shard records the old one.
 ///
@@ -1053,25 +1056,25 @@ pub fn run(
     moved.truncate(size);
     let index = format!("{INDEX_PREFIX}{chosen}");
     let parent = remote.get(&index).cloned();
-    let commit = append(&repo.git, signer, &index, parent.as_deref(), &moved)?;
-    let mut args = vec![
-        "push".to_owned(),
-        "-q".to_owned(),
-        "--atomic".to_owned(),
-        format!(
-            "--force-with-lease={index}:{}",
-            parent.as_deref().unwrap_or_default()
-        ),
-    ];
-    args.push(repo.remote().to_owned());
-    args.push(format!("{commit}:{index}"));
-    args.extend(moved.iter().map(|(name, _)| format!(":{name}")));
+    let fresh = unrecorded(&repo.git, parent.as_deref(), &moved)?;
+    let commit = (!fresh.is_empty())
+        .then(|| append(&repo.git, signer, &index, parent.as_deref(), &fresh))
+        .transpose()?;
+    let args = push_args(
+        repo.remote(),
+        &index,
+        parent.as_deref(),
+        commit.as_deref(),
+        &moved,
+    );
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let began = std::time::Instant::now();
     let pushed = repo.git.run(&args);
     let took = began.elapsed();
-    // A quick refusal (a lease another runner won) says nothing of what a push costs.
-    if (pushed.is_ok() || took > TARGET * 2)
+    // A quick refusal (a lease another runner won) says nothing of what a push costs, nor does a
+    // push of deletes only.
+    if commit.is_some()
+        && (pushed.is_ok() || took > TARGET * 2)
         && let Some(record) = &record
     {
         keep(record, moved.len(), took, crate::live::unix_now());
@@ -1097,18 +1100,71 @@ pub fn run(
         }
         said
     })?;
-    let mut lines = vec![format!("update {index} {commit}")];
-    lines.extend(moved.iter().map(|(name, _)| format!("delete {name}")));
-    let local = lines.join("\n") + "\n";
-    let _ = repo
-        .git
-        .run_with(&["update-ref", "--stdin"], &[], Some(local.as_bytes()));
+    settle_local(&repo.git, &index, commit.as_deref(), &moved);
     Ok(Some(Pushed {
+        recorded: moved.len() - fresh.len(),
         names: moved.into_iter().map(|(name, _)| name).collect(),
         index,
         batch: size,
         took,
     }))
+}
+
+/// G966 (BACKLOG 385): the names of `moved` the shard commit `parent` does not record at the
+/// target the remote lists. A name it records there is a ref listed again after its compaction:
+/// the push only deletes it and appends no record again, so no shard commit has its parent's
+/// tree, and a push of only such names moves no shard.
+fn unrecorded(
+    git: &Git,
+    parent: Option<&str>,
+    moved: &[(String, String)],
+) -> Result<Vec<(String, String)>, String> {
+    let Some(parent) = parent else {
+        return Ok(moved.to_vec());
+    };
+    let names: Vec<String> = moved.iter().map(|(name, _)| name.clone()).collect();
+    let recorded = recorded_in(git, parent, &names)?;
+    Ok(moved
+        .iter()
+        .filter(|(name, target)| recorded.get(name) != Some(target))
+        .cloned()
+        .collect())
+}
+
+/// The compaction push to `remote`, all or none: the shard commit `commit` onto `index`,
+/// leased on `parent`, when there is one (G966: a push of names the shard records only is their
+/// deletes), and the delete of each of `moved`.
+fn push_args(
+    remote: &str,
+    index: &str,
+    parent: Option<&str>,
+    commit: Option<&str>,
+    moved: &[(String, String)],
+) -> Vec<String> {
+    let mut args = vec!["push".to_owned(), "-q".to_owned(), "--atomic".to_owned()];
+    if let Some(commit) = commit {
+        args.push(format!(
+            "--force-with-lease={index}:{}",
+            parent.unwrap_or_default()
+        ));
+        args.push(remote.to_owned());
+        args.push(format!("{commit}:{index}"));
+    } else {
+        args.push(remote.to_owned());
+    }
+    args.extend(moved.iter().map(|(name, _)| format!(":{name}")));
+    args
+}
+
+/// This store's refs after a compaction push, in one `update-ref --stdin`: its shard index at
+/// `commit`, when the push made one, and each of `moved` deleted. Its fault is not the push's.
+fn settle_local(git: &Git, index: &str, commit: Option<&str>, moved: &[(String, String)]) {
+    let local: String = commit
+        .map(|commit| format!("update {index} {commit}\n"))
+        .into_iter()
+        .chain(moved.iter().map(|(name, _)| format!("delete {name}\n")))
+        .collect();
+    let _ = git.run_with(&["update-ref", "--stdin"], &[], Some(local.as_bytes()));
 }
 
 /// G923: a directory of this process's own under the store's `bay` state, removed when dropped:
