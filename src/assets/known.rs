@@ -140,6 +140,13 @@ impl Known {
         }
     }
 
+    /// The bytes the record holds for `path`, whatever its stat now: bay wrote or read them in
+    /// this folder.
+    #[must_use]
+    pub fn id_of(&self, path: &str) -> Option<&str> {
+        self.files.get(path).map(|(id, _)| id.as_str())
+    }
+
     /// Records that `path`, with `stat`, holds the bytes of `id`.
     pub fn learn(&mut self, path: &str, id: &str, stat: Stat) {
         self.files.insert(path.to_owned(), (id.to_owned(), stat));

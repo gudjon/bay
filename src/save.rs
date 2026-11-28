@@ -371,11 +371,14 @@ fn offload(
         .filter(|entry| !entry.tracked)
         .map(|entry| entry.path.clone())
         .collect();
+    // A pinned file the main checkout lacks is fetched again when it moves to a merge, never
+    // deleted (BACKLOG 384: a view's freeze alone drops a line).
     let done = crate::assets::offload(
         &plugin,
         root,
         &new,
         pins,
+        &[],
         &rule,
         &crate::assets::exclude_file(repo),
     )?;

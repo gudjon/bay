@@ -28,7 +28,10 @@
 //! New bytes at a path the manifest already names (BACKLOG 295) are an edit no `git status`
 //! lists, since Git neither tracks the file nor shows it. The same saves and freezes put them
 //! and replace the path's line ([`moved_in`]). A per-folder record of what bay last saw
-//! (`known`) keeps that to a hash of the files whose stat moved.
+//! (`known`) keeps that to a hash of the files whose stat moved. A pinned file that a view held
+//! and no longer holds is a delete, as Git lists none: the view's freeze drops its line
+//! ([`deleted_in`]). A main checkout gets a file it lacks back instead, so freeing disk there
+//! deletes nothing.
 //!
 //! The bytes come back wherever the tree is used (phase 2): a view gets each manifest file its
 //! declared paths cover when it is made; the main checkout gets the ones it lacks at `bay
@@ -988,9 +991,10 @@ pub fn exclude_file(repo: &Repo) -> std::path::PathBuf {
 }
 
 /// Before a view is frozen (`bay merge`, a checkpoint): offloads each file the view adds that
-/// Git does not track yet and that is over the policy's limit at main's tracking ref, and puts
-/// again each pinned file whose bytes moved ([`moved_in`]), so the freeze, which adds the
-/// view's files, writes the manifest and leaves the file out. Returns the offloaded paths.
+/// Git does not track yet and that is over the policy's limit at main's tracking ref, puts
+/// again each pinned file whose bytes moved ([`moved_in`]) and drops the line of each the view
+/// deleted ([`deleted_in`]), so the freeze, which adds the view's files, writes the manifest
+/// and leaves the file out. Returns the offloaded paths.
 ///
 /// # Errors
 ///
@@ -1019,7 +1023,16 @@ pub fn offload_view(repo: &Repo, view: &Path) -> Result<Vec<String>, String> {
         .map(str::to_owned)
         .collect();
     let pins = moved_in(repo, view)?;
-    let done = offload(&plugin, view, &new, &pins, &rule, &exclude_file(repo))?;
+    let deleted = deleted_in(view)?;
+    let done = offload(
+        &plugin,
+        view,
+        &new,
+        &pins,
+        &deleted,
+        &rule,
+        &exclude_file(repo),
+    )?;
     // The freeze that follows takes the manifest from the view's folder.
     if let Some(undo) = &done.undo {
         undo.keep();
@@ -1051,13 +1064,7 @@ pub fn moved_in(repo: &Repo, root: &Path) -> Result<Vec<Entry>, String> {
     if repo.config.plugin.assets.is_none() {
         return Ok(Vec::new());
     }
-    let lines = match std::fs::read_to_string(root.join(MANIFEST)) {
-        Ok(text) => parse(&text)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            manifest_at(&Git::new(root), "HEAD")?
-        }
-        Err(error) => return Err(format!("{MANIFEST} cannot be read: {error}")),
-    };
+    let lines = folder_lines(root)?;
     let mut known = known::Known::of(root);
     let mut earlier: Option<std::collections::BTreeSet<String>> = None;
     let mut moved = Vec::new();
@@ -1099,6 +1106,105 @@ pub fn moved_in(repo: &Repo, root: &Path) -> Result<Vec<Entry>, String> {
     }
     known.keep(root);
     Ok(moved)
+}
+
+/// BACKLOG 384 (a peer's finding, 2026-11-28: a change that deleted three offloaded files
+/// merged with their lines, as Git tracks none of them and no status names the delete): the
+/// pinned paths whose file is gone from the view at `root` while the folder's record ([`known`])
+/// holds the bytes of their line, so bay wrote or read those bytes there. A file the folder
+/// never held (a sparse view's, a record that is missing) keeps its line, and so does one whose
+/// record names other bytes: unknown is never a delete.
+///
+/// # Errors
+///
+/// The manifest cannot be read, or a file's state cannot be read.
+fn deleted_in(root: &Path) -> Result<Vec<String>, String> {
+    let known = known::Known::of(root);
+    let mut gone = Vec::new();
+    for line in folder_lines(root)? {
+        if known.id_of(&line.path) != Some(line.id.as_str()) {
+            continue;
+        }
+        match std::fs::symlink_metadata(root.join(&line.path)) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => gone.push(line.path),
+            Err(error) => return Err(format!("{} cannot be read: {error}", line.path)),
+        }
+    }
+    if gone.is_empty() {
+        return Ok(gone);
+    }
+    // A sparse set narrowed by hand takes its files away too: only a path the set still holds
+    // was deleted.
+    let held = sparse_held(root)?;
+    gone.retain(|path| {
+        held.as_ref()
+            .is_none_or(|held| held.iter().any(|outer| crate::inputs::within(outer, path)))
+    });
+    Ok(gone)
+}
+
+/// The paths the sparse set of the view at `root` holds, or `None` when the view is full and
+/// holds every path (`git sparse-checkout list` answers non-zero, as
+/// [`crate::view::undeclared_paths`] reads it). A set with a pattern bay does not write
+/// ([`crate::view::sparse_pattern`]: a leading `/` and every wildcard escaped), such as a
+/// negation, holds no path here: unknown is never a delete.
+///
+/// # Errors
+///
+/// A git fault.
+fn sparse_held(root: &Path) -> Result<Option<Vec<String>>, String> {
+    let (code, list, _) = Git::new(root)
+        .run_status(&["sparse-checkout", "list"])
+        .map_err(|error| error.message())?;
+    if code != 0 {
+        return Ok(None);
+    }
+    let patterns: Vec<&str> = list
+        .lines()
+        .map(str::trim)
+        .filter(|pattern| !pattern.is_empty())
+        .collect();
+    if !patterns.iter().all(|pattern| bay_pattern(pattern)) {
+        return Ok(Some(Vec::new()));
+    }
+    Ok(Some(
+        patterns
+            .into_iter()
+            .map(crate::view::pattern_path)
+            .collect(),
+    ))
+}
+
+/// Whether `pattern` is one [`crate::view::sparse_pattern`] writes: a leading `/` and every
+/// wildcard escaped.
+fn bay_pattern(pattern: &str) -> bool {
+    let Some(rest) = pattern.strip_prefix('/') else {
+        return false;
+    };
+    let mut characters = rest.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '\\' => {
+                characters.next();
+            }
+            '*' | '?' | '[' => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// The manifest lines of the folder at `root`: its own file, or the commit it stands on when a
+/// view's sparse set leaves the file out.
+fn folder_lines(root: &Path) -> Result<Vec<Entry>, String> {
+    match std::fs::read_to_string(root.join(MANIFEST)) {
+        Ok(text) => parse(&text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            manifest_at(&Git::new(root), "HEAD")
+        }
+        Err(error) => Err(format!("{MANIFEST} cannot be read: {error}")),
+    }
 }
 
 /// Every `<identity> <path>` a manifest line in the history of `git`'s `HEAD` ever named.
@@ -1184,8 +1290,8 @@ impl Drop for Undo {
 /// Offloads each of `paths` (relative to `work_root`, files that exist) over `limit_bytes`,
 /// and each of `pins` ([`moved_in`]) whatever its size: puts it, writes its line in
 /// `work_root`'s manifest (replacing a line of the same path), and names it in `exclude` (the
-/// clone's `info/exclude`), so Git leaves the file alone there. The manifest is written only
-/// when a line changed.
+/// clone's `info/exclude`), so Git leaves the file alone there. Drops the line of each of
+/// `deleted` ([`deleted_in`]). The manifest is written only when a line changed.
 ///
 /// # Errors
 ///
@@ -1195,6 +1301,7 @@ pub fn offload(
     work_root: &Path,
     paths: &[String],
     pins: &[Entry],
+    deleted: &[String],
     rule: &Rule<'_>,
     exclude: &Path,
 ) -> Result<Offloaded, String> {
@@ -1230,7 +1337,7 @@ pub fn offload(
             path: pin.path.clone(),
         });
     }
-    if offloaded.entries.is_empty() {
+    if offloaded.entries.is_empty() && deleted.is_empty() {
         return Ok(offloaded);
     }
     let manifest = work_root.join(MANIFEST);
@@ -1255,6 +1362,7 @@ pub fn offload(
     let mut next: Vec<Entry> = current
         .into_iter()
         .filter(|entry| !offloaded.entries.iter().any(|new| new.path == entry.path))
+        .filter(|entry| !deleted.contains(&entry.path))
         .collect();
     next.extend(offloaded.entries.iter().cloned());
     std::fs::write(&manifest, text(&next))
@@ -1300,7 +1408,19 @@ fn glob_escape(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, is_id, merge3, parse, text};
+    use super::{Entry, bay_pattern, is_id, merge3, parse, text};
+
+    /// G972: a sparse pattern bay writes holds its path; a negation, a wildcard or a pattern with
+    /// no leading `/` is one bay did not write, so the set cannot tell what it holds.
+    #[test]
+    fn a_sparse_pattern_bay_writes_is_told_from_a_hand_written_one() {
+        for pattern in ["/video/", "/src/a.rs", "/app/\\[org\\]/", "/a\\*b/"] {
+            assert!(bay_pattern(pattern), "{pattern}");
+        }
+        for pattern in ["!/video/clip.mov", "/*", "/video/*.mov", "src/", "/a[bc]/"] {
+            assert!(!bay_pattern(pattern), "{pattern}");
+        }
+    }
 
     /// Two changes that each add a file merge; a path both changed differently does not.
     #[test]
