@@ -22,16 +22,14 @@ use support::{TestBox, result_json, unchecked_files};
 
 const CONFIG: &str = "main = \"main\"\n\n[[target]]\nname = \"staging\"\n";
 
-/// The git spawns of bay's own process that `trace` shows.
+/// The git spawns of bay's own process that `trace` shows: the status's, not its sweep's, which
+/// the trace names by the status's pid. G971: the sweep builds no listing beside the read's, so
+/// only the read's own sections are in flight at one time.
 fn own_spawns(trace: &str) -> Vec<Value> {
-    let lines: Vec<Value> = trace
+    trace
         .lines()
         .map(|line| serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {line}")))
-        .collect();
-    let pid = lines.first().map(|line| line["pid"].clone());
-    lines
-        .into_iter()
-        .filter(|line| Some(&line["pid"]) == pid.as_ref())
+        .filter(|line: &Value| line["process"] == line["pid"])
         .collect()
 }
 
@@ -110,7 +108,7 @@ fn a_status_reads_its_sections_side_by_side() {
     let trace = std::fs::read_to_string(&trace).expect("the trace was written");
     let most = most_logs_in_flight(&trace);
     assert!(
-        most >= 3,
+        most >= 2,
         "at most {most} logs were in flight at one time, so the sections ran one after another"
     );
 }

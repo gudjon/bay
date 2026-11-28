@@ -76,6 +76,8 @@ pub fn status(dir: &Path, change: Option<&str>, deadline: Duration) -> BayResult
         return saved;
     }
     let mut result = run(dir, change, deadline).unwrap_or_else(BayResult::failed);
+    // G971: a read that left before its listing leaves the listing to its sweep.
+    crate::sweeper::listing_saved_here(false);
     crate::saved::refreshed(dir, change);
     unchanged(dir, change, &mut result);
     trim_outside_own_checkout(dir, change, &mut result);
@@ -1219,9 +1221,22 @@ pub fn sweep_child(dir: &Path, change: Option<&str>) {
         // The read that started this sweep may have left: then no one reads the answer.
         let _ = writeln!(out, "{answer}").and_then(|()| out.flush());
     }
-    if let Some(then) = then {
+    if let Some(then) = then
+        && !reader_saves()
+    {
         then();
     }
+}
+
+/// G971: whether the read that started this sweep took its answer and saves the listing itself:
+/// one line on stdin, [`crate::sweeper::TAKEN`]. A sweep no read started reads nothing
+/// ([`crate::sweeper::READER_ENV`] unset), and a read that left closes stdin.
+fn reader_saves() -> bool {
+    if std::env::var_os(crate::sweeper::READER_ENV).is_none() {
+        return false;
+    }
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).is_ok() && line == crate::sweeper::TAKEN
 }
 
 /// What a sweep did, and the work it leaves for after its answer.
@@ -1287,7 +1302,8 @@ fn swept_answer<'a>(dir: &'a Path, change: Option<&str>) -> (Value, Then<'a>) {
     };
     lock.end();
     // G714: the listing of the store this sweep settled is saved for the reads after it. The
-    // sweep's answer is the read's, which may be waiting: it goes first.
+    // sweep's answer is the read's, which may be waiting: it goes first. G971: a read that took
+    // it and saves its own listing says so, and the sweep builds none ([`reader_saves`]).
     if let Some((repo, refreshed)) = settled.filter(|_| change.is_none()) {
         return (
             answer,
@@ -1306,6 +1322,10 @@ fn save_listing(dir: &Path, repo: &Repo, refreshed: Refreshed) {
     let Some(before) = crate::saved::Before::of(dir, None, true) else {
         return;
     };
+    // G971: the listing keeps its ref reads, as a read's listing does (G969): the store stands as
+    // this sweep's settle left it (a measurement, 2026-11-28: the listing of a sweep whose read
+    // left at its deadline read the registry's tip 7 times more, of the sweep's 50 Git calls).
+    let _kept = crate::git::ref_reads_kept();
     if let Ok(result) = listing(dir, None, repo, refreshed) {
         before.save(&result, false);
     }
@@ -1462,14 +1482,6 @@ fn settle_swept(
 
 fn run(dir: &Path, change: Option<&str>, deadline: Duration) -> Result<BayResult, String> {
     let started = Instant::now();
-    // G714: a listing's answer is saved for the reads after it, stamped with the store before it.
-    // Only a listing in a store's own checkout, read with a deadline, is served again while the
-    // store stands still (G714), so only it pays for the stamp of the store.
-    let before = timed("saved_stamp", || {
-        let stamped =
-            !deadline.is_zero() && change.is_none() && crate::saved::own_checkout(dir).is_some();
-        crate::saved::Before::of(dir, change, stamped)
-    });
     let swept = timed("fetch_or_local_read", || {
         fetch_swept(dir, change, started, started + deadline)
     });
@@ -1488,13 +1500,23 @@ fn run(dir: &Path, change: Option<&str>, deadline: Duration) -> Result<BayResult
             (repo, refreshed)
         }
     };
+    // G714: a listing's answer is saved for the reads after it, stamped with the store before it.
+    // Only a listing in a store's own checkout, read with a deadline, is served again while the
+    // store stands still (G714), so only it pays for the stamp of the store. G971: stamped after
+    // the read's sweep, which records itself: a stamp before it never matched, so the read's save
+    // never held, and its sweep built the same listing again to save it.
+    let saves = timed("saved_stamp", || {
+        let stamped =
+            !deadline.is_zero() && change.is_none() && crate::saved::own_checkout(dir).is_some();
+        crate::saved::Before::of(dir, change, stamped)
+    });
     // G778: every read saves its answer for the next `--deadline 0` read of the same thing; only
     // a listing in a store's own checkout is served again by a read that waits (G714).
     let stale = refreshed.stale.is_some()
         || deadline.is_zero()
         || change.is_some()
         || crate::saved::own_checkout(dir).is_none();
-    let saves = before;
+    crate::sweeper::listing_saved_here(saves.is_some() && !stale);
     // G739: the listing keeps its ref reads too: the store stands as the read above left it.
     let kept = crate::git::ref_reads_kept();
     let result = timed("listing", || listing(dir, change, &repo, refreshed))?;

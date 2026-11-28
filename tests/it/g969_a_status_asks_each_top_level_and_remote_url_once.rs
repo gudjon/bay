@@ -6,8 +6,9 @@
 //! before it.
 //!
 //! Guards to mutate: in `src/git.rs`, `Git::run_bytes_for` asking Git each top level, and a
-//! process asks one more than once; `ref_read` taking no `remote get-url`, and a process asks one
-//! URL more than once.
+//! process asks one more than once. Since G971 no process of this status asks a URL twice, so
+//! `ref_read` taking a `remote get-url` is guarded by the unit test
+//! `a_remote_url_read_is_kept_as_a_ref_read`.
 
 #![cfg(unix)]
 

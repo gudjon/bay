@@ -3336,7 +3336,7 @@ fn wait_until(
 mod tests {
     use super::{
         Git, GitError, LISTED_PATH_BYTES, batch_missing, bound_for, fetch_raced, host_unreached,
-        never_connected, path_chunks, run_bounded_for, tree_path,
+        never_connected, path_chunks, ref_read, run_bounded_for, tree_path,
     };
     use crate::result::{GIT_CALL_TIMEOUT, GIT_NETWORK_TIMEOUT};
     use std::process::Command;
@@ -3585,6 +3585,14 @@ mod tests {
         assert!(missing.is_err(), "{missing:?}");
         let missing = git.is_ancestor(&first, &absent);
         assert!(missing.is_err(), "{missing:?}");
+    }
+
+    /// G969: a remote's URL read is kept as a ref read is, so it keeps the ref reads kept before
+    /// it; a command that may change the URL is not.
+    #[test]
+    fn a_remote_url_read_is_kept_as_a_ref_read() {
+        assert!(ref_read(&["remote", "get-url", "origin"]));
+        assert!(!ref_read(&["remote", "set-url", "origin", "elsewhere"]));
     }
 
     /// G104b: the absent names of a `cat-file --batch` answer are its `missing` lines, never a

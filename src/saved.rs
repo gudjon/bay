@@ -14,9 +14,9 @@
 //! An answer is served only while it is young ([`SAVED_MAX_S`]: what the store holds stands still,
 //! but a lease, a presence and a talk's due time are judged against the clock), by the bay that
 //! saved it, to the actor it was built for, in the checkout it was built in (never a view), and
-//! with the sweep record it was built after. It is saved by the sweep that settled the store and
-//! by a listing that read the store whole; never one that answered stale, and never a talk accept,
-//! which happened once.
+//! with the sweep record it was built after. It is saved by a listing that read the store whole,
+//! and by the sweep that settled the store when its read did not save one (G971); never one that
+//! answered stale, and never a talk accept, which happened once.
 
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;

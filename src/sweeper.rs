@@ -14,9 +14,10 @@
 //! runs one at a time, and it ends by the git calls' own timeouts. A read that finds a sweep
 //! running waits for that one ([`wait_ended`]) and starts none.
 
-use std::io::BufRead as _;
+use std::io::{BufRead as _, Write as _};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -50,6 +51,36 @@ pub enum Answer {
     Failed(String),
 }
 
+/// G971 (BACKLOG 388, a measurement, 2026-11-28: a listing status built its listing twice at once,
+/// in the read and in its sweep, about 40 of its 95 Git calls, and the read's save never held, as
+/// its stamp was taken before the sweep recorded itself): set on the sweep a read starts. After its
+/// answer, before it builds the listing to save, the sweep reads one line on stdin, and builds none
+/// when the read says it saves the listing itself (`taken`). A read that left, or took no answer,
+/// closes stdin, and the sweep saves the listing as before.
+pub const READER_ENV: &str = "BAY_SWEEP_READER";
+
+/// The line a read writes to its sweep when it saves the listing itself ([`READER_ENV`]).
+pub const TAKEN: &str = "taken\n";
+
+/// The stdin of the sweep whose `done` answer this process took, until the read says whether it
+/// saves the listing itself ([`listing_saved_here`]).
+static TAKEN_FROM: Mutex<Option<ChildStdin>> = Mutex::new(None);
+
+/// G971: tells the sweep whose answer this read took whether the read saves the listing itself
+/// (`saves`), so the sweep builds none, or not, so the sweep saves it. Best effort: a sweep that
+/// reads nothing has ended.
+pub fn listing_saved_here(saves: bool) {
+    let stdin = TAKEN_FROM
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(mut stdin) = stdin
+        && saves
+    {
+        let _ = stdin.write_all(TAKEN.as_bytes());
+    }
+}
+
 /// Starts `bay sweep` on the repository at `dir` and leaves it running, for a read served from
 /// the store past its sweep's window (G710, G837): what the read says of the sweep.
 #[must_use]
@@ -71,9 +102,10 @@ pub fn start(dir: &Path, change: Option<&str>, until: Option<Instant>) -> Answer
     let mut cmd = Command::new(bay);
     cmd.arg("-C").arg(dir).arg("sweep");
     cmd.args(change);
-    cmd.stdin(Stdio::null())
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::null())
+        .env(READER_ENV, "1");
     crate::git::trace_child(&mut cmd);
     // Its own process group: a signal to the caller's group does not stop it mid-sweep.
     crate::platform::detach(&mut cmd);
@@ -82,6 +114,7 @@ pub fn start(dir: &Path, change: Option<&str>, until: Option<Instant>) -> Answer
     };
     let pid = child.id();
     let out = child.stdout.take();
+    let stdin = child.stdin.take();
     crate::platform::reap(child);
     let Some(out) = out else {
         return Answer::Lost;
@@ -98,7 +131,13 @@ pub fn start(dir: &Path, change: Option<&str>, until: Option<Instant>) -> Answer
             .ok(),
         None => answer.recv().ok(),
     };
-    line.map_or(Answer::Late(pid), |line| parse(&line))
+    let answer = line.map_or(Answer::Late(pid), |line| parse(&line));
+    // G971: a read that took the sweep's answer says later whether it saves the listing; any
+    // other answer leaves the sweep to save it.
+    if matches!(answer, Answer::Done { .. }) {
+        *TAKEN_FROM.lock().unwrap_or_else(PoisonError::into_inner) = stdin;
+    }
+    answer
 }
 
 fn parse(line: &str) -> Answer {
