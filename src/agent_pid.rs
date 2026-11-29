@@ -61,15 +61,9 @@ pub fn session_of_caller(common: &Path) -> Option<String> {
     for _ in 0..MAX_DEPTH {
         let process = process(pid)?;
         if pid != std::process::id()
-            && let Ok(text) = std::fs::read_to_string(dir(common).join(pid.to_string()))
+            && let Some(session) = named(common, pid, &process.start)
         {
-            let mut lines = text.lines();
-            if lines.next() == Some(process.start.as_str())
-                && let Some(session) = lines.next()
-                && crate::session::SessionId::parse(session).is_some()
-            {
-                return Some(session.to_owned());
-            }
+            return Some(session);
         }
         if process.parent <= 1 {
             return None;
@@ -77,6 +71,21 @@ pub fn session_of_caller(common: &Path) -> Option<String> {
         pid = process.parent;
     }
     None
+}
+
+/// The session a hook named against the process `pid` that started at `start`, in the
+/// repository whose git common directory is `common`; `None` when no hook named it, or one
+/// named an earlier process of that pid.
+fn named(common: &Path, pid: u32, start: &str) -> Option<String> {
+    let text = std::fs::read_to_string(dir(common).join(pid.to_string())).ok()?;
+    let mut lines = text.lines();
+    if lines.next() != Some(start) {
+        return None;
+    }
+    lines
+        .next()
+        .filter(|session| crate::session::SessionId::parse(session).is_some())
+        .map(str::to_owned)
 }
 
 /// G873: this process's agent: its pid and its start time; `None` with no agent's process above
@@ -152,11 +161,12 @@ fn process(_pid: u32) -> Option<Process> {
 const TREE_DEPTH: usize = 64;
 
 /// G985: the processes whose working directory is in `tree`, other than this command's own,
-/// each with its name. Its own are its ancestors and every process below its agent's process
-/// (a session's shells, tools and their children). `None` where this system cannot list
-/// working directories. A process of another user is not seen.
+/// each with its name. Its own are its ancestors and, when a hook named its agent's process in
+/// the repository whose git common directory is `common`, every process below that one (a
+/// session's shells, tools and their children). `None` where this system cannot list working
+/// directories. A process of another user is not seen.
 #[must_use]
-pub fn others_in(tree: &Path) -> Option<Vec<(u32, String)>> {
+pub fn others_in(tree: &Path, common: &Path) -> Option<Vec<(u32, String)>> {
     let me = std::process::id();
     let mut ancestors = vec![me];
     let mut pid = me;
@@ -169,7 +179,12 @@ pub fn others_in(tree: &Path) -> Option<Vec<(u32, String)>> {
             _ => break,
         }
     }
-    let agent = agent_of(me).map(|(pid, _)| pid);
+    // G992: only a process a hook named is an agent's. Under a terminal multiplexer (a tmux
+    // pane, a job it runs) the nearest ancestor that is no shell is the multiplexer, and the
+    // processes of every other pane are below it.
+    let agent = agent_of(me)
+        .filter(|(pid, process)| named(common, *pid, &process.start).is_some())
+        .map(|(pid, _)| pid);
     let below_agent = |pid: u32| -> bool {
         let Some(agent) = agent else {
             return false;
@@ -192,6 +207,39 @@ pub fn others_in(tree: &Path) -> Option<Vec<(u32, String)>> {
         .collect();
     others.sort_unstable();
     Some(others)
+}
+
+/// G992: whether the process `pid`, which the system names `name`, runs this program's file
+/// (a file replaced since the process started reads as `<path> (deleted)`). Any program may
+/// be named like this one, so the name alone does not say.
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn runs_this_program(pid: u32, _name: &str) -> bool {
+    fn file(path: PathBuf) -> PathBuf {
+        let kept = path
+            .to_str()
+            .and_then(|text| text.strip_suffix(" (deleted)"))
+            .map(PathBuf::from);
+        kept.unwrap_or(path)
+    }
+    match (
+        std::fs::read_link(format!("/proc/{pid}/exe")),
+        std::env::current_exe(),
+    ) {
+        (Ok(theirs), Ok(mine)) => file(theirs) == file(mine),
+        _ => false,
+    }
+}
+
+/// G992: whether the process `pid`, which the system names `name`, runs this program: here,
+/// where the file a process runs is not read, by the name of this program's file.
+#[cfg(not(target_os = "linux"))]
+#[must_use]
+pub fn runs_this_program(_pid: u32, name: &str) -> bool {
+    std::env::current_exe().ok().is_some_and(|exe| {
+        exe.file_name()
+            .is_some_and(|file| file == std::ffi::OsStr::new(name))
+    })
 }
 
 /// Every process's pid and working directory that this user may read.

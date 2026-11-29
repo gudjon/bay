@@ -11,7 +11,8 @@
 //! - the tracked files are as HEAD has them (an untracked file Git would overwrite stops the
 //!   move in Git itself);
 //! - main contains HEAD, so no commit of the worktree's own is left behind;
-//! - no process outside the session's own runs in the worktree (`agent_pid::others_in`);
+//! - no process outside the session's own runs in the worktree (`agent_pid::others_in`); a
+//!   process is the session's only below the agent's process its hook named (G992);
 //! - at a session's start, main is at most [`MOST_FILES`] changed files ahead, so the move ends
 //!   well inside the hook's time; `bay follow` moves any distance.
 //!
@@ -34,9 +35,6 @@ const MARKER: &str = "bay-follow";
 
 /// The most changed files a session's start moves the worktree across.
 pub const MOST_FILES: usize = 10_000;
-
-/// The name the system gives a process of bay itself.
-const BAY_PROCESS: &str = "bay";
 
 /// How long `bay follow`'s own move may take.
 const MOVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
@@ -243,14 +241,35 @@ fn move_to_main(
                     to: tip,
                     commits,
                 },
-                Ok((_, _, stderr)) => Outcome::Held(format!(
-                    "Git refused the move: {}",
-                    stderr.lines().next().unwrap_or("no reason given")
-                )),
+                Ok((_, _, stderr)) => {
+                    Outcome::Held(format!("Git refused the move: {}", refusal(&stderr)))
+                }
                 Err(error) => Outcome::Held(format!("Git did not move it: {}", error.message())),
             }
         }
         Err(why) => Outcome::Held(why),
+    }
+}
+
+/// G992: Git's reason for refusing a move, on one line: its first line and, when Git lists
+/// paths (one to a line, after a tab), how many and the first.
+fn refusal(stderr: &str) -> String {
+    let first = stderr.lines().next().unwrap_or("no reason given");
+    let first = first
+        .strip_prefix("error: ")
+        .unwrap_or(first)
+        .trim_end_matches(':');
+    let paths: Vec<&str> = stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix('\t'))
+        .collect();
+    match paths.first() {
+        None => first.to_owned(),
+        Some(path) => format!(
+            "{first}: {} path{} (first: {path})",
+            paths.len(),
+            if paths.len() == 1 { "" } else { "s" }
+        ),
     }
 }
 
@@ -325,11 +344,12 @@ fn judge(
         ));
     }
     // bay's own processes (a runner, a waiting `bay merge`) read no file of the worktree once
-    // they run, so a follow disturbs none of them.
-    let others: Vec<(u32, String)> = crate::agent_pid::others_in(&place.top)
+    // they run, so a follow disturbs none of them. G992: known by the file they run, not by
+    // their name.
+    let others: Vec<(u32, String)> = crate::agent_pid::others_in(&place.top, &repo.common_dir)
         .ok_or_else(|| "this system cannot list the processes in this worktree".to_owned())?
         .into_iter()
-        .filter(|(_, name)| name != BAY_PROCESS)
+        .filter(|(pid, name)| !crate::agent_pid::runs_this_program(*pid, name))
         .collect();
     if let Some((pid, name)) = others.first() {
         let one = others.len() == 1;
@@ -383,5 +403,22 @@ mod tests {
         assert_eq!(held.field().unwrap().0, "follow_held");
         assert_eq!(Outcome::Current.text(), "");
         assert!(Outcome::Current.field().is_none());
+    }
+
+    #[test]
+    fn a_refusal_says_how_many_paths_are_in_the_way_and_the_first() {
+        let stderr = "error: The following untracked working tree files would be overwritten by \
+                      checkout:\n\tsrc/b.rs\n\tsrc/c.rs\nPlease move or remove them before you switch \
+                      branches.\nAborting\n";
+        assert_eq!(
+            refusal(stderr),
+            "The following untracked working tree files would be overwritten by checkout: 2 \
+             paths (first: src/b.rs)"
+        );
+        assert_eq!(
+            refusal("fatal: reference is not a tree: abc\n"),
+            "fatal: reference is not a tree: abc"
+        );
+        assert_eq!(refusal(""), "no reason given");
     }
 }

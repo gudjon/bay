@@ -11,7 +11,14 @@
 //! - `src/follow.rs` `judge`: drop the tracked-files check (a changed file is carried along).
 //! - `src/agent_pid.rs` `others_in`: return an empty list (a process in the tree is disturbed).
 //! - `src/session.rs` `notices`: drop the `follow::at_start` call (the worktree stays behind).
-//! - `src/follow.rs` `judge`: drop the `BAY_PROCESS` filter (a waiting merge holds the worktree).
+//! - `src/follow.rs` `judge`: drop the filter of bay's own processes (a waiting bay holds the
+//!   worktree).
+//! - `src/agent_pid.rs` `others_in`: own what runs below an agent's process no hook named (G992:
+//!   a terminal multiplexer's job moves a worktree another pane works in).
+//! - `src/follow.rs` `judge`: know bay's own processes by their name (G992: a program only named
+//!   bay is let through).
+//! - `src/follow.rs` `move_to_main`: keep only Git's first line (G992: the held line names no
+//!   path).
 //! - `src/git.rs` `output`: keep the ref reads past a command that may move a ref (the session's
 //!   start reads HEAD from before the move and is told its instruction files are behind).
 
@@ -142,6 +149,46 @@ impl Drop for Stranger {
     }
 }
 
+/// A child of this test, stopped on drop.
+struct Kept(std::process::Child);
+
+impl Kept {
+    /// A `bay` of this build that waits in `dir`: a hook reading a payload that never comes.
+    fn bay(test_box: &TestBox, dir: &Path) -> Self {
+        Self(
+            test_box
+                .bay_process(dir)
+                .current_dir(dir)
+                .args(["hook", "session.start"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    }
+
+    /// `sleep` in `dir`.
+    fn sleep(dir: &Path) -> Self {
+        Self(
+            std::process::Command::new("sleep")
+                .arg("120")
+                .current_dir(dir)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[test]
 fn a_following_worktree_moves_now_and_at_each_session_start() {
     let (test_box, repo, tree, tip) = behind();
@@ -250,11 +297,62 @@ fn a_process_no_session_owns_holds_the_worktree_until_it_ends() {
 #[test]
 fn a_process_of_bay_itself_does_not_hold_the_worktree() {
     let (test_box, _repo, tree, tip) = behind();
-    let bay = Stranger::bay(&tree, &tree.with_file_name("programs"));
+    let bay = Kept::bay(&test_box, &tree);
     let result = test_box.bay_ok(&tree, &["follow"]);
     assert_eq!(result["detail"]["followed"]["to"], tip.as_str(), "{result}");
     assert_eq!(head(&test_box, &tree), tip);
     drop(bay);
+}
+
+/// G992 (T5): bay's own processes are known by the file they run. Any program may take the name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_only_named_bay_holds_the_worktree() {
+    let (test_box, _repo, tree, tip) = behind();
+    let named = Stranger::bay(&tree, &tree.with_file_name("programs"));
+    let result = test_box.bay_ok(&tree, &["follow"]);
+    let held = result["detail"]["follow_held"].as_str().unwrap_or_default();
+    assert!(held.starts_with("1 other process runs here"), "{result}");
+    assert!(held.contains(&format!("{} bay", named.0)), "{result}");
+    assert_ne!(head(&test_box, &tree), tip);
+}
+
+/// G992 (T6): from a terminal multiplexer's job, the nearest ancestor that is no shell is the
+/// multiplexer, and the other panes' processes are below it. Here this test is that ancestor:
+/// until a hook names it as an agent's process, what runs below it is not the command's own.
+#[test]
+fn a_process_below_an_ancestor_no_hook_named_holds_the_worktree() {
+    let (test_box, _repo, tree, tip) = behind();
+    let pane = Kept::sleep(&tree);
+    let result = test_box.bay_ok(&tree, &["follow"]);
+    let held = result["detail"]["follow_held"].as_str().unwrap_or_default();
+    assert!(held.starts_with("1 other process runs here"), "{result}");
+    assert!(held.contains(&pane.0.id().to_string()), "{result}");
+    assert_ne!(head(&test_box, &tree), tip);
+
+    // A session's hook names this test as its agent's process: what runs below it is the
+    // session's own, and the session's start moves the worktree.
+    let out = start(&test_box, &tree, "s-1");
+    assert!(out.contains("bay: this worktree followed main"), "{out}");
+    assert_eq!(head(&test_box, &tree), tip);
+    drop(pane);
+}
+
+/// G992 (T2c): the held line says how many paths Git would overwrite, and the first.
+#[test]
+fn a_move_git_refuses_says_which_paths_are_in_the_way() {
+    let (test_box, repo, tree, _tip) = behind();
+    let tip = test_box.seed_trunk(
+        &repo,
+        &[("src/b.rs", "fn b() {}\n"), ("src/c.rs", "fn c() {}\n")],
+    );
+    std::fs::write(tree.join("src/b.rs"), "mine\n").unwrap();
+    std::fs::write(tree.join("src/c.rs"), "mine\n").unwrap();
+    let result = test_box.bay_ok(&tree, &["follow"]);
+    let held = result["detail"]["follow_held"].as_str().unwrap_or_default();
+    assert!(held.starts_with("Git refused the move: "), "{result}");
+    assert!(held.ends_with(": 2 paths (first: src/b.rs)"), "{result}");
+    assert_ne!(head(&test_box, &tree), tip.trim());
 }
 
 #[test]
