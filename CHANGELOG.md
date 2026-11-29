@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.66
+
+- A follow counts every process below a bay process as that process's own: bay's Git reads never hold a move.
+- Before, a follow run inside the worktree was held by its own Git child.
+- Evidence notes are written as compact JSON on one line. Pretty printing added about a fifth to each note.
+- A pretty note from an older bay still reads: records are signed over their canonical JSON, not the note.
+
 ## 0.7.65
 
 - A follow counts the processes below an agent's process as its own only when a hook named that process.

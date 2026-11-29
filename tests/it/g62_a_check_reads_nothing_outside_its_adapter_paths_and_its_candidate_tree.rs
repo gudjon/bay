@@ -71,7 +71,7 @@ fn land(test_box: &TestBox, view: &Path) -> (i32, serde_json::Value) {
 fn assert_ran_in(test_box: &TestBox, repo: &Path, sandbox: &str, landed: &serde_json::Value) {
     let records = records(test_box, repo);
     assert!(
-        records.contains(&format!("\"sandbox\": \"{sandbox}\"")),
+        records.contains(&format!("\"sandbox\":\"{sandbox}\"")),
         "no evidence record from a {sandbox} run: {landed}\n{records}"
     );
 }

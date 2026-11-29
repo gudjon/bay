@@ -616,7 +616,10 @@ pub fn append(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<(), 
         ));
     }
     records.push(record.clone());
-    let mut text = serde_json::to_string_pretty(&records).map_err(|error| error.to_string())?;
+    // BACKLOG 409: compact, one line. Every store fetches every note, and pretty printing added
+    // about a fifth to each. A record is signed over its canonical JSON, never over the note's
+    // text, so a note an older bay wrote pretty reads the same.
+    let mut text = serde_json::to_string(&records).map_err(|error| error.to_string())?;
     text.push('\n');
     git.run_with(
         &[
@@ -1977,5 +1980,52 @@ mod tests {
         assert_eq!(super::producer_records(&git, "ci", two).unwrap().len(), 1);
         assert_eq!(super::records_for(&git, one).unwrap(), vec![passed]);
         assert_eq!(super::records_for(&git, two).unwrap(), Vec::new());
+    }
+
+    /// BACKLOG 409: a note is one line of compact JSON, and a note an older bay wrote pretty
+    /// still reads.
+    ///
+    /// Mutant: `append` writes `to_string_pretty` (the note spans lines).
+    #[test]
+    fn a_note_is_one_line_of_json_and_a_pretty_one_still_reads() {
+        use crate::change::RECORD_IDENTITY;
+        let dir = tempfile::TempDir::new().unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(dir.path())
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let git = crate::git::Git::new(dir.path());
+        let tree = git.run_with(&["mktree"], &[], Some(b"")).unwrap();
+        let tree = tree.trim();
+        let mut first = record("ci/1", "x", "c", Verdict::Pass);
+        first.subject.tree = tree.to_owned();
+        let mut second = record("ci/2", "x", "c", Verdict::Pass);
+        second.subject.tree = tree.to_owned();
+        super::append(&git, "ci", &first).unwrap();
+        super::append(&git, "ci", &second).unwrap();
+        let note = git
+            .run(&["notes", "--ref=refs/notes/bay/evidence/ci", "show", tree])
+            .unwrap();
+        assert_eq!(note.trim_end().lines().count(), 1, "{note}");
+        let both = vec![first, second];
+        assert_eq!(super::producer_records(&git, "ci", tree).unwrap(), both);
+        let pretty = serde_json::to_string_pretty(&both).unwrap() + "\n";
+        git.run_with(
+            &[
+                "notes",
+                "--ref=refs/notes/bay/evidence/ci",
+                "add",
+                "-f",
+                "-F",
+                "-",
+                tree,
+            ],
+            RECORD_IDENTITY,
+            Some(pretty.as_bytes()),
+        )
+        .unwrap();
+        assert_eq!(super::producer_records(&git, "ci", tree).unwrap(), both);
     }
 }

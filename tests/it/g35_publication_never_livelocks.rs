@@ -1129,10 +1129,7 @@ fn a_worker_with_the_wrong_capabilities_is_not_a_substitute() {
             )
         })
         .collect();
-    assert!(
-        evidence.contains("\"environment\": \"env-b\""),
-        "{evidence}"
-    );
+    assert!(evidence.contains("\"environment\":\"env-b\""), "{evidence}");
 }
 
 /// A policy change lands while the head checks: the head is released with `POLICY_CHANGED` and
@@ -1227,7 +1224,7 @@ fn a_policy_landing_during_the_heads_check_releases_it_and_the_queue_keeps_its_o
             })
             .collect();
         assert!(
-            evidence.contains("\"policy_revision\": 2"),
+            evidence.contains("\"policy_revision\":2"),
             "{back}: {evidence}"
         );
     }

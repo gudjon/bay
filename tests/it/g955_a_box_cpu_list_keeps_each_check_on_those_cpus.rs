@@ -114,7 +114,7 @@ fn a_box_cpu_list_keeps_the_check_on_those_cpus_and_its_record_names_it() {
     assert_eq!(landed["decision"], "merged", "{landed}");
     let records = records(&test_box, &repo);
     assert!(
-        records.contains(&format!("\"check_cpus\": \"{cpu}\"")),
+        records.contains(&format!("\"check_cpus\":\"{cpu}\"")),
         "the record does not name the CPU list {cpu}: {records}"
     );
 }

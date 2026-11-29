@@ -126,7 +126,7 @@ fn a_configured_read_path_is_readable_and_never_writable() {
     );
     let records = records(&test_box, &repo);
     assert!(
-        records.contains(&format!("\"sandbox\": \"{sandbox}\"")),
+        records.contains(&format!("\"sandbox\":\"{sandbox}\"")),
         "{records}"
     );
     let listed = serde_json::to_string(&store.display().to_string()).unwrap();

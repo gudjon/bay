@@ -100,7 +100,7 @@ fn what_lands_is_exactly_what_was_checked_with_hooks_off() {
         ],
     );
     assert!(note.contains(&published), "{note}");
-    assert!(note.contains("\"verdict\": \"pass\""), "{note}");
+    assert!(note.contains("\"verdict\":\"pass\""), "{note}");
 }
 
 #[test]

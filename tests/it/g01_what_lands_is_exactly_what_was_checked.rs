@@ -73,7 +73,7 @@ fn trunk_advances_while_a_check_runs() {
         note.contains(&published),
         "the evidence names the published commit: {note}"
     );
-    assert!(note.contains("\"verdict\": \"pass\""), "{note}");
+    assert!(note.contains("\"verdict\":\"pass\""), "{note}");
 }
 
 #[test]

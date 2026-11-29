@@ -82,7 +82,7 @@ fn the_boxs_choice_runs_the_check_and_its_record_says_none() {
         })
         .collect();
     assert!(
-        records.contains("\"sandbox\": \"none\""),
+        records.contains("\"sandbox\":\"none\""),
         "no record says sandbox none: {records}"
     );
 }

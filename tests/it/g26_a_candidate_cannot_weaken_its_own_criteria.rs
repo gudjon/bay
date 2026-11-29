@@ -721,7 +721,7 @@ fn a_policy_edit_landing_during_the_check_is_policy_changed_and_rechecked() {
             &tree,
         ],
     );
-    assert!(note.contains("\"policy_revision\": 3"), "{note}");
+    assert!(note.contains("\"policy_revision\":3"), "{note}");
 }
 
 /// The operation reaches the head of the publication queue after two ordinary trunk moves.
@@ -795,5 +795,5 @@ fn a_rules_only_policy_edit_makes_queued_candidates_policy_changed() {
             )
         })
         .collect();
-    assert!(evidence.contains("\"policy_revision\": 2"), "{evidence}");
+    assert!(evidence.contains("\"policy_revision\":2"), "{evidence}");
 }

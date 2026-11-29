@@ -161,10 +161,11 @@ fn process(_pid: u32) -> Option<Process> {
 const TREE_DEPTH: usize = 64;
 
 /// G985: the processes whose working directory is in `tree`, other than this command's own,
-/// each with its name. Its own are its ancestors and, when a hook named its agent's process in
-/// the repository whose git common directory is `common`, every process below that one (a
-/// session's shells, tools and their children). `None` where this system cannot list working
-/// directories. A process of another user is not seen.
+/// each with its name. Its own are its ancestors; every process below a process of this program
+/// (G993); and, when a hook named its agent's process in the repository whose git common
+/// directory is `common`, every process below that one (a session's shells, tools and their
+/// children). `None` where this system cannot list working directories. A process of another
+/// user is not seen.
 #[must_use]
 pub fn others_in(tree: &Path, common: &Path) -> Option<Vec<(u32, String)>> {
     let me = std::process::id();
@@ -199,10 +200,31 @@ pub fn others_in(tree: &Path, common: &Path) -> Option<Vec<(u32, String)>> {
         }
         false
     };
+    // G993 (a finding on 0.7.65: a follow run in the worktree was held by its own Git child):
+    // what runs below a process of this program is that process's own: a Git command it waits
+    // on, a reader it keeps open. A check bay runs works in a tree of its own.
+    let below_this_program = |pid: u32| -> bool {
+        let Some(mut parent) = process(pid).map(|process| process.parent) else {
+            return false;
+        };
+        for _ in 0..TREE_DEPTH {
+            if parent <= 1 {
+                return false;
+            }
+            let Some(up) = process(parent) else {
+                return false;
+            };
+            if runs_this_program(parent, &up.name) {
+                return true;
+            }
+            parent = up.parent;
+        }
+        false
+    };
     let mut others: Vec<(u32, String)> = cwds()?
         .into_iter()
         .filter(|(pid, cwd)| cwd.starts_with(tree) && !ancestors.contains(pid))
-        .filter(|(pid, _)| !below_agent(*pid))
+        .filter(|(pid, _)| !below_agent(*pid) && !below_this_program(*pid))
         .filter_map(|(pid, _)| process(pid).map(|process| (pid, process.name)))
         .collect();
     others.sort_unstable();
@@ -282,4 +304,73 @@ fn cwds() -> Option<Vec<(u32, PathBuf)>> {
 #[cfg(not(unix))]
 fn cwds() -> Option<Vec<(u32, PathBuf)>> {
     None
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::others_in;
+
+    /// A `sleep` in `dir`, stopped on drop.
+    struct Sleep(u32);
+
+    impl Sleep {
+        /// One this process starts.
+        fn mine(dir: &std::path::Path) -> (Self, std::process::Child) {
+            let child = std::process::Command::new("sleep")
+                .arg("60")
+                .current_dir(dir)
+                .spawn()
+                .unwrap();
+            (Self(child.id()), child)
+        }
+
+        /// One whose parent shell has ended, so no process of this program is above it.
+        fn stranger(dir: &std::path::Path) -> Self {
+            let out = std::process::Command::new("sh")
+                .current_dir(dir)
+                .args(["-c", "sleep 60 >/dev/null 2>&1 </dev/null & echo $!"])
+                .output()
+                .unwrap();
+            Self(
+                String::from_utf8(out.stdout)
+                    .unwrap()
+                    .trim()
+                    .parse()
+                    .unwrap(),
+            )
+        }
+    }
+
+    impl Drop for Sleep {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("kill")
+                .arg(self.0.to_string())
+                .status();
+        }
+    }
+
+    /// G993: what this program started in the worktree is its own, and holds no
+    /// move; a process no process of this program started there still does.
+    ///
+    /// Mutant: drop `below_this_program` from `others_in` (this program's own child is listed).
+    #[test]
+    fn what_this_program_started_in_the_tree_is_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let tree = std::fs::canonicalize(dir.path()).unwrap();
+        let common = tree.join("no-common");
+        let (mine, mut child) = Sleep::mine(&tree);
+        let listed = others_in(&tree, &common).unwrap();
+        assert!(
+            !listed.iter().any(|(pid, _)| *pid == mine.0),
+            "this program's own child is listed: {listed:?}"
+        );
+        let stranger = Sleep::stranger(&tree);
+        let listed = others_in(&tree, &common).unwrap();
+        assert!(
+            listed.iter().any(|(pid, _)| *pid == stranger.0),
+            "a process no bay started is not listed: {listed:?}"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }

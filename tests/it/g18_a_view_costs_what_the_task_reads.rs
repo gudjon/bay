@@ -210,7 +210,7 @@ fn a_check_cannot_write_into_another_changes_workspace() {
         })
         .collect();
     assert!(
-        records.contains(&format!("\"sandbox\": \"{sandbox}\"")),
+        records.contains(&format!("\"sandbox\":\"{sandbox}\"")),
         "no evidence record from a {sandbox} run: {landed}\n{records}"
     );
     assert!(
