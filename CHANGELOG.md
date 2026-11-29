@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.65
+
+- A follow counts the processes below an agent's process as its own only when a hook named that process.
+- So in a terminal multiplexer, outside an agent session, every other process in the worktree holds it.
+- bay's own processes are known by the file they run, not by the name `bay`.
+- A move that Git refuses says how many paths are in the way and names the first.
+
 ## 0.7.64
 
 - A start never checkpoints a view that still holds conflict markers from a refresh.
