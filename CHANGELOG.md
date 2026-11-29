@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.62
+
+- A check that ends `unknown` or `infra_failure` with no unit keeps the adapter's exit and its stderr end, masked.
+- `bay doctor` names each link in a check's path to a file that the check sandbox hides.
+- A runner busy in a check's environment stands aside, so a free runner of that environment runs the check.
+- `bay runner run --once --check <id> [--tip <rev>]` runs one post check on one landing, outside the election.
+- `bay runner drain --hold` keeps a runner stopped, also when its service starts it again, until `--cancel`.
+- A merge that changed its own post check gets one run of the new check; a pass clears the red.
+- A red says when its fix changed the check, so the fix's own post run used the old check.
+- A pass whose work panics ends; its heartbeat no longer posts a fresh, holding presence forever.
+- A git call that times out ends every process it started and removes the temporary packs they held.
+- A timed-out fetch gets twice its bound next time, up to 30 minutes, so a store far behind catches up.
+
 ## 0.7.61
 
 - A check `path` directory this box has and the check sandbox hides makes the check `infra_failure` before it runs.
