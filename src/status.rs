@@ -2209,13 +2209,7 @@ fn cost(records: &[EvidenceRecord]) -> Value {
         "records": records.len(),
         "untimed": records.iter().filter(|record| record.seconds.is_none()).count(),
         "worker_seconds": round(records.iter().filter_map(|record| record.seconds).sum()),
-        "unit_seconds": round(
-            records
-                .iter()
-                .flat_map(|record| &record.units)
-                .filter_map(|unit| unit.seconds)
-                .sum()
-        ),
+        "unit_seconds": round(records.iter().map(EvidenceRecord::unit_seconds).sum()),
     })
 }
 

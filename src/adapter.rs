@@ -1107,7 +1107,7 @@ fn records_of(run: &Run) -> Value {
     }
     run.record.as_ref().map_or(Value::Null, |record| {
         json!({"verdict": verdict_word(record.verdict), "why": record.why,
-            "units": record.units.len(), "selection": record.selection,
+            "units": record.unit_count(), "selection": record.selection,
             "sandbox": record.sandbox})
     })
 }
@@ -1318,7 +1318,7 @@ fn check_recorded(run: &Run) -> Judgement {
     if run.accepted() {
         Pass(format!(
             "bay records {verdict} from {} units",
-            record.units.len()
+            record.unit_count()
         ))
     } else {
         Fail(format!(

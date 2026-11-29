@@ -148,6 +148,33 @@ pub const BASELINE: &str = "baseline";
 /// the run `infra_failure`; bay never cuts it.
 pub const REASON_MAX_BYTES: usize = 2048;
 
+/// BACKLOG 409: the record field that holds the units that passed with nothing more to say, in a
+/// smaller form than `units`: `{"ids": {<prefix>: [<rest>, ...]}, "seconds": <their sum>}`. Each
+/// id is its prefix and then its rest ([`unit_id_parts`]); `seconds` is absent when none of them
+/// had a time. Kept in [`EvidenceRecord::unknown`], so it is signed as written and a record
+/// without it reads as before. A record of a big suite was nearly all passing units (a fleet
+/// finding, 2026-11-29: one failing record held 13,334 units, 2.26 MB), and every store fetches it.
+pub const PASSED: &str = "passed";
+
+/// A record with more units than this keeps its plain passing units in [`PASSED`] (BACKLOG 409).
+pub const COMPACT_ABOVE: usize = 256;
+
+/// The slowest plain passing units that stay in `units` with their own times when a record is
+/// made smaller (BACKLOG 409): what a reader of the slow units needs.
+pub const SLOWEST_KEPT: usize = 32;
+
+/// A unit id as [`PASSED`] groups it: the prefix up to and including its last `::`, else up to
+/// and including its last `/`, else empty; then the rest. The two parts make the id again.
+#[must_use]
+pub fn unit_id_parts(id: &str) -> (&str, &str) {
+    let at = id
+        .rfind("::")
+        .map(|at| at + 2)
+        .or_else(|| id.rfind('/').map(|at| at + 1))
+        .unwrap_or(0);
+    id.split_at(at)
+}
+
 /// The units of `record` that did not pass and say why, as `detail.checks[].reasons` and
 /// `bay status` show them (G240).
 #[must_use]
@@ -190,6 +217,10 @@ pub struct EvidenceRecord {
     /// Why the verdict is not `pass`, when it is not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// The units the check ran. BACKLOG 409: on a record with more than [`COMPACT_ABOVE`] units,
+    /// the plain passing ones past the slowest [`SLOWEST_KEPT`] are in [`PASSED`] instead; read
+    /// [`EvidenceRecord::ran`], [`EvidenceRecord::unit_count`] and
+    /// [`EvidenceRecord::unit_seconds`] for all of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub units: Vec<Unit>,
     /// `declared_empty` when the check passed on an empty selection under an explicit
@@ -285,6 +316,107 @@ impl EvidenceRecord {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// BACKLOG 409: moves the plain passing units (a pass with no reason and no field this
+    /// version does not know) into [`PASSED`], all but the slowest [`SLOWEST_KEPT`], when the
+    /// record has more than [`COMPACT_ABOVE`] units. Every other unit stays in `units` as it was.
+    /// Call it before the record is signed; a record that already holds [`PASSED`] is left as is.
+    pub fn keep_passing_small(&mut self) {
+        if self.units.len() <= COMPACT_ABOVE || self.unknown.contains_key(PASSED) {
+            return;
+        }
+        let plain = |unit: &Unit| {
+            unit.verdict == Verdict::Pass && unit.reason.is_none() && unit.unknown.is_empty()
+        };
+        let mut slowest: Vec<(usize, f64)> = self
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| plain(unit))
+            .map(|(at, unit)| (at, unit.seconds.unwrap_or(0.0)))
+            .collect();
+        if slowest.len() <= SLOWEST_KEPT {
+            return;
+        }
+        slowest.sort_by(|one, other| other.1.total_cmp(&one.1).then(one.0.cmp(&other.0)));
+        let kept: std::collections::BTreeSet<usize> = slowest
+            .iter()
+            .take(SLOWEST_KEPT)
+            .map(|(at, _)| *at)
+            .collect();
+        let mut ids: std::collections::BTreeMap<String, Vec<String>> =
+            std::collections::BTreeMap::new();
+        let mut seconds: Option<f64> = None;
+        let mut units = Vec::with_capacity(self.units.len() - slowest.len() + SLOWEST_KEPT);
+        for (at, unit) in std::mem::take(&mut self.units).into_iter().enumerate() {
+            if !plain(&unit) || kept.contains(&at) {
+                units.push(unit);
+                continue;
+            }
+            if let Some(time) = unit.seconds {
+                seconds = Some(seconds.unwrap_or(0.0) + time);
+            }
+            let (prefix, rest) = unit_id_parts(&unit.id);
+            ids.entry(prefix.to_owned())
+                .or_default()
+                .push(rest.to_owned());
+        }
+        self.units = units;
+        let mut passed = serde_json::json!({ "ids": ids });
+        if let Some(sum) = seconds {
+            passed["seconds"] = serde_json::json!((sum * 1000.0).round() / 1000.0);
+        }
+        self.unknown.insert(PASSED.to_owned(), passed);
+    }
+
+    /// The groups of [`PASSED`]: each prefix and its rests. Empty on a record without it, and
+    /// when the field is not in the shape this version reads.
+    fn passed_groups(&self) -> impl Iterator<Item = (&str, &Vec<serde_json::Value>)> {
+        self.unknown
+            .get(PASSED)
+            .and_then(|passed| passed.get("ids"))
+            .and_then(serde_json::Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(prefix, rests)| rests.as_array().map(|rests| (prefix.as_str(), rests)))
+    }
+
+    /// Whether unit `id` ran in this record: in `units`, whatever its verdict, or among the
+    /// passing units kept in [`PASSED`] (BACKLOG 409).
+    #[must_use]
+    pub fn ran(&self, id: &str) -> bool {
+        self.units.iter().any(|unit| unit.id == id)
+            || self.passed_groups().any(|(prefix, rests)| {
+                id.strip_prefix(prefix)
+                    .is_some_and(|rest| rests.iter().any(|named| named.as_str() == Some(rest)))
+            })
+    }
+
+    /// How many units the record holds: `units` and the passing units kept in [`PASSED`].
+    #[must_use]
+    pub fn unit_count(&self) -> usize {
+        self.units.len()
+            + self
+                .passed_groups()
+                .map(|(_, rests)| rests.len())
+                .sum::<usize>()
+    }
+
+    /// The units' own times, summed: those in `units` and the sum [`PASSED`] keeps.
+    #[must_use]
+    pub fn unit_seconds(&self) -> f64 {
+        let kept = self
+            .unknown
+            .get(PASSED)
+            .and_then(|passed| passed.get("seconds"))
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+        self.units
+            .iter()
+            .filter_map(|unit| unit.seconds)
+            .sum::<f64>()
+            + kept
     }
 
     /// The bytes a producer signs: the canonical JSON of the record without its signature.
@@ -1304,8 +1436,8 @@ pub fn without_conflicts(records: Vec<EvidenceRecord>) -> Vec<EvidenceRecord> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CheckId, Combined, EvidenceRecord, Key, Producer, Subject, Unit, Verdict, answer, combine,
-        failed_units, without_conflicts,
+        COMPACT_ABOVE, CheckId, Combined, EvidenceRecord, Key, PASSED, Producer, SLOWEST_KEPT,
+        Subject, Unit, Verdict, answer, combine, failed_units, without_conflicts,
     };
 
     fn record(id: &str, environment: &str, commit: &str, verdict: Verdict) -> EvidenceRecord {
@@ -1647,6 +1779,102 @@ mod tests {
         let read: EvidenceRecord = serde_json::from_value(value).unwrap();
         let payload = String::from_utf8(read.signing_payload().unwrap()).unwrap();
         assert_eq!(payload, signed);
+    }
+
+    /// BACKLOG 409: a record of a big suite keeps its plain passing units in `passed`, all but
+    /// the slowest, and still answers for each unit, its count and its time; every unit that
+    /// failed or says more stays whole.
+    #[test]
+    fn a_big_record_keeps_its_passing_units_small_and_answers_for_each() {
+        let unit =
+            |id: String, verdict: Verdict, seconds: Option<f64>, reason: Option<&str>| Unit {
+                id,
+                verdict,
+                seconds,
+                reason: reason.map(str::to_owned),
+                unknown: serde_json::Map::new(),
+            };
+        let mut units = Vec::new();
+        for at in 0..290_u32 {
+            units.push(unit(
+                format!("tests/test_a.py::TestA::t{at}"),
+                Verdict::Pass,
+                Some(f64::from(at) / 4.0),
+                None,
+            ));
+        }
+        for at in 0..6_u32 {
+            units.push(unit(format!("pkg/TestB{at}"), Verdict::Pass, None, None));
+        }
+        units.push(unit("whole".to_owned(), Verdict::Pass, Some(0.5), None));
+        units.push(unit(
+            "tests/test_a.py::TestA::red".to_owned(),
+            Verdict::ProductFailure,
+            Some(1.0),
+            Some("assert 1 == 2"),
+        ));
+        units.push(unit("said".to_owned(), Verdict::Pass, None, Some("slow")));
+        let mut odd = unit("future".to_owned(), Verdict::Pass, None, None);
+        odd.unknown
+            .insert("future".to_owned(), serde_json::json!(1));
+        units.push(odd);
+        let all = units.clone();
+        let mut record = record("ci/1", "x", "c", Verdict::ProductFailure);
+        record.units = units;
+        let before = serde_json::to_string(&record).unwrap().len();
+        let seconds: f64 = all.iter().filter_map(|unit| unit.seconds).sum();
+        record.keep_passing_small();
+
+        let after = serde_json::to_string(&record).unwrap().len();
+        assert!(after * 3 < before, "{after} of {before} bytes");
+        assert_eq!(record.units.len(), SLOWEST_KEPT + 3, "{:?}", record.units);
+        assert!(record.units.iter().any(|unit| unit.id.ends_with("::red")));
+        assert!(record.units.iter().any(|unit| unit.id == "said"));
+        assert!(record.units.iter().any(|unit| unit.id == "future"));
+        let slowest = record
+            .units
+            .iter()
+            .filter(|unit| unit.verdict == Verdict::Pass && unit.reason.is_none())
+            .filter_map(|unit| unit.seconds)
+            .fold(f64::INFINITY, f64::min);
+        assert!((slowest - 258.0 / 4.0).abs() < 1e-9, "{slowest}");
+        for unit in &all {
+            assert!(record.ran(&unit.id), "{}", unit.id);
+        }
+        assert!(!record.ran("tests/test_a.py::TestA::t290"));
+        assert!(!record.ran("tests/test_a.py::TestA::"));
+        assert_eq!(record.unit_count(), all.len());
+        assert!((record.unit_seconds() - seconds).abs() < 1e-6, "{seconds}");
+        let passed = &record.unknown[PASSED];
+        assert_eq!(
+            passed["ids"]["pkg/"].as_array().unwrap().len(),
+            6,
+            "{passed}"
+        );
+        assert_eq!(passed["ids"][""], serde_json::json!(["whole"]), "{passed}");
+
+        // Read back from its JSON, it is the same record and signs the same bytes.
+        let read: EvidenceRecord =
+            serde_json::from_str(&serde_json::to_string(&record).unwrap()).unwrap();
+        assert_eq!(read, record);
+        assert_eq!(read.signing_payload(), record.signing_payload());
+        let mut again = read.clone();
+        again.keep_passing_small();
+        assert_eq!(again, read, "a record made small is left as is");
+    }
+
+    /// BACKLOG 409: a record of up to [`COMPACT_ABOVE`] units keeps every unit as it was.
+    #[test]
+    fn a_small_record_keeps_every_unit_whole() {
+        let ids: Vec<String> = (0..COMPACT_ABOVE).map(|at| format!("t{at}")).collect();
+        let pairs: Vec<(&str, Verdict)> =
+            ids.iter().map(|id| (id.as_str(), Verdict::Pass)).collect();
+        let mut record = with_units(record("ci/1", "x", "c", Verdict::Pass), &pairs);
+        let whole = record.clone();
+        record.keep_passing_small();
+        assert_eq!(record, whole);
+        assert_eq!(record.unit_count(), COMPACT_ABOVE);
+        assert!(record.ran("t0") && !record.ran("t-1"));
     }
 
     /// G7: a record stands for a new run only when every recorded input matches the key; each

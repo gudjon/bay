@@ -2244,12 +2244,14 @@ fn resume(
         unsaved_kept = view::discard(repo, id, &latest).map_err(|error| error.message())?;
     }
     if view::exists(&view_path) {
-        if let Some((new_head, frozen)) =
-            checkpoint_view(repo, &chain, &head, &mut record, &latest)?
-        {
-            head = new_head;
-            draft = frozen;
-            checkpointed = true;
+        match checkpoint_view(repo, &chain, &head, &mut record, &latest)? {
+            Checkpoint::Made(new_head, frozen) => {
+                head = new_head;
+                draft = frozen;
+                checkpointed = true;
+            }
+            Checkpoint::Same => {}
+            Checkpoint::Marked(paths) => return Ok(markers_left(repo, id, &paths, &trunk)),
         }
         view::keep_declared(repo, id, &inputs::paths(&record.declared_inputs))
             .map_err(|error| error.message())?;
@@ -2346,16 +2348,30 @@ fn declare_paths(record: &mut ChangeRecord, paths: &[String]) -> Vec<String> {
     added
 }
 
+/// What a checkpoint of a view did ([`checkpoint_view`]).
+enum Checkpoint {
+    /// The view holds nothing new.
+    Same,
+    /// The chain's new head and the new draft.
+    Made(String, String),
+    /// G990 (BACKLOG 408): the paths in which the view still holds the conflict markers a
+    /// refresh wrote. Nothing is appended.
+    Marked(Vec<String>),
+}
+
 /// The checkpoint of `record`'s view: what it observed, and its files frozen as a draft on its
-/// base, appended to the chain at `head` when its tree differs from the `latest` draft. The new
-/// head and draft, or `None` when the view holds nothing new.
+/// base, appended to the chain at `head` when its tree differs from the `latest` draft.
+///
+/// G990 (BACKLOG 408, a fleet finding 2026-11-29: a refresh that conflicted left the view on
+/// main with the markers, and the next `bay start` froze them into a checkpoint, pushed it and
+/// answered ok): a view that still adds a marker a refresh wrote is never frozen into the chain.
 fn checkpoint_view(
     repo: &Repo,
     chain: &Chain,
     head: &str,
     record: &mut ChangeRecord,
     latest: &str,
-) -> Result<Option<(String, String)>, String> {
+) -> Result<Checkpoint, String> {
     let id = record.id.clone();
     let view_path = repo.view_path(&id);
     let declared = inputs::paths(&record.declared_inputs);
@@ -2370,14 +2386,19 @@ fn checkpoint_view(
     }
     let frozen = freeze_draft(&Git::new(&view_path), &record.base, "checkpoint")
         .map_err(|error| error.message())?;
+    // Before the same-draft test: a chain an older bay froze the markers into still says so.
+    let marked = crate::publish::conflict_marked(&repo.git, &record.base, &frozen)?;
+    if !marked.is_empty() {
+        return Ok(Checkpoint::Marked(marked));
+    }
     if crate::change::same_draft(&repo.git, &frozen, latest).map_err(|error| error.message())? {
-        return Ok(None);
+        return Ok(Checkpoint::Same);
     }
     let head = chain
         .append(head, record, &frozen, "checkpoint")
         .map_err(|error| error.message())?;
     view::set_journal(repo, &id, view::Journal::Checkpointed)?;
-    Ok(Some((head, frozen)))
+    Ok(Checkpoint::Made(head, frozen))
 }
 
 /// The checkpoint the agent hook starts (G165: at the session's end, and on the idle timer
@@ -2408,15 +2429,43 @@ fn checkpoint_here(repo: &Repo, id: &str) -> Result<BayResult, String> {
     }
     chain.sign_with(agent_signer(repo, &record.actor.name)?);
     let latest = chain.latest_draft(id).map_err(|error| error.message())?;
-    let made = checkpoint_view(repo, &chain, &head, &mut record, &latest)?;
+    let draft = match checkpoint_view(repo, &chain, &head, &mut record, &latest)? {
+        Checkpoint::Made(_, draft) => Some(draft),
+        Checkpoint::Same => None,
+        // G990: the hook leaves the chain as it is; the session's next `bay start` or `bay
+        // merge` names the paths.
+        Checkpoint::Marked(paths) => {
+            return Ok(BayResult::ok(json!({
+                "view": view_path.display().to_string(),
+                "checkpointed": false,
+                "why": "the view still holds conflict markers",
+                "conflicts": paths,
+            }))
+            .with_change(id));
+        }
+    };
     let pushed = push_change(repo, id);
     Ok(BayResult::ok(json!({
         "view": view_path.display().to_string(),
-        "checkpointed": made.is_some(),
-        "draft": made.map_or(latest, |(_, draft)| draft),
+        "checkpointed": draft.is_some(),
+        "draft": draft.unwrap_or(latest),
         "pushed": pushed,
     }))
     .with_change(id))
+}
+
+/// G990: `MERGE_CONFLICT` when a start finds the view of change `id` still holding the
+/// conflict markers a refresh wrote in `paths`: nothing is frozen, and the view stays as it is.
+fn markers_left(repo: &Repo, id: &str, paths: &[String], trunk: &str) -> BayResult {
+    BayResult::blocked(Reason::MergeConflict)
+        .with_change(id)
+        .with_detail(json!({
+            "conflicts": paths,
+            "trunk": trunk,
+            "view": repo.view_path(id).display().to_string(),
+            "next": "the view still holds conflict markers in the listed paths: resolve them \
+                there, then bay start or bay merge",
+        }))
 }
 
 /// Merges the draft onto the newer trunk, moves the view there and records the new base.

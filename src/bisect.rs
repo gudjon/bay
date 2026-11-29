@@ -720,7 +720,7 @@ fn failing(
         && !asked.is_empty()
         && asked
             .iter()
-            .all(|unit| gone.contains(unit) || newest.units.iter().any(|ran| ran.id == *unit));
+            .all(|unit| gone.contains(unit) || newest.ran(unit));
     Ok(Failing {
         units,
         answered_rerun,

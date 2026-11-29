@@ -1981,21 +1981,7 @@ fn markers_left_at_submit(
     let from = git
         .run(&["merge-base", trunk, revision])
         .unwrap_or_else(|_| trunk.to_owned());
-    // A content diff reads the blobs both sides changed: in a blob-less store, Git fetches them.
-    let diff = git
-        .fetching()
-        .run(&[
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--no-renames",
-            "-U0",
-            &from,
-            revision,
-        ])
-        .map_err(|error| error.message())?;
-    let paths = marked_paths(&diff);
+    let paths = conflict_marked(git, &from, revision)?;
     if paths.is_empty() {
         return Ok(None);
     }
@@ -2009,6 +1995,30 @@ fn markers_left_at_submit(
                     them, then bay merge",
             })),
     ))
+}
+
+/// BACKLOG 90, G990: the paths to which `revision`, from `from`, adds a conflict marker a refresh
+/// wrote ([`marked_paths`]).
+///
+/// # Errors
+///
+/// A git fault, as its message.
+pub fn conflict_marked(git: &Git, from: &str, revision: &str) -> Result<Vec<String>, String> {
+    // A content diff reads the blobs both sides changed: in a blob-less store, Git fetches them.
+    let diff = git
+        .fetching()
+        .run(&[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-renames",
+            "-U0",
+            from,
+            revision,
+        ])
+        .map_err(|error| error.message())?;
+    Ok(marked_paths(&diff))
 }
 
 /// The paths a `git diff -U0` adds a `git merge-tree` conflict marker to, in diff order.

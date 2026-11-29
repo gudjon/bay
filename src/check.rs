@@ -1874,7 +1874,7 @@ fn answers_units(record: &EvidenceRecord, units: &[String]) -> bool {
         .get(GONE)
         .and_then(serde_json::Value::as_array);
     units.iter().all(|id| {
-        record.units.iter().any(|unit| unit.id == *id)
+        record.ran(id)
             || gone.is_some_and(|gone| gone.iter().any(|named| named.as_str() == Some(id)))
     })
 }
@@ -2116,7 +2116,7 @@ fn evidence(
     if !judged.gone.is_empty() {
         unknown.insert(GONE.to_owned(), json!(judged.gone));
     }
-    EvidenceRecord {
+    let mut record = EvidenceRecord {
         schema: EVIDENCE_SCHEMA.to_owned(),
         id: run_id(producer, candidate.id, index, run),
         kind: "check".to_owned(),
@@ -2146,7 +2146,9 @@ fn evidence(
         cpu_s: ran.cpu_s,
         signature: None,
         unknown,
-    }
+    };
+    record.keep_passing_small();
+    record
 }
 
 /// G628 (a fleet finding, 2026-11-02: a post check's first failure was kept, judged red and its
