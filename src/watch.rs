@@ -927,6 +927,8 @@ mod tests {
                 suspect: None,
                 fix: None,
                 changed_check: false,
+                new_check_failed: false,
+                fix_changed_check: false,
             }],
             judged: Some(crate::red::Judged {
                 trunk: "a".repeat(40),

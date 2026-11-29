@@ -20,6 +20,8 @@ use crate::repo::Repo;
 struct Running {
     environment: String,
     kind: &'static str,
+    /// G981: the checks it runs, by id.
+    checks: Vec<String>,
     thread: JoinHandle<Value>,
 }
 
@@ -30,6 +32,8 @@ pub struct Post {
     pub waits: bool,
     /// BACKLOG 348: the journal words each kind's planned rows said the pass before.
     said: BTreeMap<String, String>,
+    /// G981: the pieces `running` holds, as the runner's presence says them.
+    posting: crate::presence::Posting,
 }
 
 impl Post {
@@ -40,6 +44,27 @@ impl Post {
             running: Vec::new(),
             waits,
             said: BTreeMap::new(),
+            posting: crate::presence::Posting::default(),
+        }
+    }
+
+    /// G981: what the runner's presence says of its pieces, kept as they start and end.
+    #[must_use]
+    pub fn posting(&self) -> crate::presence::Posting {
+        Arc::clone(&self.posting)
+    }
+
+    /// G981: tells [`Self::posting`] the pieces `running` holds now.
+    fn tell(&self) {
+        let now: Vec<Value> = self
+            .running
+            .iter()
+            .map(|running| {
+                json!({"environment": running.environment, "kind": running.kind, "checks": running.checks})
+            })
+            .collect();
+        if let Ok(mut posting) = self.posting.lock() {
+            *posting = now;
         }
     }
 
@@ -95,6 +120,7 @@ impl Post {
     pub fn start(&mut self, repo: &Arc<Repo>, piece: Piece) -> Option<(&'static str, Value)> {
         let environment = piece.environment.clone();
         let kind = piece.kind;
+        let checks = piece.checks();
         let repo = Arc::clone(repo);
         let spawned = std::thread::Builder::new()
             .name(format!("bay post {environment}"))
@@ -113,8 +139,10 @@ impl Post {
                 self.running.push(Running {
                     environment,
                     kind,
+                    checks,
                     thread,
                 });
+                self.tell();
                 None
             }
             Err(error) => Some((
@@ -130,15 +158,20 @@ impl Post {
             .into_iter()
             .partition(|running| running.thread.is_finished());
         self.running = running;
+        if !ended.is_empty() {
+            self.tell();
+        }
         ended.into_iter().map(joined).collect()
     }
 
     /// Waits for every running piece: the rows of each, by kind.
     pub fn finish(&mut self) -> Vec<(&'static str, Value)> {
-        std::mem::take(&mut self.running)
+        let rows = std::mem::take(&mut self.running)
             .into_iter()
             .map(joined)
-            .collect()
+            .collect();
+        self.tell();
+        rows
     }
 }
 
@@ -155,6 +188,7 @@ fn joined(running: Running) -> (&'static str, Value) {
         environment,
         kind,
         thread,
+        ..
     } = running;
     let done = thread.join().unwrap_or_else(|_| {
         let why = format!("the post work in {environment} stopped on a panic");

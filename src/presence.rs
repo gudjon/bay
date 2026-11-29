@@ -68,12 +68,19 @@ pub fn reader_now() -> u64 {
     crate::live::unix_now().saturating_add(skew)
 }
 
+/// G981: the post pieces a runner runs, one `{environment, kind, checks}` each, as its post work
+/// keeps them (`crate::executor::post::Post::posting`) and its presence says them, so the post
+/// election (`crate::bisect`) passes a check to a runner free in its environment.
+pub type Posting = Arc<std::sync::Mutex<Vec<Value>>>;
+
 /// What a running executor keeps between passes for its presence: what does not change while
 /// it runs, when it last wrote, and how that write went.
 pub struct Beat {
     git: Option<String>,
     interval_s: u64,
     last: Option<Instant>,
+    /// G981: the runner's post pieces, which each write says.
+    posting: Option<Posting>,
     /// The last write's outcome, for `--once`'s detail.
     pub outcome: Option<Value>,
     /// BACKLOG 277: the write [`Self::publish_beside`] started, until its outcome is taken.
@@ -89,9 +96,34 @@ impl Beat {
             git,
             interval_s: interval.as_secs(),
             last: None,
+            posting: None,
             outcome: None,
             beside: None,
         }
+    }
+
+    /// G981: each write of the presence says the post pieces `posting` holds, so the other
+    /// runners read a piece that starts or ends at this runner's next beat, within a heartbeat.
+    /// G860: a piece makes no write of its own, so a presence push comes once a heartbeat, never
+    /// once a landing (a write as a piece started and one as it ended made a landing 6 pushes).
+    #[must_use]
+    pub fn posting(mut self, posting: Posting) -> Self {
+        self.posting = Some(posting);
+        self
+    }
+
+    /// G981: the post pieces now, as the presence says them.
+    fn pieces(&self) -> Vec<Value> {
+        self.posting
+            .as_ref()
+            .and_then(|posting| posting.lock().ok().map(|pieces| pieces.clone()))
+            .unwrap_or_default()
+    }
+
+    /// Whether the last write is less than one heartbeat old. A post piece that starts or ends
+    /// makes no write due (G860).
+    fn fresh(&self, heartbeat: Duration) -> bool {
+        self.last.is_some_and(|last| last.elapsed() < heartbeat)
     }
 
     /// Beats every heartbeat on a thread of its own while `work` runs, so a runner in one long
@@ -147,17 +179,19 @@ impl Beat {
             } else {
                 Some(Instant::now())
             },
+            posting: self.posting.clone(),
             outcome: None,
             beside: None,
         };
         // BACKLOG 277: a write the pass started beside it ends on this thread, never on the path
         // of `work`; the thread beats after it. 277b: one that outlasts `work` is left beside the
         // runner, so the pass ends with its work and the next beat or [`Self::settle`] takes it.
+        // G984: the thread ends when `work` panics too, so a panic never leaves this executor's
+        // presence beating, fresh and holding, beside a pass that does nothing.
         let mut started = self.beside.take();
-        let done = std::sync::atomic::AtomicBool::new(false);
-        let out = std::thread::scope(|scope| {
-            scope.spawn(|| {
-                if !ended_before(&mut started, &mut ticker.outcome, &done) {
+        let out = crate::working::with_beside(
+            |done| {
+                if !ended_before(&mut started, &mut ticker.outcome, done) {
                     return;
                 }
                 if first {
@@ -170,11 +204,9 @@ impl Beat {
                         beside();
                     }
                 }
-            });
-            let out = work();
-            done.store(true, std::sync::atomic::Ordering::SeqCst);
-            out
-        });
+            },
+            work,
+        );
         self.beside = started;
         // G779: a beat the thread made is this executor's last write, so the next operation's
         // beat waits its heartbeat from it rather than pushing again at once.
@@ -188,10 +220,7 @@ impl Beat {
     /// Writes this executor's presence and pushes it, unless the last write is less than one
     /// heartbeat old. Best effort: the outcome goes to [`Self::outcome`] and the outcome file.
     pub fn publish(&mut self, repo: &Repo, holding: Option<&str>, queue_depth: usize) {
-        if self
-            .last
-            .is_some_and(|last| last.elapsed() < repo.config.heartbeat())
-        {
+        if self.fresh(repo.config.heartbeat()) {
             return;
         }
         self.last = Some(Instant::now());
@@ -214,11 +243,7 @@ impl Beat {
         if self.beside.as_ref().is_some_and(JoinHandle::is_finished) {
             self.settle();
         }
-        if self.beside.is_some()
-            || self
-                .last
-                .is_some_and(|last| last.elapsed() < shared.config.heartbeat())
-        {
+        if self.beside.is_some() || self.fresh(shared.config.heartbeat()) {
             return;
         }
         self.last = Some(Instant::now());
@@ -254,6 +279,7 @@ impl Beat {
             "cadence_s": self.interval_s.max(repo.config.heartbeat().as_secs()),
             "holding": holding,
             "queue_depth": queue_depth,
+            "posting": self.pieces(),
         })
     }
 }

@@ -556,6 +556,8 @@ mod tests {
             }),
             fix: fix.then(|| mark("l5")),
             changed_check: false,
+            new_check_failed: false,
+            fix_changed_check: false,
         }
     }
 

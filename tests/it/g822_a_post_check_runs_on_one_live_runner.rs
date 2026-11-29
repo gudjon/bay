@@ -43,7 +43,7 @@ pub(crate) fn weight(runner: &str) -> u64 {
 /// minute: three cadences and half a minute.
 /// Returns the clone that owns `suite`, the clone that does not, and the file each run of
 /// `suite` writes a line to.
-fn two_runners(test_box: &TestBox, timeout_s: u64) -> (PathBuf, PathBuf, PathBuf) {
+pub(crate) fn two_runners(test_box: &TestBox, timeout_s: u64) -> (PathBuf, PathBuf, PathBuf) {
     two_runners_with(test_box, timeout_s, "")
 }
 

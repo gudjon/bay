@@ -1569,6 +1569,7 @@ fn check_env_row(git: &Git, config: &Config, report: &mut Report) {
     // not this box's concern (a fleet finding, 2026-10-25: a runner serving two of three
     // environments read red for the third's).
     let served = crate::check::Served::read(git);
+    path_links_row(git, &policy, &served, report);
     let unset: Vec<Value> = policy
         .checks
         .iter()
@@ -1594,6 +1595,61 @@ fn check_env_row(git: &Git, config: &Config, report: &mut Report) {
         json!({"name": "check-env", "required": true, "state": "red",
         "unset": unset, "recovery": "set each named variable in the runner's environment"}),
     );
+}
+
+/// G979 (BACKLOG 403, a fleet finding, 2026-11-29: one box's package manager was a link to a file
+/// outside every read path, and each check of its environment collected 0 units for a week): the
+/// `check-path-links` row names each place a served check looks a program up in (its `path`, and
+/// each absolute path an `env` value of this process names) that the check sandbox does not
+/// show, and each link there whose file it does not show ([`crate::check::sandbox::unseen_links`]).
+/// Degraded, never red: a check that never starts the program still passes. No row when there is
+/// none.
+fn path_links_row(
+    git: &Git,
+    policy: &crate::policy::Policy,
+    served: &crate::check::Served,
+    report: &mut Report,
+) {
+    let sandbox = crate::check::Sandbox::here().of_box(git);
+    let mut found: std::collections::BTreeMap<(String, String), Vec<String>> =
+        std::collections::BTreeMap::new();
+    for entry in policy
+        .checks
+        .iter()
+        .filter(|entry| !policy.is_quarantined(entry) && served.serves(&entry.environment))
+    {
+        let mut places = entry.path.clone();
+        for value in entry.env.iter().filter_map(std::env::var_os) {
+            places.extend(
+                std::env::split_paths(&value)
+                    .filter(|place| place.is_absolute())
+                    .map(|place| place.display().to_string()),
+            );
+        }
+        let unseen = crate::check::sandbox::unseen_links(
+            sandbox.kind,
+            &places,
+            (&sandbox.read, &[]),
+            entry.network,
+        );
+        for (link, file) in unseen {
+            found
+                .entry((link.display().to_string(), file.display().to_string()))
+                .or_default()
+                .push(entry.id.clone());
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+    let links: Vec<Value> = found
+        .into_iter()
+        .map(|((link, file), checks)| json!({"link": link, "file": file, "checks": checks}))
+        .collect();
+    let key = crate::check::READ_PATH_KEY;
+    report.rows.push(json!({"name": "check-path-links", "state": "degraded", "links": links,
+        "note": "the check sandbox does not show each file named, so a program there does not start in a check",
+        "recovery": format!("let checks read each file's directory: git config --global --add {key} <dir>")}));
 }
 
 /// The `signing` row (N-21), never red: whether this repository has a key registry, and what it

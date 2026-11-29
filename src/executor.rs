@@ -84,6 +84,8 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
     let moves = !once && MOVES;
     // #123: the post pieces still running, across passes; `--once` waits for its own.
     let mut post = Post::new(once);
+    // G981: the presence says the post pieces this runner runs.
+    beat = beat.posting(post.posting());
     // The version a runner waits to move to while its post pieces run, said once.
     let mut waits_for: Option<String> = None;
     // G589: a stop `bay runner drain` asks of this clone's runner, between operations.
@@ -100,6 +102,10 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
     let mut woke = None;
     // G807: whether this runner published its presence: a pass has begun.
     let mut started = false;
+    // G980: a runner started on a clone that holds a hold runs no pass until it is taken back.
+    if !once && drain.holds() {
+        drain.hold(interval);
+    }
     loop {
         // Each pass reads the config at the trunk tip it fetched (ruling: config location),
         // so a config that landed since the last pass governs this one.
@@ -155,7 +161,13 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
         // this runner comes first: it stops there once its post pieces end, and its service
         // starts the installed binary, a new one too.
         if !once && drain.asked() {
-            if let Some(drained) = drain.point(&mut post, &mut ran) {
+            // G980: a hold stops passes at the same point and keeps the file.
+            if drain.holds() {
+                if post.idle() {
+                    beat.settle();
+                    drain.hold(interval);
+                }
+            } else if let Some(drained) = drain.point(&mut post, &mut ran) {
                 beat.settle();
                 return drained;
             }
@@ -224,6 +236,26 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
 /// at once, before either read the other, one goes on.
 /// Opens the repository for a pass, fetched; `started` once a pass may run. The first pass's
 /// opening fetch also brings the presences (G775), so it asks the remote nothing more.
+/// BACKLOG 401: `bay runner run --once --check <id> [--tip <rev>]`: one post check on one tip,
+/// run once by this clone's runner as its producer, outside the post election
+/// ([`crate::bisect::named`]). It runs beside a looping runner of the clone, which goes on.
+#[must_use]
+pub fn run_check(dir: &Path, check: &str, tip: Option<&str>) -> BayResult {
+    let mut started = false;
+    let repo = match open_pass(dir, &mut started) {
+        Ok(repo) => repo,
+        Err(refused) => return *refused,
+    };
+    match crate::bisect::named(&repo, check, tip) {
+        Ok(piece) => {
+            let kind = piece.kind;
+            let ran = piece.run(&repo);
+            BayResult::ok(json!({"ran": [{kind: ran}], "named": {"check": check, "tip": tip}}))
+        }
+        Err(why) => BayResult::failed(why),
+    }
+}
+
 fn open_pass(dir: &Path, started: &mut bool) -> Result<Arc<Repo>, Box<BayResult>> {
     let opened = if *started {
         Repo::open_fetched(dir)

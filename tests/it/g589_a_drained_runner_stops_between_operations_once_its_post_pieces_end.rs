@@ -269,7 +269,7 @@ fn a_drain_is_taken_back_with_cancel() {
     assert_eq!(taken["detail"]["cancelled"], true, "{taken}");
     assert!(taken["detail"]["drain"].is_null(), "{taken}");
     assert_eq!(
-        taken["say"], "The runner here is no longer asked to stop.",
+        taken["say"], "The runner here is no longer asked to stop; a held runner goes on.",
         "{taken}"
     );
     assert!(!file.exists(), "{taken}");

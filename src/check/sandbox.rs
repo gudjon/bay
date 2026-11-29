@@ -143,6 +143,73 @@ pub fn unseen_on_path<'a>(
     })
 }
 
+/// G979 (BACKLOG 403, a fleet finding, 2026-11-29: a package manager's program on one box was a
+/// link to a file outside every read path, so the sandbox showed the link and not its file, the
+/// program never started, and every check of the environment collected 0 units): each place of
+/// `places` (a directory programs are looked up in, or a file) that the sandbox of `kind` does
+/// not show, and each link in a shown directory outside the system part (or a shown file that is
+/// a link) whose next file on its way is one the sandbox does not show. Each is the place or link
+/// and the file the sandbox hides; a place this box lacks is none. Empty with no sandbox.
+#[must_use]
+pub fn unseen_links(
+    kind: &str,
+    places: &[String],
+    (read_only, hidden): (&[PathBuf], &[PathBuf]),
+    network: bool,
+) -> Vec<(PathBuf, PathBuf)> {
+    if kind == "none" {
+        return Vec::new();
+    }
+    let shown = |dir: &Path| shows(kind, dir, (read_only, hidden), network);
+    let mut found = Vec::new();
+    for place in places.iter().map(Path::new) {
+        let dir = if place.is_dir() {
+            place
+        } else if place.exists() {
+            place.parent().unwrap_or(place)
+        } else {
+            continue;
+        };
+        if !shown(dir) {
+            found.push((place.to_path_buf(), real(place)));
+            continue;
+        }
+        if !place.is_dir() {
+            found.extend(hidden_on_the_way(place, &shown).map(|file| (place.to_path_buf(), file)));
+            continue;
+        }
+        if under_system(place, network) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(place) else {
+            continue;
+        };
+        for link in entries.flatten().map(|entry| entry.path()) {
+            found.extend(hidden_on_the_way(&link, &shown).map(|file| (link.clone(), file)));
+        }
+    }
+    found
+}
+
+/// G979: the first file on the way of link `link` (each link it reads, then the file) whose
+/// directory `shown` does not hold; `None` when every one is shown or `link` is no link.
+fn hidden_on_the_way(link: &Path, shown: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
+    let mut at = link.to_path_buf();
+    // A loop of links ends: the kernel gives up after 40 links, this after 16.
+    for _ in 0..16 {
+        let next = std::fs::read_link(&at).ok()?;
+        let next = match at.parent() {
+            Some(parent) if next.is_relative() => parent.join(next),
+            _ => next,
+        };
+        if !shown(next.parent().unwrap_or(&next)) {
+            return Some(next);
+        }
+        at = next;
+    }
+    None
+}
+
 /// Whether the sandbox of `kind` shows directory `dir`: a directory of `read_only` holds it (it
 /// is bound or allowed after the hidden paths, so it wins over them), or the system part holds it
 /// (`bwrap`'s binds, or the macOS read list) and no hidden path does.
@@ -323,7 +390,7 @@ pub fn macos_profile(
 
 #[cfg(test)]
 mod tests {
-    use super::{bwrap_args, macos_profile, unseen_on_path};
+    use super::{bwrap_args, macos_profile, real, unseen_links, unseen_on_path};
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
@@ -370,6 +437,46 @@ mod tests {
         assert!(
             !history.contains("file-write* (subpath \"/nonexistent/repo/.git/objects\")"),
             "{history}"
+        );
+    }
+
+    /// G979: a link in a read path whose file lies outside every read path is named with that
+    /// file; a link inside the read path, a plain file and every one with no sandbox are not; an
+    /// `env` place the sandbox does not show is named itself.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_file_the_sandbox_hides_is_named() {
+        let home = tempfile::tempdir().unwrap();
+        let (tools, store) = (home.path().join("tools"), home.path().join("store"));
+        std::fs::create_dir(&tools).unwrap();
+        std::fs::create_dir(&store).unwrap();
+        std::fs::write(store.join("pnpm.cjs"), "").unwrap();
+        std::fs::write(tools.join("node"), "").unwrap();
+        std::os::unix::fs::symlink(store.join("pnpm.cjs"), tools.join("pnpm")).unwrap();
+        std::os::unix::fs::symlink("node", tools.join("nodejs")).unwrap();
+        let places = vec![tools.display().to_string()];
+        let read = [tools.clone()];
+        for kind in ["bwrap", "sandbox-exec"] {
+            assert_eq!(
+                unseen_links(kind, &places, (&read, &[]), false),
+                vec![(tools.join("pnpm"), store.join("pnpm.cjs"))],
+                "{kind}"
+            );
+            let both = [tools.clone(), store.clone()];
+            assert!(
+                unseen_links(kind, &places, (&both, &[]), false).is_empty(),
+                "{kind}"
+            );
+            let lost = vec![store.display().to_string()];
+            assert_eq!(
+                unseen_links(kind, &lost, (&read, &[]), false),
+                vec![(store.clone(), real(&store))],
+                "{kind}"
+            );
+        }
+        assert_eq!(
+            unseen_links("none", &places, (&read, &[]), false),
+            Vec::<(std::path::PathBuf, std::path::PathBuf)>::new()
         );
     }
 

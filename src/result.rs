@@ -2664,11 +2664,16 @@ fn ok_say(result: &BayResult) -> &'static str {
     // G589: `bay runner drain` asked the runner here to stop, or took the ask back; then the
     // runner's own result once it stopped.
     if let Some(detail) = detail.filter(|detail| detail.get("drain").is_some()) {
+        let held = detail.pointer("/drain/asked/hold") == Some(&Value::Bool(true));
         return match (detail["drain"].is_null(), detail["cancelled"] == true) {
+            // G980: a hold.
+            (false, _) if held => {
+                "The runner here stops between jobs once its post checks end, and stays stopped, across restarts too, until bay runner drain --cancel."
+            }
             (false, _) => {
                 "The runner here stops between jobs once its post checks end; its service then starts it again with the service's settings."
             }
-            (true, true) => "The runner here is no longer asked to stop.",
+            (true, true) => "The runner here is no longer asked to stop; a held runner goes on.",
             (true, false) => "No stop was asked of the runner here.",
         };
     }

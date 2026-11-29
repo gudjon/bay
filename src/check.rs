@@ -1922,11 +1922,11 @@ fn short(commit: &str) -> &str {
 /// every [`still_every`], so a runner's journal names each check that runs longer than that,
 /// and a gap longer than that is a real stall (G561). Work that ends sooner writes nothing.
 fn saying_still<T>(what: &str, work: impl FnOnce() -> T) -> T {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::Ordering;
     let (every, began) = (still_every(), Instant::now());
-    let done = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
+    // G984: the thread ends when `work` panics too, never saying a check still runs forever.
+    crate::working::with_beside(
+        |done| {
             let mut next = every;
             while !done.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(250).min(every));
@@ -1935,11 +1935,9 @@ fn saying_still<T>(what: &str, work: impl FnOnce() -> T) -> T {
                     next += every;
                 }
             }
-        });
-        let out = work();
-        done.store(true, Ordering::SeqCst);
-        out
-    })
+        },
+        work,
+    )
 }
 
 /// One run of the check `entry`, the `index`th of `policy`, on `candidate`: its tree and adapter
@@ -2681,26 +2679,168 @@ fn run_one(
         .env("PATH", check_path(&entry.path, place.tools))
         // `policy::load_at` refuses an `env` name of the baseline, so none overrides it.
         .envs(declared);
-    let (output, stderr) = match exchange(hooks, cmd, &request, (timeout, heartbeat), place.stop) {
-        Ok(output) => output,
-        Err(why) => return Judged::without_units(Verdict::Unknown, Some(why)),
+    let (status, output, stderr) =
+        match exchange(hooks, cmd, &request, (timeout, heartbeat), place.stop) {
+            Ok(output) => output,
+            Err(why) => return Judged::without_units(Verdict::Unknown, Some(why)),
+        };
+    told_stderr(
+        answer(&output, &stderr, entry, candidate, place),
+        status,
+        &stderr,
+    )
+}
+
+/// G979 (BACKLOG 403, a fleet finding, 2026-11-29: one box's checks of one environment collected
+/// 0 units 137 times in seven days, and neither a record nor the runner's journal said why): a
+/// check that ends `unknown` or `infra_failure` with no unit keeps, in `why`, how its adapter
+/// exited and the end of its stderr, masked ([`masked`]), so the record names the cause and no
+/// one has to run the check again on the box to read it.
+fn told_stderr(mut judged: Judged, status: ExitStatus, stderr: &str) -> Judged {
+    let failed = matches!(judged.verdict, Verdict::Unknown | Verdict::InfraFailure);
+    if !failed || !judged.units.is_empty() || judged.unavailable.is_some() {
+        return judged;
+    }
+    let tail = stderr_tail(stderr);
+    let told = if tail.is_empty() {
+        format!("the adapter ended ({status}) with nothing on stderr")
+    } else {
+        format!("the adapter ended ({status}); its stderr ended: {tail}")
     };
+    judged.why = Some(match judged.why.take() {
+        Some(why) => format!("{why}; {told}"),
+        None => told,
+    });
+    judged
+}
+
+/// G979: how much of the end of an adapter's stderr a record keeps, in characters.
+const STDERR_KEPT: usize = 2000;
+
+/// G979: the last [`STDERR_KEPT`] characters of `stderr`, masked, on one line (` | ` between
+/// its lines).
+fn stderr_tail(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let one = masked(&lines.join("\n")).replace('\n', " | ");
+    let count = one.chars().count();
+    if count <= STDERR_KEPT {
+        return one;
+    }
+    let kept: String = one.chars().skip(count - STDERR_KEPT).collect();
+    format!("…{kept}")
+}
+
+/// G979: `text` as a record may keep it: a line that holds a private key, the value after a
+/// word that names a credential (`Bearer`, `token=`, `password:`), the user part of a URL and
+/// a word in a known token shape (`ghp_…`, `github_pat_…`, `glpat-…`, `xoxb-…`, `sk-…`,
+/// `AKIA…`) become `***`.
+fn masked(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            if line.contains("PRIVATE KEY") {
+                return "***".to_owned();
+            }
+            let mut after_name = false;
+            let words: Vec<String> = line
+                .split(' ')
+                .map(|word| {
+                    let shown = if after_name && !word.is_empty() {
+                        "***".to_owned()
+                    } else {
+                        masked_word(word)
+                    };
+                    if !word.is_empty() {
+                        after_name = names_credential(word.trim_end_matches(':'));
+                    }
+                    shown
+                })
+                .collect();
+            words.join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// G979: whether `word`, a whole word, names a credential that the next word is the value of.
+fn names_credential(word: &str) -> bool {
+    let word = word.to_ascii_lowercase();
+    matches!(
+        word.as_str(),
+        "bearer" | "basic" | "token" | "authorization" | "password" | "passwd"
+    )
+}
+
+/// G979: one word of [`masked`]: a URL without its user part, `key=value` or `key:value` with a
+/// credential key and its value masked, and a word in a known token shape masked.
+fn masked_word(word: &str) -> String {
+    const SHAPES: [&str; 12] = [
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "glpat-",
+        "xoxb-",
+        "xoxp-",
+        "xoxa-",
+        "sk-",
+        "AKIA",
+    ];
+    let bare = word.trim_matches(|c: char| matches!(c, '"' | '\'' | '(' | ')' | ',' | ';'));
+    if SHAPES
+        .iter()
+        .any(|shape| bare.starts_with(shape) && bare.len() > shape.len() + 8)
+    {
+        return word.replace(bare, "***");
+    }
+    if word.contains("://") {
+        return crate::origin::shown(word);
+    }
+    for sep in ['=', ':'] {
+        if let Some((key, value)) = word.split_once(sep) {
+            let key_lower = key.to_ascii_lowercase();
+            let credential = [
+                "token", "secret", "password", "passwd", "apikey", "api_key", "auth",
+            ]
+            .iter()
+            .any(|name| key_lower.ends_with(name));
+            if credential && !value.is_empty() {
+                return format!("{key}{sep}***");
+            }
+        }
+    }
+    word.to_owned()
+}
+
+/// What a check's adapter answered: its result judged, or why there is none to judge.
+fn answer(
+    output: &[u8],
+    stderr: &str,
+    entry: &CheckEntry,
+    candidate: &Candidate,
+    place: &Place,
+) -> Judged {
     // § 7, G26: a check that reached outside its adapter and candidate is an infrastructure
     // failure, never a pass.
-    let reached_out = reaches_out(&stderr, place);
+    let reached_out = reaches_out(stderr, place);
     let outside = || {
         Judged::without_units(
             Verdict::InfraFailure,
             Some("the check read or wrote outside its plugin and candidate".to_owned()),
         )
     };
-    if !reached_out && let Some(reason) = unavailable_answer(&output) {
+    if !reached_out && let Some(reason) = unavailable_answer(output) {
         return Judged {
             unavailable: Some(reason),
             ..Judged::without_units(Verdict::Unknown, None)
         };
     }
-    let result: CheckResult = match serde_json::from_slice(&output) {
+    let result: CheckResult = match serde_json::from_slice(output) {
         Ok(result) => result,
         Err(_) if reached_out => return outside(),
         Err(error) => {
@@ -2717,7 +2857,7 @@ fn run_one(
 }
 
 /// Runs the adapter with `request` on stdin within `timeout`, shows the exchange to
-/// `hooks.seen`, and returns its stdout and stderr. A spawn failure, a timeout, or a crash (an
+/// `hooks.seen`, and returns how it exited, its stdout and its stderr. A spawn failure, a timeout, or a crash (an
 /// exit other than 0 with nothing on stdout or stderr) is an error the caller records as
 /// `unknown`.
 fn exchange(
@@ -2726,7 +2866,7 @@ fn exchange(
     request: &serde_json::Value,
     (timeout, heartbeat): (Duration, Option<Duration>),
     stop: &dyn Fn() -> bool,
-) -> Result<(Vec<u8>, String), String> {
+) -> Result<(ExitStatus, Vec<u8>, String), String> {
     let started = Instant::now();
     let ran = run_with_timeout(
         cmd,
@@ -2744,7 +2884,7 @@ fn exchange(
             "the check crashed ({status}) and returned no result"
         ));
     }
-    Ok((output, stderr))
+    Ok((status, output, stderr))
 }
 
 /// Whether the check's stderr names a hidden path. A path inside the check's own scratch is
@@ -3314,7 +3454,10 @@ fn make_writable(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{NO_SANDBOX, Sandbox, check_path};
+    use super::{
+        ExitStatus, Judged, NO_SANDBOX, STDERR_KEPT, Sandbox, Verdict, check_path, masked,
+        told_stderr,
+    };
 
     /// On macOS the developer tools' `bin` goes just ahead of `/usr/bin`, where the shims that
     /// start them are; a path without `/usr/bin`, or no tools, is the policy's own.
@@ -3604,6 +3747,83 @@ printf '{"schema":"bay.check.result/1","exercised":{"commit":"%s","tree":"%s"},"
             assert_eq!(records.len(), 1);
             records.remove(0)
         }
+    }
+
+    /// G979: a check that ends `unknown` with no unit keeps how its adapter exited and the end
+    /// of its stderr in `why`; a pass, a result with units and an unavailable answer keep theirs.
+    #[cfg(unix)]
+    #[test]
+    fn an_unknown_with_no_unit_keeps_the_end_of_the_adapters_stderr() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let status = ExitStatus::from_raw(256);
+        let stderr = "starting\nsh: 1: pnpm: not found\n";
+        let none = Judged::without_units(
+            Verdict::Unknown,
+            Some("collected 0 of the policy's expected_minimum 3".to_owned()),
+        );
+        let why = told_stderr(none, status, stderr).why.unwrap();
+        assert!(
+            why.starts_with("collected 0 of the policy's expected_minimum 3; "),
+            "{why}"
+        );
+        assert!(why.contains("exit status: 1"), "{why}");
+        assert!(
+            why.ends_with("its stderr ended: starting | sh: 1: pnpm: not found"),
+            "{why}"
+        );
+        let silent = told_stderr(
+            Judged::without_units(Verdict::InfraFailure, None),
+            status,
+            "",
+        );
+        assert_eq!(
+            silent.why.as_deref(),
+            Some("the adapter ended (exit status: 1) with nothing on stderr")
+        );
+        let pass = told_stderr(Judged::without_units(Verdict::Pass, None), status, stderr);
+        assert_eq!(pass.why, None);
+        let gone = Judged {
+            unavailable: Some("no worker".to_owned()),
+            ..Judged::without_units(Verdict::Unknown, None)
+        };
+        assert_eq!(told_stderr(gone, status, stderr).why, None);
+        let long = "x".repeat(STDERR_KEPT + 50);
+        let kept = told_stderr(Judged::without_units(Verdict::Unknown, None), status, &long);
+        let why = kept.why.unwrap();
+        assert!(
+            why.ends_with(&format!("…{}", "x".repeat(STDERR_KEPT))),
+            "{why}"
+        );
+    }
+
+    /// G979: a record keeps no credential an adapter wrote to stderr.
+    #[test]
+    fn kept_stderr_masks_credential_shaped_text() {
+        let shown = masked(
+            "fetch https://bot:s3cret@git.example.invalid/o/r.git failed\n\
+             Authorization: Bearer abc.def.ghi\n\
+             GH_TOKEN=ghp_0123456789abcdefghij password: hunter2 key: fine\n\
+             -----BEGIN OPENSSH PRIVATE KEY-----\n\
+             using sk-ant-0123456789abcdef in \"github_pat_0123456789abcdefghij\"",
+        );
+        for secret in [
+            "s3cret",
+            "bot:",
+            "abc.def.ghi",
+            "ghp_0123",
+            "hunter2",
+            "OPENSSH",
+            "sk-ant",
+            "github_pat",
+        ] {
+            assert!(!shown.contains(secret), "{secret} in {shown}");
+        }
+        assert!(
+            shown.contains("https://git.example.invalid/o/r.git failed"),
+            "{shown}"
+        );
+        assert!(shown.contains("GH_TOKEN=***"), "{shown}");
+        assert!(shown.contains("key: fine"), "{shown}");
     }
 }
 

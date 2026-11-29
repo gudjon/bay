@@ -98,6 +98,16 @@ enum Job {
 }
 
 impl Piece {
+    /// G981: the checks the piece runs, by id.
+    #[must_use]
+    pub fn checks(&self) -> Vec<String> {
+        match &self.job {
+            Job::Tip(run) => vec![run.id.id.clone()],
+            Job::Warm { ids, .. } => ids.iter().map(|id| id.id.clone()).collect(),
+            Job::Bisect(reds) => reds.iter().map(|red| red.check.clone()).collect(),
+        }
+    }
+
     /// Runs the piece: an array of what each of its runs did, or `{"error": why}` for a fault
     /// that ends it. A fault is reported, never fatal to the runner.
     #[must_use]
@@ -403,45 +413,8 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
         if waits_for_a_worker(repo, &id, red_of(entry).is_some()).is_some() {
             continue;
         }
-        // G439 (a fleet finding, 2026-10-28): a post run on the tip was asked about the tip's
-        // last landing alone, so a check whose adapter picks its tests by changed paths ran
-        // nothing ("collected 0 of 1") unless that one landing touched them. It is asked what
-        // changed since this box last answered it, and not run when nothing in that range
-        // wakes it.
-        //
-        // G495 (a fleet finding, 2026-10-29: once red, a Python check answered "collected 0 of 1"
-        // on four tips in a row, so it could never pass again): a red check's last record is the
-        // previous tip, often a run that collected nothing, so the range was one landing and an
-        // adapter that picks its tests by changed paths ran none of the failing ones. A red check
-        // is asked what changed since its newest pass before the failure, a range that holds the
-        // paths that chose the failing tests; with no pass in the window, the whole span.
-        //
-        // G629 (a fleet finding, 2026-11-02: after its red, a Python check ran 2,073 units on each
-        // new tip, in 627-645 s, because the culprit's paths stayed in every tip's range and
-        // picked a whole service): a red check whose newest failing run was asked its failed
-        // units again and answered each one is asked what changed since that run's landing.
-        // That run already tested the range before it; this one runs the failed units
-        // ([`post_request`]) and what the landings after it wake.
-        let failing = match red_of(entry) {
-            Some(red) => failing(git, registry.as_ref(), red, &id)?,
-            None => Failing::default(),
-        };
-        let since = match red_of(entry) {
-            Some(red) => match (&red.suspect, failing.answered_rerun) {
-                (Some(suspect), true) => suspect.newest_failed.landing.clone(),
-                (suspect, _) => suspect
-                    .as_ref()
-                    .and_then(|suspect| suspect.passed.as_ref())
-                    .map_or_else(
-                        || span_start(git, &tip),
-                        |passed| Ok(passed.landing.clone()),
-                    )?,
-            },
-            None => last.map_or_else(
-                || span_start(git, &tip),
-                |last| rev(git, &format!("{tip}~{}", last.ago)),
-            )?,
-        };
+        // G439: not run when nothing in the range it is asked about wakes it.
+        let (since, failing) = asked(git, registry.as_ref(), red_of(entry), last, (&tip, &id))?;
         if red_of(entry).is_none()
             && policy
                 .unwoken(entry, &check::changed_paths(git, &since, &tip)?)
@@ -466,6 +439,163 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
         });
     }
     Ok((Vec::new(), pieces))
+}
+
+/// What a post run of `id` on `tip` is asked: the landing it asks what changed since, and the
+/// units a red check runs again. `last` is the landings back this box last answered it.
+///
+/// G439 (a fleet finding, 2026-10-28): a post run on the tip was asked about the tip's last
+/// landing alone, so a check whose adapter picks its tests by changed paths ran nothing
+/// ("collected 0 of 1") unless that one landing touched them. It is asked what changed since
+/// this box last answered it; with no answer here, the whole span.
+///
+/// G495 (a fleet finding, 2026-10-29: once red, a Python check answered "collected 0 of 1" on
+/// four tips in a row, so it could never pass again): a red check's last record is the previous
+/// tip, often a run that collected nothing, so the range was one landing and an adapter that
+/// picks its tests by changed paths ran none of the failing ones. A red check is asked what
+/// changed since its newest pass before the failure, a range that holds the paths that chose
+/// the failing tests; with no pass in the window, the whole span.
+///
+/// G629 (a fleet finding, 2026-11-02: after its red, a Python check ran 2,073 units on each new
+/// tip, in 627-645 s, because the culprit's paths stayed in every tip's range and picked a whole
+/// service): a red check whose newest failing run was asked its failed units again and answered
+/// each one is asked what changed since that run's landing. That run already tested the range
+/// before it; this one runs the failed units ([`post_request`]) and what the landings after it
+/// wake.
+fn asked(
+    git: &Git,
+    registry: Option<&Registry>,
+    red: Option<&Red>,
+    last: Option<&LastRun>,
+    (tip, id): (&str, &CheckId),
+) -> Result<(String, Failing), String> {
+    let failing = match red {
+        Some(red) => failing(git, registry, red, id)?,
+        None => Failing::default(),
+    };
+    let since = match red {
+        Some(red) => match (&red.suspect, failing.answered_rerun) {
+            (Some(suspect), true) => suspect.newest_failed.landing.clone(),
+            (suspect, _) => suspect
+                .as_ref()
+                .and_then(|suspect| suspect.passed.as_ref())
+                .map_or_else(|| span_start(git, tip), |passed| Ok(passed.landing.clone()))?,
+        },
+        None => last.map_or_else(
+            || span_start(git, tip),
+            |last| rev(git, &format!("{tip}~{}", last.ago)),
+        )?,
+    };
+    Ok((since, failing))
+}
+
+/// BACKLOG 401 (a fleet finding, 2026-11-29: to move a check to a new runner, its owners wanted
+/// one pass from that runner first, and no act gave "this check, this tip, this runner, once":
+/// the post election (G822) gave the check to the old runner on every tip while it was live, and
+/// G625 left a tip one producer answered to it). The post check `check` on `tip` (main's tip
+/// when `None`), run once by this runner as its producer, outside the election and G625: asked
+/// what a check never answered here is asked, and a red check its failed units. It writes one
+/// record, read by every runner as any record is, and changes no runner's claims.
+///
+/// # Errors
+///
+/// Why it cannot run: `tip` is not on main's first-parent line, the policy there names no such
+/// post check, this runner serves none of its environments, or this runner runs it now.
+pub fn named(repo: &Repo, check: &str, tip: Option<&str>) -> Result<Piece, String> {
+    let git = &repo.git;
+    let main = repo.fetch_trunk().map_err(|error| error.message())?;
+    let tip = match tip {
+        Some(tip) => rev(git, &format!("{tip}^{{commit}}"))?,
+        None => main.clone(),
+    };
+    if !on_main_line(git, &tip, &main)? {
+        return Err(format!(
+            "{tip} is not on main's first-parent line: post checks run on the merges of main"
+        ));
+    }
+    let base = rev(git, &format!("{tip}^1"))?;
+    let Some(policy) = crate::policy::load_at(git, &base).map_err(String::from)? else {
+        return Err(format!("no policy at {base}, the parent of {tip}"));
+    };
+    let entries: Vec<&crate::policy::CheckEntry> = policy
+        .checks
+        .iter()
+        .filter(|entry| entry.id == check && entry.stage == crate::policy::Stage::Post)
+        .collect();
+    if entries.is_empty() {
+        return Err(format!(
+            "the policy at {base}, the parent of {tip}, names no post check {check}"
+        ));
+    }
+    let served = check::Served::read(git);
+    let Some(entry) = entries
+        .iter()
+        .find(|entry| served.serves(&entry.environment))
+    else {
+        let declared: Vec<&str> = entries
+            .iter()
+            .map(|entry| entry.environment.as_str())
+            .collect();
+        return Err(format!(
+            "this runner serves no environment of {check}: the policy declares it in {}",
+            declared.join(", ")
+        ));
+    };
+    let keys = Keys::load(git);
+    // G981: a run beside this runner's own run of the check would share its scratch.
+    let me = crate::presence::members(git, repo.config.lease());
+    if me.iter().any(|record| {
+        record["executor"].as_str() == Some(keys.executor_name.as_str()) && runs(record, entry)
+    }) {
+        return Err(format!(
+            "this runner runs {check} in {} now; ask again once it ends",
+            entry.environment
+        ));
+    }
+    repo.fetch_registry();
+    repo.fetch_evidence_with(&keys, &[]);
+    let registry = Registry::current(git)?;
+    let writer = Writer::of(git, &keys, registry.as_ref())?;
+    let reds = crate::red::holding(git, &tip, registry.as_ref()).unwrap_or_default();
+    let red = reds
+        .iter()
+        .find(|red| red.check == entry.id && red.environment == entry.environment);
+    let id = CheckId::new(&entry.id, &entry.environment);
+    let (since, failing) = asked(git, registry.as_ref(), red, None, (&tip, &id))?;
+    let (post, rerun) = post_request(failing.units, &tip);
+    Ok(Piece {
+        environment: entry.environment.clone(),
+        kind: "post",
+        job: Job::Tip(Box::new(TipRun {
+            id,
+            tip,
+            since,
+            post,
+            rerun,
+        })),
+        keys,
+        writer,
+    })
+}
+
+/// Whether `tip` is `main` or a commit of its first-parent line.
+fn on_main_line(git: &Git, tip: &str, main: &str) -> Result<bool, String> {
+    if tip == main {
+        return Ok(true);
+    }
+    if git
+        .run(&["merge-base", "--is-ancestor", tip, main])
+        .is_err()
+    {
+        return Ok(false);
+    }
+    let after = git
+        .run(&["rev-list", "--first-parent", main, &format!("^{tip}")])
+        .map_err(|error| error.message())?;
+    Ok(after
+        .lines()
+        .last()
+        .is_some_and(|next| rev(git, &format!("{next}^1")).ok().as_deref() == Some(tip)))
 }
 
 /// `entries` in the order their post runs come in, and how many landings back this box last
@@ -742,15 +872,69 @@ fn left_to(
 /// (`live`) and serves the check's environment, and whose producer the check lists when it lists
 /// any, the one whose name weighs most with it ([`weight`]). G857 elects the runner that
 /// bisects a red of the check by it too ([`bisected_by`]).
+///
+/// G981 (BACKLOG 405, a fleet finding, 2026-11-29: a runner ran a post check for 2,683 s, and
+/// a sibling check of its environment, elected to it, wrote no record for 110 min while the
+/// other runner of the environment ran nothing there): a presence names the post pieces its
+/// runner runs ([`crate::presence::Posting`]). A runner that runs `entry` now keeps it; a runner
+/// that runs another piece in the check's environment does not stand, so the check goes to a
+/// runner free there, and back to its weight once that piece ends. `me` stands: a runner plans
+/// only in the environments where it runs no piece.
 fn owner_of<'a>(entry: &crate::policy::CheckEntry, me: &'a str, live: &'a [Value]) -> &'a str {
-    live.iter()
+    let others: Vec<&Value> = live
+        .iter()
         .filter(|record| {
-            crate::presence::serves(record, &entry.environment) && lists(entry, record)
+            record["executor"].as_str() != Some(me)
+                && crate::presence::serves(record, &entry.environment)
+                && lists(entry, record)
         })
-        .filter_map(|record| record["executor"].as_str())
-        .chain([me])
-        .max_by_key(|runner| (weight(entry, runner), *runner))
-        .unwrap_or(me)
+        .collect();
+    if let Some(running) = heaviest(
+        entry,
+        others
+            .iter()
+            .filter(|record| runs(record, entry))
+            .filter_map(|record| record["executor"].as_str()),
+    ) {
+        return running;
+    }
+    heaviest(
+        entry,
+        others
+            .iter()
+            .filter(|record| !busy_in(record, &entry.environment))
+            .filter_map(|record| record["executor"].as_str())
+            .chain([me]),
+    )
+    .unwrap_or(me)
+}
+
+/// Of `runners`, the one whose name weighs most with `entry` ([`weight`]).
+fn heaviest<'a>(
+    entry: &crate::policy::CheckEntry,
+    runners: impl Iterator<Item = &'a str>,
+) -> Option<&'a str> {
+    runners.max_by_key(|runner| (weight(entry, runner), *runner))
+}
+
+/// G981: the post pieces that presence `record` says its runner runs.
+fn posting(record: &Value) -> impl Iterator<Item = &Value> {
+    record["posting"].as_array().into_iter().flatten()
+}
+
+/// G981: presence `record` says its runner runs a post piece in `environment`.
+fn busy_in(record: &Value, environment: &str) -> bool {
+    posting(record).any(|piece| piece["environment"] == environment)
+}
+
+/// G981: presence `record` says its runner runs `entry` now.
+fn runs(record: &Value, entry: &crate::policy::CheckEntry) -> bool {
+    posting(record).any(|piece| {
+        piece["environment"] == entry.environment.as_str()
+            && piece["checks"]
+                .as_array()
+                .is_some_and(|checks| checks.iter().any(|id| id == entry.id.as_str()))
+    })
 }
 
 /// G822: `entry` lists the producer that the presence `record` names, or lists no producer.
@@ -1058,10 +1242,21 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
         let Some(suspect) = red.suspect.as_ref() else {
             continue;
         };
-        if suspect.landings.len() < 2 && !unconfirmed(git, &red, suspect)? {
+        // BACKLOG 402: a newest failure that changed the check was a run of the old check, so the
+        // new check runs on it first, whatever the range is.
+        let new_check = red.changed_check
+            && !red.new_check_failed
+            && served.serves(&red.environment)
+            && !ran_on(
+                git,
+                &Writer::of(git, &keys, registry.as_ref())?,
+                &red,
+                &suspect.newest_failed,
+            )?;
+        if !new_check && suspect.landings.len() < 2 && !unconfirmed(git, &red, suspect)? {
             continue;
         }
-        if let Some(base) = &suspect.base_failed {
+        if !new_check && let Some(base) = &suspect.base_failed {
             let why = format!(
                 "the check failed at {} as well, the base of its range, so the red is the \
                  check's own and no merge is bisected",
@@ -1074,7 +1269,8 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
                 "this box does not serve the check's environment",
                 &[],
             ));
-        } else if let (None, Some(base)) = (&suspect.passed, suspect.landings.first())
+        } else if !new_check
+            && let (None, Some(base)) = (&suspect.passed, suspect.landings.first())
             && ran_on(git, &Writer::of(git, &keys, registry.as_ref())?, &red, base)?
         {
             let why = format!(
@@ -1112,10 +1308,11 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
     Ok((rows, pieces))
 }
 
-/// BACKLOG 348: whether this box ran `red`'s check on `base`, the base of a range with no pass,
-/// already. Its run there decided nothing (an infra failure, say), or the range would have a
-/// good end or be the check's own, so it is not run again, as a bisect step that decided
-/// nothing is not ([`bisect`]).
+/// BACKLOG 348: whether this box ran `red`'s check on `base` under its own policy already: the
+/// base of a range with no pass, or (BACKLOG 402) a newest failure that changed the check. Its
+/// run there decided nothing (an infra failure, say), or the range would have a good end, be the
+/// check's own or be answered, so it is not run again, as a bisect step that decided nothing is
+/// not ([`bisect`]).
 ///
 /// G947: only a run under the base's own policy counts, as only it answers the judgement
 /// ([`crate::publish::own_answers`]): the post run of a merge that changed the check ran the old
@@ -1265,8 +1462,20 @@ fn bisect(
     });
     let git = &repo.git;
     let id = CheckId::new(&red.check, &red.environment);
+    if red.changed_check
+        && !red.new_check_failed
+        && !ran_on(git, writer, red, &suspect.newest_failed)?
+    {
+        return on_itself(
+            repo,
+            (keys, writer),
+            (red, &id),
+            (window, &suspect.newest_failed),
+            NEW_CHECK,
+        );
+    }
     if let (None, Some(base)) = (&suspect.passed, suspect.landings.first()) {
-        return on_base(repo, (keys, writer), (red, &id), window, base);
+        return on_itself(repo, (keys, writer), (red, &id), (window, base), ON_BASE);
     }
     let mut range: Vec<Mark> = suspect.landings.clone();
     let bound = bound(range.len());
@@ -1340,33 +1549,47 @@ fn bisect(
     }))
 }
 
-/// BACKLOG 348: the one run of `red`'s check (`id`) on `base`, the oldest landing of a range
-/// with no pass, as a change of nothing on it under its own policy: the landing that added the
-/// check has no first parent whose policy lists it. A pass makes it the range's good end, and
-/// the next pass bisects above it; a failure at the landing that added the check, or at main's
-/// first landing, makes the red the check's own, and one at the oldest landing read, with main
-/// going on below it, makes the judgement read on past it (`crate::red`, G944).
-fn on_base(
+/// The outcomes of [`on_itself`] on the base of a range with no pass (BACKLOG 348): a pass, and
+/// a failure.
+const ON_BASE: (&str, &str) = ("base_passed", "base_failed");
+
+/// The outcomes of [`on_itself`] on a newest failure that changed the check (BACKLOG 402).
+const NEW_CHECK: (&str, &str) = ("new_check_passed", "new_check_failed");
+
+/// The one run of `red`'s check (`id`) on `mark` as a change of nothing on it under its own
+/// policy, named by `outcomes` (a pass, a failure).
+///
+/// BACKLOG 348 ([`ON_BASE`]): `mark` is the oldest landing of a range with no pass; the
+/// landing that added the check has no first parent whose policy lists it. A pass makes it the
+/// range's good end, and the next pass bisects above it; a failure at the landing that added the
+/// check, or at main's first landing, makes the red the check's own, and one at the oldest
+/// landing read, with main going on below it, makes the judgement read on past it
+/// (`crate::red`, G944).
+///
+/// BACKLOG 402 ([`NEW_CHECK`]): `mark` is the newest failure, a merge that changed the check,
+/// whose post run judged it with the old check (G91). A pass answers the check there, and the red
+/// clears with no other merge; a failure is the new check's own, and the red names it.
+fn on_itself(
     repo: &Repo,
     (keys, writer): (&Keys, &Writer),
     (red, id): (&Red, &CheckId),
-    window: Value,
-    base: &Mark,
+    (window, mark): (Value, &Mark),
+    (passed, failed): (&str, &str),
 ) -> Result<Value, String> {
     let verdict = match run_at(
         repo,
         keys,
         writer,
         (id, ("bisect", window)),
-        (&base.landing, None, &[]),
+        (&mark.landing, None, &[]),
         Under::Itself,
     )? {
         Ok(answer) => answer.verdict,
         Err(why) => return Ok(not_run(red, &why, &[])),
     };
     let outcome = match verdict {
-        Verdict::Pass => "base_passed",
-        Verdict::ProductFailure => "base_failed",
+        Verdict::Pass => passed,
+        Verdict::ProductFailure => failed,
         Verdict::InfraFailure | Verdict::Unknown => "undecided",
     };
     Ok(json!({
@@ -1374,7 +1597,7 @@ fn on_base(
         "environment": red.environment,
         "outcome": outcome,
         "culprit": null,
-        "tested": [tested_json(base, verdict)],
+        "tested": [tested_json(mark, verdict)],
         "runs": 1,
         "bound": 1,
     }))
@@ -1788,6 +2011,77 @@ fn tree_of(git: &Git, commit: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// G981: a post check stays with the runner that runs it, and leaves a runner that runs
+    /// another piece in its environment for one free there.
+    #[test]
+    fn a_runner_busy_in_the_environment_does_not_stand_for_its_checks() {
+        let entry: crate::policy::CheckEntry = toml::from_str(
+            "id = \"suite\"\nenvironment = \"lab\"\nstage = \"post\"\ncommand = \"c\"\n\
+             adapter = [\"c\"]\nexpected_minimum = 1\ntimeout_s = 60\n",
+        )
+        .unwrap();
+        let names = ["runner-a", "runner-b", "runner-c"];
+        let heavy = *names
+            .iter()
+            .max_by_key(|runner| (weight(&entry, runner), **runner))
+            .unwrap();
+        let light: Vec<&str> = names.iter().copied().filter(|it| *it != heavy).collect();
+        let (me, peer) = (light[0], light[1]);
+        let presence = |name: &str, posting: Value| json!({"executor": name, "environments": {"source": "default"}, "posting": posting});
+        let idle = |name: &str| presence(name, json!([]));
+        let busy = |name: &str, check: &str, environment: &str| {
+            presence(
+                name,
+                json!([{"environment": environment, "kind": "post", "checks": [check]}]),
+            )
+        };
+        // G822 as before: the heaviest runner owns the check.
+        assert_eq!(owner_of(&entry, me, &[idle(heavy), idle(peer)]), heavy);
+        // Busy with another check of the environment: the heavier of the others.
+        let other = heaviest_of(&entry, me, peer);
+        assert_eq!(
+            owner_of(&entry, me, &[busy(heavy, "slow", "lab"), idle(peer)]),
+            other
+        );
+        assert_eq!(other, heaviest(&entry, [me, peer].into_iter()).unwrap());
+        // Busy in another environment: it still owns the check.
+        assert_eq!(
+            owner_of(&entry, me, &[busy(heavy, "slow", "elsewhere"), idle(peer)]),
+            heavy
+        );
+        // Every other runner busy in the environment: `me`.
+        assert_eq!(
+            owner_of(
+                &entry,
+                me,
+                &[busy(heavy, "slow", "lab"), busy(peer, "other", "lab")]
+            ),
+            me
+        );
+        // A runner that runs the check keeps it, whatever it weighs.
+        assert_eq!(
+            owner_of(&entry, me, &[idle(heavy), busy(peer, "suite", "lab")]),
+            peer
+        );
+        // A presence from before G981 names no piece: it stands.
+        let old = json!({"executor": heavy, "environments": {"source": "default"}});
+        assert_eq!(owner_of(&entry, me, &[old, idle(peer)]), heavy);
+        // `me`'s own presence never takes `me` out.
+        assert_eq!(
+            owner_of(&entry, heavy, &[busy(heavy, "slow", "lab"), idle(peer)]),
+            heavy
+        );
+    }
+
+    /// The heavier of `a` and `b` for `entry`, by hand.
+    fn heaviest_of<'a>(entry: &crate::policy::CheckEntry, a: &'a str, b: &'a str) -> &'a str {
+        if (weight(entry, a), a) >= (weight(entry, b), b) {
+            a
+        } else {
+            b
+        }
+    }
 
     #[test]
     fn the_bound_is_log2_of_the_range_and_one_rerun() {

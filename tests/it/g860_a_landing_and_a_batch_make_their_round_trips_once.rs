@@ -28,7 +28,8 @@
 //! (a push more a pass); in `src/bisect.rs` `Fresh::tip`, fetch main each time (a fetch more a
 //! pass); in `src/publish.rs` `land_with_records`, return a refusal at once (two fetches and a
 //! push more a landing); in `batch_with_records`, return `Unsent` at once (three fetches and a push
-//! more a batch of three).
+//! more a batch of three); in `src/presence.rs` `Beat::fresh`, make a beat due while a post piece
+//! runs (pushes more a landing, as G981 first did).
 
 #![cfg(unix)]
 

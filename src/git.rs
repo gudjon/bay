@@ -1416,6 +1416,13 @@ impl Git {
         timeout: std::time::Duration,
     ) -> Result<Output, GitError> {
         let asked = bound_for(args, timeout);
+        // G988: a fetch that ran out of time before is given longer ([`crate::fetch_bound`]).
+        let learns = (asked == GIT_NETWORK_TIMEOUT && command_of(args) == Some("fetch"))
+            .then(|| self.store_dir())
+            .flatten();
+        let asked = learns
+            .as_deref()
+            .map_or(asked, |common| crate::fetch_bound::of(common, args));
         let args_display = args.join(" ");
         // BACKLOG 218: a call to a remote ends by this process's deadline, and none starts after it.
         let timeout = if talks_to_remote(args) {
@@ -1479,6 +1486,11 @@ impl Git {
                 }
             }
             None => {}
+        }
+        if let Some(common) = &learns
+            && let Some(ended) = fetch_ended(&output, asked, began.elapsed())
+        {
+            crate::fetch_bound::learn(common, args, asked, ended);
         }
         // G617, G618: a push, landed or not, may have changed what the remote holds, so no sweep
         // that began before it ends serves a status read, unless the store holds what it sent.
@@ -3187,6 +3199,22 @@ fn talks_to_remote(args: &[&str]) -> bool {
         .is_some_and(|command| matches!(command, "push" | "fetch" | "ls-remote" | "clone" | "pull"))
 }
 
+/// G988: how a fetch given `bound` ended, after `took`; `None` when it failed, or this
+/// process's deadline cut it short.
+fn fetch_ended(
+    output: &Result<Output, GitError>,
+    bound: std::time::Duration,
+    took: std::time::Duration,
+) -> Option<crate::fetch_bound::Ended> {
+    match output {
+        Ok(done) if done.status.success() => Some(crate::fetch_bound::Ended::In(took)),
+        Err(GitError::Timeout { secs, .. }) if *secs == bound.as_secs() => {
+            Some(crate::fetch_bound::Ended::OutOfTime)
+        }
+        _ => None,
+    }
+}
+
 /// The command of `git <args>`: its first word that is not an option or the value of `-c` or
 /// `-C`.
 fn command_of<'a>(args: &[&'a str]) -> Option<&'a str> {
@@ -3374,8 +3402,8 @@ fn wait_until(
             return Ok(status);
         }
         if started.elapsed() >= timeout {
-            let _ = child.kill();
-            let _ = child.wait();
+            // G988: with every process it started (a fetch's `index-pack`, a remote helper).
+            crate::run::end_tree(child);
             return Err(GitError::Timeout {
                 args: args.to_owned(),
                 secs: timeout.as_secs(),
@@ -3749,6 +3777,97 @@ mod tests {
             started.elapsed() < Duration::from_secs(5),
             "{:?}",
             started.elapsed()
+        );
+    }
+
+    /// G988: a call that runs out of time ends with every process it started: a child it left
+    /// running (as a fetch leaves its `index-pack`) is killed with it, and on Linux a temporary
+    /// pack file the tree held open is removed; one it did not hold stays.
+    #[test]
+    fn a_timed_out_call_ends_every_process_it_started() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let pack = dir.path().join("objects").join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        let other = pack.join("tmp_pack_other");
+        std::fs::write(&other, "").unwrap();
+        let held = pack.join("tmp_pack_held");
+        let pid_file = dir.path().join("pid");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(format!(
+            "sleep 30 3>'{}' & echo $! >'{}'; wait",
+            held.display(),
+            pid_file.display()
+        ));
+        let outcome = run_bounded_for(cmd, "tree", None, Duration::from_secs(1));
+        assert!(
+            matches!(outcome, Err(GitError::Timeout { .. })),
+            "{outcome:?}"
+        );
+        let pid = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .to_owned();
+        // A process killed and not yet reaped by its new parent is a zombie: ended.
+        let alive = || {
+            let stat = Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid])
+                .output()
+                .unwrap()
+                .stdout;
+            let stat = String::from_utf8_lossy(&stat);
+            !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+        };
+        let started = Instant::now();
+        while alive() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!alive(), "process {pid} outlived the call that started it");
+        if cfg!(target_os = "linux") {
+            assert!(!held.exists(), "{}", held.display());
+        }
+        assert!(other.exists(), "{}", other.display());
+    }
+
+    /// G988: a fetch that ends in under half the bound a timeout raised gives half of it back,
+    /// kept for the next run of the same fetch; another fetch's bound is its own.
+    #[test]
+    fn a_quick_fetch_gives_back_half_of_a_raised_bound() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let remote = dir.path().join("remote");
+        let work = dir.path().join("work");
+        for path in [&remote, &work] {
+            std::fs::create_dir(path).unwrap();
+        }
+        let origin = Git::new(&remote);
+        origin.run(&["init", "-q"]).unwrap();
+        origin
+            .run(&[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "one",
+            ])
+            .unwrap();
+        let git = Git::new(&work);
+        git.run(&["init", "-q"]).unwrap();
+        git.run(&["remote", "add", "origin", remote.to_str().unwrap()])
+            .unwrap();
+        let common = git.store_dir().unwrap();
+        let fetch = ["fetch", "-q", "origin"];
+        crate::fetch_bound::keep(&common, &fetch, Duration::from_mins(12));
+        git.run(&fetch).unwrap();
+        assert_eq!(
+            crate::fetch_bound::of(&common, &fetch),
+            Duration::from_mins(6)
+        );
+        assert_eq!(
+            crate::fetch_bound::of(&common, &["fetch", "origin"]),
+            GIT_NETWORK_TIMEOUT
         );
     }
 

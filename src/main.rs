@@ -683,6 +683,15 @@ struct AdapterTestArgs {
 #[derive(Subcommand)]
 enum RunnerAction {
     /// Drive queued operations to an outcome on this machine
+    ///
+    /// Post checks. Each post check of the policy runs on main's tip on one live runner: of the
+    /// runners that serve its environment (and that its `producers` lists, when it lists any),
+    /// the one with the highest weight, the first 8 bytes of sha256 of
+    /// "<check>\0<environment>\0<runner>" read as a number. A runner that runs a post check in
+    /// that environment stands aside, so the check goes to the heaviest free runner; a runner
+    /// that runs the check keeps it. Another runner runs it once the owner's presence reads
+    /// stale past its lease, or the owner gave no answer within the check's timeout. A tip one
+    /// producer answered is left to it. --once --check runs one post check, once, outside this.
     Run {
         /// Make one pass and exit
         #[arg(long)]
@@ -690,6 +699,13 @@ enum RunnerAction {
         /// Seconds between passes, at most: the next starts at once when the line's head moves
         #[arg(long, default_value = "10")]
         interval_s: u64,
+        /// With --once: run this post check alone, as this runner's producer, whichever runner
+        /// the election names; it writes one record and changes no runner's claims
+        #[arg(long, requires = "once", value_name = "CHECK")]
+        check: Option<String>,
+        /// With --check: the commit of main's first-parent line it runs on (main's tip by default)
+        #[arg(long, requires = "check", value_name = "REV")]
+        tip: Option<String>,
     },
     /// Write a service that keeps `bay runner run` running for this repository (a launchd
     /// agent on macOS, a systemd user unit on Linux), and print the one command that starts it
@@ -704,9 +720,12 @@ enum RunnerAction {
     /// Ask this clone's runner to stop between operations, once its post work ends, so its
     /// service starts it again with the service's settings
     Drain {
-        /// Take back a stop asked before
-        #[arg(long)]
+        /// Take back a stop or a hold asked before: a held runner goes on
+        #[arg(long, conflicts_with = "hold")]
         cancel: bool,
+        /// Keep the runner stopped, across restarts too, until --cancel
+        #[arg(long)]
+        hold: bool,
     },
 }
 
@@ -1097,14 +1116,24 @@ fn main() -> ExitCode {
             Err(code) => return code,
         },
         Command::Runner {
-            action: RunnerAction::Run { once, interval_s },
+            action:
+                RunnerAction::Run {
+                    check: Some(check),
+                    tip,
+                    ..
+                },
+        } => bay::executor::run_check(&cli.dir, &check, tip.as_deref()),
+        Command::Runner {
+            action: RunnerAction::Run {
+                once, interval_s, ..
+            },
         } => return executor_run(&cli.dir, cli.json, once, interval_s),
         Command::Runner {
             action: RunnerAction::Install { print, force },
         } => bay::service::install(&cli.dir, &bay::service::Request { print, force }),
         Command::Runner {
-            action: RunnerAction::Drain { cancel },
-        } => bay::executor::drain(&cli.dir, cancel),
+            action: RunnerAction::Drain { cancel, hold },
+        } => bay::executor::drain(&cli.dir, cancel, hold),
         Command::Live { action } => live(&cli.dir, action),
         Command::Sweep { change } => {
             bay::status::sweep_child(&cli.dir, change.as_deref());

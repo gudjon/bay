@@ -82,8 +82,12 @@ use support::TestBox;
 /// - 0.7.39, one flag (`status --green-tip`, G926): a promotion to staging picked a tip of main
 ///   by hand, and could pick one whose post checks were red or still running; now one read names
 ///   the newest tip with every post check green.
+/// - 0.7.62, three flags (`runner run --check`, its `--tip`, G982; `runner drain --hold`, G980):
+///   to move a post check to a new runner, its owners waited for the election to give that runner
+///   a tip; now one command runs the check there once. A drained runner that its service started
+///   again took work 15 s later; now `--hold` keeps it stopped until `--cancel`.
 const COMMANDS: usize = 31;
-const FLAGS: usize = 100;
+const FLAGS: usize = 103;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,

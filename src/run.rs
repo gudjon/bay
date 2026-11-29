@@ -473,6 +473,149 @@ fn kill_group(group: u32) {
     let _ = crate::git::run_bounded_for(kill, "kill", None, Duration::from_secs(5));
 }
 
+thread_local! {
+    /// G988: whether this thread is ending a process tree ([`end_tree`]): a call of its own
+    /// that runs out of time then ends its own process only.
+    static ENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// G988 (a fleet finding, 2026-11-29: a store's notes fetch ran out of time on each pass and was
+/// killed, but the `index-pack` it had started was not; each finished a pack no ref named, and
+/// the store grew by about 6 GB an hour): ends `child` and every process it started, and waits
+/// for `child`. On Unix the tree is stopped first, a parent before its children, so no process
+/// of it starts another while it is read; then every process of it is killed, and the temporary
+/// pack files it held open (`tmp_*` in a `pack` directory, which only their writer uses) are
+/// removed. On Windows, `taskkill /T`. A call this runs that itself runs out of time ends its own
+/// process only.
+pub fn end_tree(child: &mut Child) {
+    if !ENDING.with(std::cell::Cell::get) {
+        ENDING.with(|ending| ending.set(true));
+        if cfg!(windows) {
+            kill_group(child.id());
+        } else {
+            let tree = stopped_tree(child.id());
+            let held = held_temporaries(&tree);
+            signal("KILL", &tree);
+            let _ = child.wait();
+            for file in held {
+                let _ = std::fs::remove_file(file);
+            }
+        }
+        ENDING.with(|ending| ending.set(false));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// G988: `root` and its descendants, each stopped (`SIGSTOP`), `root` first. The tree is read
+/// again until a read finds no process not yet stopped, at most 8 times.
+fn stopped_tree(root: u32) -> Vec<u32> {
+    let mut stopped = vec![root];
+    signal("STOP", &stopped);
+    for _ in 0..8 {
+        let found: Vec<u32> = descendants(root)
+            .into_iter()
+            .filter(|pid| !stopped.contains(pid))
+            .collect();
+        if found.is_empty() {
+            break;
+        }
+        signal("STOP", &found);
+        stopped.extend(found);
+    }
+    stopped
+}
+
+/// G988: the processes that descend from `root` now, at most 4096: on Linux from [`children`],
+/// elsewhere from one `ps` of every process and its parent.
+fn descendants(root: u32) -> Vec<u32> {
+    let listed = (!cfg!(target_os = "linux")).then(parents);
+    let children_of = |pid: u32| -> Vec<u32> {
+        match &listed {
+            Some(listed) => listed
+                .iter()
+                .filter(|(_, parent)| *parent == pid)
+                .map(|(child, _)| *child)
+                .collect(),
+            None => children(pid),
+        }
+    };
+    let mut found = Vec::new();
+    let mut next = children_of(root);
+    while let Some(pid) = next.pop() {
+        if found.len() >= 4096 {
+            break;
+        }
+        if pid == root || found.contains(&pid) {
+            continue;
+        }
+        found.push(pid);
+        next.extend(children_of(pid));
+    }
+    found
+}
+
+/// G988: every process's id and its parent's, from `ps`.
+fn parents() -> Vec<(u32, u32)> {
+    let mut ps = Command::new("ps");
+    ps.args(["-A", "-o", "pid=,ppid="]);
+    let Ok(listed) = crate::git::run_bounded_for(ps, "ps", None, Duration::from_secs(5)) else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?))
+        })
+        .collect()
+}
+
+/// G988: sends `sig` (`STOP`, `KILL`) to `pids` with a bounded `kill`; never to process 0 or
+/// 1, nor to this process.
+fn signal(sig: &str, pids: &[u32]) {
+    let me = std::process::id();
+    let pids: Vec<String> = pids
+        .iter()
+        .filter(|pid| **pid > 1 && **pid != me)
+        .map(u32::to_string)
+        .collect();
+    if pids.is_empty() {
+        return;
+    }
+    let mut kill = Command::new("kill");
+    kill.arg(format!("-{sig}")).arg("--").args(pids);
+    let _ = crate::git::run_bounded_for(kill, "kill", None, Duration::from_secs(5));
+}
+
+/// G988: the temporary pack files (`tmp_*` in a directory named `pack`) that `pids` hold open,
+/// from `/proc/<pid>/fd`; none where there is no `/proc`.
+fn held_temporaries(pids: &[u32]) -> Vec<std::path::PathBuf> {
+    let mut held = Vec::new();
+    for pid in pids {
+        let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+            continue;
+        };
+        for fd in fds.flatten() {
+            let Ok(path) = std::fs::read_link(fd.path()) else {
+                continue;
+            };
+            let temporary = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("tmp_"))
+                && path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|dir| dir == "pack");
+            if temporary && !held.contains(&path) {
+                held.push(path);
+            }
+        }
+    }
+    held
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::{Fault, Streams, bounded, captured};

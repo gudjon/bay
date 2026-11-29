@@ -8,8 +8,17 @@
 //! point it moves to a new binary at, between operations and once its post pieces end, takes the
 //! file away and exits 0, and its service starts it again with the service's settings. A runner
 //! that cannot take the file away does not stop, so a drain is never a loop of restarts.
+//!
+//! G980 (BACKLOG 404, a fleet finding, 2026-11-29: a drain asked to take a runner out of service
+//! returned ok, and its service started the runner again 15 s later): `bay runner drain --hold`
+//! writes the same file asking a hold. The runner stops at the same point and keeps the file; it
+//! then runs no pass and beats no presence, so every election reads it as a stopped runner, and a
+//! runner started on a clone that holds the file does the same from its start. The hold lasts
+//! until `bay runner drain --cancel` takes the file away: under any service manager, and across a
+//! restart of the box.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -39,6 +48,28 @@ impl Drain {
     /// Whether a drain is asked now.
     pub fn asked(&self) -> bool {
         self.path.as_deref().is_some_and(Path::exists)
+    }
+
+    /// G980: whether the drain asked now is a hold (`bay runner drain --hold`).
+    pub fn holds(&self) -> bool {
+        self.path
+            .as_deref()
+            .is_some_and(|path| read(path)["hold"] == true)
+    }
+
+    /// G980: while a hold is asked, the runner runs no pass: it says so once, looks again every
+    /// `interval` (from 1 to 5 s), and goes on once `bay runner drain --cancel` takes the file
+    /// away (or a drain with no hold replaces it, which then stops the runner at its point).
+    pub fn hold(&mut self, interval: Duration) {
+        eprintln!(
+            "bay runner: held, as bay runner drain --hold asked: it runs no pass until bay runner drain --cancel"
+        );
+        let look = interval.clamp(Duration::from_secs(1), Duration::from_secs(5));
+        while self.holds() {
+            std::thread::sleep(look);
+        }
+        eprintln!("bay runner: goes on: the hold is taken back");
+        self.told = false;
     }
 
     /// The runner's result once it may stop: no post piece runs and the file is taken away.
@@ -82,10 +113,11 @@ impl Drain {
     }
 }
 
-/// `bay runner drain`: asks the runner of the clone at `dir` to stop between operations, or,
-/// with `cancel`, takes the ask back.
+/// `bay runner drain`: asks the runner of the clone at `dir` to stop between operations (with
+/// `hold`, to stay stopped until the ask is taken back, G980), or, with `cancel`, takes the ask
+/// back.
 #[must_use]
-pub fn drain(dir: &Path, cancel: bool) -> BayResult {
+pub fn drain(dir: &Path, cancel: bool, hold: bool) -> BayResult {
     let Some(path) = path(dir) else {
         return BayResult::failed(format!("{} is not a Git clone", dir.display()));
     };
@@ -102,7 +134,10 @@ pub fn drain(dir: &Path, cancel: bool) -> BayResult {
         }
         return BayResult::ok(json!({"drain": null, "cancelled": was}));
     }
-    let asked = json!({"asked_at": crate::clock::now_rfc3339(), "by_pid": std::process::id()});
+    let mut asked = json!({"asked_at": crate::clock::now_rfc3339(), "by_pid": std::process::id()});
+    if hold {
+        asked["hold"] = json!(true);
+    }
     let written = path
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)

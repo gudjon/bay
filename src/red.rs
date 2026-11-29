@@ -184,10 +184,20 @@ pub struct Red {
     #[serde(skip)]
     pub fix: Option<Mark>,
     /// G576: whether the newest failure changed the check itself, its policy entry or an
-    /// adapter file. A post run judges a landing with its first parent's check (G91), so no run
-    /// of that landing judges with the new one. Judged on each read, never carried in a cursor.
+    /// adapter file. A post run judges a landing with its first parent's check (G91), so its post
+    /// run judged it with the old one. BACKLOG 402: a run of the new check on it, under its own
+    /// policy, judges the new one ([`crate::bisect`]); a pass there answers the check, and the
+    /// red clears. Judged on each read, never carried in a cursor.
     #[serde(skip)]
     pub changed_check: bool,
+    /// BACKLOG 402: with `changed_check`, a run of the new check on the newest failure, under its
+    /// own policy, failed as well. Judged on each read, never carried in a cursor.
+    #[serde(skip)]
+    pub new_check_failed: bool,
+    /// BACKLOG 402: the [`Red::fix`] changed the check itself, so its own post run judges it with
+    /// the old check (G91). Judged on each read, never carried in a cursor.
+    #[serde(skip)]
+    pub fix_changed_check: bool,
 }
 
 /// NEW-6: the landings one of which broke a red post check, so an operator can bisect.
@@ -391,9 +401,16 @@ impl Red {
         let suspect = self.suspect.as_ref()?;
         let check = &self.check;
         if let Some(fix) = &self.fix {
+            let old = if self.fix_changed_check {
+                " It changed the check itself, so its own post run uses the old check; if that \
+                 run fails, one run of the new check on it, by a runner with bisect_post, or the \
+                 post run of the next merge on the check's paths decides."
+            } else {
+                ""
+            };
             return Some(format!(
                 "{check}: {} fixes it, and its run has not passed yet; until one passes, changes \
-                 on the check's paths run it before they merge.",
+                 on the check's paths run it before they merge.{old}",
                 fix.named()
             ));
         }
@@ -402,12 +419,50 @@ impl Red {
         if !self.changed_check || suspect.judged_old.as_ref() == Some(&suspect.newest_failed) {
             return Some(said);
         }
-        Some(format!(
-            "{said} Its newest failure, {}, changed the check itself, and a post run judges a \
-             merge with the check of the merge before it, so no run of it judges with the new \
-             check; land one change with --fixes {check}: its post run does.",
-            suspect.newest_failed.named()
-        ))
+        let newest = suspect.newest_failed.named();
+        Some(if self.new_check_failed {
+            format!(
+                "{said} Its newest failure, {newest}, changed the check itself, and a run of the \
+                 new check on it failed as well: fix the check or the code it judges, and land \
+                 the fix with --fixes {check}."
+            )
+        } else {
+            format!(
+                "{said} Its newest failure, {newest}, changed the check itself, so its post run \
+                 used the old check: a post run judges a merge with the check of the merge before \
+                 it. One run of the new check on it, by a runner with bisect_post, or the post \
+                 run of one change landed with --fixes {check} judges the new check."
+            )
+        })
+    }
+
+    /// [`Red::seen`] of a red whose first failure changed the check, with a pass of the old one
+    /// right below it (G622): `old`, its post run, judged it with the old check.
+    fn judged_old(&self, suspect: &Suspect, old: &Mark) -> String {
+        let check = &self.check;
+        let next = if *old != suspect.newest_failed {
+            format!(
+                "the new check failed at {}, so the cause is {} or a merge after it",
+                suspect.newest_failed.named(),
+                old.named()
+            )
+        } else if self.new_check_failed {
+            format!(
+                "a run of the new check on it failed as well: fix the check or the code it \
+                 judges, and land the fix with --fixes {check}"
+            )
+        } else {
+            format!(
+                "one run of the new check on it, by a runner with bisect_post, or the post run \
+                 of the next merge on the check's paths judges the new check: land one change \
+                 with --fixes {check}"
+            )
+        };
+        format!(
+            "{check}: {} changed the check itself, and its post run judged it with the check of \
+             the merge before it, so it is named no cause; {next}.",
+            old.named()
+        )
     }
 
     /// [`Red::say`] of a red no fix answers: where the check was seen failing, and what the
@@ -430,23 +485,7 @@ impl Red {
             };
         }
         if let Some(old) = &suspect.judged_old {
-            let next = if *old == suspect.newest_failed {
-                format!(
-                    "the next merge on the check's paths judges the new check: land one change \
-                     with --fixes {check}"
-                )
-            } else {
-                format!(
-                    "the new check failed at {}, so the cause is {} or a merge after it",
-                    suspect.newest_failed.named(),
-                    old.named()
-                )
-            };
-            return format!(
-                "{check}: {} changed the check itself, and its post run judged it with the check \
-                 of the merge before it, so it is named no cause; {next}.",
-                old.named()
-            );
+            return self.judged_old(suspect, old);
         }
         if let (Some(same), Some(passed)) = (&suspect.same_read, &suspect.passed) {
             return format!(
@@ -1310,6 +1349,16 @@ fn decide<'a>(
             Some((then, moved)) => answers.since(post, then, moved)?,
             None => answers.newest(post)?,
         };
+        // BACKLOG 402: a failure of the newest answer, a merge that changed the check, was a run
+        // of the old check; a run of the new check on it answers in its place.
+        let new_check = match answer {
+            Some((at, true)) => answers.new_check(at, post)?,
+            _ => NewCheck::Same,
+        };
+        let answer = match (answer, new_check) {
+            (Some((at, true)), NewCheck::Ran(false)) => Some((at, false)),
+            (answer, _) => answer,
+        };
         decided.push(Decided {
             check: post.id.clone(),
             environment: post.environment.clone(),
@@ -1338,7 +1387,6 @@ fn decide<'a>(
         }
         // The culprit, when the evidence pins one, owns the red in place of the newest failure.
         let (suspect, owner) = answers.suspect(post, at)?;
-        let changed_check = changed_check(answers.git, &suspect.newest_failed.landing, post);
         let landings = &answers.line.landings;
         let red = Red {
             check: post.id.clone(),
@@ -1348,12 +1396,15 @@ fn decide<'a>(
             change: landings[owner].change.clone(),
             suspect: Some(suspect),
             fix: None,
-            changed_check,
+            changed_check: new_check != NewCheck::Same,
+            new_check_failed: new_check == NewCheck::Ran(true),
+            fix_changed_check: false,
         };
         // G568: only a landing newer than the newest failure answers it, and the check is
         // pending until a run at or after that landing answers, never green before.
         let fix = fix_of(answers.git, &red, &landings[..at], post);
         if let Some(fix) = fix {
+            let fix_changed_check = changed_check(answers.git, &fix.commit, post);
             let fix = Mark::of(fix);
             out.pending.push(Pending {
                 check: red.check.clone(),
@@ -1369,6 +1420,7 @@ fn decide<'a>(
             // E35: until that run passes, it holds the changes on its paths.
             out.fixing.push(Red {
                 fix: Some(fix),
+                fix_changed_check,
                 ..red
             });
             continue;
@@ -1376,6 +1428,17 @@ fn decide<'a>(
         out.red.push(red);
     }
     Ok((out, decided, answers))
+}
+
+/// BACKLOG 402: how a run of the new check answers a landing of a red's line ([`Answers::new_check`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NewCheck {
+    /// The landing did not change the check.
+    Same,
+    /// It changed the check, and no run of the new one on it decides.
+    Unrun,
+    /// It changed the check, and a run of the new one on it failed (`true`) or passed.
+    Ran(bool),
 }
 
 /// G576 (a fleet finding, 2026-10-29: a change fixed a records lint, its own post run failed
@@ -1646,9 +1709,29 @@ impl<'a> Answers<'a> {
         ))
     }
 
-    /// BACKLOG 348: how landing `at`, the base of a red's range with no pass, answers `post` as
-    /// a run of no change on it, judged by the policy at the landing itself: the landing that
-    /// added the check has no base policy that lists it. `None` when no such run decides.
+    /// BACKLOG 402 (a fleet finding, 2026-11-29: a fix changed its check, its own post run failed
+    /// under the old one, and the red stayed until a second change named it): how a run of the
+    /// new check answers `post` on landing `at`, when the landing changed the check itself
+    /// ([`changed_check`]). Its post run judged it with its first parent's check (G91); a run of
+    /// no change on it under its own policy ([`Self::on_itself`], run by `crate::bisect`) judges
+    /// the new one.
+    fn new_check(
+        &self,
+        at: usize,
+        post: &crate::policy::ManifestEntry,
+    ) -> Result<NewCheck, String> {
+        if !changed_check(self.git, &self.line.landings[at].commit, post) {
+            return Ok(NewCheck::Same);
+        }
+        Ok(self
+            .on_itself(at, post)?
+            .map_or(NewCheck::Unrun, NewCheck::Ran))
+    }
+
+    /// BACKLOG 348: how landing `at` answers `post` as a run of no change on it, judged by the
+    /// policy at the landing itself: the base of a red's range with no pass (the landing that
+    /// added the check has no base policy that lists it), or a landing that changed the check
+    /// ([`Self::new_check`]). `None` when no such run decides.
     fn on_itself(
         &self,
         at: usize,
@@ -1769,6 +1852,10 @@ impl<'a> Answers<'a> {
                 return Ok(!self.line.full);
             }
             match self.decides(below, post)? {
+                // BACKLOG 402: a run of the new check on a merge that changed it answers there.
+                Some(true) if self.new_check(below, post)? == NewCheck::Ran(false) => {
+                    return Ok(true);
+                }
                 Some(failed) => return Ok(!failed),
                 None if self.requires(below, post)? => return Ok(false),
                 None if self.unlisted(below, post)? => return Ok(true),
