@@ -42,8 +42,9 @@
 //!
 //! Parameters, from the environment: `BAY_LOAD_CHANGES` (60), `BAY_LOAD_RATE` (0.35 a second; 0
 //! submits as fast as the agents can, a history run), `BAY_LOAD_PEAK` (1.5 a second),
-//! `BAY_LOAD_AGENTS` (10), `BAY_LOAD_RUNNERS` (2), `BAY_LOAD_SECONDS` (no bound: submitting ends at
-//! the first of the count and the duration), `BAY_LOAD_SIGNING` (`approvals`, or `all`, under which
+//! `BAY_LOAD_AGENTS` (10), `BAY_LOAD_RUNNERS` (2), `BAY_LOAD_BATCH` (8, the runner's batch `max`),
+//! `BAY_LOAD_SECONDS` (no bound: submitting ends at the first of the count and the duration),
+//! `BAY_LOAD_SIGNING` (`approvals`, or `all`, under which
 //! a runner opens no automatic undo by design) and `BAY_LOAD_OUT` (the JSON report; the summary
 //! goes beside it with `.md`, and the logs with `.runner-<n>.log` and `.hook-times.log`). Run it
 //! from a release build for the numbers a fleet sees:
@@ -140,10 +141,11 @@ printf '{"schema":"bay.check.result/1","exercised":{"commit":"%s","tree":"%s"},"
 const WAKE: &str = "#!/bin/sh\ncat > /dev/null\nprintf '{\"schema\":\"bay.wake-result/1\",\"result\":\"woken\",\"reason\":null}'\n";
 
 /// The synthetic repository's config: a runner runs the post checks on main's tip, bisects a
-/// red one, undoes its culprit, and batches, as a repository at volume sets it.
-fn config() -> String {
+/// red one, undoes its culprit, and batches at most `batch` changes, as a repository at volume sets
+/// it.
+fn config(batch: usize) -> String {
     format!(
-        "main = \"main\"\n\n[runner]\npost = true\nbisect_post = true\nbatch = {{ max = 8 }}\n\n[red]\nundo_after_s = {UNDO_AFTER_S}\n\n[plugin.wake]\ncommand = \"scripts/bay-wake\"\n"
+        "main = \"main\"\n\n[runner]\npost = true\nbisect_post = true\nbatch = {{ max = {batch} }}\n\n[red]\nundo_after_s = {UNDO_AFTER_S}\n\n[plugin.wake]\ncommand = \"scripts/bay-wake\"\n"
     )
 }
 
@@ -198,6 +200,7 @@ struct Params {
     peak: f64,
     agents: usize,
     runners: usize,
+    batch: usize,
     seconds: Option<f64>,
     signing: String,
     out: PathBuf,
@@ -228,11 +231,12 @@ impl Params {
             peak: env_or("BAY_LOAD_PEAK", 1.5),
             agents: env_or("BAY_LOAD_AGENTS", 10),
             runners: env_or("BAY_LOAD_RUNNERS", 2),
+            batch: env_or("BAY_LOAD_BATCH", 8),
             seconds: std::env::var_os("BAY_LOAD_SECONDS").map(|_| env_or("BAY_LOAD_SECONDS", 0.0)),
             signing,
             out,
         };
-        assert!(params.changes > 0 && params.agents > 0 && params.runners > 0);
+        assert!(params.changes > 0 && params.agents > 0 && params.runners > 0 && params.batch > 0);
         params
     }
 
@@ -243,6 +247,7 @@ impl Params {
             "peak": self.peak,
             "agents": self.agents,
             "runners": self.runners,
+            "batch": self.batch,
             "seconds": self.seconds,
             "signing": self.signing,
             "files": FILES,
@@ -434,7 +439,7 @@ impl Fleet {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, file_text(file)).unwrap();
         }
-        std::fs::write(seed.join(".bay/config.toml"), config()).unwrap();
+        std::fs::write(seed.join(".bay/config.toml"), config(params.batch)).unwrap();
         std::fs::write(seed.join(".bay/policy.toml"), policy(&params.signing)).unwrap();
         std::fs::create_dir_all(seed.join("scripts")).unwrap();
         support::write_executable(&seed.join("scripts/bay-check"), CHECK);
