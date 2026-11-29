@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.63
+
+- `bay follow` moves a worktree to the newest fetched main now and at each session start, when nothing is lost.
+- A move needs a detached HEAD, clean tracked files, a main that contains HEAD, and no other process there.
+- Otherwise the worktree stays and the session is told why in one line.
+- A good commit signature is kept, keyed by commit, class file bytes and Git config; later reads skip Git.
+- A key taken out of the class file is never answered from a kept verdict.
+- bay's hook reads a publication's four trailers and its committer in one Git call, not five.
+
 ## 0.7.62
 
 - A check that ends `unknown` or `infra_failure` with no unit keeps the adapter's exit and its stderr end, masked.
