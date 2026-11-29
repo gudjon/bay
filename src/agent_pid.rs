@@ -147,3 +147,91 @@ fn process(pid: u32) -> Option<Process> {
 fn process(_pid: u32) -> Option<Process> {
     None
 }
+
+/// G985: how far up a process's ancestors [`others_in`] looks for the agent's process.
+const TREE_DEPTH: usize = 64;
+
+/// G985: the processes whose working directory is in `tree`, other than this command's own,
+/// each with its name. Its own are its ancestors and every process below its agent's process
+/// (a session's shells, tools and their children). `None` where this system cannot list
+/// working directories. A process of another user is not seen.
+#[must_use]
+pub fn others_in(tree: &Path) -> Option<Vec<(u32, String)>> {
+    let me = std::process::id();
+    let mut ancestors = vec![me];
+    let mut pid = me;
+    for _ in 0..TREE_DEPTH {
+        match process(pid) {
+            Some(process) if process.parent > 1 => {
+                pid = process.parent;
+                ancestors.push(pid);
+            }
+            _ => break,
+        }
+    }
+    let agent = agent_of(me).map(|(pid, _)| pid);
+    let below_agent = |pid: u32| -> bool {
+        let Some(agent) = agent else {
+            return false;
+        };
+        let mut at = pid;
+        for _ in 0..TREE_DEPTH {
+            match process(at) {
+                Some(process) if process.parent == agent => return true,
+                Some(process) if process.parent > 1 => at = process.parent,
+                _ => return false,
+            }
+        }
+        false
+    };
+    let mut others: Vec<(u32, String)> = cwds()?
+        .into_iter()
+        .filter(|(pid, cwd)| cwd.starts_with(tree) && !ancestors.contains(pid))
+        .filter(|(pid, _)| !below_agent(*pid))
+        .filter_map(|(pid, _)| process(pid).map(|process| (pid, process.name)))
+        .collect();
+    others.sort_unstable();
+    Some(others)
+}
+
+/// Every process's pid and working directory that this user may read.
+#[cfg(target_os = "linux")]
+fn cwds() -> Option<Vec<(u32, PathBuf)>> {
+    let entries = std::fs::read_dir("/proc").ok()?;
+    Some(
+        entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+            .filter_map(|pid| Some((pid, std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?)))
+            .collect(),
+    )
+}
+
+/// Every process's pid and working directory that this user may read, as `lsof` lists them
+/// (`p<pid>` then `n<path>` lines). `lsof` exits 1 when it could not read some process; what
+/// it listed still counts.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn cwds() -> Option<Vec<(u32, PathBuf)>> {
+    let mut lsof = std::process::Command::new("lsof");
+    lsof.args(["-n", "-P", "-w", "-d", "cwd", "-F", "pn"]);
+    let output = crate::git::run_bounded(lsof, "lsof").ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    if !output.status.success() && text.is_empty() {
+        return None;
+    }
+    let mut cwds = Vec::new();
+    let mut pid = None;
+    for line in text.lines() {
+        if let Some(number) = line.strip_prefix('p') {
+            pid = number.parse().ok();
+        } else if let (Some(path), Some(pid)) = (line.strip_prefix('n'), pid) {
+            cwds.push((pid, PathBuf::from(path)));
+        }
+    }
+    Some(cwds)
+}
+
+#[cfg(not(unix))]
+fn cwds() -> Option<Vec<(u32, PathBuf)>> {
+    None
+}

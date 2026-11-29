@@ -39,6 +39,7 @@ pub mod facts;
 pub mod fetch_bound;
 pub mod fleet;
 pub mod flow;
+pub mod follow;
 pub mod git;
 pub mod green_tip;
 pub mod guide;

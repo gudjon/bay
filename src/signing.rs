@@ -168,10 +168,73 @@ pub fn verify_commit(git: &Git, commit: &str, allowed: &Path) -> Result<Option<S
 
 /// [`verify_commit`], with the signing key's fingerprint (`SHA256:…`) next to the principal.
 ///
+/// G987 (a load run, 2026-11-29: a batch visit ran `git verify-commit` about 95 times, 3.3 s of
+/// its 17.4 s, on commits the visit before it had verified). A verdict depends only on the
+/// commit, which a full object id names for good, the bytes of the class file, and the Git that
+/// reads them under its config, so a yes is kept in the store's answers under those and read
+/// back by every later process. Git verifies against a copy of exactly the bytes the answer is
+/// keyed by, so a key taken out of the class file is never answered from what was kept. A no is
+/// never kept: Git or ssh-keygen may have failed for a reason of the moment.
+///
 /// # Errors
 ///
 /// A git fault other than a failed verification.
 pub fn verify_commit_key(
+    git: &Git,
+    commit: &str,
+    allowed: &Path,
+) -> Result<Option<(String, String)>, GitError> {
+    let Some((common, key, keys)) = kept_key(git, commit, allowed) else {
+        return verify_commit_by_git(git, commit, allowed);
+    };
+    if let Some(kept) = crate::facts::get(&common, &key)
+        .as_deref()
+        .and_then(kept_answer)
+    {
+        return Ok(Some(kept));
+    }
+    let Ok(dir) = tempdir() else {
+        return verify_commit_by_git(git, commit, allowed);
+    };
+    let copy = dir.join("allowed_signers");
+    let verified = if std::fs::write(&copy, &keys).is_ok() {
+        verify_commit_by_git(git, commit, &copy).map(|verified| (verified, true))
+    } else {
+        verify_commit_by_git(git, commit, allowed).map(|verified| (verified, false))
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    let (verified, copied) = verified?;
+    if copied && let Some((principal, fingerprint)) = &verified {
+        crate::facts::put(
+            &common,
+            &key,
+            format!("{principal}\n{fingerprint}").as_bytes(),
+        );
+    }
+    Ok(verified)
+}
+
+/// G987: where a verdict on `commit` against `allowed` is kept, its key, and the bytes of
+/// `allowed` it is keyed by. `None` when none can be kept: `commit` is no full object id, the
+/// store keeps no answers, or `allowed` cannot be read.
+fn kept_key(git: &Git, commit: &str, allowed: &Path) -> Option<(PathBuf, [u8; 32], Vec<u8>)> {
+    if !crate::compact::is_object_id(commit) {
+        return None;
+    }
+    let (common, context) = git.facts()?;
+    let keys = std::fs::read(allowed).ok()?;
+    let key = crate::facts::key(&context, "verify-commit", &[commit], Some(&keys));
+    Some((common, key, keys))
+}
+
+/// A kept verdict: the principal, a line break, and the key's fingerprint.
+fn kept_answer(kept: &[u8]) -> Option<(String, String)> {
+    let (principal, fingerprint) = std::str::from_utf8(kept).ok()?.split_once('\n')?;
+    (!principal.is_empty()).then(|| (principal.to_owned(), fingerprint.to_owned()))
+}
+
+/// [`verify_commit_key`], asked of Git.
+fn verify_commit_by_git(
     git: &Git,
     commit: &str,
     allowed: &Path,
@@ -286,4 +349,140 @@ fn tempdir() -> std::io::Result<PathBuf> {
     let dir = std::env::temp_dir().join(format!("bay-verify-{id}"));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Signer, fingerprint, kept_key, verify_commit_key};
+    use crate::git::Git;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    /// A store holding one commit alice's key signed, and the public lines of her key and of
+    /// another.
+    struct Signed {
+        dir: tempfile::TempDir,
+        git: Git,
+        commit: String,
+        alice: String,
+        other: String,
+        fingerprint: String,
+    }
+
+    impl Signed {
+        /// A class file naming `key` for alice.
+        fn class_file(&self, key: &str) -> PathBuf {
+            let file = self.dir.path().join("allowed");
+            std::fs::write(&file, format!("alice {key}\n")).unwrap();
+            file
+        }
+    }
+
+    fn run(cmd: &mut Command) {
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{cmd:?}: {out:?}");
+    }
+
+    /// The public line of a new key at `path`.
+    fn new_key(path: &Path) -> String {
+        run(Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f"])
+            .arg(path));
+        let public = std::fs::read_to_string(path.with_extension("pub")).unwrap();
+        public
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn signed() -> Signed {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        run(Command::new("git").args(["init", "-q"]).arg(&repo));
+        let key = dir.path().join("alice");
+        let alice = new_key(&key);
+        let other = new_key(&dir.path().join("other"));
+        let git = Git::new(&repo);
+        let tree = git.run_with(&["mktree"], &[], Some(b"")).unwrap();
+        let signer = Signer {
+            key: key.clone(),
+            name: "alice".to_owned(),
+        };
+        let mut args = signer.config_args();
+        args.extend(["commit-tree", &tree, "-S", "-m", "signed"].map(str::to_owned));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let identity = signer.identity();
+        let envs: Vec<(&str, &str)> = identity
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let commit = git.run_with(&args, &envs, None).unwrap();
+        let fingerprint = fingerprint(&key).unwrap();
+        Signed {
+            dir,
+            git,
+            commit,
+            alice,
+            other,
+            fingerprint,
+        }
+    }
+
+    #[test]
+    fn a_good_signature_is_kept_and_read_back_without_git() {
+        let signed = signed();
+        let allowed = signed.class_file(&signed.alice);
+        // GIVEN a commit alice signed WHEN it is verified against a class file naming her key
+        let verdict = verify_commit_key(&signed.git, &signed.commit, &allowed).unwrap();
+        // THEN it verifies, and the verdict is kept in the store's answers
+        assert_eq!(
+            verdict,
+            Some(("alice".to_owned(), signed.fingerprint.clone()))
+        );
+        let (common, key, _) = kept_key(&signed.git, &signed.commit, &allowed).unwrap();
+        assert_eq!(
+            crate::facts::get(&common, &key),
+            Some(format!("alice\n{}", signed.fingerprint).into_bytes())
+        );
+        // AND a later verify takes the kept verdict, not Git's
+        crate::facts::put(&common, &key, b"kept\nSHA256:kept");
+        assert_eq!(
+            verify_commit_key(&signed.git, &signed.commit, &allowed).unwrap(),
+            Some(("kept".to_owned(), "SHA256:kept".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_key_taken_out_of_the_class_file_is_never_answered_from_a_kept_verdict() {
+        let signed = signed();
+        let allowed = signed.class_file(&signed.alice);
+        // GIVEN a kept verdict that alice signed the commit
+        assert!(
+            verify_commit_key(&signed.git, &signed.commit, &allowed)
+                .unwrap()
+                .is_some()
+        );
+        // WHEN the same class file names another key for alice in place of hers
+        let allowed = signed.class_file(&signed.other);
+        // THEN the commit does not verify, and no verdict is kept for it
+        assert_eq!(
+            verify_commit_key(&signed.git, &signed.commit, &allowed).unwrap(),
+            None
+        );
+        let (common, key, _) = kept_key(&signed.git, &signed.commit, &allowed).unwrap();
+        assert_eq!(crate::facts::get(&common, &key), None);
+    }
+
+    #[test]
+    fn a_commit_named_short_is_asked_of_git_and_never_kept() {
+        let signed = signed();
+        let allowed = signed.class_file(&signed.alice);
+        let short = &signed.commit[..12];
+        assert!(kept_key(&signed.git, short, &allowed).is_none());
+        assert_eq!(
+            verify_commit_key(&signed.git, short, &allowed).unwrap(),
+            Some(("alice".to_owned(), signed.fingerprint.clone()))
+        );
+    }
 }

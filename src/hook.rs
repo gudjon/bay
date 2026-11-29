@@ -111,6 +111,16 @@ fn one_small_file(tree: &str, file: &str, max: u64) -> bool {
 /// notes tree, so four levels cover far more notes than any producer ref holds.
 const NOTE_FANOUT_MAX: usize = 4;
 
+/// G989: what a publication is judged by, read apart in one call: its `Change-Id`,
+/// `Revision-Id`, `Registry-Id` and `Request-Id` trailers, and its committer.
+const PUBLICATION_FIELDS: [&str; 5] = [
+    "%(trailers:key=Change-Id,valueonly,separator=%x2c)",
+    "%(trailers:key=Revision-Id,valueonly,separator=%x2c)",
+    "%(trailers:key=Registry-Id,valueonly,separator=%x2c)",
+    "%(trailers:key=Request-Id,valueonly,separator=%x2c)",
+    "%cn",
+];
+
 /// G159 (owner ruling Q1): an evidence record is never withdrawn. Every record of the old note
 /// on `tree` is in the new note (`None`: the note is removed) with the same JSON value, which is
 /// the same canonical bytes its signature covers. The order of a note is not its meaning (records
@@ -940,6 +950,23 @@ impl Judge<'_> {
             .to_owned())
     }
 
+    /// G989 (the profile of a batch visit: the hook read a publication's four trailers and its
+    /// committer in five Git calls): the fields `placeholders` name, read in one call and each
+    /// trimmed. A value that holds the separator would shift every field after it, so it refuses.
+    fn read_apart<const N: usize>(
+        &self,
+        commit: &str,
+        placeholders: [&str; N],
+    ) -> Result<[String; N], String> {
+        let format = format!("--format={}", placeholders.join("%x1f"));
+        let read = self
+            .git
+            .run(&["log", "-1", &format, commit])
+            .map_err(|error| message(&error))?;
+        fields_apart(&read)
+            .ok_or_else(|| format!("{commit} holds the byte 0x1f in a trailer or its committer"))
+    }
+
     /// The landed marker of `change` is created by this very push, at `commit`, and did not
     /// exist before it.
     fn creates_marker(&self, commit: &str, change: &str) -> Result<(), String> {
@@ -967,14 +994,8 @@ impl Judge<'_> {
     /// with passing producer-signed evidence, judged as `judged` says, and its landed marker
     /// created in this push.
     fn publication(&self, commit: &str, judged: &Judged) -> Result<(), String> {
-        let change = self.trailer(commit, "Change-Id")?;
-        let revision = self.trailer(commit, "Revision-Id")?;
-        let registry_id = self.trailer(commit, "Registry-Id")?;
-        let request_id = self.trailer(commit, "Request-Id")?;
-        let committer = self
-            .git
-            .run(&["log", "-1", "--format=%cn", commit])
-            .map_err(|error| message(&error))?;
+        let [change, revision, registry_id, request_id, committer] =
+            self.read_apart(commit, PUBLICATION_FIELDS)?;
         let not_a_publication = || {
             format!(
                 "{commit} is not a merge by bay: main takes only commits signed by a runner key"
@@ -2420,4 +2441,33 @@ impl Judge<'_> {
 struct Request {
     revision: String,
     repair: bool,
+}
+
+/// G989: `read` split at the byte 0x1f into exactly `N` fields, each trimmed, or `None` when a
+/// value held the byte, so the fields after it would be shifted.
+fn fields_apart<const N: usize>(read: &str) -> Option<[String; N]> {
+    let fields: Vec<String> = read
+        .split('\x1f')
+        .map(|field| field.trim().to_owned())
+        .collect();
+    <[String; N]>::try_from(fields).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fields_apart;
+
+    #[test]
+    fn fields_read_in_one_call_come_apart_in_order_and_trimmed() {
+        assert_eq!(
+            fields_apart::<3>("abc\x1f \x1fbay runner\n"),
+            Some(["abc".to_owned(), String::new(), "bay runner".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_value_that_holds_the_separator_is_refused_never_shifted() {
+        assert_eq!(fields_apart::<3>("abc\x1fx\x1fy\x1fbay runner"), None);
+        assert_eq!(fields_apart::<3>("abc\x1fbay runner"), None);
+    }
 }

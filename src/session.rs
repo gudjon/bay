@@ -731,9 +731,17 @@ fn notices(
 ) -> String {
     if payload.event == Event::SessionStart && payload.agent.is_none() {
         let mut text = String::new();
+        // G985: a worktree that follows main moves first, so its instruction files are judged
+        // at the commit the session works on.
+        if let Some(outcome) = crate::follow::at_start(repo, &payload.cwd) {
+            if let Some((key, value)) = outcome.field() {
+                line[key] = value;
+            }
+            text = outcome.text();
+        }
         if let Some((told, behind)) = crate::notice::instructions(repo, &payload.cwd, state_dir) {
             line["instructions_behind"] = behind;
-            text = told;
+            text.push_str(&told);
         }
         no_executor(repo, state_dir, line, &mut text);
         return text;

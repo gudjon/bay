@@ -190,6 +190,19 @@ pub const WRITES: &[(&str, &[&str], &[&str])] = &[
     ),
     ("talk", &["one talk on the remote"], &["your files", "main"]),
     (
+        "follow",
+        &[
+            "a marker in this worktree's own Git folder; --stop removes it",
+            "now and at each session's start: this worktree's HEAD and files, moved to main",
+        ],
+        &[
+            "a branch",
+            "a changed file",
+            "the main worktree",
+            "a bay view",
+        ],
+    ),
+    (
         "prune",
         &["deletes remote branches that already merged, each archived first and logged"],
         &["a branch that has not merged", "main"],

@@ -211,6 +211,15 @@ enum Command {
     /// `bay talk --answer <id> <value>`; a delivery or reliability talk with
     /// `bay talk --backbrief <id> <status>`, the status ready, blocked, validated or done.
     Talk(Box<TalkArgs>),
+    /// Keep this worktree on main: move it now, and at each session's start, to the newest main
+    /// this clone has fetched, when that loses nothing: HEAD detached, no Git operation in
+    /// progress, tracked files unchanged, main contains HEAD and no other process runs in it.
+    /// Otherwise it stays, and says why. Never the main worktree or a bay view
+    Follow {
+        /// Stop following; the worktree stays where it is
+        #[arg(long)]
+        stop: bool,
+    },
     /// Admin: add one key to the key registry: append it to its class file, sign the new
     /// registry with this machine's registry key (`bay.registryKey`) and push it. The first
     /// key enrolled is that registry key. With --remove, take a name's keys out instead
@@ -1144,6 +1153,7 @@ fn main() -> ExitCode {
         // The one prune: the request `status --branches` makes, deleting (G302).
         Command::Prune { stale_days } => heads(&cli.dir, true, stale_days),
         Command::Talk(args) => talk(&cli.dir, *args),
+        Command::Follow { stop } => bay::follow::verb(&cli.dir, stop),
         Command::Evidence { action } => evidence(&cli.dir, action),
         Command::Enrol(args) => enrol(&cli.dir, args),
         Command::Doctor { role, deadline } => doctor_by(&cli.dir, role.as_deref(), deadline),

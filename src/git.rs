@@ -717,6 +717,17 @@ impl Drop for RefReadsKept {
     }
 }
 
+/// Drops this process's kept ref reads ([`HOOK_READS`]), when it keeps them.
+fn forget_ref_reads() {
+    if let Some(reads) = HOOK_READS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+    {
+        reads.clear();
+    }
+}
+
 /// Whether `args` reads one ref: `symbolic-ref -q <ref>` or `rev-parse --verify -q <rev>`, or
 /// (G969) a remote's URL, `remote get-url <remote>`, which a Git command that drops the kept
 /// reads moves, as it does a ref. A `for-each-ref` listing is never kept: a runner's pass lists
@@ -732,12 +743,15 @@ fn ref_read(args: &[&str]) -> bool {
 /// Whether `args` moves no ref: a read of objects, refs, the index or config. Anything else
 /// (a fetch, a push, an update of a ref, a commit, a config write) drops the kept ref reads.
 fn reads_only(args: &[&str]) -> bool {
+    // G985: a read that takes no optional lock reads as the read it is; so does a merge that
+    // writes objects and no ref, as `hash-object` and `mktree` do.
+    let args = args.strip_prefix(&["--no-optional-locks"]).unwrap_or(args);
     match args.first().copied() {
         Some(
             "rev-parse" | "cat-file" | "ls-tree" | "ls-files" | "merge-base" | "diff" | "diff-tree"
-            | "diff-index" | "log" | "rev-list" | "for-each-ref" | "status" | "check-attr"
-            | "check-ignore" | "show" | "var" | "version" | "ls-remote" | "hash-object" | "mktree"
-            | "count-objects",
+            | "diff-index" | "diff-files" | "log" | "rev-list" | "for-each-ref" | "status"
+            | "check-attr" | "check-ignore" | "show" | "var" | "version" | "ls-remote"
+            | "hash-object" | "mktree" | "merge-tree" | "merge-file" | "count-objects",
         ) => true,
         Some("symbolic-ref") => {
             args.len() <= 3 && args.contains(&"-q") || args.contains(&"--short")
@@ -1235,12 +1249,9 @@ impl Git {
         });
         let mut cache = HOOK_READS.lock().unwrap_or_else(PoisonError::into_inner);
         let mut answer = None;
-        if let Some(reads) = cache.as_mut() {
-            match key {
-                Some(key) => answer = Some(reads.entry(key).or_default().clone()),
-                None if !reads_only(args) => reads.clear(),
-                None => {}
-            }
+        // A command that may move a ref drops the kept reads where it runs ([`Self::output`]).
+        if let (Some(reads), Some(key)) = (cache.as_mut(), key) {
+            answer = Some(reads.entry(key).or_default().clone());
         }
         drop(cache);
         let Some(answer) = answer else {
@@ -1404,11 +1415,33 @@ impl Git {
         Ok(status_of(&output))
     }
 
-    /// Runs `git <args>` with `envs` and optional stdin, bounded by `timeout`. G104b: when a
-    /// read that names its objects finds one absent from a partial clone, those objects are
-    /// fetched by name from the promisor remote and the read runs once more; a failed fetch
-    /// leaves the first answer, which says what is missing.
+    /// Runs `git <args>` with `envs` and optional stdin, bounded by `timeout`
+    /// ([`Self::output_of`]). G985: a Git command that may move a ref drops the ref reads kept
+    /// before it and those read while it ran, whichever call runs it. A follow's checkout ran
+    /// through [`Self::run_status_for`], and the read of HEAD after it was answered from before
+    /// the move.
     fn output(
+        &self,
+        args: &[&str],
+        envs: &[(&str, &str)],
+        input: Option<&[u8]>,
+        timeout: std::time::Duration,
+    ) -> Result<Output, GitError> {
+        let moves = !reads_only(args);
+        if moves {
+            forget_ref_reads();
+        }
+        let output = self.output_of(args, envs, input, timeout);
+        if moves {
+            forget_ref_reads();
+        }
+        output
+    }
+
+    /// [`Self::output`]'s run. G104b: when a read that names its objects finds one absent from a
+    /// partial clone, those objects are fetched by name from the promisor remote and the read
+    /// runs once more; a failed fetch leaves the first answer, which says what is missing.
+    fn output_of(
         &self,
         args: &[&str],
         envs: &[(&str, &str)],
@@ -2157,7 +2190,10 @@ impl Git {
         self.store_dir()
     }
 
-    fn facts(&self) -> Option<(PathBuf, String)> {
+    /// G721: the store's common directory and the context its answers are keyed under, or
+    /// `None` where no answer can be kept ([`Git::answer_store`], [`Git::fact_context`]). G987:
+    /// a verdict on a commit's signature is kept under it too, as it reads Git's config.
+    pub(crate) fn facts(&self) -> Option<(PathBuf, String)> {
         if self.writes_tree {
             return None;
         }
@@ -2759,6 +2795,8 @@ fn trace_input(cmd: &Command, started: Instant, code: Option<i32>, input: Option
         "pid": trace_pid(),
         "process": std::process::id(),
         "thread": format!("{:?}", thread::current().id()),
+        // G987: the operation's step the call ran in, so a trace says where a visit's calls go.
+        "step": current_step(),
         "input": input.map(|bytes| {
             use std::hash::{Hash as _, Hasher as _};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -3418,7 +3456,7 @@ fn wait_until(
 mod tests {
     use super::{
         Git, GitError, LISTED_PATH_BYTES, batch_missing, bound_for, fetch_raced, host_unreached,
-        never_connected, path_chunks, ref_read, run_bounded_for, tree_path,
+        never_connected, path_chunks, reads_only, ref_read, run_bounded_for, tree_path,
     };
     use crate::result::{GIT_CALL_TIMEOUT, GIT_NETWORK_TIMEOUT};
     use std::process::Command;
@@ -3675,6 +3713,26 @@ mod tests {
     fn a_remote_url_read_is_kept_as_a_ref_read() {
         assert!(ref_read(&["remote", "get-url", "origin"]));
         assert!(!ref_read(&["remote", "set-url", "origin", "elsewhere"]));
+    }
+
+    /// G985: a read that takes no optional lock and a merge that writes objects alone move no
+    /// ref; a checkout does, with or without the lock.
+    #[test]
+    fn a_lockless_read_and_a_tree_merge_move_no_ref_and_a_checkout_does() {
+        assert!(reads_only(&[
+            "--no-optional-locks",
+            "diff-files",
+            "--quiet"
+        ]));
+        assert!(reads_only(&[
+            "merge-tree",
+            "--write-tree",
+            "--quiet",
+            "a",
+            "b"
+        ]));
+        assert!(!reads_only(&["checkout", "-q", "--detach", "a"]));
+        assert!(!reads_only(&["--no-optional-locks", "checkout", "a"]));
     }
 
     /// G104b: the absent names of a `cat-file --batch` answer are its `missing` lines, never a
