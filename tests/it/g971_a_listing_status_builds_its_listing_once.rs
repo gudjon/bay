@@ -97,8 +97,9 @@ fn a_sweep_whose_read_left_lists_with_its_ref_reads_kept() {
             .any(|args| args.contains("\"ls-files\"") && args.contains("\"--others\"")),
         "the sweep built no listing: {swept:?}"
     );
-    // AND it read the change's chain once
+    // AND it read the change's chain at most once: none, when a listing of the change refs it
+    // kept named the chain first (G739), as its threads may run in either order
     let chain = format!("\"refs/bay/changes/{id}^{{object}}\"");
     let reads = swept.iter().filter(|args| args.contains(&chain)).count();
-    assert_eq!(reads, 1, "{swept:?}");
+    assert!(reads <= 1, "{reads} reads: {swept:?}");
 }
