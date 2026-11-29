@@ -21,5 +21,28 @@
     "verdict": "pass",
     "at": "2026-11-29T18:53:02Z",
     "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWo6IrM4HWKEiywi56LHy96qcm5\n8ohKN/vT3gFKAJ5cUAAAAMYmF5LXByb2R1Y2VyAAAAAAAAAAZzaGE1MTIAAABTAAAAC3Nz\naC1lZDI1NTE5AAAAQPcxpNoDhDTu9lWXSKKhG/I40qhgGghoCkx213JqiJ6kMRUA5utP8p\nQdchbtfhLwMpbNMsQFEPZLWMM+gWbaUQ8=\n-----END SSH SIGNATURE-----\n"
+  },
+  {
+    "schema": "bay.evidence/1",
+    "id": "linux-2/clippy-linux-x86_64-git2.56.1-3816fece663d",
+    "kind": "check",
+    "subject": {
+      "tree": "47412f6ef32bebf300c3eff51a8c452074cf4751",
+      "commit": "3816fece663d960fe9b24f36c6901d58e36fd943",
+      "base_tree": "d58617bb4bca3a383928cab9675e03d64953f2df"
+    },
+    "check": {
+      "id": "clippy",
+      "environment": "linux-x86_64-git2.56.1"
+    },
+    "policy_revision": 0,
+    "manifest_digest": "gate",
+    "producer": {
+      "name": "linux-2",
+      "version": "0.7.63"
+    },
+    "verdict": "pass",
+    "at": "2026-11-29T18:53:44Z",
+    "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWo6IrM4HWKEiywi56LHy96qcm5\n8ohKN/vT3gFKAJ5cUAAAAMYmF5LXByb2R1Y2VyAAAAAAAAAAZzaGE1MTIAAABTAAAAC3Nz\naC1lZDI1NTE5AAAAQN4Gr/Ucd+yHSpFoKsYUmbhIWd6mHpz6rTLw5z41xkrATcPwrh41W1\nrs6o42N56JtYKTtGPez35J2p2VOA4NuAo=\n-----END SSH SIGNATURE-----\n"
   }
 ]
