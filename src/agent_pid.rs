@@ -231,6 +231,21 @@ pub fn others_in(tree: &Path, common: &Path) -> Option<Vec<(u32, String)>> {
     Some(others)
 }
 
+/// G986: every process whose working directory is in `tree` but this one, the processes of this
+/// command's own session too: a look a session works in is in use. `None` where this system
+/// cannot list working directories. A process of another user is not seen.
+#[must_use]
+pub fn any_in(tree: &Path) -> Option<Vec<u32>> {
+    let me = std::process::id();
+    let mut pids: Vec<u32> = cwds()?
+        .into_iter()
+        .filter(|(pid, cwd)| *pid != me && cwd.starts_with(tree))
+        .map(|(pid, _)| pid)
+        .collect();
+    pids.sort_unstable();
+    Some(pids)
+}
+
 /// G992: whether the process `pid`, which the system names `name`, runs this program's file
 /// (a file replaced since the process started reads as `<path> (deleted)`). Any program may
 /// be named like this one, so the name alone does not say.

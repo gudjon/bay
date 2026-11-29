@@ -220,6 +220,22 @@ enum Command {
         #[arg(long)]
         stop: bool,
     },
+    /// A read-only view of one commit, with no change and no place in the live-change limit: its
+    /// tree written once on this machine (files linked from the check tree store, every file and
+    /// folder read-only) and shared by everyone who looks at it. Answers its folder, its commit
+    /// and its Git tree, so a grade names what it read. With no REV, main's tip, fetched now.
+    /// Ends by --end, or a day after the last look of it while no process works in it
+    Look {
+        /// The commit to look at (a sha, a tag, any name Git takes); main's tip, fetched now,
+        /// when absent
+        rev: Option<String>,
+        /// Only these paths, from the repository's root (a file, or a directory ending in /)
+        #[arg(long, num_args = 1.., value_parser = bay::inputs::declared_path)]
+        paths: Vec<String>,
+        /// End this look now, unless a process outside this session works in it
+        #[arg(long, requires = "rev")]
+        end: bool,
+    },
     /// Admin: add one key to the key registry: append it to its class file, sign the new
     /// registry with this machine's registry key (`bay.registryKey`) and push it. The first
     /// key enrolled is that registry key. With --remove, take a name's keys out instead
@@ -1154,6 +1170,7 @@ fn main() -> ExitCode {
         Command::Prune { stale_days } => heads(&cli.dir, true, stale_days),
         Command::Talk(args) => talk(&cli.dir, *args),
         Command::Follow { stop } => bay::follow::verb(&cli.dir, stop),
+        Command::Look { rev, paths, end } => bay::look::verb(&cli.dir, rev.as_deref(), &paths, end),
         Command::Evidence { action } => evidence(&cli.dir, action),
         Command::Enrol(args) => enrol(&cli.dir, args),
         Command::Doctor { role, deadline } => doctor_by(&cli.dir, role.as_deref(), deadline),

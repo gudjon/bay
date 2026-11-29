@@ -16,7 +16,9 @@ use serde_json::Value;
 const PEOPLE: &[&str] = &["save", "waiting", "approve", "reject", "undo"];
 
 /// The commands an agent runs to do its work.
-const AGENTS: &[&str] = &["start", "merge", "abandon", "status", "talk", "follow"];
+const AGENTS: &[&str] = &[
+    "start", "merge", "abandon", "status", "talk", "follow", "look",
+];
 
 /// Whether a top-level command belongs to a group of the page.
 type Member = fn(&str) -> bool;

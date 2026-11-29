@@ -60,6 +60,7 @@ pub mod live;
 pub mod load;
 pub mod locks;
 pub mod log;
+pub mod look;
 pub mod materialize;
 pub mod memo;
 pub mod merge;

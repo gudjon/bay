@@ -203,6 +203,14 @@ pub const WRITES: &[(&str, &[&str], &[&str])] = &[
         ],
     ),
     (
+        "look",
+        &[
+            "a read-only tree of one commit in bay's state folder, shared by every look of it on this machine",
+            "with --end, or a day after its last look while no process works in it: that tree removed",
+        ],
+        &["your files", "a branch", "a change", "main"],
+    ),
+    (
         "prune",
         &["deletes remote branches that already merged, each archived first and logged"],
         &["a branch that has not merged", "main"],

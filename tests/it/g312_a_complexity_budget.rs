@@ -90,8 +90,12 @@ use support::TestBox;
 ///   for days in its worktree read old instruction files and old code, and its seat moved the
 ///   worktree by hand or started over in a fresh one; now the worktree moves to main at each
 ///   session's start, whenever that loses nothing.
-const COMMANDS: usize = 32;
-const FLAGS: usize = 104;
+/// - 0.7.67, one command and two flags (`look`, `look --paths`, `look --end`, G986): a grade
+///   or a review of one commit opened a change for a tree it never edited, and held a slot of the
+///   live-change limit while it read; now one command writes that commit's tree read-only,
+///   shared on the machine, with no change, and `--end` removes it.
+const COMMANDS: usize = 33;
+const FLAGS: usize = 106;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,

@@ -27,6 +27,26 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     Ok(())
 }
 
+/// Moves the written folder `from` to `to`; on Unix the folder holding `to` is synced after.
+/// The files in it are not synced, one by one, as [`rename`] syncs a file: a caller that reads
+/// them after a crash checks them itself (a look written before the system started is written
+/// again).
+///
+/// # Errors
+///
+/// The rename fails.
+pub fn rename_dir(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    let (from, to) = (from.as_ref(), to.as_ref());
+    std::fs::rename(from, to)?;
+    #[cfg(unix)]
+    if let Some(dir) = to.parent().filter(|dir| !dir.as_os_str().is_empty())
+        && let Ok(dir) = std::fs::File::open(dir)
+    {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
 /// Brings the bytes of the file at `path` to the disk. Windows flushes only through a handle
 /// that may write, so there the file is opened for writing; a file that refuses that (one with
 /// the read-only attribute) is only opened, as it must exist.

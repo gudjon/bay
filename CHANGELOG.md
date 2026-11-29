@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.67
+
+- `bay look [<commit>]` writes one commit's tree read-only, shared on the machine, with no change and no live-change slot.
+- Its result names the folder, the commit and its Git tree, so a grade names exactly what it read.
+- Files are linked from the check tree store; every file and folder of a look is read-only.
+- A look ends by `bay look <commit> --end`, or a day unused while no process works in it.
+
 ## 0.7.66
 
 - A follow counts every process below a bay process as that process's own: bay's Git reads never hold a move.
