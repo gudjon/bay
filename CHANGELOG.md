@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.61
+
+- A check `path` directory this box has and the check sandbox hides makes the check `infra_failure` before it runs.
+- The reason names the directory and the `bay.checkReadPath` line that lets checks read it.
+- A directory the box lacks is no refusal.
+
 ## 0.7.60
 
 - A change that supersedes a landing of a red's range is not a fix of that red.
