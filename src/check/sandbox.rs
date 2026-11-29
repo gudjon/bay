@@ -122,6 +122,48 @@ fn under_system(path: &Path, network: bool) -> bool {
         .any(|root| path.starts_with(real(Path::new(root))))
 }
 
+/// G978: the first directory of a check's `path` that this box has and the sandbox of `kind` does
+/// not show: outside the system part and every directory of `read_only`, or under a hidden path
+/// that no directory of `read_only` reopens. Every lookup skips such a directory, so a program of
+/// the same name later on `PATH` runs in its place. `None` with no sandbox (`none`), and for a
+/// directory this box lacks: there a lookup finds what it would find outside the sandbox.
+#[must_use]
+pub fn unseen_on_path<'a>(
+    kind: &str,
+    path: &'a [String],
+    (read_only, hidden): (&[PathBuf], &[PathBuf]),
+    network: bool,
+) -> Option<&'a str> {
+    if kind == "none" {
+        return None;
+    }
+    path.iter().map(String::as_str).find(|dir| {
+        let dir = Path::new(dir);
+        dir.is_dir() && !shows(kind, dir, (read_only, hidden), network)
+    })
+}
+
+/// Whether the sandbox of `kind` shows directory `dir`: a directory of `read_only` holds it (it
+/// is bound or allowed after the hidden paths, so it wins over them), or the system part holds it
+/// (`bwrap`'s binds, or the macOS read list) and no hidden path does.
+fn shows(
+    kind: &str,
+    dir: &Path,
+    (read_only, hidden): (&[PathBuf], &[PathBuf]),
+    network: bool,
+) -> bool {
+    let dir = real(dir);
+    let within = |root: &Path| dir.starts_with(real(root));
+    let system = if kind == "sandbox-exec" {
+        MACOS_READ
+            .iter()
+            .any(|(rule, root)| *rule == "subpath" && within(Path::new(root)))
+    } else {
+        under_system(&dir, network)
+    };
+    read_only.iter().any(|root| within(root)) || (system && !hidden.iter().any(|path| within(path)))
+}
+
 /// The whole `bwrap` argument list before `--`: the system part, then each hidden path that
 /// lies inside it made empty, then each directory of `read_only` read-only (the object store a
 /// history check reads, G267: bound at its own path, so a write there fails), then `scratch`
@@ -281,7 +323,7 @@ pub fn macos_profile(
 
 #[cfg(test)]
 mod tests {
-    use super::{bwrap_args, macos_profile};
+    use super::{bwrap_args, macos_profile, unseen_on_path};
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
@@ -329,6 +371,52 @@ mod tests {
             !history.contains("file-write* (subpath \"/nonexistent/repo/.git/objects\")"),
             "{history}"
         );
+    }
+
+    /// G978: a `path` directory the sandbox does not show is named; one a read path shows (or a
+    /// read path above it), one this box lacks, and every one with no sandbox are not.
+    #[test]
+    fn a_path_directory_outside_the_sandbox_is_named() {
+        let home = tempfile::tempdir().unwrap();
+        let tools = home.path().join("tools");
+        std::fs::create_dir(&tools).unwrap();
+        let named = tools.display().to_string();
+        let path = vec![named.clone(), "/usr/bin".to_owned(), "/bin".to_owned()];
+        for kind in ["bwrap", "sandbox-exec"] {
+            assert_eq!(
+                unseen_on_path(kind, &path, (&[], &[]), false),
+                Some(named.as_str()),
+                "{kind}"
+            );
+            let read = [tools.clone()];
+            assert_eq!(
+                unseen_on_path(kind, &path, (&read, &[]), false),
+                None,
+                "{kind}"
+            );
+            let above = [home.path().to_path_buf()];
+            assert_eq!(
+                unseen_on_path(kind, &path, (&above, &[]), false),
+                None,
+                "{kind}"
+            );
+            // A hidden path hides a system directory, and a read path reopens it.
+            let usr_bin = ["/usr/bin".to_owned()];
+            let hidden = [PathBuf::from("/usr/bin")];
+            assert_eq!(
+                unseen_on_path(kind, &usr_bin, (&[], &hidden), false),
+                Some("/usr/bin"),
+                "{kind}"
+            );
+            assert_eq!(
+                unseen_on_path(kind, &usr_bin, (&hidden, &hidden), false),
+                None,
+                "{kind}"
+            );
+        }
+        let absent = vec![home.path().join("absent").display().to_string()];
+        assert_eq!(unseen_on_path("bwrap", &absent, (&[], &[]), false), None);
+        assert_eq!(unseen_on_path("none", &path, (&[], &[]), false), None);
     }
 
     /// G62 on Linux, as arguments: `/` is never bound, the network is unshared unless the

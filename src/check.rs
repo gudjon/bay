@@ -723,6 +723,40 @@ fn check_path(path: &[String], tools: Option<&Path>) -> String {
     crate::platform::search_path(&dirs)
 }
 
+/// G978: why a check whose `path` names `dir`, which this box has and the sandbox does not show,
+/// does not run, and the line that lets checks read it.
+fn unseen_path_reason(dir: &str) -> String {
+    format!(
+        "the check's path names {dir}, which this box has and the check sandbox does not show, so \
+         a program there would not run and one further on PATH would; let checks read it with \
+         `git config --global --add {READ_PATH_KEY} {dir}` (and each directory its programs read)"
+    )
+}
+
+/// Why nothing of a check runs on this box, or `None`. R14: no sandbox and no choice by the
+/// box. G285: a box read path would show the repository or a key. G978: a `path` directory this
+/// box has is outside the sandbox, so every lookup would skip it and a program of the same name
+/// further on `PATH` would run in its place.
+fn refused_before_run(limits: &Limits, entry: &CheckEntry) -> Option<String> {
+    limits
+        .sandbox
+        .refusal
+        .clone()
+        .or_else(|| {
+            read_path_overlap(&limits.sandbox.read, &limits.hidden)
+                .filter(|_| limits.sandbox.kind != "none")
+        })
+        .or_else(|| {
+            sandbox::unseen_on_path(
+                limits.sandbox.kind,
+                &entry.path,
+                (&limits.sandbox.read, &limits.hidden),
+                entry.network,
+            )
+            .map(unseen_path_reason)
+        })
+}
+
 /// G285: the box's read-only paths for checks: Git config, multi-valued, global or for one
 /// clone, read in the clone that runs the check, as [`ENVIRONMENT_KEY`] is. A repository never
 /// declares one. Each value is an absolute path, or starts with `~/` for the box's `HOME`.
@@ -1940,12 +1974,7 @@ fn run_once(
     let _ = remove_tree(&dir);
     let tree_dir = dir.join("candidate");
     let adapter_dir = dir.join("adapter");
-    // R14: with no sandbox and no choice by the box, nothing of the check runs. G285: nor
-    // when a box read path would show the repository or a key.
-    let refusal = limits.sandbox.refusal.clone().or_else(|| {
-        read_path_overlap(&limits.sandbox.read, &limits.hidden)
-            .filter(|_| limits.sandbox.kind != "none")
-    });
+    let refusal = refused_before_run(limits, entry);
     let making = Instant::now();
     let not_run = match refusal {
         Some(why) => Some(Judged::without_units(Verdict::InfraFailure, Some(why))),
