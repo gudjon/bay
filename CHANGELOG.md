@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.64
+
+- A start never checkpoints a view that still holds conflict markers from a refresh.
+- It answers MERGE_CONFLICT with the paths; `bay live checkpoint` keeps nothing and says why.
+- A record of more than 256 units keeps its plain passing units as grouped ids and one time sum.
+- The 32 slowest passing units and every unit that failed or says more stay whole.
+- Reruns, counts and `bay status` time sums read both shapes; the small form is signed as written.
+
 ## 0.7.63
 
 - `bay follow` moves a worktree to the newest fetched main now and at each session start, when nothing is lost.
