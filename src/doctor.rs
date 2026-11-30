@@ -5,7 +5,7 @@
 //! remote answers, it publishes its verdict on this machine's live summary (G314,
 //! `crate::live::publish_doctor`), so `bay status --all` shows every machine's readiness.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{Value, json};
@@ -284,8 +284,16 @@ fn probe(dir: &Path, executor: bool) -> Result<BayResult, String> {
     // reason still comes first there; the choice it reads is the box's, in or out of a
     // repository.
     let runs_checks = executor || keys.executor.is_some() || keys.producer.is_some();
-    sandbox_row(&crate::check::Sandbox::here(), runs_checks, &mut report);
-    box_check_rows(&git, &mut report);
+    let sandbox = crate::check::Sandbox::here();
+    sandbox_row(&sandbox, runs_checks, &mut report);
+    // G1002: what a check here never reads, as the runner hides it; nothing outside a work
+    // repository, where no check runs.
+    let hidden = info
+        .as_ref()
+        .filter(|info| !info.bare)
+        .and_then(|_| Repo::open_with(dir, Fetch::Never).ok())
+        .map(|repo| crate::check::hidden_for(&repo, &keys));
+    box_check_rows(&git, (sandbox.kind, hidden.as_deref()), runs_checks, &mut report);
 
     let ready = report.first_red.is_none();
     let line = status_line(
@@ -1849,17 +1857,31 @@ fn sandbox_row(sandbox: &crate::check::Sandbox, runs_checks: bool, report: &mut 
 }
 
 /// G285, G955: the rows of what the box sets for its checks: its read paths and its CPU list.
-fn box_check_rows(git: &Git, report: &mut Report) {
-    read_paths_row(git, report);
+/// `sandbox` is the check sandbox's kind, and `hidden` what a check here never reads (G1002).
+fn box_check_rows(
+    git: &Git,
+    (sandbox, hidden): (&str, Option<&[PathBuf]>),
+    runs_checks: bool,
+    report: &mut Report,
+) {
+    read_paths_row(git, (sandbox, hidden), runs_checks, report);
     check_cpus_row(git, report);
 }
 
 /// G285: the `check-read-paths` row: the box's read-only paths for checks
-/// (`bay.checkReadPath`), each with whether it exists. A path that does not exist, or a value
-/// that is not absolute (every check is then refused, naming it), is degraded. No row when
-/// the box sets none.
-fn read_paths_row(git: &Git, report: &mut Report) {
+/// (`bay.checkReadPath`), each with whether it exists. A path that does not exist is degraded.
+/// G1002: a value that is not absolute, or a path that holds or lies in one a check never reads
+/// ([`crate::check::read_path_refusal`]), refuses every check, naming it: the row is red
+/// (`CHECK_READ_PATH_REFUSED`) on a box that runs checks, and degraded on one that runs none.
+/// No row when the box sets none.
+fn read_paths_row(
+    git: &Git,
+    (sandbox, hidden): (&str, Option<&[PathBuf]>),
+    runs_checks: bool,
+    report: &mut Report,
+) {
     let key = crate::check::READ_PATH_KEY;
+    let refused = if runs_checks { "red" } else { "degraded" };
     let row = match crate::check::read_paths(git) {
         Ok(paths) if paths.is_empty() => return,
         Ok(paths) => {
@@ -1872,8 +1894,15 @@ fn read_paths_row(git: &Git, report: &mut Report) {
                 .iter()
                 .map(|path| json!({"path": path.display().to_string(), "exists": path.exists()}))
                 .collect();
+            let overlap = hidden
+                .and_then(|hidden| crate::check::read_path_refusal(sandbox, &paths, hidden));
+            let state = match (&overlap, missing.is_empty()) {
+                (Some(_), _) => refused,
+                (None, true) => "green",
+                (None, false) => "degraded",
+            };
             let mut row = json!({"name": "check-read-paths", "key": key, "paths": listed,
-                "state": if missing.is_empty() { "green" } else { "degraded" }});
+                "state": state});
             if !missing.is_empty() {
                 row["missing"] = json!(missing);
                 row["note"] =
@@ -1882,12 +1911,24 @@ fn read_paths_row(git: &Git, report: &mut Report) {
                     "create the path, or remove it: git config --global --unset {key} <path>"
                 ));
             }
+            if let Some(why) = overlap {
+                row["note"] = json!(why);
+                row["recovery"] = json!(format!(
+                    "remove that path, and add one that neither holds nor lies in what a check never reads: git config --global --unset {key} <path>; git config --global --add {key} <narrower path>"
+                ));
+            }
             row
         }
-        Err(why) => json!({"name": "check-read-paths", "key": key, "state": "degraded",
+        Err(why) => json!({"name": "check-read-paths", "key": key, "state": refused,
             "note": why,
             "recovery": format!("set each value to an absolute path or one starting with ~/: git config --global --replace-all {key} <path>")}),
     };
+    if row["state"] == "red" {
+        report.red(
+            Reason::CheckReadPathRefused,
+            Some("a check read path refuses every check"),
+        );
+    }
     report.rows.push(row);
 }
 

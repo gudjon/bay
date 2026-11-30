@@ -2512,14 +2512,22 @@ fn evidence_read(
     Ok(json!({
         "tree": tree,
         "trust": evidence::trust(registry.as_ref()),
-        "records": records.iter().map(|(record, verified)| json!({
-            "id": record.id,
-            "kind": record.kind,
-            "check": record.check.id,
-            "verdict": record.verdict,
-            "reasons": evidence::reasons(&record.units),
-            "verified": verified,
-        })).collect::<Vec<_>>(),
+        "records": records.iter().map(|(record, verified)| {
+            let mut row = json!({
+                "id": record.id,
+                "kind": record.kind,
+                "check": record.check.id,
+                "verdict": record.verdict,
+                "reasons": evidence::reasons(&record.units),
+                "verified": verified,
+            });
+            // G1002: a check refused before it ran has no unit, so its record's `why` is the
+            // only reason it gives; a status read names it as the merge's refusal does.
+            if let Some(why) = &record.why {
+                row["why"] = json!(why);
+            }
+            row
+        }).collect::<Vec<_>>(),
     }))
 }
 

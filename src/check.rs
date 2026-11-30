@@ -743,8 +743,7 @@ fn refused_before_run(limits: &Limits, entry: &CheckEntry) -> Option<String> {
         .refusal
         .clone()
         .or_else(|| {
-            read_path_overlap(&limits.sandbox.read, &limits.hidden)
-                .filter(|_| limits.sandbox.kind != "none")
+            read_path_refusal(limits.sandbox.kind, &limits.sandbox.read, &limits.hidden)
         })
         .or_else(|| {
             sandbox::unseen_on_path(
@@ -933,6 +932,19 @@ fn pinned(cmd: Command, cpus: Option<&str>) -> Command {
         .arg(cmd.get_program())
         .args(cmd.get_args());
     pinned
+}
+
+/// G1002: why a sandbox of `kind` refuses every check for the read paths `read`, with
+/// `hidden` the paths a check never reads ([`hidden_for`]), or `None`. The runner refuses each
+/// check with it ([`refused_before_run`]), and `bay doctor` reads it for the box's read paths, so
+/// the row is red on the box where every check would be refused. With no sandbox nothing is
+/// bound, so nothing is refused.
+#[must_use]
+pub fn read_path_refusal(kind: &str, read: &[PathBuf], hidden: &[PathBuf]) -> Option<String> {
+    if kind == "none" {
+        return None;
+    }
+    read_path_overlap(read, hidden)
 }
 
 /// G285: why a box read path is not bound: it lies inside a path a check never reads (the

@@ -169,6 +169,9 @@ reasons! {
     SandboxAbsent => "SANDBOX_ABSENT", ["read"], "after_setup", false;
     // `bay doctor --role runner` (G63); not yet in INTERFACES § 8
     CheckEnvUnset => "CHECK_ENV_UNSET", ["read"], "after_setup", false;
+    // G1002; not yet in INTERFACES § 8: a box read path for checks (`bay.checkReadPath`) that
+    // refuses every check, so a runner's doctor is red before its checks are.
+    CheckReadPathRefused => "CHECK_READ_PATH_REFUSED", ["read"], "after_setup", false;
     ExecutorKeyMissing => "RUNNER_KEY_MISSING", ["read"], "after_setup", false;
     ProducerShared => "PRODUCER_SHARED", ["read"], "after_setup", false;
     // G145; not yet in INTERFACES § 8: a file-based release, producer, executor or registry key,
@@ -1215,6 +1218,9 @@ impl Reason {
             Self::CheckEnvUnset => {
                 "Tell the user to set the variables `detail` names for the runner, then run `bay doctor --role runner` again."
             }
+            Self::CheckReadPathRefused => {
+                "Tell the user to do what the check-read-paths row's `recovery` says, then run `bay doctor --role runner` again."
+            }
             Self::ExecutorKeyMissing => {
                 "Tell the user to set and enroll the runner's `runner` and `producer` keys, then run `bay doctor --role runner` again."
             }
@@ -1396,6 +1402,9 @@ impl Reason {
             }
             Self::CheckEnvUnset => {
                 "No checks can run here: this checking machine lacks settings they need. Ask whoever runs it."
+            }
+            Self::CheckReadPathRefused => {
+                "No checks can run here: this checking machine lets them read a folder they must never see. Ask whoever runs it."
             }
             Self::ExecutorKeyMissing => {
                 "Nothing can be added from here: this checking machine has no key to sign with. Ask whoever runs it."

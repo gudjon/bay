@@ -82,6 +82,7 @@
         "SKILL_MISMATCH",
         "SANDBOX_ABSENT",
         "CHECK_ENV_UNSET",
+        "CHECK_READ_PATH_REFUSED",
         "RUNNER_KEY_MISSING",
         "PRODUCER_SHARED",
         "KEY_EXPOSED",
