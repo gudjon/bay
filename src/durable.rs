@@ -2,7 +2,8 @@
 //!
 //! Every file bay writes in place of another goes through [`rename`]: the new file's bytes
 //! reach the disk before the rename, and the rename reaches the disk after it. A rename of a
-//! file whose bytes are still in the page cache can leave an empty file after a crash.
+//! file whose bytes are still in the page cache can leave an empty file after a crash. A cache
+//! whose reader checks each file whole goes through [`rename_cache`], with no sync (G999).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -45,6 +46,18 @@ pub fn rename_dir(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()
         let _ = dir.sync_all();
     }
     Ok(())
+}
+
+/// Moves the written file `from` to `to` with no sync (G999). Only for a cache whose reader
+/// checks each file whole itself, by a checksum over its bytes: a crash can leave the file empty
+/// or a part of it, the check refuses it, and the cost is one answer worked out again. A file
+/// read as written, with no check of its own, goes through [`rename`].
+///
+/// # Errors
+///
+/// The rename fails.
+pub fn rename_cache(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    std::fs::rename(from, to)
 }
 
 /// Brings the bytes of the file at `path` to the disk. Windows flushes only through a handle
@@ -116,7 +129,8 @@ fn replace_aside(from: &Path, to: &Path, pid: u32) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    /// G231: no source file renames a file except through [`super::rename`].
+    /// G231: no source file renames a file except through this module: [`super::rename`], or
+    /// [`super::rename_cache`] for a cache whose reader checks each file whole.
     #[test]
     fn every_file_bay_writes_survives_a_crash_whole() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -152,6 +166,17 @@ mod tests {
         std::fs::write(&to, "old").unwrap();
         std::fs::write(&from, "new").unwrap();
         super::rename(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
+        assert!(!from.exists());
+    }
+
+    #[test]
+    fn a_cache_rename_moves_the_whole_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join(".new"), dir.path().join("file"));
+        std::fs::write(&to, "old").unwrap();
+        std::fs::write(&from, "new").unwrap();
+        super::rename_cache(&from, &to).unwrap();
         assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
         assert!(!from.exists());
     }

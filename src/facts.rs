@@ -12,10 +12,10 @@
 //!
 //! G722 (a measurement, 2026-11-15: in one hour the single file of answers grew to 15 MB, and
 //! every process read it whole at its first ask): each answer is a file of its own, named by its
-//! key, so an ask opens one file however many are kept. It goes in whole through
-//! [`crate::durable::rename`] and carries a checksum, so a reader never takes a part of one. A
-//! cache, never a record: a lost or damaged answer costs one Git call. An answer not read for
-//! [`KEPT_DAYS`] days is removed by a later write, a few directories at a time.
+//! key, so an ask opens one file however many are kept. It goes in whole by a rename and
+//! carries a checksum, so a reader never takes a part of one. A cache, never a record: a lost or
+//! damaged answer costs one Git call. An answer not read for [`KEPT_DAYS`] days is removed by a
+//! later write, a few directories at a time.
 //!
 //! G780 (a measurement, 2026-11-18: one store's answers reached 2.5 GB in 65,442 files, 25,771
 //! written in a day, and one box held 5.7 GB of them across its clones: an answer over a busy
@@ -24,6 +24,12 @@
 //! under its share, removing the answers read least lately first. A read marks its answer read
 //! (its file's modification time, at most once an hour), since not every system keeps a file's
 //! access time.
+//!
+//! G999 (a measurement, 2026-11-30: in a traced load run, a runner spent about 25 ms after each
+//! new answer bringing the answer and its directory to the disk, about 3 s of a 15 s head
+//! cycle): an answer is renamed into place with no sync ([`crate::durable::rename_cache`]). A
+//! crash can leave an answer empty or a part of it; its checksum refuses it, and the ask goes to
+//! Git once more.
 
 use std::path::{Path, PathBuf};
 
@@ -152,7 +158,7 @@ pub fn put(common: &Path, key: &[u8; KEY_BYTES], answer: &[u8]) {
     let mut text = answer.to_vec();
     text.extend_from_slice(&sum(key, answer));
     let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-    if std::fs::write(&tmp, text).is_err() || crate::durable::rename(&tmp, &file).is_err() {
+    if std::fs::write(&tmp, text).is_err() || crate::durable::rename_cache(&tmp, &file).is_err() {
         let _ = std::fs::remove_file(&tmp);
         return;
     }
@@ -231,6 +237,20 @@ mod tests {
         // An answer cut short is not read.
         std::fs::write(&file, b"fi").unwrap();
         assert_eq!(get(common, &one), None);
+    }
+
+    /// G999: an answer is renamed into place with no sync, so a crash can leave it empty. An
+    /// empty answer is not read, and the next write replaces it.
+    #[test]
+    fn g999_an_answer_a_crash_left_empty_is_asked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let common = dir.path();
+        let one = key("git", "log", &["a"], None);
+        put(common, &one, b"first");
+        std::fs::write(path(common, &one), b"").unwrap();
+        assert_eq!(get(common, &one), None);
+        put(common, &one, b"first");
+        assert_eq!(get(common, &one).as_deref(), Some(&b"first"[..]));
     }
 
     #[test]
