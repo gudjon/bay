@@ -164,7 +164,7 @@ fn the_third_queued_change_sees_its_conflict_while_the_head_is_checked() {
         .git_ok(mover, &["push", "-q", "origin", "main"]);
 
     // The executor's pass: the head's check (run 3) waits for the test.
-    let child = held
+    let mut child = held
         .test_box
         .bay_process(&executor)
         .args(["--json", "runner", "run", "--once"])
@@ -180,8 +180,21 @@ fn the_third_queued_change_sees_its_conflict_while_the_head_is_checked() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 
-    // The head is still being checked: the third already hears of its conflict, with its path.
-    let third_op = operation(&held, &third);
+    // The head is still being checked, and stays so until `go`: meanwhile the third hears of its
+    // conflict, with its path. G789: the probe runs on the beat's thread beside the head's
+    // operation, never before it, so the read waits for its note instead of racing it.
+    let noted_by = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let third_op = loop {
+        let third_op = operation(&held, &third);
+        if !third_op["conflict"].is_null() || std::time::Instant::now() >= noted_by {
+            break third_op;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "the head's check ended before the third heard of its conflict"
+    );
     let conflict = &third_op["conflict"];
     assert_eq!(conflict["reason"], "MERGE_CONFLICT", "{third_op}");
     assert_eq!(
