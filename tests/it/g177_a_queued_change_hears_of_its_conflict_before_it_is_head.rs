@@ -127,22 +127,8 @@ fn assert_woken_once(held: &Held, change: &str) {
     assert_eq!(conflicts[0]["change"], change, "{woken}");
 }
 
-#[test]
-fn the_third_queued_change_sees_its_conflict_while_the_head_is_checked() {
-    let held = setup();
-    let (first, _) = land(&held, "first");
-    let executor = held.test_box.clone_of(&held.remote, "executor");
-    // Runs 1 and 2 move trunk: the first change joins the queue as its head.
-    let queued = held
-        .test_box
-        .bay_ok(&executor, &["runner", "run", "--once"]);
-    assert_eq!(queued["detail"]["ran"][0]["reason"], "QUEUED", "{queued}");
-    let (second, second_view) = land(&held, "second");
-    hold_place(&held, &second_view, 2);
-    let (third, third_view) = land(&held, "third");
-    hold_place(&held, &third_view, 3);
-
-    // Trunk moves into a conflict with the third: the same new file, other bytes.
+/// Trunk moves into a conflict with the third: the same new file, other bytes.
+fn conflict_with_the_third(held: &Held) {
     let mover = &held.mover;
     held.test_box.git_ok(mover, &["pull", "-q", "--rebase"]);
     std::fs::write(mover.join("src/third.rs"), "fn on_trunk() {}\n").unwrap();
@@ -162,6 +148,24 @@ fn the_third_queued_change_sees_its_conflict_while_the_head_is_checked() {
     );
     held.test_box
         .git_ok(mover, &["push", "-q", "origin", "main"]);
+}
+
+#[test]
+fn the_third_queued_change_sees_its_conflict_while_the_head_is_checked() {
+    let held = setup();
+    let (first, _) = land(&held, "first");
+    let executor = held.test_box.clone_of(&held.remote, "executor");
+    // Runs 1 and 2 move trunk: the first change joins the queue as its head.
+    let queued = held
+        .test_box
+        .bay_ok(&executor, &["runner", "run", "--once"]);
+    assert_eq!(queued["detail"]["ran"][0]["reason"], "QUEUED", "{queued}");
+    let (second, second_view) = land(&held, "second");
+    hold_place(&held, &second_view, 2);
+    let (third, third_view) = land(&held, "third");
+    hold_place(&held, &third_view, 3);
+
+    conflict_with_the_third(&held);
 
     // The executor's pass: the head's check (run 3) waits for the test.
     let mut child = held
