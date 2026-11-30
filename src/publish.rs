@@ -12506,10 +12506,15 @@ const RECORDED_SPAN: usize = 64;
 
 /// G952 (a fleet finding, 2026-11-27: each `MERGE_OUTCOME_UNKNOWN` answer wrote a receipt on
 /// the change's chain, so an author who merged again inside [`REOPEN_AFTER_S`] put the reopen
-/// off each time): when the chain last moved for anything but a receipt, as the commit time of
-/// its newest first-parent state from `head` that is not one. Past [`RECORDED_SPAN`] receipts,
-/// the oldest one read.
+/// off each time): when the chain last moved for anything but a receipt ([`last_work`]).
 fn recorded_at(git: &Git, head: &str) -> Option<u64> {
+    last_work(git, head).map(|(_, at)| at)
+}
+
+/// The newest first-parent state from `head` that is not a receipt, and its commit time: a
+/// receipt says that a command failed, which is no work on the change (G952, G994). Past
+/// [`RECORDED_SPAN`] receipts, the oldest one read.
+pub(crate) fn last_work(git: &Git, head: &str) -> Option<(String, u64)> {
     let span = RECORDED_SPAN.to_string();
     let text = git
         .run(&[
@@ -12517,20 +12522,24 @@ fn recorded_at(git: &Git, head: &str) -> Option<u64> {
             "--first-parent",
             "-n",
             &span,
-            "--format=%ct %s",
+            "--format=%H %ct %s",
             head,
         ])
         .ok()?;
     let mut oldest = None;
     for line in text.lines() {
-        let (at, subject) = line.split_once(' ').unwrap_or((line, ""));
+        let mut parts = line.splitn(3, ' ');
+        let (Some(commit), Some(at)) = (parts.next(), parts.next()) else {
+            continue;
+        };
         let Ok(at) = at.parse::<u64>() else {
             continue;
         };
-        if !subject.starts_with("receipt ") {
-            return Some(at);
+        let work = (commit.to_owned(), at);
+        if !parts.next().unwrap_or_default().starts_with("receipt ") {
+            return Some(work);
         }
-        oldest = Some(at);
+        oldest = Some(work);
     }
     oldest
 }

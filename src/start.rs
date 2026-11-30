@@ -1983,7 +1983,7 @@ fn live_holder(repo: &Repo, change: &str, me: &Actor) -> Result<Option<serde_jso
 /// `actor`, its current actor, means that actor is working, and the answer says why. A
 /// heartbeat signed by anyone else is not that actor's activity, so no session keeps a dead
 /// peer's change un-adoptable. The chain is read by [`Repo::remote_chain`], never over this
-/// store's copy (G289).
+/// store's copy (G289). A receipt on the chain is no work of its actor (G994).
 fn holder_works(
     repo: &Repo,
     change: &str,
@@ -2013,7 +2013,13 @@ fn holder_works(
             .and_then(|at| at.trim().parse::<u64>().ok())
             .map(|at| now.saturating_sub(at))
     };
-    if age(head).is_some_and(|quiet| quiet >= window.as_secs()) {
+    // G994 (a fleet finding, 2026-11-30: another actor's refused `bay abandon` wrote its receipt
+    // on the chain, and the `--adopt` after it watched the full window, saying nothing, until the
+    // caller's timeout ended it): a receipt is no work of the change's actor, so the chain's quiet
+    // is read from its newest state that is not one.
+    let work = crate::publish::last_work(&repo.git, head);
+    let quiet = work.as_ref().map(|(_, at)| now.saturating_sub(*at));
+    if quiet.is_some_and(|quiet| quiet >= window.as_secs()) {
         let mut beating = false;
         for tip in tips.values() {
             if age(tip).is_some_and(|quiet| quiet < window.as_secs())
@@ -2034,10 +2040,26 @@ fn holder_works(
             return Ok(None);
         }
     }
+    // G994: a watch of the whole window says so before it starts, so a caller's timeout is never
+    // read as a hang.
+    eprintln!(
+        "bay: change {change} of {actor} was last worked on {} s ago; watching it for up to {} s \
+         before taking it over",
+        quiet.map_or_else(
+            || "an unknown number of".to_owned(),
+            |quiet| quiet.to_string()
+        ),
+        window.as_secs()
+    );
+    let worked = work.map(|(commit, _)| commit);
     let seen = std::time::Instant::now();
     while seen.elapsed() < window {
         std::thread::sleep(std::time::Duration::from_millis(200).min(window));
-        let moved = repo.remote_chain(change).is_ok_and(|remote| remote != head);
+        // G994: a chain that moved by receipts only did not move for its actor.
+        let moved = repo.remote_chain(change).is_ok_and(|remote| {
+            remote != head
+                && crate::publish::last_work(&repo.git, &remote).map(|(commit, _)| commit) != worked
+        });
         fetch_live();
         if moved {
             return Ok(Some("its actor is working on it".to_owned()));

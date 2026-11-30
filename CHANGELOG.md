@@ -6,6 +6,8 @@
 - Its result names the folder, the commit and its Git tree, so a grade names exactly what it read.
 - Files are linked from the check tree store; every file and folder of a look is read-only.
 - A look ends by `bay look <commit> --end`, or a day unused while no process works in it.
+- An adoption reads a change's idle time from its last work: a receipt another actor's refused command left is none.
+- A takeover that must watch the window first says so, with how long the change has been idle.
 
 ## 0.7.66
 
