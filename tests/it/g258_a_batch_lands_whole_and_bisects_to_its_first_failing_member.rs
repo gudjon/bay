@@ -32,6 +32,11 @@ use support::queued::{Check, Held, host, ran_for};
 /// A trunk whose check fails a candidate that holds `src/bad.rs`, batching at most eight under
 /// `rate`.
 fn batching(rate: &str) -> Held {
+    batching_failing(rate, "[ -e src/bad.rs ]")
+}
+
+/// [`batching`], with `fails` the shell test that fails a run.
+fn batching_failing(rate: &str, fails: &str) -> Held {
     let config =
         format!("[runner]\nlease_s = 30\nheartbeat_s = 1\nbatch = {{ min = 2, max = 8{rate} }}\n");
     host(&Check {
@@ -39,7 +44,7 @@ fn batching(rate: &str) -> Held {
         policy: None,
         seed: &[("src/a.rs", "fn a() {}\n")],
         hold_first: false,
-        fails: "[ -e src/bad.rs ]",
+        fails,
     })
 }
 
@@ -204,10 +209,13 @@ fn above_the_failure_rate_no_batch_forms() {
 
 /// G964: a batch's publish is three steps on the runner's line. Held at its push for two
 /// seconds, the head's line names the records before the push as its `mark` step, so a load run
-/// reads which part of a publish grows with the batch.
+/// reads which part of a publish grows with the batch. A line names its steps only when two or
+/// more took a second (`journal_line`): the check takes one, so `mark` is never the only one.
+/// Git calls that end as their pipes close left every other step under a second, and the line
+/// named none (0.7.71's gate, 8 runs in 8).
 #[test]
 fn a_batchs_line_names_its_records_before_the_push_as_mark() {
-    let held = batching("");
+    let held = batching_failing("", "sleep 1; [ -e src/bad.rs ]");
     let ids = [held.queue("one", "src"), held.queue("two", "src")];
     let executor = held.executor("exec", PRODUCER);
     let release = held.test_box.path().join("release");

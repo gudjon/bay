@@ -77,8 +77,11 @@ fn runners_that_read_each_other_as_gone_push_different_shards() {
         runners: [first, second],
         changes,
         ..
-    } = two_runners(&test_box, 3, 1);
-    // GIVEN a pass of each runner, which cuts every chain and leaves each one's presence
+    } = two_runners(&test_box, 6, 1);
+    // GIVEN a pass of each runner, which cuts every chain and leaves each one's presence. Each
+    // moves four names, its own shards' first, so a runner that owned four or fewer of all the
+    // names owned none left, and no round below passed both at once: with three landed changes,
+    // 16 names, that is about one run in 13 (0.7.71's gate: 1 in 16). Six make it rare.
     for runner in [&first, &second] {
         let (_, errors) = moved(&pass(&test_box, runner));
         assert!(errors.is_empty(), "{errors:?}");
