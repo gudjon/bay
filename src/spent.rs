@@ -3,8 +3,9 @@
 //! command run in a repository appends one line to `bay/spent/<day>.jsonl` under the store's
 //! common directory: the command, its decision, its wall time, its time in Git and on the
 //! network, its slowest Git commands, what a host said on each call tried again, and what it
-//! wrote (G893: how it chose its output, and its bytes on stdout and stderr). One `write` of one line, so commands that end
-//! together never mix their lines. A day's file is removed after [`KEPT_DAYS`] days. Best
+//! wrote (G893: how it chose its output, and its bytes on stdout and stderr), and (G1001) how
+//! old the view of the remote it answered with was, so the store alone says how stale each read
+//! was. One `write` of one line, so commands that end together never mix their lines. A day's file is removed after [`KEPT_DAYS`] days. Best
 //! effort: a store that cannot be written records nothing, and nothing ever reads it to decide.
 
 use std::io::Write as _;
@@ -35,6 +36,9 @@ pub struct Output {
     pub stdout: usize,
     pub stderr: usize,
     pub stderr_terminal: bool,
+    /// G1001: how old, in seconds, the view of the remote its answer was read from was
+    /// (`detail.stale_s`); `None` when the answer names none.
+    pub stale_s: Option<u64>,
 }
 
 /// Records that `command` run in `dir` ended with `decision` and wrote `output`, `began`
@@ -72,6 +76,7 @@ pub fn record(dir: &Path, command: &str, decision: &str, began: Instant, output:
         "network_ms": network.as_millis(),
         "slowest": slowest,
         "retried": crate::git::process_retries(),
+        "stale_s": output.stale_s,
         "shown": {
             "as": output.how,
             "stdout": output.stdout,

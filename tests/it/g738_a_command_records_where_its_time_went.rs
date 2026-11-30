@@ -3,10 +3,12 @@
 //! appends one line to `bay/spent/<day>.jsonl` in the store's common directory: its command, its
 //! decision, its wall time, its time in Git and on the network, and its slowest Git commands. A
 //! command run in a view records in the store it shares. G893: the line also says what the
-//! command wrote: how it chose its output, and its bytes on stdout and stderr.
+//! command wrote: how it chose its output, and its bytes on stdout and stderr. G1001 (a reader,
+//! 2026-11-30: how stale each status read was could be read only by joining saved answers to
+//! sweep times): the line also carries the answer's `stale_s`.
 //!
 //! Guard to mutate: in `src/main.rs`, drop the call of `spent` before the result is rendered, and
-//! no line is written.
+//! no line is written. Mutate `stale_s` to `None` in `spent`, and the stale_s test fails.
 
 use crate::support;
 
@@ -103,4 +105,29 @@ fn a_line_says_how_its_command_wrote_and_how_many_bytes() {
     assert_eq!(json_line["as"], "json", "{json_line}");
     assert_eq!(json_line["stdout"], json.stdout.len(), "{json_line}");
     assert_eq!(json_line["stderr"], 0, "{json_line}");
+}
+
+#[test]
+fn a_status_line_carries_the_age_of_the_view_its_answer_was_read_from() {
+    let test_box = TestBox::new();
+    let repo = test_box.repo_any("repo");
+    test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &unchecked_files());
+    let common = repo.join(".git");
+
+    // WHEN a status answers with how old its view of the remote is, and a start answers with none
+    let status = test_box.bay_ok(&repo, &["status"]);
+    let started = test_box.bay_ok(&repo, &["start", "CARD-1", "--paths", "src/"]);
+
+    // THEN the status line carries the answer's own stale_s, and the start line carries null
+    let stale = &status["detail"]["stale_s"];
+    assert!(stale.is_u64(), "{status}");
+    assert!(started["detail"].get("stale_s").is_none(), "{started}");
+    let recorded = lines(&common);
+    let [.., status_line, start_line] = recorded.as_slice() else {
+        panic!("{recorded:?}");
+    };
+    assert_eq!(status_line["command"], "status", "{status_line}");
+    assert_eq!(&status_line["stale_s"], stale, "{status_line}");
+    assert_eq!(start_line["command"], "start", "{start_line}");
+    assert!(start_line["stale_s"].is_null(), "{start_line}");
 }
