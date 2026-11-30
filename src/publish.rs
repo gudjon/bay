@@ -3572,7 +3572,7 @@ fn pass_over_passing(
 /// check. Returns the places passed over: those held, then those whose check reads them.
 fn pass_over_held(
     ctx: &Ctx,
-    policy: &policy::Policy,
+    main: Main<'_>,
     trunk: &str,
     head: &throughput::Queued,
     behind: &mut [throughput::Queued],
@@ -3596,7 +3596,7 @@ fn pass_over_held(
     // A held place of unknown paths reads as changing everything, which the head reads too.
     if taken.is_empty()
         || unknown
-        || !reads_none_of(git, policy, trunk, [head.revision.as_str()], &theirs)?
+        || !reads_none_of(git, main, trunk, [head.revision.as_str()], &theirs)?
     {
         return Ok((taken, Vec::new()));
     }
@@ -3604,7 +3604,7 @@ fn pass_over_held(
     for queued in behind.iter_mut() {
         if queued.live
             && queued.batchable
-            && !reads_none_of(git, policy, trunk, [queued.revision.as_str()], &theirs)?
+            && !reads_none_of(git, main, trunk, [queued.revision.as_str()], &theirs)?
         {
             queued.batchable = false;
             readers.push(queued.seq);
@@ -3621,7 +3621,7 @@ fn pass_over_held(
 /// planned `members` reads. True when it readmits one, and the batch is planned again.
 fn readmit_read(
     git: &Git,
-    policy: &policy::Policy,
+    main: Main<'_>,
     trunk: &str,
     members: &[throughput::Member],
     behind: &mut [throughput::Queued],
@@ -3634,7 +3634,7 @@ fn readmit_read(
         }
         let ours = own_change(git, trunk, &queued.revision)?.unwrap_or_default();
         let revisions = members.iter().map(|member| member.revision.as_str());
-        if !reads_none_of(git, policy, trunk, revisions, &ours)? {
+        if !reads_none_of(git, main, trunk, revisions, &ours)? {
             queued.batchable = true;
             readmitted.push(queued.seq);
         }
@@ -3738,7 +3738,18 @@ fn batch_plan(
     let _ = repo.remote_chains(&chains);
     let (mut behind, unread) = throughput::read_line(git, waiting.iter().copied());
     pass_over_unable(repo, &mut behind);
-    let elsewhere = pass_over_held(ctx, &policy, trunk, &head, &mut behind)?;
+    let reds = match crate::red::holding(git, trunk, ctx.registry.as_ref()) {
+        Ok(reds) => reds,
+        Err(err) => {
+            eprintln!("bay runner: {op_id} no batch: main's red checks did not read: {err}");
+            return Ok(None);
+        }
+    };
+    let main = Main {
+        policy: &policy,
+        reds: &reds,
+    };
+    let elsewhere = pass_over_held(ctx, main, trunk, &head, &mut behind)?;
     let mut passers = pass_over_passing(ctx, &queue, trunk, &mut behind)?;
     let by_lane = repo.config.footprint_lanes();
     let size = batch_size(git, &queue, &policy, bounds.max);
@@ -3746,7 +3757,7 @@ fn batch_plan(
     // Each round readmits one passer at least, so the rounds end.
     let (mut members, mut stopped, mut stopped_at) = loop {
         let planned = throughput::plan_batch(git, &policy, trunk, &head, &behind, size, by_lane)?;
-        if !readmit_read(git, &policy, trunk, &planned.0, &mut behind, &mut passers)? {
+        if !readmit_read(git, main, trunk, &planned.0, &mut behind, &mut passers)? {
             break planned;
         }
     };
@@ -5616,8 +5627,9 @@ const PASSES_PER_ENTRY: u32 = 3;
 /// place `place`, of `revision`, runs from its own place, ahead of every live entry before it.
 /// It does when evidence reuse is on, it changes no `.bay/` path, and for each live entry ahead
 /// the pre-merge checks that entry requires read, as far as the policy at `trunk` says, none of
-/// its paths, and main moved under that entry fewer than [`PASSES_PER_ENTRY`] times. A check's
-/// reads are its changed files and `paths` for `materialize = "changed"`, else for
+/// its paths, and main moved under that entry fewer than [`PASSES_PER_ENTRY`] times. G1000: a
+/// red check of main on that entry's paths runs before its merge too ([`predicted_reads`]).
+/// A check's reads are its changed files and `paths` for `materialize = "changed"`, else for
 /// `footprint = "observed"`, whose record is carried across an unrelated merge byte for byte,
 /// what its records on main near `trunk` read and listed (G907), or with none its `paths` (or
 /// `when_paths`). Any other check, or one that reads history, is read as reading everything:
@@ -5649,12 +5661,19 @@ fn passes_unread(
     if ahead.is_empty() {
         return Ok(false);
     }
+    let Ok(reds) = crate::red::holding(git, trunk, ctx.registry.as_ref()) else {
+        return Ok(false);
+    };
     let me = ctx.executor_name();
     for entry in ahead {
         let key = (entry.change.clone(), entry.op_id.clone());
         let known = kept.0.borrow().contains_key(&key);
         if !known {
-            let read = read_entry_ahead(ctx, queue, entry, (&policy, trunk), &me)?;
+            let main = Main {
+                policy: &policy,
+                reds: &reds,
+            };
+            let read = read_entry_ahead(ctx, queue, entry, (main, trunk), &me)?;
             kept.0.borrow_mut().insert(key.clone(), read);
         }
         match &kept.0.borrow()[&key] {
@@ -5699,7 +5718,7 @@ fn read_entry_ahead(
     ctx: &Ctx,
     queue: &crate::queue::Queue,
     entry: &crate::queue::Entry,
-    (policy, trunk): (&policy::Policy, &str),
+    (main, trunk): (Main<'_>, &str),
     me: &str,
 ) -> Result<AheadRead, String> {
     let git = &ctx.repo.git;
@@ -5722,22 +5741,22 @@ fn read_entry_ahead(
     };
     let revisions = std::iter::once(queued.revision.as_str())
         .chain(batch.iter().map(|member| member.revision.as_str()));
-    Ok(reads_of(git, policy, trunk, revisions)?
+    Ok(reads_of(git, main, trunk, revisions)?
         .map_or(AheadRead::Stops { unnamed: None }, AheadRead::Reads))
 }
 
 /// Whether the pre-merge checks of the changes at `revisions` on `trunk` read none of what
-/// `ours` changes, as far as `policy` and their records near main say (see [`passes_unread`]):
+/// `ours` changes, as far as `main` and their records near it say (see [`passes_unread`]):
 /// false when one of them changes nothing or a `.bay/` path, or one of the checks may read
 /// anything.
 fn reads_none_of<'r>(
     git: &Git,
-    policy: &policy::Policy,
+    main: Main<'_>,
     trunk: &str,
     revisions: impl IntoIterator<Item = &'r str>,
     ours: &throughput::Own,
 ) -> Result<bool, String> {
-    Ok(reads_of(git, policy, trunk, revisions)?.is_some_and(|reads| !reads.meets(ours)))
+    Ok(reads_of(git, main, trunk, revisions)?.is_some_and(|reads| !reads.meets(ours)))
 }
 
 /// What the pre-merge checks of the changes at `revisions` on `trunk` read ([`reads_none_of`]);
@@ -5745,7 +5764,7 @@ fn reads_none_of<'r>(
 /// anything.
 fn reads_of<'r>(
     git: &Git,
-    policy: &policy::Policy,
+    main: Main<'_>,
     trunk: &str,
     revisions: impl IntoIterator<Item = &'r str>,
 ) -> Result<Option<throughput::Reads>, String> {
@@ -5756,7 +5775,7 @@ fn reads_of<'r>(
         };
         theirs.extend(paths);
     }
-    Ok(predicted_reads(git, policy, trunk, &theirs))
+    Ok(predicted_reads(git, main, trunk, &theirs))
 }
 
 /// The paths `revision` changes from where it meets `trunk`; `None` when it changes none, or a
@@ -5785,17 +5804,37 @@ fn own_change(git: &Git, trunk: &str, revision: &str) -> Result<Option<throughpu
     Ok(Some(own))
 }
 
-/// What the pre-merge checks a change of `changed` requires under `policy` read; `None` when
-/// one of them may read anything (see [`passes_unread`]). G907: an observed check with records
-/// on main near `trunk` reads what they read and listed, exactly, and the changed paths; one
-/// with none reads its `paths` (or `when_paths`) in order, as [`throughput::list_reads`] reads
-/// a list (G500: a `!` exclusion holds).
+/// G1000: what main at `trunk` tells a prediction of what checks read: its policy, and its red
+/// checks ([`crate::red::holding`]).
+#[derive(Clone, Copy)]
+struct Main<'p> {
+    policy: &'p policy::Policy,
+    reds: &'p [crate::red::Red],
+}
+
+/// What the pre-merge checks a change of `changed` requires under `main`'s policy read; `None`
+/// when one of them may read anything (see [`passes_unread`]). G907: an observed check with
+/// records on main near `trunk` reads what they read and listed, exactly, and the changed paths;
+/// one with none reads its `paths` (or `when_paths`) in order, as [`throughput::list_reads`]
+/// reads a list (G500: a `!` exclusion holds).
+///
+/// G1000 (BACKLOG 418, found by reading before footprints went into the load run: a change could
+/// pass a head that runs a red post check before its merge, and each pass stopped that check): a
+/// red check of main on `changed` runs before the merge too, judged against the candidate's base
+/// ([`policy::Policy::judging_red`]). A move of main gives the candidate a new base, which has
+/// no record of that check yet, so the check runs on the new base as well (`check::base_answer`):
+/// such a change may read anything. The change's own repair names are not read: a red it
+/// repairs counts too, the safe side.
 fn predicted_reads(
     git: &Git,
-    policy: &policy::Policy,
+    main: Main<'_>,
     trunk: &str,
     changed: &[String],
 ) -> Option<throughput::Reads> {
+    if !crate::red::blocking(main.reds, changed, &crate::red::RepairNames::default()).is_empty() {
+        return None;
+    }
+    let policy = main.policy;
     let (required, _) = policy.required(changed);
     let mut reads = throughput::Reads::default();
     for entry in required {
