@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.70
+
+- `bay update --version` records the release it installed as the newest release when it is newer than the one recorded.
+- So a pinned box's runners move to it in the pass their binary changes, not an hour later.
+
 ## 0.7.69
 
 - A pinned runner with its own `XDG_STATE_HOME` reads the newest release the box recorded in either state.

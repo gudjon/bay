@@ -507,7 +507,15 @@ fn run(request: &Request) -> Result<BayResult, Refusal> {
     // Beside the binary, so the swap is a rename within one filesystem.
     let tmp = TempDir::new(bin_dir).map_err(failed)?;
     match download_verified(&source, &plan, &tmp.0) {
-        Ok(archive) => swap(&plan, &tmp.0, &archive, &installed),
+        Ok(archive) => {
+            // G998: the release `--version` names verified against its signed sums, so it is a
+            // release this box knows of: recorded before the swap, a pinned runner moves to it in
+            // the pass its binary changes, not after its own hourly check.
+            if request.version.is_some() {
+                State::raise_newest(&plan.target);
+            }
+            swap(&plan, &tmp.0, &archive, &installed)
+        }
         Err(refusal) if unsigned_for_us(&refusal) => {
             // G242: the newest release is signed by a key this binary does not trust yet, as
             // after a release-key rollover. Step to the newest release that verifies and is
@@ -710,7 +718,8 @@ fn retry_at(headers: &str, now: u64) -> Option<String> {
 }
 
 /// Whether a box whose pin is `pin` runs bay `version`: the pin itself, or a newer version that
-/// is the newest release a check on this box recorded ([`newest_recorded`]). A build that was
+/// is the newest release a check or a `bay update --version` (G998) on this box recorded
+/// ([`newest_recorded`]). A build that was
 /// never released is never the newest release, so it never moves a pinned box.
 #[must_use]
 pub fn pin_allows(pin: &str, version: &str) -> bool {
@@ -986,6 +995,21 @@ impl State {
         let mut state = Self::read().unwrap_or_default();
         state.checked_at = now_s();
         state.newest = newest.map(str::to_owned);
+        let _ = state.write();
+    }
+
+    /// G998: `version`, a release `bay update --version` verified, recorded as the newest when it
+    /// is newer than the one recorded. No release list was read, so when the last check ran stays.
+    fn raise_newest(version: &str) {
+        let mut state = Self::read().unwrap_or_default();
+        if state
+            .newest
+            .as_deref()
+            .is_some_and(|newest| compare(version, newest) != Ordering::Greater)
+        {
+            return;
+        }
+        state.newest = Some(version.to_owned());
         let _ = state.write();
     }
 
