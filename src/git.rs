@@ -3350,10 +3350,11 @@ pub fn run_bounded_for(
         .stderr
         .take()
         .ok_or(GitError::UnexpectedOutput("stderr pipe is missing"))?;
-    let stdout_handle = reader(stdout);
-    let stderr_handle = reader(stderr);
+    let (closed, pipes_closed) = std::sync::mpsc::channel();
+    let stdout_handle = reader(stdout, closed.clone());
+    let stderr_handle = reader(stderr, closed);
 
-    let status = wait_until(&mut child, display, timeout);
+    let status = wait_until(&mut child, display, timeout, &pipes_closed);
     // Counted however the call ended: a write that timed out may have landed.
     if writes_config(&cmd) {
         CONFIG_WRITES.fetch_add(1, Ordering::SeqCst);
@@ -3391,7 +3392,8 @@ struct Reader {
     done: std::sync::mpsc::Receiver<std::io::Result<()>>,
 }
 
-fn reader(mut pipe: impl Read + Send + 'static) -> Reader {
+/// The reader also sends on `closed` when its pipe closes or fails, for [`wait_until`].
+fn reader(mut pipe: impl Read + Send + 'static, closed: std::sync::mpsc::Sender<()>) -> Reader {
     let read = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let (send, done) = std::sync::mpsc::channel();
     let into = std::sync::Arc::clone(&read);
@@ -3410,6 +3412,7 @@ fn reader(mut pipe: impl Read + Send + 'static) -> Reader {
             }
         };
         let _ = send.send(ended);
+        let _ = closed.send(());
     });
     Reader { read, done }
 }
@@ -3426,15 +3429,39 @@ fn join_bytes(handle: &Reader) -> Result<Vec<u8>, GitError> {
     Ok(read.clone())
 }
 
+/// The first pause between two looks at whether a git call ended.
+const FIRST_PAUSE: std::time::Duration = std::time::Duration::from_millis(1);
+/// The pause after the call's pipes closed: it is ending, and is reaped within moments.
+const ENDING_PAUSE: std::time::Duration = std::time::Duration::from_micros(100);
+
 fn wait_until(
     child: &mut std::process::Child,
     args: &str,
     timeout: std::time::Duration,
+    closed: &std::sync::mpsc::Receiver<()>,
+) -> Result<std::process::ExitStatus, GitError> {
+    wait_polling(child, args, timeout, closed, FIRST_PAUSE)
+}
+
+/// [`wait_until`], its first pause `first`. `closed` hears from each pipe reader when its pipe
+/// closes.
+fn wait_polling(
+    child: &mut std::process::Child,
+    args: &str,
+    timeout: std::time::Duration,
+    closed: &std::sync::mpsc::Receiver<()>,
+    first: std::time::Duration,
 ) -> Result<std::process::ExitStatus, GitError> {
     let started = Instant::now();
     // Most git calls end within a few milliseconds, so the first polls come quickly and the
     // pause doubles up to 20 ms: a fixed 20 ms pause cost every call about that much (G171).
-    let mut pause = std::time::Duration::from_millis(1);
+    // G999 (a measurement, 2026-11-30: in a traced load run, a runner's git calls ended at the
+    // polls, 3 ms or 7 ms after they started, 15 ms or 31 ms for longer ones; a call that ended
+    // at 3.3 ms was seen at 7 ms): a pause ends early when a pipe closes, and git's pipes close
+    // as it exits. A process git started can hold the pipes open after git exits; the polls
+    // still find that exit.
+    let mut pause = first;
+    let mut open = true;
     loop {
         if let Some(status) = child.try_wait().map_err(GitError::Spawn)? {
             return Ok(status);
@@ -3447,7 +3474,20 @@ fn wait_until(
                 secs: timeout.as_secs(),
             });
         }
-        thread::sleep(pause);
+        if open {
+            match closed.recv_timeout(pause) {
+                Ok(()) => continue,
+                // Every pipe closed: the call is ending.
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    open = false;
+                    pause = ENDING_PAUSE;
+                    continue;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        } else {
+            thread::sleep(pause);
+        }
         pause = (pause * 2).min(std::time::Duration::from_millis(20));
     }
 }
@@ -3455,11 +3495,12 @@ fn wait_until(
 #[cfg(all(test, unix))]
 mod tests {
     use super::{
-        Git, GitError, LISTED_PATH_BYTES, batch_missing, bound_for, fetch_raced, host_unreached,
-        never_connected, path_chunks, reads_only, ref_read, run_bounded_for, tree_path,
+        Git, GitError, LISTED_PATH_BYTES, Reader, batch_missing, bound_for, fetch_raced,
+        host_unreached, join_bytes, never_connected, path_chunks, reader, reads_only, ref_read,
+        run_bounded_for, tree_path, wait_polling, wait_until,
     };
     use crate::result::{GIT_CALL_TIMEOUT, GIT_NETWORK_TIMEOUT};
-    use std::process::Command;
+    use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
     /// G847: a call to a remote whose host name did not resolve, or that opened no connection,
@@ -3941,6 +3982,78 @@ mod tests {
             matches!(outcome, Err(GitError::Timeout { .. })),
             "{outcome:?}"
         );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// A child with piped output, its two pipe readers, and the channel they say "closed" on.
+    struct Piped {
+        child: std::process::Child,
+        out: Reader,
+        err: Reader,
+        closed: std::sync::mpsc::Receiver<()>,
+    }
+
+    fn piped(script: &str) -> Piped {
+        let mut child = Command::new("sh")
+            .args(["-c", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (closed, pipes_closed) = std::sync::mpsc::channel();
+        let out = reader(child.stdout.take().unwrap(), closed.clone());
+        let err = reader(child.stderr.take().unwrap(), closed);
+        Piped {
+            child,
+            out,
+            err,
+            closed: pipes_closed,
+        }
+    }
+
+    /// G999: a wait ends when the call's pipes close, not at its next poll: with polls 2 s
+    /// apart, a call that ends at once is seen to end within moments.
+    #[test]
+    fn g999_a_wait_ends_when_the_pipes_close() {
+        let mut call = piped("echo one; exit 0");
+        let started = Instant::now();
+        let status = wait_polling(
+            &mut call.child,
+            "quick",
+            Duration::from_secs(30),
+            &call.closed,
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        assert!(status.success());
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(join_bytes(&call.out).unwrap(), b"one\n");
+        assert!(join_bytes(&call.err).unwrap().is_empty());
+    }
+
+    /// G999: a call whose own child holds its pipes after it exits is seen to end by the polls,
+    /// long before that child ends.
+    #[test]
+    fn g999_a_wait_ends_by_its_polls_when_a_child_holds_the_pipes() {
+        let mut call = piped("sleep 10 & exit 3");
+        let started = Instant::now();
+        let status = wait_until(
+            &mut call.child,
+            "held",
+            Duration::from_secs(30),
+            &call.closed,
+        )
+        .unwrap();
+        assert_eq!(status.code(), Some(3));
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "{:?}",
