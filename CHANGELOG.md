@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.69
+
+- A pinned runner with its own `XDG_STATE_HOME` reads the newest release the box recorded in either state.
+- So it moves to a new release in the pass its binary changes, not an hour later.
+
 ## 0.7.68
 
 - A runner a day past its last pass is retired: `bay status --all` lists it in `retired_runners`, not `runners`.

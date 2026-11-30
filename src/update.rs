@@ -710,13 +710,30 @@ fn retry_at(headers: &str, now: u64) -> Option<String> {
 }
 
 /// Whether a box whose pin is `pin` runs bay `version`: the pin itself, or a newer version that
-/// is the newest release the last check recorded. A build that was never released is never the
-/// newest release, so it never moves a pinned box.
+/// is the newest release a check on this box recorded ([`newest_recorded`]). A build that was
+/// never released is never the newest release, so it never moves a pinned box.
 #[must_use]
 pub fn pin_allows(pin: &str, version: &str) -> bool {
     version == pin
         || compare(version, pin) == Ordering::Greater
-            && State::read().and_then(|state| state.newest).as_deref() == Some(version)
+            && newest_recorded().as_deref() == Some(version)
+}
+
+/// G996: the newest release a check on this box recorded, the newer of this process's state and
+/// the default state (`~/.local/state/bay`). A release is a fact of the box, so a process whose
+/// `XDG_STATE_HOME` moves its state (a runner's service) reads what a `bay update` recorded in
+/// the default state too, and a pinned runner moves in the pass its binary changes, not after
+/// its own hourly check.
+fn newest_recorded() -> Option<String> {
+    let own = State::read().and_then(|state| state.newest);
+    let default = default_state_dir()
+        .and_then(|dir| std::fs::read_to_string(dir.join("update.json")).ok())
+        .and_then(|text| serde_json::from_str::<State>(&text).ok())
+        .and_then(|state| state.newest);
+    match (own, default) {
+        (Some(own), Some(default)) if compare(&default, &own) == Ordering::Greater => Some(default),
+        (own, default) => own.or(default),
+    }
 }
 
 /// A published release: its version and the names of its assets.
@@ -1009,11 +1026,16 @@ impl State {
 /// `$XDG_STATE_HOME/bay`, else `~/.local/state/bay`: this box's bay state.
 #[must_use]
 pub fn state_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_STATE_HOME")
+    std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .or_else(|| crate::platform::home().map(|home| PathBuf::from(home).join(".local/state")))?;
-    Some(base.join("bay"))
+        .map(|base| base.join("bay"))
+        .or_else(default_state_dir)
+}
+
+/// `~/.local/state/bay`: the state a process with no `XDG_STATE_HOME` reads.
+fn default_state_dir() -> Option<PathBuf> {
+    crate::platform::home().map(|home| PathBuf::from(home).join(".local/state/bay"))
 }
 
 /// `$XDG_DATA_HOME/bay`, else `~/.local/share/bay`: this box's bay data.
