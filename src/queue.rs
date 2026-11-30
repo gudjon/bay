@@ -10,8 +10,9 @@
 //! push of trunk, its release and the landed marker; every other outcome of the head creates its
 //! release at once.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
+use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
@@ -95,8 +96,71 @@ fn entry_json(git: &Git, commit: &str, file: &str) -> Result<Option<Value>, Stri
 struct Listed {
     seq: u64,
     commit: String,
-    committed: u64,
     release: bool,
+}
+
+/// G999d: the committer time of each queue commit this process read, by its id.
+static COMMIT_TIMES: std::sync::LazyLock<Mutex<HashMap<String, u64>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The most commit times [`COMMIT_TIMES`] keeps; past it, it starts again empty.
+const COMMIT_TIMES_KEPT: usize = 65_536;
+
+/// G999d (a measurement, 2026-11-30: in a traced load run, a runner listed the queue 928 times,
+/// 8.8 s, and each listing read every queue commit for its time; a listing took 3.1 ms at the
+/// start and 15.3 ms at the end, as the line's history grew): the committer time of each of `commits`,
+/// in Unix seconds. A commit is named for good, so its time never changes: this process reads
+/// each one once, by its open reader.
+///
+/// # Errors
+///
+/// A commit this store cannot read, or a git fault.
+fn commit_times<'a>(
+    git: &Git,
+    commits: impl IntoIterator<Item = &'a str>,
+) -> Result<HashMap<String, u64>, String> {
+    let mut times = HashMap::new();
+    let mut unread = Vec::new();
+    {
+        let kept = COMMIT_TIMES.lock().unwrap_or_else(PoisonError::into_inner);
+        for commit in commits {
+            match kept.get(commit) {
+                Some(time) => {
+                    times.insert(commit.to_owned(), *time);
+                }
+                None => unread.push(commit.to_owned()),
+            }
+        }
+    }
+    unread.sort();
+    unread.dedup();
+    if unread.is_empty() {
+        return Ok(times);
+    }
+    let texts = git.objects(&unread).map_err(|error| error.message())?;
+    let mut kept = COMMIT_TIMES.lock().unwrap_or_else(PoisonError::into_inner);
+    if kept.len() + unread.len() > COMMIT_TIMES_KEPT {
+        kept.clear();
+    }
+    for (commit, text) in unread.into_iter().zip(texts) {
+        let text = text.ok_or_else(|| format!("the queue commit {commit} cannot be read"))?;
+        let time = committer_time(&text);
+        kept.insert(commit.clone(), time);
+        times.insert(commit, time);
+    }
+    Ok(times)
+}
+
+/// The committer time a commit's text names, in Unix seconds, as `%(committerdate:unix)`
+/// gives it: 0 when the text names none.
+fn committer_time(commit: &[u8]) -> u64 {
+    String::from_utf8_lossy(commit)
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .find_map(|line| line.strip_prefix("committer "))
+        .and_then(|line| line.rsplit(' ').nth(1))
+        .and_then(|time| time.parse().ok())
+        .unwrap_or(0)
 }
 
 impl Listed {
@@ -108,8 +172,9 @@ impl Listed {
         }
     }
 
-    /// The reservation's entry, from its `entry.json` (`None` when the commit holds none).
-    fn entry(&self, json: Option<Value>) -> Entry {
+    /// The reservation's entry, from its `entry.json` (`None` when the commit holds none) and
+    /// its commit's time.
+    fn entry(&self, json: Option<Value>, joined: u64) -> Entry {
         let entry = json.unwrap_or(Value::Null);
         Entry {
             seq: self.seq,
@@ -121,17 +186,18 @@ impl Listed {
                 .filter(|rank| *rank <= self.seq)
                 .unwrap_or(self.seq),
             expedite: entry["expedite"].is_object(),
-            joined: self.committed,
+            joined,
         }
     }
 }
 
-/// Every queue ref this repository holds, by one `for-each-ref`.
+/// Every queue ref this repository holds, by one `for-each-ref` that reads no commit
+/// ([`commit_times`] reads their times).
 fn list(git: &Git) -> Result<Vec<Listed>, String> {
     let refs = git
         .run(&[
             "for-each-ref",
-            "--format=%(objectname) %(committerdate:unix) %(refname)",
+            "--format=%(objectname) %(refname)",
             QUEUE_PREFIX,
             DONE_PREFIX,
         ])
@@ -139,10 +205,8 @@ fn list(git: &Git) -> Result<Vec<Listed>, String> {
     Ok(refs
         .lines()
         .filter_map(|line| {
-            let mut words = line.splitn(3, ' ');
-            let commit = words.next()?.to_owned();
-            let committed: u64 = words.next()?.parse().unwrap_or(0);
-            let name = words.next()?;
+            let (commit, name) = line.split_once(' ')?;
+            let commit = commit.to_owned();
             let (release, seq) = match name.strip_prefix(QUEUE_PREFIX) {
                 Some(seq) => (false, seq),
                 None => (true, name.strip_prefix(DONE_PREFIX)?),
@@ -150,7 +214,6 @@ fn list(git: &Git) -> Result<Vec<Listed>, String> {
             Some(Listed {
                 seq: seq.parse().ok()?,
                 commit,
-                committed,
                 release,
             })
         })
@@ -367,6 +430,7 @@ impl Queue {
             .map(|one| format!("{}:{}", one.commit, one.file()))
             .collect();
         let texts = repo.git.objects(&names).map_err(|error| error.message())?;
+        let times = commit_times(&repo.git, live.iter().map(|one| one.commit.as_str()))?;
         let mut places = Vec::new();
         for (one, text) in live.into_iter().zip(texts) {
             let json = match text {
@@ -374,7 +438,7 @@ impl Queue {
                 None => entry_json(&repo.git, &one.commit, one.file())?,
             };
             places.push(Place {
-                entry: one.entry(json),
+                entry: one.entry(json, times[&one.commit]),
             });
         }
         // `for-each-ref` lists by name, so place 10 comes before place 9; G862: and the line is
@@ -413,7 +477,9 @@ impl Queue {
             .map(|one| format!("{}:{}", one.commit, one.file()))
             .collect();
         let texts = git.objects(&names).map_err(|error| error.message())?;
+        let times = commit_times(git, listed.iter().map(|one| one.commit.as_str()))?;
         for (one, text) in listed.iter().zip(texts) {
+            let committed = times[&one.commit];
             let json = match text {
                 Some(text) => serde_json::from_slice(&text).ok(),
                 None => entry_json(git, &one.commit, one.file())?,
@@ -426,9 +492,9 @@ impl Queue {
                 queue.release_reasons.insert(one.seq, reason);
                 queue
                     .release_commits
-                    .insert(one.seq, (one.commit.clone(), one.committed));
+                    .insert(one.seq, (one.commit.clone(), committed));
             } else {
-                queue.entries.insert(one.seq, one.entry(json));
+                queue.entries.insert(one.seq, one.entry(json, committed));
             }
         }
         Ok(queue)
@@ -1084,7 +1150,20 @@ fn names_op(git: &Git, entry: &str, op_id: &str) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, Queue};
+    use super::{Entry, Queue, committer_time};
+
+    #[test]
+    fn a_commit_time_is_the_time_its_committer_line_names() {
+        // GIVEN a commit whose author, committer and message name three times
+        let commit = b"tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A Name <a@a> 100 +0000\ncommitter C Name <c@c> 200 -0130\n\ncommitter x <x@x> 300 +0000\n";
+        // WHEN its time is read THEN it is the committer line's
+        assert_eq!(committer_time(commit), 200);
+        // AND a commit text with no committer line reads as 0, as `%(committerdate:unix)` gives
+        assert_eq!(
+            committer_time(b"tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n\nno committer\n"),
+            0
+        );
+    }
 
     /// Places `1..=places`, the first `released` of them released at time 10.
     fn queue(places: u64, released: u64) -> Queue {
