@@ -11,11 +11,13 @@
 //! refusal's next step. Its clone serves no check environment, so its wait only watches. Runners
 //! are `bay runner run` processes, as a service starts them. The pre check takes 2 s on every
 //! candidate; the post checks take 30 s and 300 s, each on its own paths and environment.
-//! Arrivals come at a rate with a peak: the first 30 s of every 10 minutes at the peak rate, the
-//! rest at the rate that keeps the average. One more change breaks the 30 s post check: it is sent
-//! at the first arrival a third of the way in, or later, once that check has passed on main, so
-//! bisection has a green commit below it. A run of fewer than 20 changes sends none, and its row
-//! reads not run.
+//! Each check says what it reads, as a repository at volume does: the pre check by what it was seen
+//! to read (`footprint = "observed"`), each post check by its paths (`footprint = true`), and
+//! runners keep footprint lanes. Arrivals come at a rate with a peak: the first 30 s of every 10
+//! minutes at the peak rate, the rest at the rate that keeps the average. One more change breaks
+//! the 30 s post check: it is sent at the first arrival a third of the way in, or later, once that
+//! check has passed on main, so bisection has a green commit below it. A run of fewer than 20
+//! changes sends none, and its row reads not run.
 //!
 //! What it reports, one row each, with the plan row a red number names:
 //!
@@ -141,11 +143,11 @@ printf '{"schema":"bay.check.result/1","exercised":{"commit":"%s","tree":"%s"},"
 const WAKE: &str = "#!/bin/sh\ncat > /dev/null\nprintf '{\"schema\":\"bay.wake-result/1\",\"result\":\"woken\",\"reason\":null}'\n";
 
 /// The synthetic repository's config: a runner runs the post checks on main's tip, bisects a
-/// red one, undoes its culprit, and batches at most `batch` changes, as a repository at volume sets
-/// it.
+/// red one, undoes its culprit, batches at most `batch` changes and keeps footprint lanes, as a
+/// repository at volume sets it.
 fn config(batch: usize) -> String {
     format!(
-        "main = \"main\"\n\n[runner]\npost = true\nbisect_post = true\nbatch = {{ max = {batch} }}\n\n[red]\nundo_after_s = {UNDO_AFTER_S}\n\n[plugin.wake]\ncommand = \"scripts/bay-wake\"\n"
+        "main = \"main\"\n\n[runner]\npost = true\nbisect_post = true\nbatch = {{ max = {batch} }}\nfootprint_lanes = true\n\n[red]\nundo_after_s = {UNDO_AFTER_S}\n\n[plugin.wake]\ncommand = \"scripts/bay-wake\"\n"
     )
 }
 
@@ -163,20 +165,20 @@ fn policy(signing: &str) -> String {
     };
     format!(
         "revision = 1\n{unsigned}{}{}{}",
-        check("pre", "local", "", 60, ""),
+        check("pre", "local", "", 60, "footprint = \"observed\"\n"),
         check(
             "post-30",
             "post-30",
             "stage = \"post\"\n",
             120,
-            "when_paths = [\"src/d0*/**\", \"src/d1*/**\"]\n"
+            "when_paths = [\"src/d0*/**\", \"src/d1*/**\"]\nfootprint = true\n"
         ),
         check(
             "post-300",
             "post-300",
             "stage = \"post\"\n",
             600,
-            "when_paths = [\"src/d2*/**\", \"src/d3*/**\"]\n"
+            "when_paths = [\"src/d2*/**\", \"src/d3*/**\"]\nfootprint = true\n"
         ),
     )
 }
