@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.71
+
+- A kept answer of a fixed Git query is moved into place with no disk sync.
+- Its checksum refuses an answer that a crash left empty or part-written, and bay asks Git again.
+- Before, each new answer waited about 25 ms for two syncs; a head cycle asks dozens.
+- A Git call's wait ends when its output closes, not at the next poll.
+- Before, a call that ended at 3 ms was seen to end at 7 ms.
+
 ## 0.7.70
 
 - `bay update --version` records the release it installed as the newest release when it is newer than the one recorded.
