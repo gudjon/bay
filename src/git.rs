@@ -4037,7 +4037,7 @@ mod tests {
             started.elapsed()
         );
         assert_eq!(join_bytes(&call.out).unwrap(), b"one\n");
-        assert!(join_bytes(&call.err).unwrap().is_empty());
+        assert_eq!(join_bytes(&call.err).unwrap(), b"");
     }
 
     /// G999: a call whose own child holds its pipes after it exits is seen to end by the polls,
