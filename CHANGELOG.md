@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.68
+
+- A runner a day past its last pass is retired: `bay status --all` lists it in `retired_runners`, not `runners`.
+- A retired runner owns no compaction shard, so the live runners move its shards' names at once, not last.
+- A presence is still never deleted: a runner that passes again is a runner again.
+
 ## 0.7.67
 
 - `bay look [<commit>]` writes one commit's tree read-only, shared on the machine, with no change and no live-change slot.

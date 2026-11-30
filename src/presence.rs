@@ -45,6 +45,13 @@ pub const PRESENCE_FILE: &str = "presence.json";
 pub const PRESENCE_MAX_BYTES: u64 = 4 * 1024;
 /// How many of its own cadences a presence may miss before it is stale.
 const STALE_CADENCES: u64 = 3;
+/// G995 (BACKLOG 416, a fleet finding, 2026-11-30: a runner drained and disabled the day before
+/// kept its presence on the remote, and with it 28 of its store's 256 compaction shards, which the
+/// live runners took last): how long after its own last pass a presence reads as retired, a day,
+/// far over any pass, hold or takeover window. A presence is never deleted (G67), so a runner gone
+/// for good leaves it; once it is retired, `bay status --all` lists it apart (`retired_runners`)
+/// and compaction gives it no shard.
+pub const RETIRED_AFTER_S: u64 = 24 * 3600;
 /// The file the last write's outcome is kept in, under `<git-common-dir>/bay/`.
 const OUTCOME_FILE: &str = "presence-push.json";
 
@@ -613,6 +620,13 @@ pub fn age(record: &Value, since: u64, now: u64, window: u64, deadline: u64) -> 
     }
 }
 
+/// G995: whether `record`, read at `now`, is retired: its own last pass is [`RETIRED_AFTER_S`]
+/// or more before `now`. A record without its own time is not: it stays a runner, and stale.
+#[must_use]
+pub fn retired(record: &Value, now: u64) -> bool {
+    crate::live::unix_at(record).is_some_and(|at| now.saturating_sub(at) >= RETIRED_AFTER_S)
+}
+
 /// One presence a reader holds: the executor it is named for, its commit, and when this reader
 /// first fetched that commit (Unix seconds, its own clock).
 pub struct Held {
@@ -622,9 +636,9 @@ pub struct Held {
 }
 
 /// The rows a reader shows for the presences it holds, read at `now`: each one's record fields,
-/// its age, `stale`, and `readable`. Two `cat-file` calls whatever the count, and under a key
-/// registry one signature check each. A presence that cannot be read, holds no
-/// `bay.executor/1` record of its executor, or (under a registry) is not signed by that
+/// its age, `stale`, `retired` (G995) and `readable`. Two `cat-file` calls whatever the
+/// count, and under a key registry one signature check each. A presence that cannot be read,
+/// holds no `bay.executor/1` record of its executor, or (under a registry) is not signed by that
 /// executor's key is listed `readable: false` with why, and is stale: it proves no executor.
 ///
 /// # Errors
@@ -677,6 +691,7 @@ pub fn rows(git: &Git, config: &Config, held: &[Held], now: u64) -> Result<Vec<V
                     "age_s": judged.age_s,
                     "stale_after_s": judged.stale_after_s,
                     "stale": judged.stale,
+                    "retired": retired(&record, now),
                 })
             }
             Err(why) => json!({

@@ -382,6 +382,7 @@ const PRINTED_KEYS: &[(&str, &str)] = &[
     ("published_at", "merged_at"),
     ("executor", "runner"),
     ("executors", "runners"),
+    ("retired_executors", "retired_runners"),
     ("executor_name", "runner_name"),
 ];
 

@@ -539,6 +539,19 @@ fn executor_rows(repo: &Repo, fetched: &Fetched, now: u64) -> Result<Vec<Value>,
     Ok(rows)
 }
 
+/// G995: the rows of [`executor_rows`] for `bay status --all`, the live runners and, apart, the
+/// retired ones (a day past their last pass). A read that fails says why in both, never `[]`.
+fn executors_apart(repo: &Repo, fetched: &Fetched) -> (Value, Value) {
+    executor_rows(repo, fetched, crate::presence::reader_now()).map_or_else(
+        |why| (json!({"unread": why}), json!({"unread": why})),
+        |rows| {
+            let (retired, live): (Vec<Value>, Vec<Value>) =
+                rows.into_iter().partition(|row| row["retired"] == true);
+            (Value::from(live), Value::from(retired))
+        },
+    )
+}
+
 /// G67, for `bay status`: the executor presences of the remote as the last recorded fetch of
 /// the fleet refs holds them; `None` when this cache records no such fetch.
 ///
@@ -863,8 +876,8 @@ fn map(repo: &Repo, fetched: &Fetched) -> Result<BayResult, String> {
     map.sessions.extend(unheld);
     let (talks, talks_more) = talks(git, &mut map);
     // G67: an unreadable presence is named in its row; a read that fails says why, never `[]`.
-    let executors = executor_rows(repo, fetched, crate::presence::reader_now())
-        .map_or_else(|why| json!({"unread": why}), Value::from);
+    // G995: a runner a day past its last pass is listed apart, as retired.
+    let (executors, retired_executors) = executors_apart(repo, fetched);
 
     let fetch_age = unix_of(&fetched.at).map(|at| map.now.saturating_sub(at));
     let behind = if fetch_age.is_none_or(|age| age >= map.window) {
@@ -902,6 +915,7 @@ fn map(repo: &Repo, fetched: &Fetched) -> Result<BayResult, String> {
         "this_machine": here,
         "machines_truncated": truncated,
         "executors": executors,
+        "retired_executors": retired_executors,
         "actors": map.actors.into_iter().map(|(actor, (age, on))| json!({
             "actor": actor, "machines": on, "age_s": age,
         })).collect::<Vec<_>>(),

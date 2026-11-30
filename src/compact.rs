@@ -814,6 +814,45 @@ pub struct Pushed {
     pub took: std::time::Duration,
 }
 
+/// G995 (BACKLOG 416, a fleet finding, 2026-11-30: a runner drained and disabled the day before
+/// kept 28 of its store's 256 shards, which the live runners took last): the presence refs of
+/// `remote` whose runner last passed [`crate::presence::RETIRED_AFTER_S`] or more before `now`
+/// ([`crate::presence::retired`]), read from this store's copy of their records. Runners can
+/// disagree on which are retired only for a presence that has not moved for a day, and a runner
+/// that passes pushes its own each pass, so each shard keeps one owner among the runners that
+/// pass. A presence this store cannot read is not retired: it keeps its shards, as every listed
+/// presence did before.
+fn retired_presences(git: &Git, remote: &HashMap<String, String>, now: u64) -> HashSet<String> {
+    let presences: Vec<(&String, &String)> = remote
+        .iter()
+        .filter(|(name, _)| name.starts_with(crate::presence::PRESENCE_PREFIX))
+        .collect();
+    let commits: Vec<String> = presences
+        .iter()
+        .map(|(_, commit)| (*commit).clone())
+        .collect();
+    let Ok(reads) = crate::live::files_at(
+        git,
+        &commits,
+        crate::presence::PRESENCE_FILE,
+        crate::presence::PRESENCE_MAX_BYTES,
+    ) else {
+        return HashSet::new();
+    };
+    presences
+        .into_iter()
+        .zip(reads)
+        .filter(|(_, read)| {
+            read.as_ref().is_ok_and(|record| {
+                record
+                    .as_ref()
+                    .is_some_and(|record| crate::presence::retired(record, now))
+            })
+        })
+        .map(|((name, _), _)| name.clone())
+        .collect()
+}
+
 /// BACKLOG 397: the runners whose presence refs `refs` names, and `me` (a presence ref too),
 /// whose first pass may not have pushed its own yet.
 fn runners<'a>(refs: impl Iterator<Item = &'a str>, me: &'a str) -> Vec<&'a str> {
@@ -828,8 +867,8 @@ fn runners<'a>(refs: impl Iterator<Item = &'a str>, me: &'a str) -> Vec<&'a str>
 
 /// BACKLOG 397: the runner of `runners` that owns `shard`, and its [`weight`] there: the
 /// highest (rendezvous hashing). Runners that list the same runners give every shard one owner,
-/// whichever of them they read live. A presence stays listed once its runner is gone for good, so
-/// its shards move only once a hold ends.
+/// whichever of them they read live. A presence stays listed once its runner is gone for good;
+/// a day after its last pass it is retired and listed no more ([`retired_presences`], G995).
 fn owner<'a>(runners: &[&'a str], shard: u8) -> Option<(&'a str, [u8; 32])> {
     runners
         .iter()
@@ -856,7 +895,8 @@ fn owned(me: &str, runners: &[&str]) -> [bool; 256] {
 /// 2026-11-27: 17 compaction pushes in 35 minutes refused, as two runners took one shard): a shard
 /// was the runner's whose rank among the runners it read live was the shard modulo their count,
 /// and a runner whose pass outlasted its presence read as gone to the other, so both counted one
-/// rank. Ownership reads the presence refs the remote lists, never which of them are live.
+/// rank. Ownership reads the presence refs the remote lists, never which of them are live; only
+/// those a day past their last pass are not runners (G995).
 #[must_use]
 pub fn order(shards: &[u8], me: &str, runners: &[&str]) -> Vec<u8> {
     let mut order = shards.to_vec();
@@ -1164,7 +1204,15 @@ pub fn run(
         .iter()
         .flat_map(|held| names_of(&held.id, &held.record))
         .collect();
-    let listed_runners = runners(remote.keys().map(String::as_str), me);
+    // G995 (BACKLOG 416): a presence a day past its runner's last pass owns no shard.
+    let retired = retired_presences(&repo.git, remote, crate::presence::reader_now());
+    let listed_runners = runners(
+        remote
+            .keys()
+            .map(String::as_str)
+            .filter(|name| !retired.contains(*name)),
+        me,
+    );
     let mine = owned(me, &listed_runners);
     let hold_over = lifted(&kept, now);
     let own = listed_movable(&cut, remote)
