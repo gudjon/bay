@@ -740,6 +740,22 @@ fn ref_read(args: &[&str]) -> bool {
     )
 }
 
+/// G999c (a measurement, 2026-11-30: in a traced load run, a runner's main thread read one ref
+/// 3,978 times, each by a `rev-parse` process of about 3 ms, 12.9 s of its 71.6 s of Git): the
+/// name a read of one ref asks for, when this process's open reader can answer it. Git resolves
+/// the name at each ask, as a process of its own would: a ref another process moved, packed or
+/// deleted reads as it stands at the ask, on `files` and on `reftable`.
+fn open_ref_name<'a>(args: &[&'a str]) -> Option<&'a str> {
+    match args {
+        ["rev-parse", "--verify", "-q", name]
+            if name.starts_with("refs/") && !name.contains(char::is_whitespace) =>
+        {
+            Some(name)
+        }
+        _ => None,
+    }
+}
+
 /// Whether `args` moves no ref: a read of objects, refs, the index or config. Anything else
 /// (a fetch, a push, an update of a ref, a commit, a config write) drops the kept ref reads.
 fn reads_only(args: &[&str]) -> bool {
@@ -1341,6 +1357,15 @@ impl Git {
         input: Option<&[u8]>,
         timeout: std::time::Duration,
     ) -> Result<Vec<u8>, GitError> {
+        // G999c: a read of one ref is asked of this process's open reader, with no process of
+        // its own.
+        if envs.is_empty()
+            && input.is_none()
+            && let Some(name) = open_ref_name(args)
+            && let Some(read) = self.ref_read_open(name, args)
+        {
+            return read;
+        }
         let args_display = args.join(" ");
         let mut output = self.output(args, envs, input, timeout)?;
         // W10: a host may refuse a push of bay's records for a moment of its own (a hosting
@@ -2344,6 +2369,26 @@ impl Git {
         let out = out?;
         record_time(&["cat-file"], began.elapsed());
         Some(out)
+    }
+
+    /// G999c: the answer of `rev-parse --verify -q <name>` (`args`) from this process's open
+    /// reader: the id of the object `name` resolves to now, or the failure Git gives when it
+    /// resolves to none. `None` when there is no reader to ask; the read then runs as a process.
+    fn ref_read_open(&self, name: &str, args: &[&str]) -> Option<Result<Vec<u8>, GitError>> {
+        if self.writes_tree || self.lazy_fetch {
+            return None;
+        }
+        let out = self.read_open(&[name.to_owned()])?;
+        let end = out.iter().position(|&byte| byte == b'\n')?;
+        let header = std::str::from_utf8(&out[..end]).ok()?;
+        if header.ends_with(" missing") || header.ends_with(" ambiguous") {
+            return Some(Err(GitError::Failed {
+                args: args.join(" "),
+                stderr: String::new(),
+            }));
+        }
+        let id = header.split(' ').next()?;
+        Some(Ok(format!("{id}\n").into_bytes()))
     }
 
     /// A new `git cat-file --batch` of this store, its input and output held open.
@@ -4534,5 +4579,86 @@ mod fixed_queries {
             &["cat-file", "--batch", "--follow-symlinks"],
             Some(fixed.as_bytes())
         ));
+    }
+}
+
+#[cfg(test)]
+mod open_ref_reads {
+    use super::{Git, GitError, OPEN_READERS};
+
+    /// G999c: the open reader answers a ref read as the ref stands at each read, whichever
+    /// process moved it, on both ref formats.
+    #[test]
+    fn a_ref_read_by_the_open_reader_reads_the_ref_as_it_stands_at_each_read() {
+        for format in ["files", "reftable"] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let git = Git::new(dir.path());
+            git.run(&["init", "-q", &format!("--ref-format={format}")])
+                .unwrap();
+            let tree = git
+                .run_with(&["mktree"], &[], Some(b""))
+                .unwrap()
+                .trim()
+                .to_owned();
+            let commit = |message: &str| {
+                git.run_with(
+                    &[
+                        "-c",
+                        "user.name=t",
+                        "-c",
+                        "user.email=t@t",
+                        "commit-tree",
+                        &tree,
+                        "-m",
+                        message,
+                    ],
+                    &[],
+                    None,
+                )
+                .unwrap()
+                .trim()
+                .to_owned()
+            };
+            let (a, b) = (commit("a"), commit("b"));
+            // Another process moves the ref: `git` run directly, not through this `Git`.
+            let elsewhere = |args: &[&str]| {
+                let status = std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(dir.path())
+                    .args(args)
+                    .status()
+                    .unwrap();
+                assert!(status.success(), "{args:?}");
+            };
+            // The first read goes the whole way, and opens the reader. A kept read (a test that
+            // keeps them may run beside this one) never answers it: no read of this store came
+            // before.
+            assert_eq!(git.ref_target("refs/x").unwrap(), None, "{format}");
+            let opened = OPEN_READERS
+                .lock()
+                .unwrap()
+                .get(&git.dir)
+                .is_some_and(|slot| slot.lock().unwrap().is_some());
+            assert!(
+                opened,
+                "{format}: the read was not asked of the open reader"
+            );
+            let read =
+                || match git.ref_read_open("refs/x", &["rev-parse", "--verify", "-q", "refs/x"]) {
+                    Some(Ok(out)) => Some(String::from_utf8(out).unwrap().trim().to_owned()),
+                    Some(Err(GitError::Failed { .. })) => None,
+                    other => panic!("{format}: {other:?}"),
+                };
+            elsewhere(&["update-ref", "refs/x", &a]);
+            assert_eq!(read(), Some(a.clone()), "{format}");
+            elsewhere(&["update-ref", "refs/x", &b]);
+            assert_eq!(read(), Some(b.clone()), "{format}");
+            elsewhere(&["pack-refs", "--all"]);
+            assert_eq!(read(), Some(b.clone()), "{format}");
+            elsewhere(&["update-ref", "refs/x", &a]);
+            assert_eq!(read(), Some(a.clone()), "{format}");
+            elsewhere(&["update-ref", "-d", "refs/x"]);
+            assert_eq!(read(), None, "{format}");
+        }
     }
 }
