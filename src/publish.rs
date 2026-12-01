@@ -3541,11 +3541,19 @@ fn pass_over_unable(repo: &Repo, line: &mut [throughput::Queued]) {
 /// checked again twice, 189 s and 370 s lost; changes behind it waited 16 to 35 minutes): a
 /// change that runs from its own place past this head joins no batch of it. It lands alone in
 /// seconds, and the batch's check stays the one that lands. Returns the places it passed over.
+///
+/// G1009 (a load measurement, 2026-12-01: with a footprint on every check, each of 30 to 45
+/// changes behind a head was passed over, so the head's batch was of one and the line landed
+/// one change at a time, lead p50 47.7 s against 12.3 s in batches): a change that needs a check
+/// passes a head no more than `left` times ([`passes_left`]), so only the first `left` of
+/// them are passed over. The others cannot pass it, and they join its batch. A change that needs
+/// no check passes uncounted (G552).
 fn pass_over_passing(
     ctx: &Ctx,
     queue: &crate::queue::Queue,
     trunk: &str,
     behind: &mut [throughput::Queued],
+    mut left: u32,
 ) -> Result<Vec<u64>, String> {
     let mut passed = Vec::new();
     let kept = AheadReads::default();
@@ -3556,11 +3564,30 @@ fn pass_over_passing(
             && passes_unread(ctx, queue, (queued.seq, trunk, &queued.revision), &kept)?
             && !repair_moved_under(ctx, queue, trunk, &queued.op_id)?
         {
+            if !needs_no_check(&ctx.repo.git, trunk, &queued.revision)? {
+                if left == 0 {
+                    continue;
+                }
+                left -= 1;
+            }
             queued.batchable = false;
             passed.push(queued.seq);
         }
     }
     Ok(passed)
+}
+
+/// G1009: how many more changes that need a check may pass the head `op_id` at queue place
+/// `at` ([`passes_unread`]): none once main moved under it, as no change passes it then
+/// ([`head_check_long`]); else [`PASSES_PER_ENTRY`] less the moves under it so far
+/// ([`moves_under`]).
+fn passes_left(ctx: &Ctx, queue: &crate::queue::Queue, op_id: &str, at: u64) -> u32 {
+    if ctx.op(op_id).trunk_moved > 0 {
+        return 0;
+    }
+    queue.entries.get(&at).map_or(0, |entry| {
+        PASSES_PER_ENTRY.saturating_sub(moves_under(ctx.repo, queue, entry))
+    })
 }
 
 /// G867 (a fleet finding, 2026-11-23: a runner took a code change from its own place 18 s after
@@ -3750,7 +3777,8 @@ fn batch_plan(
         reds: &reds,
     };
     let elsewhere = pass_over_held(ctx, main, trunk, &head, &mut behind)?;
-    let mut passers = pass_over_passing(ctx, &queue, trunk, &mut behind)?;
+    let left = passes_left(ctx, &queue, op_id, at);
+    let mut passers = pass_over_passing(ctx, &queue, trunk, &mut behind, left)?;
     let by_lane = repo.config.footprint_lanes();
     let size = batch_size(git, &queue, &policy, bounds.max);
     // G852: a passer the planned batch's check reads joins it, and the batch is planned again.

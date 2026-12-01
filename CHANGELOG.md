@@ -8,6 +8,10 @@
 - A commit another writer put on the hosted main is never written over.
 - `bay doctor` in the origin is red for it (`UPSTREAM_BEHIND`), and when the hosted main lags past `bay.lagRedS`.
 - `bay merge --help` says the `--expedite` reason is kept only when bay grants it at submit.
+- A head's batch takes in the changes behind it that cannot pass it.
+- No more than three changes that need a check pass one head.
+- Before, the batch left out every change that might pass, and those that could not waited for the next head.
+- With a footprint on every check, a busy line landed one change at a time.
 
 ## 0.7.72
 
