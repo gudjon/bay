@@ -742,9 +742,7 @@ fn refused_before_run(limits: &Limits, entry: &CheckEntry) -> Option<String> {
         .sandbox
         .refusal
         .clone()
-        .or_else(|| {
-            read_path_refusal(limits.sandbox.kind, &limits.sandbox.read, &limits.hidden)
-        })
+        .or_else(|| read_path_refusal(limits.sandbox.kind, &limits.sandbox.read, &limits.hidden))
         .or_else(|| {
             sandbox::unseen_on_path(
                 limits.sandbox.kind,

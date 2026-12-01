@@ -24,12 +24,18 @@
 
 use crate::support;
 
-use support::{TestBox, check_files, passing_result, result_json, row};
+use support::{TestBox, check_files, passing_result, result_json, row, unchecked_files};
 
 fn set_read_path(test_box: &TestBox, value: &str) {
     test_box.git_ok(
         test_box.path(),
-        &["config", "--global", "--replace-all", "bay.checkReadPath", value],
+        &[
+            "config",
+            "--global",
+            "--replace-all",
+            "bay.checkReadPath",
+            value,
+        ],
     );
 }
 
@@ -41,6 +47,8 @@ fn a_read_path_over_the_checks_scratch_is_red_for_a_runner_and_degraded_for_a_vi
     }
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
+    // bay is set up here, so doctor reads the repository's rows.
+    test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &unchecked_files());
     // `~/.local/state` holds the checks' scratch and the views.
     set_read_path(&test_box, "~/.local/state");
 
@@ -50,7 +58,9 @@ fn a_read_path_over_the_checks_scratch_is_red_for_a_runner_and_degraded_for_a_vi
     let paths = row(&result, "check-read-paths");
     assert_eq!(paths["state"], "degraded", "{result}");
     assert!(
-        paths["note"].as_str().is_some_and(|note| note.contains("overlaps")),
+        paths["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("overlaps")),
         "{result}"
     );
 
@@ -77,7 +87,11 @@ fn a_read_path_over_the_checks_scratch_is_red_for_a_runner_and_degraded_for_a_vi
     set_read_path(&test_box, &store.display().to_string());
     let (code, result) = result_json(test_box.bay(&repo).args(["doctor", "--role", "runner"]));
     assert_eq!(code, 0, "{result}");
-    assert_eq!(row(&result, "check-read-paths")["state"], "green", "{result}");
+    assert_eq!(
+        row(&result, "check-read-paths")["state"],
+        "green",
+        "{result}"
+    );
 }
 
 #[test]

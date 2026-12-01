@@ -8,7 +8,7 @@
 //! sweep times): the line also carries the answer's `stale_s`.
 //!
 //! Guard to mutate: in `src/main.rs`, drop the call of `spent` before the result is rendered, and
-//! no line is written. Mutate `stale_s` to `None` in `spent`, and the stale_s test fails.
+//! no line is written. Mutate `stale_s` to `None` in `spent`, and the `stale_s` test fails.
 
 use crate::support;
 

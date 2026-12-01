@@ -119,7 +119,10 @@ const FLAGS: usize = 106;
 ///   its runner waits below them and says why.
 /// - 0.7.32, one reason (`EXPEDITE_REFUSED`, BACKLOG 326): an expedite bay cannot grant leaves the
 ///   change in line as a plain arrival, and the agent must know it did not go first.
-const REASONS: usize = 65;
+/// - 0.7.72, one reason (`CHECK_READ_PATH_REFUSED`, G1002): a runner whose read path covered the
+///   checks' scratch failed every check in 0 s for 98 minutes while doctor read green; now doctor
+///   is red and status names the overlap.
+const REASONS: usize = 66;
 const WORDS: usize = 7;
 
 /// The commands of the contract that are not hidden, nor under a hidden command.

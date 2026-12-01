@@ -5661,7 +5661,7 @@ fn passes_unread(
     if ahead.is_empty() {
         return Ok(false);
     }
-    let Ok(reds) = crate::red::holding(git, trunk, ctx.registry.as_ref()) else {
+    let Ok(holding) = crate::red::holding(git, trunk, ctx.registry.as_ref()) else {
         return Ok(false);
     };
     let me = ctx.executor_name();
@@ -5671,7 +5671,7 @@ fn passes_unread(
         if !known {
             let main = Main {
                 policy: &policy,
-                reds: &reds,
+                reds: &holding,
             };
             let read = read_entry_ahead(ctx, queue, entry, (main, trunk), &me)?;
             kept.0.borrow_mut().insert(key.clone(), read);

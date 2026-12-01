@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.72
+
+- A queue listing reads no commit: bay reads each commit's time once and keeps it.
+- Before, each listing read every queue commit again, and a runner lists its queue hundreds of times a run.
+- A change no longer runs past a head whose changed paths a red check of main covers.
+- That head runs the red check before its merge, on a base that a move of main changes.
+- Each line of the spent log says how old its answer's view of the remote was (`stale_s`).
+- `bay doctor` is red when a box read path for checks refuses every check, and `bay status` gives that reason.
+
 ## 0.7.71
 
 - A kept answer of a fixed Git query is moved into place with no disk sync.

@@ -280,20 +280,8 @@ fn probe(dir: &Path, executor: bool) -> Result<BayResult, String> {
         // what doctor outside a repository is run for (ruling: doctor outside a repository).
         report.red(Reason::RemoteUnreachable, Some("not in a git repository"));
     }
-    // Ruling R14, on every platform. The row comes after the outside-repository red, so that
-    // reason still comes first there; the choice it reads is the box's, in or out of a
-    // repository.
-    let runs_checks = executor || keys.executor.is_some() || keys.producer.is_some();
-    let sandbox = crate::check::Sandbox::here();
-    sandbox_row(&sandbox, runs_checks, &mut report);
-    // G1002: what a check here never reads, as the runner hides it; nothing outside a work
-    // repository, where no check runs.
-    let hidden = info
-        .as_ref()
-        .filter(|info| !info.bare)
-        .and_then(|_| Repo::open_with(dir, Fetch::Never).ok())
-        .map(|repo| crate::check::hidden_for(&repo, &keys));
-    box_check_rows(&git, (sandbox.kind, hidden.as_deref()), runs_checks, &mut report);
+    // The check rows come after the outside-repository red, so that reason still comes first.
+    check_rows(&git, dir, (info.as_ref(), &keys), executor, &mut report);
 
     let ready = report.first_red.is_none();
     let line = status_line(
@@ -327,6 +315,26 @@ fn probe(dir: &Path, executor: bool) -> Result<BayResult, String> {
     .with_detail(detail);
     result.human = Some(line);
     Ok(result)
+}
+
+/// Ruling R14, on every platform: the check sandbox row, whose choice is the box's, in or out of
+/// a repository. G1002: what a check here never reads, as the runner hides it; nothing outside a
+/// work repository, where no check runs.
+fn check_rows(
+    git: &Git,
+    dir: &Path,
+    (info, keys): (Option<&RepoInfo>, &crate::signing::Keys),
+    executor: bool,
+    report: &mut Report,
+) {
+    let runs_checks = executor || keys.executor.is_some() || keys.producer.is_some();
+    let sandbox = crate::check::Sandbox::here();
+    sandbox_row(&sandbox, runs_checks, report);
+    let hidden = info
+        .filter(|info| !info.bare)
+        .and_then(|_| Repo::open_with(dir, Fetch::Never).ok())
+        .map(|repo| crate::check::hidden_for(&repo, keys));
+    box_check_rows(git, (sandbox.kind, hidden.as_deref()), runs_checks, report);
 }
 
 /// G172: the object store and its maintenance, as the site set them up. bay creates no store
@@ -1894,8 +1902,8 @@ fn read_paths_row(
                 .iter()
                 .map(|path| json!({"path": path.display().to_string(), "exists": path.exists()}))
                 .collect();
-            let overlap = hidden
-                .and_then(|hidden| crate::check::read_path_refusal(sandbox, &paths, hidden));
+            let overlap =
+                hidden.and_then(|hidden| crate::check::read_path_refusal(sandbox, &paths, hidden));
             let state = match (&overlap, missing.is_empty()) {
                 (Some(_), _) => refused,
                 (None, true) => "green",
