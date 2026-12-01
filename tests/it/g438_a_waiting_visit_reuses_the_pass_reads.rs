@@ -143,7 +143,13 @@ fn six_waiting_visits_fetch_no_more_than_one() {
 #[test]
 fn a_change_that_may_run_reads_main_afresh_before_it_claims() {
     let (test_box, repo, remote) = line();
-    let _waits = submit(&test_box, &repo, "WAITS", "src/w.rs");
+    let waits = submit(&test_box, &repo, "WAITS", "src/w.rs");
+    // A pass gives changes with no place their places by the second their chains were written,
+    // then by id, and visits them in that order after. The docs change is written a second
+    // later, so the waiting change is visited first, always: its visit reads main, and the docs
+    // change's visit reuses that read. Visited first, the docs change read main itself, its
+    // claim came after the pause on that read, and the test failed at random (0.7.72's gate).
+    std::thread::sleep(Duration::from_millis(1100));
     let docs = submit(&test_box, &repo, "DOCS", "docs/readme.md");
     let executor = test_box.clone_of(&remote, "executor");
     let _ = fetches(&test_box, &executor, "place");
@@ -178,6 +184,15 @@ fn a_change_that_may_run_reads_main_afresh_before_it_claims() {
     assert!(
         test_box.trunk_change_ids(&remote).contains(&docs),
         "the docs change did not land: {pass}"
+    );
+    let ran = pass["detail"]["ran"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let visit = |id: &str| ran.iter().position(|row| row["change"] == id);
+    assert!(
+        matches!((visit(&waits), visit(&docs)), (Some(first), Some(then)) if first < then),
+        "the waiting change was not visited before the docs change: {pass}"
     );
     let status = test_box.bay_ok(&repo, &["status", &docs]);
     let row = &status["detail"]["changes"][0]["operation"];
