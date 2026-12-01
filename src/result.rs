@@ -164,6 +164,9 @@ reasons! {
     ToolBelowFloor => "TOOL_BELOW_FLOOR", ["read"], "after_setup", false;
     ToolAbsent => "TOOL_ABSENT", ["read"], "after_setup", false;
     RemoteUnreachable => "REMOTE_UNREACHABLE", ["read"], "after_setup", false;
+    // G1003; not yet in INTERFACES § 8: an origin in `mirror` mode whose hosted remote's trunk
+    // lags its own past `bay.lagRedS`, or holds a commit its own does not.
+    UpstreamBehind => "UPSTREAM_BEHIND", ["read"], "after_setup", false;
     HooksMissing => "HOOKS_MISSING", ["read"], "after_setup", false;
     SkillMismatch => "SKILL_MISMATCH", ["read"], "after_setup", false;
     SandboxAbsent => "SANDBOX_ABSENT", ["read"], "after_setup", false;
@@ -1206,6 +1209,9 @@ impl Reason {
             Self::RemoteUnreachable => {
                 "Check the network and this machine's key for the remote, then run `bay doctor` again."
             }
+            Self::UpstreamBehind => {
+                "Tell the user to do what the origin row's `recovery` says, then run `bay doctor` again."
+            }
             Self::HooksMissing => {
                 "Do what the hooks row's `recovery` says: merge the tracked settings file, or run `bay install`."
             }
@@ -1390,6 +1396,9 @@ impl Reason {
             }
             Self::RemoteUnreachable => {
                 "Nothing was done: bay cannot reach main from here. Check the network and the access key."
+            }
+            Self::UpstreamBehind => {
+                "Merges go on, but the hosted copy of main is behind or holds work main does not. Ask whoever runs bay."
             }
             Self::HooksMissing => {
                 "Not guarded yet: bay's safety settings are missing here. Run bay install."
@@ -3175,7 +3184,7 @@ mod tests {
             );
             assert!(!reason.retry_when().is_empty(), "{code} has no retry_when");
         }
-        assert_eq!(Reason::ALL.len(), 66);
+        assert_eq!(Reason::ALL.len(), 67);
     }
 
     #[test]

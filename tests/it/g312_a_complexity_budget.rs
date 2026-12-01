@@ -122,7 +122,10 @@ const FLAGS: usize = 106;
 /// - 0.7.72, one reason (`CHECK_READ_PATH_REFUSED`, G1002): a runner whose read path covered the
 ///   checks' scratch failed every check in 0 s for 98 minutes while doctor read green; now doctor
 ///   is red and status names the overlap.
-const REASONS: usize = 66;
+/// - 0.7.73, one reason (`UPSTREAM_BEHIND`, G1003): an origin that no longer waits on its hosted
+///   remote for main can leave it behind, or find another writer's commit there; doctor is red
+///   and names which.
+const REASONS: usize = 67;
 const WORDS: usize = 7;
 
 /// The commands of the contract that are not hidden, nor under a hidden command.

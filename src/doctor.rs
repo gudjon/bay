@@ -975,6 +975,28 @@ fn origin_row(git: &Git, dir: &Path, report: &mut Report) -> Result<(), String> 
         );
         row["recovery"] = json!("run bay host <path> --upstream <url> again");
     }
+    // G1003: an origin that mirrors is the only copy of its trunk until the tail sends it.
+    if upstream.mode == crate::origin::Mode::Mirror {
+        let (trunk, lagging) = crate::origin::trunk_lag(git, dir);
+        row["trunk"] = trunk;
+        match lagging {
+            crate::origin::Lagging::No => {}
+            crate::origin::Lagging::Degraded => {
+                if row["state"] == "green" {
+                    row["state"] = json!("degraded");
+                }
+            }
+            crate::origin::Lagging::Red(note) => {
+                report.red(Reason::UpstreamBehind, Some(note));
+                row["state"] = json!("red");
+                row["recovery"] = json!(if row["trunk"]["stray"].is_string() {
+                    "take the commit the trunk's stray names into main through bay, or off the hosted remote's trunk; the tail then sends the trunk"
+                } else {
+                    "check that bay host serve runs here and that the hosted remote takes its pushes (the trunk's refusal names why it did not)"
+                });
+            }
+        }
+    }
     report.rows.push(row);
     Ok(())
 }

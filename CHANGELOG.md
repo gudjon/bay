@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.73
+
+- An origin that tails can mirror (`bay.upstreamMode mirror`): a landing pushes main to the origin alone.
+- So a landing never waits on the hosted remote, or on its rules.
+- `bay host serve` then sends main to the hosted remote as a fast-forward, with no force.
+- A commit another writer put on the hosted main is never written over.
+- `bay doctor` in the origin is red for it (`UPSTREAM_BEHIND`), and when the hosted main lags past `bay.lagRedS`.
+- `bay merge --help` says the `--expedite` reason is kept only when bay grants it at submit.
+
 ## 0.7.72
 
 - A queue listing reads no commit: bay reads each commit's time once and keeps it.

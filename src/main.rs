@@ -359,8 +359,9 @@ struct WaitArgs {
     /// while the run goes on
     #[arg(long, value_name = "SECONDS", num_args = 0..=1, require_equals = true)]
     wait: Option<Option<u64>>,
-    /// Run next, alone, right behind the change merging now. WHY is kept in the signed request
-    /// and bay's log. Within the repository's `[expedite] per_day`, one at a time; refused
+    /// Run next, alone, right behind the change merging now. bay decides at submit: granted, WHY
+    /// is kept in the signed request and bay's log; with no other change in line, nothing is
+    /// kept. Within the repository's `[expedite] per_day`, one at a time; refused at submit
     /// (`EXPEDITE_REFUSED`), the change waits its turn in line
     #[arg(long, value_name = "WHY", value_parser = clap::builder::NonEmptyStringValueParser::new())]
     expedite: Option<String>,

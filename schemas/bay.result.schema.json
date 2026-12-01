@@ -78,6 +78,7 @@
         "TOOL_BELOW_FLOOR",
         "TOOL_ABSENT",
         "REMOTE_UNREACHABLE",
+        "UPSTREAM_BEHIND",
         "HOOKS_MISSING",
         "SKILL_MISMATCH",
         "SANDBOX_ABSENT",

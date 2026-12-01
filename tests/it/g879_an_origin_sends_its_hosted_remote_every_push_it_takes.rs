@@ -312,7 +312,7 @@ fn a_tailing_origin_sends_bays_refs_after_it_takes_them_and_stays_tailing() {
 fn an_unknown_mode_is_refused_and_a_plain_host_is_no_origin() {
     let test_box = TestBox::new();
     let (_, origin, _) = fleet(&test_box);
-    test_box.git_bare(&origin, &["config", "bay.upstreamMode", "mirror"]);
+    test_box.git_bare(&origin, &["config", "bay.upstreamMode", "push"]);
     let (code, served) = result_json(test_box.bay(test_box.path()).args([
         "host",
         "serve",
@@ -320,7 +320,10 @@ fn an_unknown_mode_is_refused_and_a_plain_host_is_no_origin() {
         "--once",
     ]));
     assert_ne!(code, 0, "{served}");
-    assert!(served.to_string().contains("through or tail"), "{served}");
+    assert!(
+        served.to_string().contains("through, tail or mirror"),
+        "{served}"
+    );
 
     let host = test_box.path().join("host.git");
     test_box.host_init(&host);
