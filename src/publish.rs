@@ -10051,6 +10051,8 @@ fn run_policy(
         }
     };
     let mut run = |finished: Vec<evidence::CheckId>| {
+        // G1010: a check judged against the base reads the base's records again first.
+        let mut reread = || base_records(ctx, policy, &base_tree);
         check::run_all(
             git,
             &scratch,
@@ -10086,6 +10088,7 @@ fn run_policy(
                 keep: &mut keep,
                 beat: &mut beat,
                 seen: None,
+                base_again: Some(&mut reread),
             },
         )
     };
@@ -10210,17 +10213,31 @@ fn baseline_of(
     if !policy.checks.iter().any(|entry| entry.baseline.is_some()) {
         return Ok(None);
     }
+    Ok(Some(check::Baseline {
+        commit: trunk.to_owned(),
+        records: base_records(ctx, policy, base_tree)?,
+    }))
+}
+
+/// The records on the base's tree `base_tree` that `policy`'s checks count, with the
+/// evidence fetched first: what [`baseline_of`] holds, and what a check judged against the
+/// base reads again before it runs on the base (`check::Hooks::base_again`, G1010).
+///
+/// # Errors
+///
+/// A git fault, an unreadable note, or a class file that cannot be written.
+fn base_records(
+    ctx: &Ctx,
+    policy: &policy::Policy,
+    base_tree: &str,
+) -> Result<Vec<evidence::EvidenceRecord>, String> {
     let git = &ctx.repo.git;
     ctx.repo.fetch_evidence(&ctx.keys);
-    let records = policy.answering(evidence::counted(
+    Ok(policy.answering(evidence::counted(
         git,
         evidence::records_for(git, base_tree)?,
         ctx.registry.as_ref(),
-    )?);
-    Ok(Some(check::Baseline {
-        commit: trunk.to_owned(),
-        records,
-    }))
+    )?))
 }
 
 /// What one run of a policy's checks saw on a candidate, for its verdict (§ 7).

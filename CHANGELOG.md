@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.74
+
+- A change checked against a red main reads main's records again before it runs that check on main.
+- So it uses a record another runner made on main during its check, and the check runs once.
+- A post run of a check on main's tip, and a bisect step, now answer that check on main.
+- Before, only a run made before a merge answered it, and the head ran the check on main again.
+- A post run answers only for the units it ran; for any other unit, the check runs on main.
+
+
 ## 0.7.73
 
 - An origin that tails can mirror (`bay.upstreamMode mirror`): a landing pushes main to the origin alone.

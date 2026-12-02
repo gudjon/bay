@@ -1499,6 +1499,7 @@ fn run_in_slot(shared: Shared, (index, entry): (usize, &CheckEntry)) -> Result<S
         keep: &mut keep,
         beat: &mut beat,
         seen: if shared.shows { Some(look) } else { None },
+        base_again: None,
     };
     let (mut runs, mut unavailable) = (Vec::new(), None);
     let mut failed: Vec<String> = Vec::new();
@@ -2200,9 +2201,9 @@ fn run_id(producer: &str, candidate: &str, index: usize, run: u32) -> String {
 /// N-3: whether `record` answers check `entry` on the base under the exact inputs the
 /// candidate's run had: a `check` record of it about the base's tree (and commit, for a
 /// check not keyed by its tree alone), made under the same manifest, so the same definition and adapter,
-/// under the same provenance and fixtures, with an answer. An `unknown` or `infra_failure`
-/// record is no answer, so the base is run again rather than leaving every later candidate on
-/// it unknown.
+/// under the same provenance (or a post producer's run on the base, [`post_run`], G1010) and
+/// fixtures, with an answer. An `unknown` or `infra_failure` record is no answer, so the
+/// base is run again rather than leaving every later candidate on it unknown.
 fn answers_on_base(
     record: &EvidenceRecord,
     policy: &Policy,
@@ -2216,9 +2217,23 @@ fn answers_on_base(
         && record.subject.tree == candidate.base_tree
         && (entry.tree_keyed() || record.subject.commit == base)
         && record.manifest_digest == policy.manifest_digest
-        && record.policy_provenance.as_deref() == Some(candidate.policy_provenance.as_str())
+        && (record.policy_provenance.as_deref() == Some(candidate.policy_provenance.as_str())
+            || post_run(record))
         && record.fixtures().as_deref() == Some(entry.fixtures.as_slice())
         && matches!(record.verdict, Verdict::Pass | Verdict::ProductFailure)
+}
+
+/// G1010 (BACKLOG 432; a rate run, 2026-12-02: a head ran a post check on its base 4.5 s after
+/// another runner's post run of it there was recorded): whether `record` is a post producer's
+/// run of its check on the commit it names, a post run on main's tip or a bisect step
+/// ([`crate::bisect`]). It keeps no pre-publication provenance, and provenance is no input of
+/// a run: the run is the base's own, judged against the base's first parent as a run of the
+/// base here is ([`base_answer`]).
+fn post_run(record: &EvidenceRecord) -> bool {
+    record.policy_provenance.is_none()
+        && ["post", "bisect"]
+            .iter()
+            .any(|field| record.unknown.contains_key(*field))
 }
 
 /// N-3: the record of check `entry` on the base that the candidate's failed run is judged
@@ -2255,16 +2270,34 @@ fn base_answer(
     // them is judged no worse than main.
     let asked = asked_of(limits, entry);
     let mut passed_elsewhere = None;
-    for record in on_base.iter().chain(&base.records) {
-        if !answers_on_base(record, policy, candidate, entry, &base.commit)
-            || !answers_units(record, asked)
-        {
-            continue;
+    let inputs = (policy, candidate, entry, base.commit.as_str());
+    let wanted = (producer, asked, failing);
+    if let Some(record) = base_record(
+        on_base.iter().chain(&base.records),
+        inputs,
+        wanted,
+        &mut passed_elsewhere,
+    ) {
+        return Ok((Ok(record.clone()), None));
+    }
+    // G1010 (BACKLOG 432): the base's records were read before the candidate's checks ran,
+    // and another runner (main's post producer, most often) may have recorded the check on the
+    // base since. Read them again before the base runs here.
+    if let Some(again) = hooks.base_again.as_deref_mut() {
+        let read: Vec<EvidenceRecord> = again()?
+            .into_iter()
+            .filter(|record| {
+                !on_base
+                    .iter()
+                    .chain(&base.records)
+                    .any(|known| known.id == record.id)
+            })
+            .collect();
+        let found = base_record(&read, inputs, wanted, &mut passed_elsewhere).cloned();
+        on_base.extend(read);
+        if let Some(record) = found {
+            return Ok((Ok(record), None));
         }
-        if record.producer.name == producer || fails_each(record, failing) {
-            return Ok((Ok(record.clone()), None));
-        }
-        passed_elsewhere.get_or_insert_with(|| record.id.clone());
     }
     // The base is checked as it was landed: against its own first parent, so an adapter that
     // selects by `changed_paths` selects what it did then. A root commit changes every path.
@@ -2336,6 +2369,34 @@ fn base_answer(
     (hooks.keep)(&mut record)?;
     on_base.push(record.clone());
     Ok((Ok(record), passed_elsewhere))
+}
+
+/// N-3: the first of `records` that answers check `entry` on the base `base` for a
+/// candidate's run that failed `failing` ([`base_answer`]): it answers under exact inputs
+/// ([`answers_on_base`]) and answers the units `asked` again, and `producer` made it, or
+/// it fails each of `failing` (G957). A record of another producer that passes one of them is
+/// named in `passed_elsewhere`.
+fn base_record<'r>(
+    records: impl IntoIterator<Item = &'r EvidenceRecord>,
+    (policy, candidate, entry, base): (&Policy, &Candidate, &CheckEntry, &str),
+    (producer, asked, failing): (&str, &[String], &[String]),
+    passed_elsewhere: &mut Option<String>,
+) -> Option<&'r EvidenceRecord> {
+    for record in records {
+        // G1010: a post run may have run fewer units than a run of the base here would, so it
+        // answers only a failure it ran.
+        if !answers_on_base(record, policy, candidate, entry, base)
+            || !answers_units(record, asked)
+            || (post_run(record) && !answers_units(record, failing))
+        {
+            continue;
+        }
+        if record.producer.name == producer || fails_each(record, failing) {
+            return Some(record);
+        }
+        passed_elsewhere.get_or_insert_with(|| record.id.clone());
+    }
+    None
 }
 
 /// G957: whether `record` fails each of `units`: then it explains every failure of a run that
@@ -2426,11 +2487,16 @@ fn against_base(
 
 /// What a run calls back into: `keep` takes each record as soon as its check ends; `beat`
 /// renews the executor's lease while a check runs; `seen`, when set, is shown each exchange
-/// with the adapter as it ended (the conformance kit, `bay plugin test check`).
+/// with the adapter as it ended (the conformance kit, `bay plugin test check`); `base_again`,
+/// when set, reads the base's records again (G1010).
 pub struct Hooks<'a> {
     pub keep: &'a mut dyn FnMut(&mut EvidenceRecord) -> Result<(), String>,
     pub beat: &'a mut dyn FnMut(),
     pub seen: Option<&'a mut dyn FnMut(&Exchange)>,
+    /// G1010: the base's records as they are now. A check judged against the base reads them
+    /// again when those read before its run hold no answer: another runner may have recorded
+    /// one while the check ran. `None`: no second read.
+    pub base_again: Option<&'a mut dyn FnMut() -> Result<Vec<EvidenceRecord>, String>>,
 }
 
 /// One exchange with a check adapter, as it ended: the request bay sent, and what came back.
@@ -3752,6 +3818,7 @@ printf '{"schema":"bay.check.result/1","exercised":{"commit":"%s","tree":"%s"},"
                     keep: &mut keep,
                     beat: &mut || {},
                     seen: None,
+                    base_again: None,
                 },
             )
             .unwrap()

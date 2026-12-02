@@ -157,6 +157,7 @@ fn run_with(
             keep: &mut keep,
             beat,
             seen: None,
+            base_again: None,
         },
     )
     .unwrap()

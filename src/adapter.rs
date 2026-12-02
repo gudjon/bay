@@ -1083,6 +1083,7 @@ fn run_check(
             keep: &mut keep,
             beat: &mut || {},
             seen: Some(look),
+            base_again: None,
         },
     )?;
     Ok(Run {

@@ -1848,6 +1848,7 @@ fn run_at(
             keep: &mut keep,
             beat: &mut || {},
             seen: None,
+            base_again: None,
         },
     );
     let _ = check::remove_tree(&scratch);
