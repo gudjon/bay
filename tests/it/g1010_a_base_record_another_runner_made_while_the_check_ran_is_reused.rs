@@ -222,7 +222,10 @@ fn a_post_run_on_the_base_recorded_while_the_head_checked_answers_its_base() {
     // AND main moved outside bay, to a tip no check ran on
     moved_outside(&test_box, &remote);
     let base = main_tree(&test_box, &remote);
-    assert!(records_of(&test_box, &remote, "exec-b-checks", &base).is_empty());
+    assert_eq!(
+        records_of(&test_box, &remote, "exec-b-checks", &base),
+        Vec::<Value>::new()
+    );
 
     // WHEN the head checks a change on suite's paths, and while its run of suite waits, the
     // other runner runs suite on main's tip
