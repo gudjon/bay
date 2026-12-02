@@ -1584,6 +1584,24 @@ impl Bisect {
             _ => None,
         }
     }
+
+    /// BACKLOG 431 (a fleet reading, 2026-12-02: a head's batch of 11 went red and its search
+    /// ran four checks of 15-17 min each, over an hour in all, and no line named the red or a
+    /// prefix; a peer read the quiet runner as a dead check): what the search does next, or how
+    /// it ended, for the runner's line after each prefix.
+    #[must_use]
+    pub fn next_words(&self) -> String {
+        match (self.next_prefix(), self.culprit()) {
+            (Some(next), _) => format!("next: the first {next}"),
+            (None, Some(1)) => "the search ends: the head fails".to_owned(),
+            (None, Some(culprit)) => format!(
+                "the search ends: the first {} pass, member {culprit} fails",
+                self.passed
+            ),
+            (None, None) if self.passed == self.size => "the search ends: all pass".to_owned(),
+            (None, None) => format!("the search ends: the first {} pass", self.passed),
+        }
+    }
 }
 
 /// Whether a queue place's release `reason` is a check's verdict on its candidate, as the
@@ -2148,6 +2166,39 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// BACKLOG 431: after each prefix the runner's line says what the search does next, and at
+    /// its end what passed and which member fails, when the search narrowed to one.
+    #[test]
+    fn a_bisection_says_its_next_step_and_how_it_ended() {
+        let said = |size: usize, verdicts: &[(usize, bool)]| {
+            let mut bisect = Bisect::new(size);
+            let mut words = vec![bisect.next_words()];
+            for &(prefix, passed) in verdicts {
+                bisect.record(prefix, passed);
+                words.push(bisect.next_words());
+            }
+            words
+        };
+        assert_eq!(
+            said(11, &[(11, false), (5, false), (2, true)]),
+            [
+                "next: the first 11",
+                "next: the first 5",
+                "next: the first 2",
+                "the search ends: the first 2 pass"
+            ]
+        );
+        assert_eq!(said(3, &[(3, true)])[1], "the search ends: all pass");
+        assert_eq!(
+            said(3, &[(3, false), (1, false)])[2],
+            "the search ends: the head fails"
+        );
+        assert_eq!(
+            said(4, &[(4, false), (2, false), (1, true)])[3],
+            "the search ends: the first 1 pass, member 2 fails"
+        );
     }
 
     /// The failure rate counts landings and failures alike, and none is no failure.

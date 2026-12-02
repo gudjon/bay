@@ -15,6 +15,10 @@
 //! that came back checks the whole batch's tree again) and its push of each prefix's records
 //! (pushed only once the search ends, the whole batch's record is lost with a runner stopped
 //! mid-search).
+//!
+//! BACKLOG 431 (a fleet reading, 2026-12-02: a search of four checks ran over an hour and no line
+//! named the red or a prefix, so the runner read as a dead check): the runner's journal names
+//! each prefix as it starts, and its verdict with what the search does next.
 
 // Each case runs shell scripts (the check adapter, the relay), so these run on Unix only.
 #![cfg(unix)]
@@ -71,7 +75,15 @@ fn a_red_batch_lands_its_first_passing_prefix_at_once() {
     let (held, ids) = line("false");
     let executor = held.executor("exec", PRODUCER);
     // WHEN a runner's pass checks them as one batch
-    let pass = held.pass(&executor);
+    let out = held
+        .test_box
+        .bay(&executor)
+        .args(["runner", "run", "--once", "--json"])
+        .output()
+        .unwrap();
+    let journal = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{journal}");
+    let pass: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
 
     // THEN the whole batch fails, its first half passes, and those three land at once, as one
     // batch of three
@@ -117,6 +129,22 @@ fn a_red_batch_lands_its_first_passing_prefix_at_once() {
         serde_json::json!(["src/bad.rs"]),
         "{requests:?}"
     );
+    // AND the journal names each prefix as it starts, and its verdict with the search's next
+    // step (BACKLOG 431)
+    for words in [
+        "checks the first 6 of 6",
+        "failed; next: the first 3",
+        "checks the first 3 of 6",
+        "passed; the search ends: the first 3 pass",
+        "failed before, not run again; next: the first 1",
+    ] {
+        assert!(
+            journal
+                .lines()
+                .any(|line| line.contains(" batch-") && line.contains(words)),
+            "no line says {words:?}: {journal}"
+        );
+    }
 }
 
 #[test]

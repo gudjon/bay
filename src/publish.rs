@@ -3958,13 +3958,28 @@ fn bisect_batch(
     let mut search = throughput::Bisect::new(members.len());
     let mut checks = Vec::new();
     ctx.repo.fetch_evidence_once(&ctx.keys);
+    // BACKLOG 431: one line as each prefix starts and one with its verdict, so a search of an
+    // hour reads as a search, not as a check that hangs.
+    let said = |prefix: usize, tree: &str, verdict: &str, search: &throughput::Bisect| {
+        let tree = tree.get(..10).unwrap_or(tree);
+        eprintln!(
+            "bay runner: {op_id} batch-{id}: the first {prefix} of {} on {tree} {verdict}; {}",
+            members.len(),
+            search.next_words()
+        );
+    };
     while let Some(prefix) = search.next_prefix() {
         let tip = &members[prefix - 1];
         if failed_before(ctx, policy, &tip.tree)? {
             search.record(prefix, false);
             checks.push(json!({"members": prefix, "tree": tip.tree, "verdict": "product_failure"}));
+            said(prefix, &tip.tree, "failed before, not run again", &search);
             continue;
         }
+        eprintln!(
+            "bay runner: {op_id} batch-{id}: checks the first {prefix} of {}",
+            members.len()
+        );
         // G845: the lease names the members this check covers.
         let covered = members[..prefix].iter().map(|member| member.op_id.clone());
         names_batch(ctx, op_id, covered.collect());
@@ -3990,6 +4005,12 @@ fn bisect_batch(
             return Ok(None);
         }
         search.record(prefix, refusal.is_none());
+        let outcome = if refusal.is_none() {
+            "passed"
+        } else {
+            "failed"
+        };
+        said(prefix, &tip.tree, outcome, &search);
         checks.push(json!({"members": prefix, "tree": tip.tree, "verdict": verdict}));
         kill_point("before-batch-evidence-push");
         push_evidence(ctx.repo, &ctx.producer()?.0)?;
