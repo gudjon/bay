@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.75
+
+- The stores of one repository on one machine keep each other's rows on the machine's live ref.
+- Each row names its store, and a write replaces only its own store's rows.
+- A write pushes by compare-and-swap; when another store wrote first, it reads the remote's summary and writes again.
+- A store that records no sessions, such as a runner's clone, never replaces the agents' doctor verdict.
+- Before, a runner's doctor pushed a summary of no sessions over the agents' sessions, and pushes refused each other.
+
 ## 0.7.74
 
 - A change checked against a red main reads main's records again before it runs that check on main.

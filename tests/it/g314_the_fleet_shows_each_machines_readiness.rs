@@ -13,8 +13,8 @@
 //! - `src/doctor.rs` `doctor_as`: drop `publish(dir, &result);` (no machine carries a verdict).
 //! - `src/doctor.rs` `verdict`: `named("hooks").is_some_and(|row| row["state"] == "green")` to
 //!   `true` (the red machine's hooks read `on`).
-//! - `src/live.rs` `write_with`: `if lines.is_none() && doctor.is_none() {` to
-//!   `if lines.is_none() {` (a machine with no sessions publishes nothing).
+//! - `src/live.rs` `write_with`: `if !records && !mine {` to `if !records {` (a machine with
+//!   no sessions publishes nothing).
 //! - `src/live.rs` `write_with`: drop `summary[DOCTOR_FIELD] = doctor;` (no verdict travels).
 //! - `src/fleet.rs` `remote`: `"doctor": doctor})` to `"doctor": null})` (the other machine's
 //!   verdict is not shown).

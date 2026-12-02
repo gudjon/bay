@@ -35,9 +35,21 @@
 //!
 //! G314: the summary also carries `doctor`, this machine's last `bay doctor` verdict
 //! ([`DOCTOR_FIELDS`]): doctor writes and pushes the summary with it ([`publish_doctor`]), and
-//! every later write carries the block forward from the local live ref, so the ref is the one
-//! home of the machine's readiness. A machine with a verdict and no session records still
-//! publishes its summary, with no sessions.
+//! every later write carries the block forward, so the ref is the one home of the machine's
+//! readiness. A machine with a verdict and no session records still publishes its summary, with
+//! no sessions.
+//!
+//! G1013 (a measurement, 2026-12-02: four stores of one repository on one machine, the agents'
+//! clone, two runners' clones and a job's clone, each wrote the machine's one live ref with its
+//! own rows alone, so a runner's doctor verdict pushed a summary of no sessions over ten agent
+//! sessions, the agents' pusher pushed them back, and pushes met each other as `stale info`
+//! refusals about 130 times a day): every row names the store that wrote it ([`store_tag`]),
+//! and a store's write replaces only its own rows. It builds on the summary out, the one it
+//! last pushed, and pushes by compare-and-swap on that summary's commit; when another store
+//! wrote since, the push is refused, the store reads the remote's summary and writes again
+//! ([`publish`]). The `doctor` block names its store and whether that store records sessions
+//! (`doctor_of`): the verdict of a store that records none (a runner's clone) never replaces
+//! the verdict of one that does ([`doctor_for`]).
 //!
 //! § 4: a heartbeat naming a change counts as that change's activity only when it is signed by
 //! the actor the change chain records as its current actor, and its row of the change is fresh
@@ -96,6 +108,14 @@ pub const DOCTOR_FIELDS: [&str; 8] = [
     "sandbox",
     "role",
 ];
+/// G1013: the field of a row, and of a `doctor_of` block, naming the store that wrote it
+/// ([`store_tag`]).
+pub const STORE_FIELD: &str = "store";
+/// G1013: the field of a summary naming the store whose `bay doctor` verdict its `doctor` block
+/// is, and whether that store records sessions.
+pub const DOCTOR_OF_FIELD: &str = "doctor_of";
+/// G1013: the most pushes one write makes while the remote's live ref moves under it.
+const LEASE_TRIES: u32 = 3;
 /// The most of a session record's tail read for its latest line.
 const TAIL_BYTES: u64 = 64 * 1024;
 /// The most pushes one pusher makes before it exits.
@@ -179,6 +199,90 @@ fn sessions_dir(repo: &Repo) -> PathBuf {
 
 fn bay_dir(repo: &Repo) -> PathBuf {
     repo.common_dir.join("bay")
+}
+
+/// G1013: the tag of this store's rows: the first 8 bytes of the SHA-256 of its Git common
+/// directory's path, in hex. The path itself stays local; two stores of one machine have two
+/// tags, and the worktrees of one store share one.
+#[must_use]
+pub fn store_tag(repo: &Repo) -> String {
+    let path = std::fs::canonicalize(&repo.common_dir).unwrap_or_else(|_| repo.common_dir.clone());
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(path.to_string_lossy().as_bytes());
+    crate::agent_settings::hex(&digest[..8])
+}
+
+/// `rows`, each tagged with `store` (G1013).
+fn tagged(rows: Vec<Value>, store: &str) -> Vec<Value> {
+    rows.into_iter()
+        .map(|mut row| {
+            row[STORE_FIELD] = json!(store);
+            row
+        })
+        .collect()
+}
+
+/// G1013: the rows a summary of the store `store` written at `now` carries: `own`, its rows,
+/// and each row of `base`, the summary out, that another store wrote and that is neither ended
+/// nor `window` or more old; the newest [`LIVE_MAX_ROWS`], ordered by session. A row that names
+/// no store was written by a bay before G1013 and is left out: that writer replaces the whole
+/// summary anyway.
+#[must_use]
+pub fn merged_rows(
+    own: Vec<Value>,
+    base: Option<&Value>,
+    store: &str,
+    now: u64,
+    window: u64,
+) -> Vec<Value> {
+    let others = base
+        .and_then(|summary| summary["sessions"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|row| row[STORE_FIELD].as_str().is_some_and(|tag| tag != store))
+        .filter(|row| row["state"] != "ended")
+        .cloned();
+    let mut rows: Vec<(u64, Value)> = own
+        .into_iter()
+        .chain(others)
+        .filter_map(|row| {
+            let at = unix_at(&row)?;
+            (now.saturating_sub(at) < window).then_some((at, row))
+        })
+        .collect();
+    rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    rows.truncate(LIVE_MAX_ROWS);
+    let mut rows: Vec<Value> = rows.into_iter().map(|(_, row)| row).collect();
+    rows.sort_by(|a, b| a["session"].as_str().cmp(&b["session"].as_str()));
+    rows
+}
+
+/// G1013: the `doctor` block a summary of the store `store` carries, with its `doctor_of`:
+/// `mine`, this store's verdict, unless `base`, the summary out, carries the verdict of
+/// another store that records sessions while this one records none (`records`), since a
+/// runner's clone never stands for the machine its agents work on; without a verdict of its
+/// own, the one out, carried forward. `None` when there is neither.
+#[must_use]
+pub fn doctor_for(
+    mine: Option<Value>,
+    records: bool,
+    store: &str,
+    base: Option<&Value>,
+) -> Option<(Value, Value)> {
+    let out = base.and_then(|summary| {
+        let block = doctor_block(&summary[DOCTOR_FIELD])?;
+        Some((block, summary[DOCTOR_OF_FIELD].clone()))
+    });
+    let Some(verdict) = mine else {
+        return out;
+    };
+    let outranked = !records
+        && out
+            .as_ref()
+            .is_some_and(|(_, of)| of["sessions"] == true && of[STORE_FIELD] != store);
+    if outranked {
+        return out;
+    }
+    Some((verdict, json!({"store": store, "sessions": records})))
 }
 
 /// The latest line of one session record.
@@ -324,23 +428,83 @@ pub fn doctor_at(git: &Git, machine: &str) -> Option<Value> {
     doctor_block(&summary[DOCTOR_FIELD])
 }
 
-/// Writes this machine's summary commit and points the local live ref at it. `None` when this
-/// repository has no session records here and no doctor verdict.
-///
-/// # Errors
-///
-/// A bad machine name, a missing agent key under a registry, or a git fault.
-pub fn write(repo: &Repo) -> Result<Option<(String, String)>, String> {
-    write_with(repo, None)
+/// G1013: the remote's live ref of this machine as a write of this store builds on it: its tip
+/// (`None` where the remote holds none) and the summary that tip carries.
+struct Base {
+    tip: Option<String>,
+    summary: Option<Value>,
 }
 
-/// [`write`], carrying `doctor` as the summary's `doctor` block (G314); without one, the block
-/// the local live ref already carries.
-fn write_with(repo: &Repo, doctor: Option<Value>) -> Result<Option<(String, String)>, String> {
+impl Base {
+    /// The summary this store last pushed, which the remote still holds unless another store
+    /// wrote since; `None` when its last push failed or pushed nothing.
+    fn last_pushed(repo: &Repo) -> Option<Self> {
+        let last = last_push(&repo.common_dir)?;
+        if last["ok"] != true {
+            return None;
+        }
+        let tip = last["detail"]["commit"].as_str()?.to_owned();
+        let summary = summary_at(&repo.git, &tip).ok().flatten()?;
+        Some(Self {
+            tip: Some(tip),
+            summary: Some(summary),
+        })
+    }
+
+    /// The remote's live ref of `machine` as it is now, fetched into this store's copy of the
+    /// fleet's live refs (`crate::fleet`), the copy `bay status` keeps of the same ref.
+    fn remote(repo: &Repo, machine: &str) -> Result<Self, String> {
+        let name = live_ref(machine);
+        let copy = format!("{}{machine}", crate::fleet::FLEET_PREFIX);
+        let refspec = format!("+{name}:{copy}");
+        if let Err(error) = repo
+            .git
+            .run(&["fetch", "-q", "--no-tags", repo.remote(), &refspec])
+        {
+            let why = error.message();
+            if why.contains("couldn't find remote ref") {
+                return Ok(Self {
+                    tip: None,
+                    summary: None,
+                });
+            }
+            return Err(format!("{name} could not be read from the remote: {why}"));
+        }
+        let tip = repo
+            .git
+            .run(&["rev-parse", "--verify", "-q", &copy])
+            .map_err(|error| error.message())?
+            .trim()
+            .to_owned();
+        let summary = summary_at(&repo.git, &tip)?;
+        Ok(Self {
+            tip: Some(tip),
+            summary,
+        })
+    }
+}
+
+/// Writes this store's summary commit on `base` and points the local live ref at it: this
+/// store's rows and every fresh row of another store `base` carries ([`merged_rows`]), with the
+/// `doctor` block [`doctor_for`] chooses from `doctor`, this store's verdict (G314), and the
+/// one `base` carries. `None` when this store has no session records here and no verdict of
+/// its own to publish.
+fn write_with(
+    repo: &Repo,
+    doctor: Option<Value>,
+    base: &Base,
+) -> Result<Option<(String, String)>, String> {
     let machine = machine(&repo.git)?;
-    let doctor = doctor.or_else(|| doctor_at(&repo.git, &machine));
+    let store = store_tag(repo);
     let lines = lines(repo);
-    if lines.is_none() && doctor.is_none() {
+    let records = lines.is_some();
+    let doctor = doctor_for(doctor, records, &store, base.summary.as_ref());
+    let mine = doctor
+        .as_ref()
+        .is_some_and(|(_, of)| of[STORE_FIELD] == store.as_str());
+    // A store with no session records speaks only for its own verdict (G314), and has nothing
+    // to say when the summary out carries a verdict that outranks it (G1013).
+    if !records && !mine {
         return Ok(None);
     }
     let lines = lines.unwrap_or_default();
@@ -363,9 +527,14 @@ fn write_with(repo: &Repo, doctor: Option<Value>) -> Result<Option<(String, Stri
         summary["key"] = json!(signing::fingerprint(key)?);
         summary["signer"] = json!(actor);
     }
-    summary["sessions"] = json!(rows_of(lines, unix_now(), repo.config.takeover().as_secs()));
-    if let Some(doctor) = doctor {
-        summary[DOCTOR_FIELD] = doctor;
+    let (now, window) = (unix_now(), repo.config.takeover().as_secs());
+    let own = tagged(rows_of(lines, now, window), &store);
+    summary["sessions"] = json!(merged_rows(own, base.summary.as_ref(), &store, now, window));
+    if let Some((block, of)) = doctor {
+        summary[DOCTOR_FIELD] = block;
+        if !of.is_null() {
+            summary[DOCTOR_OF_FIELD] = of;
+        }
     }
     let mut text = serde_json::to_string_pretty(&summary).map_err(|error| error.to_string())?;
     text.push('\n');
@@ -410,8 +579,45 @@ fn write_with(repo: &Repo, doctor: Option<Value>) -> Result<Option<(String, Stri
     Ok(Some((name, commit)))
 }
 
-fn push_once(repo: &Repo) -> Result<Value, String> {
-    push_written(repo, write(repo)?)
+/// G1013: writes this store's summary ([`write_with`]) on the summary out and pushes it by
+/// compare-and-swap on the commit it was built on: the one this store last pushed, else the
+/// remote's. A push refused because the ref moved (another store of the machine wrote it) reads
+/// the remote's summary and writes again, at most [`LEASE_TRIES`] pushes.
+fn publish(repo: &Repo, doctor: Option<&Value>) -> Result<Value, String> {
+    let machine = machine(&repo.git)?;
+    let mut base = match Base::last_pushed(repo) {
+        Some(base) => base,
+        None => Base::remote(repo, &machine)?,
+    };
+    for _ in 0..LEASE_TRIES {
+        let Some((name, commit)) = write_with(repo, doctor.cloned(), &base)? else {
+            return Ok(json!({"pushed": false, "why": "nothing to publish"}));
+        };
+        // The commit just written, never the local ref's name: a fetch of the remote's live
+        // refs (`bay start`'s takeover watch) may move or prune that ref between the write and
+        // the push.
+        let lease = format!(
+            "--force-with-lease={name}:{}",
+            base.tip.as_deref().unwrap_or_default()
+        );
+        match repo.git.run(&[
+            "push",
+            "-q",
+            &lease,
+            repo.remote(),
+            &format!("{commit}:{name}"),
+        ]) {
+            Ok(_) => return Ok(json!({"ref": name, "commit": commit, "pushed": true})),
+            Err(error) if crate::git::ref_moved(&error.message()) => {
+                base = Base::remote(repo, &machine)?;
+            }
+            Err(error) => return Err(format!("{name} could not be pushed: {}", error.message())),
+        }
+    }
+    Err(format!(
+        "{} moved on the remote under each of {LEASE_TRIES} pushes",
+        live_ref(&machine)
+    ))
 }
 
 /// G756: the doctor verdict this machine last published, and when, if it holds one.
@@ -452,7 +658,7 @@ pub fn publish_doctor(repo: &Repo, doctor: Value) {
     if same {
         return;
     }
-    let outcome = write_with(repo, Some(doctor)).and_then(|written| push_written(repo, written));
+    let outcome = publish(repo, Some(&doctor));
     if outcome.is_ok() {
         let held = json!({"verdict": said, "at": now}).to_string();
         let tmp = sent.with_extension(format!("{}.tmp", std::process::id()));
@@ -463,19 +669,6 @@ pub fn publish_doctor(repo: &Repo, doctor: Value) {
     if std::fs::create_dir_all(bay_dir(repo)).is_ok() {
         keep_outcome(repo, &outcome);
     }
-}
-
-/// Pushes the summary commit [`write_with`] wrote, if it wrote one.
-fn push_written(repo: &Repo, written: Option<(String, String)>) -> Result<Value, String> {
-    let Some((name, commit)) = written else {
-        return Ok(json!({"pushed": false, "why": "no sessions"}));
-    };
-    // The commit just written, never the local ref's name: a fetch of the remote's live refs
-    // (`bay start`'s takeover watch) may move or prune that ref between the write and the push.
-    repo.git
-        .run(&["push", "-q", repo.remote(), &format!("+{commit}:{name}")])
-        .map_err(|error| format!("{name} could not be pushed: {}", error.message()))?;
-    Ok(json!({"ref": name, "commit": commit, "pushed": true}))
 }
 
 /// The pusher's lock file and how old it may be before it is taken as left by a dead pusher.
@@ -550,11 +743,19 @@ pub struct Published {
     pub at: u64,
 }
 
-/// The summary live commit `commit` carries, as [`Published`]; `None` when it carries none.
-fn published_at(git: &Git, commit: &str) -> Option<Published> {
+/// The summary live commit `commit` carries, as [`Published`] with the rows of the store
+/// `store` alone (G1013: another store's rows are that store's to push); `None` when it
+/// carries none.
+fn published_at(git: &Git, commit: &str, store: &str) -> Option<Published> {
     let summary = summary_at(git, commit).ok().flatten()?;
     Some(Published {
-        rows: summary["sessions"].as_array().cloned().unwrap_or_default(),
+        rows: summary["sessions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row[STORE_FIELD] == store)
+            .cloned()
+            .collect(),
         at: unix_at(&summary)?,
     })
 }
@@ -566,7 +767,11 @@ fn published_of(repo: &Repo) -> Option<Published> {
     if last["ok"] != true {
         return None;
     }
-    published_at(&repo.git, last["detail"]["commit"].as_str()?)
+    published_at(
+        &repo.git,
+        last["detail"]["commit"].as_str()?,
+        &store_tag(repo),
+    )
 }
 
 /// What a pusher does next with the summary out ([`due`]).
@@ -641,9 +846,9 @@ pub fn due(
     Due::Wait
 }
 
-/// The rows a summary written `now` would carry.
-fn current_rows(repo: &Repo, now: u64, window: u64) -> Vec<Value> {
-    rows_of(lines(repo).unwrap_or_default(), now, window)
+/// This store's rows a summary written `now` would carry, tagged with `store`.
+fn current_rows(repo: &Repo, store: &str, now: u64, window: u64) -> Vec<Value> {
+    tagged(rows_of(lines(repo).unwrap_or_default(), now, window), store)
 }
 
 /// Marks the lock file at `lock` as made now: a pusher that waits for its keep-alive is never
@@ -672,6 +877,7 @@ pub fn push(dir: &Path, paced: bool) -> BayResult {
     }
     let window = repo.config.takeover().as_secs();
     let keep_alive = keep_alive(&repo);
+    let store = store_tag(&repo);
     let mut published = published_of(&repo);
     let mut asked = !paced;
     let mut pushes = 0;
@@ -684,7 +890,7 @@ pub fn push(dir: &Path, paced: bool) -> BayResult {
         } else {
             due(
                 published.as_ref(),
-                &current_rows(&repo, now, window),
+                &current_rows(&repo, &store, now, window),
                 now,
                 window,
                 keep_alive,
@@ -694,7 +900,7 @@ pub fn push(dir: &Path, paced: bool) -> BayResult {
             Due::UpToDate => break,
             Due::Wait => {}
             Due::Now(why) => {
-                let outcome = push_once(&repo).map(|mut done| {
+                let outcome = publish(&repo, None).map(|mut done| {
                     done["why"] = json!(why);
                     done
                 });
@@ -710,7 +916,7 @@ pub fn push(dir: &Path, paced: bool) -> BayResult {
                     // No session records and no doctor verdict: nothing to publish.
                     break;
                 };
-                published = published_at(&repo.git, commit);
+                published = published_at(&repo.git, commit, &store);
                 pushes += 1;
                 if pushes >= MAX_ROUNDS {
                     break;
@@ -723,7 +929,7 @@ pub fn push(dir: &Path, paced: bool) -> BayResult {
     // An event while this pusher held the lock started no other: a summary out that no longer
     // says what the records say gets a successor, so no change is left unpublished.
     let now = unix_now();
-    let current = current_rows(&repo, now, window);
+    let current = current_rows(&repo, &store, now, window);
     if due(published.as_ref(), &current, now, window, keep_alive) != Due::UpToDate {
         start_pusher(dir);
     }
@@ -1065,7 +1271,7 @@ pub fn tips(git: &Git) -> Result<std::collections::BTreeMap<String, String>, Str
 
 #[cfg(test)]
 mod tests {
-    use super::{Due, Published, due, fold, names_change, rows_of};
+    use super::{Due, Published, doctor_for, due, fold, merged_rows, names_change, rows_of};
     use serde_json::json;
 
     #[test]
@@ -1228,6 +1434,82 @@ mod tests {
         // A row both leave out by its age changes nothing a reader sees.
         let aged = [row("s2", "c2", base + 790, "working")];
         assert_eq!(due(Some(&out), &aged, base + 900, 900, 150), Due::UpToDate);
+    }
+
+    /// A row of `session` holding `change`, written by the store `store` at Unix time `at`.
+    fn row_of(store: &str, session: &str, change: &str, at: u64) -> serde_json::Value {
+        let mut row = row(session, change, at, "working");
+        row["store"] = json!(store);
+        row
+    }
+
+    #[test]
+    fn a_write_replaces_its_own_stores_rows_and_keeps_every_fresh_row_of_another() {
+        // G1013: the summary out holds rows of stores "a" and "b", an ended row of "b", a row
+        // of "b" older than the 900 s window, and a row a bay before G1013 wrote (no store).
+        let base = crate::clock::unix_of("2026-12-02T12:00:00Z").unwrap();
+        let mut ended = row_of("b", "s-b-ended", "c4", base);
+        ended["state"] = json!("ended");
+        let mut untagged = row("s-old", "c5", base, "working");
+        untagged.as_object_mut().unwrap().remove("store");
+        let out = json!({"schema": "bay.live/1", "machine": "m", "sessions": [
+            row_of("a", "s-a1", "c1", base),
+            row_of("b", "s-b", "c2", base),
+            ended,
+            row_of("b", "s-b-stale", "c3", base - 1000),
+            untagged,
+        ]});
+        // Store "a" now records one session, on another change.
+        let own = vec![row_of("a", "s-a2", "c6", base + 10)];
+        let rows = merged_rows(own, Some(&out), "a", base + 20, 900);
+        let sessions: Vec<_> = rows.iter().map(|row| row["session"].clone()).collect();
+        assert_eq!(sessions, [json!("s-a2"), json!("s-b")], "{rows:?}");
+        assert_eq!(rows[1]["store"], "b", "{rows:?}");
+        // With no summary out, a write carries its own rows alone.
+        let own = vec![row_of("a", "s-a2", "c6", base + 10)];
+        assert_eq!(merged_rows(own, None, "a", base + 20, 900).len(), 1);
+    }
+
+    #[test]
+    fn a_store_with_no_sessions_never_replaces_the_verdict_of_a_store_with_them() {
+        // G1013: a runner's clone (no session records) and the agents' clone of one machine.
+        let verdict = |decision: &str| json!({"decision": decision});
+        let out = |of: serde_json::Value| json!({"schema": "bay.live/1", "doctor": verdict("ok"), "doctor_of": of});
+        let agents = out(json!({"store": "agents", "sessions": true}));
+        // The runner's verdict stays out of the summary; the agents' one is carried.
+        let (block, of) =
+            doctor_for(Some(verdict("blocked")), false, "runner", Some(&agents)).unwrap();
+        assert_eq!(block["decision"], "ok");
+        assert_eq!(of["store"], "agents");
+        // A store with sessions replaces any verdict, its own store's too.
+        let (block, of) =
+            doctor_for(Some(verdict("blocked")), true, "other", Some(&agents)).unwrap();
+        assert_eq!(
+            (block["decision"].clone(), of["sessions"].clone()),
+            (json!("blocked"), json!(true))
+        );
+        // A store with no sessions replaces a verdict of a store with none, or of a bay before
+        // G1013, or its own.
+        let runner = out(json!({"store": "runner2", "sessions": false}));
+        let old = json!({"schema": "bay.live/1", "doctor": verdict("ok")});
+        for summary in [&runner, &old] {
+            let (block, of) =
+                doctor_for(Some(verdict("blocked")), false, "runner", Some(summary)).unwrap();
+            assert_eq!(
+                (block["decision"].clone(), of["store"].clone()),
+                (json!("blocked"), json!("runner"))
+            );
+        }
+        let own = out(json!({"store": "runner", "sessions": true}));
+        let (block, _) = doctor_for(Some(verdict("blocked")), false, "runner", Some(&own)).unwrap();
+        assert_eq!(block["decision"], "blocked");
+        // Without a verdict of its own, a write carries the one out, or none.
+        let (block, of) = doctor_for(None, true, "agents2", Some(&agents)).unwrap();
+        assert_eq!(
+            (block["decision"].clone(), of["store"].clone()),
+            (json!("ok"), json!("agents"))
+        );
+        assert_eq!(doctor_for(None, true, "a", None), None);
     }
 
     #[test]
