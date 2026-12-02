@@ -12,7 +12,8 @@
 - No more than three changes that need a check pass one head.
 - Before, the batch left out every change that might pass, and those that could not waited for the next head.
 - With a footprint on every check, a busy line landed one change at a time.
-- When a batch fails, the runner writes a line as it checks each part of the batch, and one with the result and the next step.
+- When a batch fails, the runner writes a line as it checks each part of the batch.
+- Its last line gives the result and the next step.
 - Before, a search of an hour showed only "still running", and the runner looked stopped.
 
 ## 0.7.72
