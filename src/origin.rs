@@ -1128,7 +1128,9 @@ impl Tail {
         let path = dir.join(MIRROR_LAG);
         let writing = path.with_extension("new");
         let text = serde_json::to_string(&record).unwrap_or_default();
-        match std::fs::write(&writing, text).and_then(|()| std::fs::rename(&writing, &path)) {
+        let written =
+            std::fs::write(&writing, text).and_then(|()| crate::durable::rename(&writing, &path));
+        match written {
             Ok(()) => self.trunk.written = Some((kept, now)),
             Err(error) => eprintln!("bay origin: cannot write the trunk's lag: {error}"),
         }
