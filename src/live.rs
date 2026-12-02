@@ -634,7 +634,7 @@ const DOCTOR_REPUBLISH_S: u64 = 600;
 /// G314, for `bay doctor`: writes this machine's summary carrying `doctor`, its verdict, and
 /// pushes it, waiting for the push. Best effort: the outcome is kept as a live push's is, so a
 /// failure shows in doctor's `live` row, and it never changes doctor's result.
-pub fn publish_doctor(repo: &Repo, doctor: Value) {
+pub fn publish_doctor(repo: &Repo, doctor: &Value) {
     // G744 (a measurement, 2026-11-15: a machine ran `bay doctor` about once a minute, each
     // waiting on a push of its summary, 12 s at the median, for a verdict that never changed):
     // the verdict goes out when it changed, or when the one out is older than
@@ -658,7 +658,7 @@ pub fn publish_doctor(repo: &Repo, doctor: Value) {
     if same {
         return;
     }
-    let outcome = publish(repo, Some(&doctor));
+    let outcome = publish(repo, Some(doctor));
     if outcome.is_ok() {
         let held = json!({"verdict": said, "at": now}).to_string();
         let tmp = sent.with_extension(format!("{}.tmp", std::process::id()));

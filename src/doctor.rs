@@ -136,7 +136,7 @@ fn publish(dir: &Path, result: &BayResult) {
     let Ok(repo) = Repo::open(dir) else {
         return;
     };
-    crate::live::publish_doctor(&repo, verdict(result));
+    crate::live::publish_doctor(&repo, &verdict(result));
 }
 
 /// The role of this box, which names its Git floor (`DESIGN` § 15.2, `GIT-FEATURES` § 1).
