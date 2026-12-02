@@ -276,15 +276,15 @@ still waits while the origin sends it to the hosted remote; in `tail` mode only 
    the hosted remote first. What is live on one machine (leases, live rows, runner records) stays on
    the origin. A ref another writer moved there is logged `STRAY` and written over. An origin that
    tails stays tailing: setting `through` again does not move it back.
-6. Optional, when the hosted remote must never be on a landing's path: protect main on the hosted
+6. Optional, when the hosted remote must never be on a merge's path: protect main on the hosted
    remote so that only the origin may push it, then run `git config bay.upstreamMode mirror` in an
-   origin that tails. Main then lands on the origin alone, and the serve sends it to the hosted remote
+   origin that tails. A merge then moves main on the origin alone, and the serve sends it to the hosted remote
    in its next pass, as a fast-forward: no lease, no force. The serve no longer takes main from the
    hosted remote. A commit another writer put on the hosted main is logged `STRAY` and never written
    over: `bay doctor` in the origin is red (`UPSTREAM_BEHIND`), names the commit, and says how to
    bring it in through bay. A hosted main that lags is degraded past `bay.lagDegradedS` seconds (60)
    and red past `bay.lagRedS` (900). To go back to `tail`: when doctor's origin row shows
-   `trunk.lag_s` 0 and no landing runs, set `git config bay.upstreamMode tail`, then remove the file
+   `trunk.lag_s` 0 and no merge runs, set `git config bay.upstreamMode tail`, then remove the file
    `bay/mirror` in the origin.
 7. `bay doctor` in the origin names its hosted remote (never a credential in its URL), the mode it works
    in and the mode its config names, and goes red when its hook is missing.

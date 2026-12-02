@@ -1398,7 +1398,7 @@ impl Reason {
                 "Nothing was done: bay cannot reach main from here. Check the network and the access key."
             }
             Self::UpstreamBehind => {
-                "Landings go on, but the hosted copy of main is behind or holds work main does not. Ask whoever runs bay."
+                "Work still goes into main, but the hosted copy of main is behind or holds work main does not. Ask whoever runs bay."
             }
             Self::HooksMissing => {
                 "Not guarded yet: bay's safety settings are missing here. Run bay install."
