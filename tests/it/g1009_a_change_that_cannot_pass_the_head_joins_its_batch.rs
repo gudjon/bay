@@ -66,7 +66,7 @@ fn a_change_that_cannot_pass_the_head_joins_its_batch() {
         .unwrap()
         .1
         .clone();
-    let policy = "revision = 1\n\n[[check]]\nid = \"code\"\nenvironment = \"local\"\ncommand = \"scripts/bay-check code\"\nadapter = [\"scripts/bay-check\"]\nwhen_paths = [\"src/**\"]\nfootprint = \"observed\"\nexpected_minimum = 1\ntimeout_s = 120\n";
+    let policy = "revision = 1\n\n[policy]\nreuse_unsigned = true\n\n[[check]]\nid = \"code\"\nenvironment = \"local\"\ncommand = \"scripts/bay-check code\"\nadapter = [\"scripts/bay-check\"]\nwhen_paths = [\"src/**\"]\nfootprint = \"observed\"\nexpected_minimum = 1\ntimeout_s = 120\n";
     let files = vec![
         ("scripts/bay-check".to_owned(), script),
         (".bay/policy.toml".to_owned(), policy.to_owned()),

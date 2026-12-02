@@ -284,7 +284,7 @@ still waits while the origin sends it to the hosted remote; in `tail` mode only 
    over: `bay doctor` in the origin is red (`UPSTREAM_BEHIND`), names the commit, and says how to
    bring it in through bay. A hosted main that lags is degraded past `bay.lagDegradedS` seconds (60)
    and red past `bay.lagRedS` (900). To go back to `tail`: when doctor's origin row shows
-   `trunk.lag_s` 0 and no merge runs, set `git config bay.upstreamMode tail`, then remove the file
+   `main.lag_s` 0 and no merge runs, set `git config bay.upstreamMode tail`, then remove the file
    `bay/mirror` in the origin.
 7. `bay doctor` in the origin names its hosted remote (never a credential in its URL), the mode it works
    in and the mode its config names, and goes red when its hook is missing.

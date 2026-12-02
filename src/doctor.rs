@@ -990,9 +990,9 @@ fn origin_row(git: &Git, dir: &Path, report: &mut Report) -> Result<(), String> 
                 report.red(Reason::UpstreamBehind, Some(note));
                 row["state"] = json!("red");
                 row["recovery"] = json!(if row["trunk"]["stray"].is_string() {
-                    "take the commit the trunk's stray names into main through bay, or off the hosted remote's trunk; the tail then sends the trunk"
+                    "take the commit main.stray names into main through bay, or off the hosted remote's main; the tail then sends main"
                 } else {
-                    "check that bay host serve runs here and that the hosted remote takes its pushes (the trunk's refusal names why it did not)"
+                    "check that bay host serve runs here and that the hosted remote takes its pushes (main.refusal names why it did not)"
                 });
             }
         }

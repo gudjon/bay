@@ -116,7 +116,7 @@ fn a_trunk_another_writer_moved_on_the_hosted_remote_is_a_stray_never_written_ov
     assert_eq!(result["reason"], "UPSTREAM_BEHIND", "{result}");
     let origin_row = row(&result, "origin");
     assert_eq!(origin_row["state"], "red", "{result}");
-    assert_eq!(origin_row["trunk"]["stray"], theirs.as_str(), "{result}");
+    assert_eq!(origin_row["main"]["stray"], theirs.as_str(), "{result}");
     assert!(
         origin_row["recovery"]
             .as_str()
@@ -133,7 +133,7 @@ fn a_mirroring_origins_doctor_reads_the_hosted_trunks_lag() {
     let origin_row = row(&result, "origin");
     assert_eq!(origin_row["state"], "green", "{code} {result}");
     assert_eq!(origin_row["mode"], "mirror", "{result}");
-    assert_eq!(origin_row["trunk"]["lag_s"], 0, "{result}");
+    assert_eq!(origin_row["main"]["lag_s"], 0, "{result}");
 
     // A landing the hosted remote has not taken lags from the serve's last pass on.
     let (_, view) = test_box.start_and_edit(&repo);
@@ -146,7 +146,7 @@ fn a_mirroring_origins_doctor_reads_the_hosted_trunks_lag() {
     let origin_row = row(&result, "origin");
     assert_eq!(origin_row["state"], "degraded", "{result}");
     assert!(
-        origin_row["trunk"]["lag_s"].as_u64().unwrap() >= 2,
+        origin_row["main"]["lag_s"].as_u64().unwrap() >= 2,
         "{result}"
     );
     test_box.git_bare(&origin, &["config", "bay.lagRedS", "1"]);
@@ -163,7 +163,7 @@ fn a_mirroring_origins_doctor_reads_the_hosted_trunks_lag() {
     let (_, result) = doctor(&test_box, &origin);
     let origin_row = row(&result, "origin");
     assert_eq!(origin_row["state"], "green", "{result}");
-    assert_eq!(origin_row["trunk"]["lag_s"], 0, "{result}");
+    assert_eq!(origin_row["main"]["lag_s"], 0, "{result}");
 }
 
 #[test]
