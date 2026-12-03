@@ -84,6 +84,11 @@ pub const REGISTRY: &str = "refs/bay/registry";
 /// tails and removes it once it works through again. It is outside `refs/bay/`, so no mirror,
 /// tail or sweep of bay's refs moves it, and a peer reads it from the hosted remote.
 pub const ORIGIN_TAILS: &str = "refs/bay-origin/tails";
+/// G1028: `refs/bay/origin/lag` on a bay origin that mirrors: how far its hosted remote's trunk
+/// lags its own, the record `bay host serve` keeps in its git directory, as the message of a
+/// commit of the empty tree (`crate::origin`). The tail never sends it to the hosted remote, and
+/// a clone's status sweep brings it, so a reader on any box reads the lag.
+pub const ORIGIN_LAG: &str = "refs/bay/origin/lag";
 /// The refs of the temporary history repository a check with `inputs = ["history"]` reads
 /// (G267, `crate::check`): the base the candidate was merged onto, the candidate, and the
 /// change's revision. They exist only in that repository, in the check's scratch, and are never

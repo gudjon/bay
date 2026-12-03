@@ -16,6 +16,13 @@
 //! `fast_forward` (push with a lease, and a stray is written over); `serve_round`'s poll leaves
 //! out the trunk in `mirror` mode (take it, and the origin's landing is undone); `Tail::pass`
 //! keeps only sent refs in its state (keep all, and leaving `mirror` deletes the hosted trunk).
+//!
+//! G1028 (Landingbay B7): the serve publishes the trunk's lag at `refs/bay/origin/lag` on the
+//! origin, and a clone's `bay status` shows it as `detail.origin.main`, so no reader needs a
+//! process on the origin's box. The guards: `LOCAL` keeps the record from the tail (leave it out,
+//! and the hosted remote takes it); `Tail::publish_lag` (publish nothing, and the clone reads
+//! `unread`); `Plan::of` asks for the record (leave it out, and the clone reads `unread`);
+//! `Tail::clear_lag` (keep the record, and an origin back in `tail` still shows a lag).
 
 #![cfg(unix)]
 
@@ -29,6 +36,8 @@ use crate::support;
 use support::{TestBox, result_json, row};
 
 const MAIN: &str = "refs/heads/main";
+/// G1028: the origin's published record of the trunk's lag.
+const LAG: &str = "refs/bay/origin/lag";
 
 /// A fleet whose origin mirrors: (hosted, origin, repository).
 fn mirroring(test_box: &TestBox) -> (PathBuf, PathBuf, PathBuf) {
@@ -51,6 +60,13 @@ fn away(hosted: &Path) -> PathBuf {
 
 fn doctor(test_box: &TestBox, origin: &Path) -> (i32, serde_json::Value) {
     result_json(test_box.bay(origin).arg("doctor"))
+}
+
+/// G1028: the trunk's lag as a status read in the clone `repo` shows it.
+fn published(test_box: &TestBox, repo: &Path) -> serde_json::Value {
+    let (code, status) = result_json(test_box.bay(repo).arg("status"));
+    assert_eq!(code, 0, "{status}");
+    status["detail"]["origin"]["main"].clone()
 }
 
 #[test]
@@ -167,6 +183,35 @@ fn a_mirroring_origins_doctor_reads_the_hosted_trunks_lag() {
 }
 
 #[test]
+fn a_clone_reads_the_lag_its_mirroring_origin_published() {
+    let test_box = TestBox::new();
+    let (hosted, origin, repo) = mirroring(&test_box);
+    // The record stays on the origin: the tail never sends it.
+    assert!(value(&test_box, &origin, LAG).is_some());
+    assert_eq!(value(&test_box, &hosted, LAG), None);
+    let read = published(&test_box, &repo);
+    assert_eq!(read["name"], MAIN, "{read}");
+    assert_eq!(read["lag_s"], 0, "{read}");
+    assert!(read["stray"].is_null(), "{read}");
+
+    // A landing the hosted remote has not taken lags from the serve's last pass on.
+    let (_, view) = test_box.start_and_edit(&repo);
+    let gone = away(&hosted);
+    let (code, landed) = result_json(test_box.bay(&view).args(["merge", "--wait"]));
+    assert_eq!(code, 0, "{landed}");
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let read = published(&test_box, &repo);
+    assert!(read["lag_s"].as_u64().is_some_and(|lag| lag >= 2), "{read}");
+
+    // Sent, the origin publishes the lag at 0 again.
+    std::fs::rename(&gone, &hosted).unwrap();
+    serve_once(&test_box, &origin);
+    let read = published(&test_box, &repo);
+    assert_eq!(read["lag_s"], 0, "{read}");
+    assert_eq!(value(&test_box, &hosted, LAG), None);
+}
+
+#[test]
 fn an_origin_a_person_moves_back_to_tail_keeps_the_hosted_trunk() {
     let test_box = TestBox::new();
     let (hosted, origin, repo) = mirroring(&test_box);
@@ -179,6 +224,8 @@ fn an_origin_a_person_moves_back_to_tail_keeps_the_hosted_trunk() {
     std::fs::remove_file(origin.join("bay/mirror")).unwrap();
     let served = serve_once(&test_box, &origin);
     assert_eq!(served["detail"]["mode"], "tail", "{served}");
+    // G1028: an origin that no longer mirrors publishes no lag.
+    assert_eq!(value(&test_box, &origin, LAG), None);
     // The tail no longer sends the trunk, and never as a deletion.
     assert_eq!(value(&test_box, &hosted, MAIN), Some(trunk));
 

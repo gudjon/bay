@@ -24,7 +24,9 @@
 //!   serve` sends the trunk first in each tail pass, as a fast-forward with no lease and no force,
 //!   then bay's refs. A trunk another writer moved on the hosted remote is a STRAY: it is never
 //!   written over, the tail tries the trunk again after [`TRUNK_BACKOFF`], and `bay doctor` on the
-//!   origin is red (`UPSTREAM_BEHIND`). [`MIRROR_LAG`] holds how far the hosted trunk lags.
+//!   origin is red (`UPSTREAM_BEHIND`). [`MIRROR_LAG`] holds how far the hosted trunk lags, and
+//!   (G1028) the serve publishes it at [`names::ORIGIN_LAG`], which the tail never sends, so a
+//!   clone's `bay status` shows it as `detail.origin.main`.
 //!
 //! A fleet starts in `through` mode, which is safe while a peer that does not read `[origin]`
 //! still writes to the hosted remote, and moves to `tail` when `bay host serve` has mirrored no
@@ -95,8 +97,14 @@ const LARGE_FETCH: usize = 100;
 const LARGE_FETCH_TIMEOUT: Duration = Duration::from_secs(7200);
 /// The namespaces the origin owns in `tail` mode.
 const OWNED: [&str; 2] = [names::BAY, names::NOTES];
-/// Owned refs the origin keeps to itself: they say what is live on a machine now.
-const LOCAL: [&str; 3] = [names::LEASE, names::LIVE, names::EXECUTOR];
+/// Owned refs the origin keeps to itself: they say what is live on a machine now, or (G1028)
+/// how far the hosted remote lags the origin.
+const LOCAL: [&str; 4] = [
+    names::LEASE,
+    names::LIVE,
+    names::EXECUTOR,
+    names::ORIGIN_LAG,
+];
 /// Branches.
 const HEADS: &str = "refs/heads/";
 /// G1003: the mark of an origin in `mirror` mode (module docs), written once the tail state holds
@@ -110,6 +118,10 @@ const TRUNK_BACKOFF: Duration = Duration::from_secs(30);
 /// G1003: the longest a serving origin in `mirror` mode leaves [`MIRROR_LAG`] unwritten, so a
 /// doctor tells a stopped serve from a quiet one.
 const HEARTBEAT: Duration = Duration::from_secs(10);
+/// G1028: the longest a serving origin in `mirror` mode leaves [`names::ORIGIN_LAG`] unwritten.
+/// Each write there is a new commit, so it is written far less often than [`MIRROR_LAG`]; a
+/// reader whose `checked_s` is past this reads a serve that stopped.
+const LAG_PUBLISHED_EVERY: Duration = Duration::from_secs(300);
 /// G1003: a trunk lag past this many seconds makes doctor's origin row degraded (default 60).
 pub const LAG_DEGRADED_KEY: &str = "bay.lagDegradedS";
 /// G1003: a trunk lag past this many seconds makes doctor red, `UPSTREAM_BEHIND` (default 900).
@@ -885,6 +897,10 @@ struct TrunkTail {
     refusal: Option<String>,
     /// The record last written, and when.
     written: Option<(LagRecord, Instant)>,
+    /// G1028: the record last published at [`names::ORIGIN_LAG`], and when.
+    published: Option<(LagRecord, Instant)>,
+    /// G1028: whether a pass outside `mirror` mode removed [`names::ORIGIN_LAG`].
+    cleared: bool,
 }
 
 /// G1003: the record in [`MIRROR_LAG`].
@@ -914,6 +930,69 @@ fn read_lag(dir: &Path) -> Option<LagRecord> {
     serde_json::from_str(&text).ok()
 }
 
+/// G1028: writes `record`, checked now, as the message of a commit of the empty tree at
+/// [`names::ORIGIN_LAG`]: a commit, so a clone that fetches no blobs reads it.
+fn write_lag_ref(git: &Git, record: &LagRecord) -> Result<(), String> {
+    let mut record = record.clone();
+    record.checked = unix_now();
+    let message = serde_json::to_string(&record).map_err(|error| error.to_string())?;
+    let tree = git
+        .run_with(&["mktree"], &[], Some(b"".as_slice()))
+        .map_err(|error| error.message())?;
+    let envs = [
+        ("GIT_AUTHOR_NAME", "bay origin"),
+        ("GIT_AUTHOR_EMAIL", "origin@bay.invalid"),
+        ("GIT_COMMITTER_NAME", "bay origin"),
+        ("GIT_COMMITTER_EMAIL", "origin@bay.invalid"),
+    ];
+    let commit = git
+        .run_with(
+            &["commit-tree", &tree, "--no-gpg-sign", "-m", &message],
+            &envs,
+            None,
+        )
+        .map_err(|error| error.message())?;
+    git.run(&["update-ref", names::ORIGIN_LAG, &commit])
+        .map_err(|error| error.message())?;
+    Ok(())
+}
+
+/// G1028: brings [`names::ORIGIN_LAG`] from `repo`'s remote, or removes this store's copy when
+/// the remote holds none: a status read that does not sweep calls it.
+pub fn fetch_lag(repo: &crate::repo::Repo) {
+    let refspec = format!("+{0}*:{0}*", names::ORIGIN_LAG);
+    let _ = repo.git.run(&[
+        "fetch",
+        "-q",
+        "--no-tags",
+        "--prune",
+        repo.remote(),
+        &refspec,
+    ]);
+}
+
+/// G1028: the trunk's lag as this store last brought it from its origin's
+/// [`names::ORIGIN_LAG`], with `mine` the trunk this store holds, by the rule `bay doctor` reads
+/// on the origin ([`judge_lag`]): `None` when the store holds no record, `unread` with why when
+/// it holds one it cannot read.
+#[must_use]
+pub fn published_lag(git: &Git, mine: &str, now: u64) -> Option<Value> {
+    let commit = match git.ref_target(names::ORIGIN_LAG) {
+        Ok(found) => found?,
+        Err(error) => return Some(json!({"unread": error.message()})),
+    };
+    let read = git
+        .run(&["log", "-1", "--format=%B", &commit])
+        .map_err(|error| error.message())
+        .and_then(|text| {
+            serde_json::from_str::<LagRecord>(&text).map_err(|error| error.to_string())
+        });
+    Some(match read {
+        Ok(lag) => lag_row(&lag, Some(mine), now).0,
+        Err(why) => json!({"unread": format!("the origin's lag record {commit}: {why}")}),
+    })
+}
+
 impl Tail {
     /// Sends the hosted remote each tailed ref whose value it does not hold, by compare-and-swap
     /// on the value the origin last saw it hold. In `mirror` mode `trunk` names the trunk, sent
@@ -926,6 +1005,9 @@ impl Tail {
         url: &str,
         trunk: Option<&str>,
     ) -> Result<Tailed, String> {
+        if trunk.is_none() {
+            self.clear_lag(git);
+        }
         let tables = std::fs::read_to_string(dir.join("reftable").join("tables.list")).ok();
         let path = dir.join(TAIL_STATE);
         let kept = read_state(&path);
@@ -934,6 +1016,7 @@ impl Tail {
         if kept.is_some() && tables.is_some() && tables == self.seen && !waited {
             if trunk.is_some() {
                 self.keep_lag(dir, None);
+                self.publish_lag(git);
             }
             return Ok(Tailed::default());
         }
@@ -968,6 +1051,7 @@ impl Tail {
         write_state(&path, &state)?;
         if let Some(trunk) = trunk {
             tailed.trunk_lag_s = Some(self.note_trunk(dir, trunk, &origin, &state));
+            self.publish_lag(git);
         }
         sent?;
         tailed.pending = differences(&origin, &state, &self.refused).len();
@@ -1160,6 +1244,54 @@ impl Tail {
         match written {
             Ok(()) => self.trunk.written = Some((kept, now)),
             Err(error) => eprintln!("bay origin: cannot write the trunk's lag: {error}"),
+        }
+    }
+
+    /// G1028: publishes the record last kept in [`MIRROR_LAG`] at [`names::ORIGIN_LAG`], where a
+    /// clone's status sweep reads it: when it differs from the record last published, or that
+    /// one is [`LAG_PUBLISHED_EVERY`] old.
+    fn publish_lag(&mut self, git: &Git) {
+        let Some(record) = self
+            .trunk
+            .written
+            .as_ref()
+            .map(|(record, _)| record.clone())
+        else {
+            return;
+        };
+        let now = Instant::now();
+        let fresh = self
+            .trunk
+            .published
+            .as_ref()
+            .is_some_and(|(published, at)| {
+                *published == record && now.duration_since(*at) < LAG_PUBLISHED_EVERY
+            });
+        if fresh {
+            return;
+        }
+        match write_lag_ref(git, &record) {
+            Ok(()) => self.trunk.published = Some((record, now)),
+            Err(why) => eprintln!("bay origin: cannot publish the trunk's lag: {why}"),
+        }
+    }
+
+    /// G1028: removes [`names::ORIGIN_LAG`] once per serve outside `mirror` mode, so no reader
+    /// takes the lag of an origin that no longer mirrors as current.
+    fn clear_lag(&mut self, git: &Git) {
+        if std::mem::replace(&mut self.trunk.cleared, true) {
+            return;
+        }
+        let removed = match git.ref_target(names::ORIGIN_LAG) {
+            Ok(Some(_)) => git.run(&["update-ref", "-d", names::ORIGIN_LAG]).map(drop),
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = removed {
+            eprintln!(
+                "bay origin: cannot remove the trunk's lag record: {}",
+                error.message()
+            );
         }
     }
 }
@@ -1387,6 +1519,23 @@ fn judge_lag(
             Lagging::Degraded,
         );
     };
+    let (row, lag_s, checked_s) = lag_row(lag, mine, now);
+    let lagging = if lag.stray.is_some() {
+        Lagging::Red("the hosted remote's trunk holds a commit the origin's trunk does not")
+    } else if lag_s > red_s {
+        Lagging::Red("the hosted remote's trunk lags the origin's")
+    } else if lag_s > degraded_s || checked_s > degraded_s {
+        Lagging::Degraded
+    } else {
+        Lagging::No
+    };
+    (row, lagging)
+}
+
+/// The trunk fields of a lag row for `lag`, `mine` the origin's trunk as the reader holds it,
+/// with the lag and how long ago the tail passed, in seconds. A trunk that moved since the record
+/// was written lags from the record's pass on.
+fn lag_row(lag: &LagRecord, mine: Option<&str>, now: u64) -> (Value, u64, u64) {
     let behind = mine != lag.hosted.as_deref();
     let lag_s = if behind {
         now.saturating_sub(lag.behind_since.unwrap_or(lag.checked))
@@ -1401,16 +1550,7 @@ fn judge_lag(
         "stray": lag.stray,
         "refusal": lag.refusal,
     });
-    let lagging = if lag.stray.is_some() {
-        Lagging::Red("the hosted remote's trunk holds a commit the origin's trunk does not")
-    } else if lag_s > red_s {
-        Lagging::Red("the hosted remote's trunk lags the origin's")
-    } else if lag_s > degraded_s || checked_s > degraded_s {
-        Lagging::Degraded
-    } else {
-        Lagging::No
-    };
-    (row, lagging)
+    (row, lag_s, checked_s)
 }
 
 /// A URL as bay shows it: without the credentials it may carry.

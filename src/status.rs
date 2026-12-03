@@ -629,6 +629,12 @@ fn read_sections(
                 })
             })
         });
+        // G1028: how far the hosted remote lags the origin's trunk, as the origin published it.
+        let origin = scope.spawn(move || {
+            timed("origin", || {
+                fleet(|| Value::Null, &|| origin_lag(repo, trunk))
+            })
+        });
         // The reader's own talks: a read in a view names what it owes as a listing does.
         let talks = scope.spawn(move || timed("talks", || talk_rows(repo)));
         let unattributed = scope.spawn(move || {
@@ -675,6 +681,7 @@ fn read_sections(
             red: joined(red_now),
             targets: joined(targets),
             flow: joined(flow),
+            origin: joined(origin),
             talks: joined(talks),
             unattributed: joined(unattributed),
             hold: joined(hold),
@@ -724,11 +731,25 @@ struct Sections {
     red: (Value, Value),
     targets: Value,
     flow: Value,
+    origin: Value,
     talks: Value,
     unattributed: Value,
     hold: Option<crate::hold::Hold>,
     not_linear: Vec<Value>,
     wake_failing: Option<Value>,
+}
+
+/// G1028: `detail.origin`: the trunk's lag (`main`) as the store's origin published it, `trunk`
+/// the trunk this read holds; `unread` when the store names an origin but holds no record; null
+/// when it names none and holds none.
+fn origin_lag(repo: &Repo, trunk: &str) -> Value {
+    match crate::origin::published_lag(&repo.git, trunk, crate::live::unix_now()) {
+        Some(main) => json!({"main": main}),
+        None if repo.config.origin.is_some() => json!({
+            "unread": "the store holds no lag record from its origin: the origin does not mirror, or its serve publishes none"
+        }),
+        None => Value::Null,
+    }
 }
 
 /// What a section's thread returned; a panic in it is this thread's.
@@ -886,6 +907,11 @@ fn fetch_all(repo: &Repo, named: Option<String>) -> Result<Refreshed, String> {
             scope.spawn(|| crate::lane::fetch(repo));
             // Red, flakes, post checks and targets judge the evidence notes: fetched once here.
             scope.spawn(|| repo.fetch_evidence_once(&crate::signing::Keys::load(&repo.git)));
+            // G1028: the trunk's lag as the store's origin published it: one more round trip,
+            // so only for a store whose config names an origin.
+            if repo.config.origin.is_some() {
+                scope.spawn(|| crate::origin::fetch_lag(repo));
+            }
         }
         (
             chains
@@ -953,6 +979,9 @@ impl Plan {
         refspecs.extend(crate::queue::refspecs());
         // G787: and the holders' leases, which say whether an operation's holder is alive.
         refspecs.push(crate::lease::refspec());
+        // G1028: the trunk's lag as the origin published it, asked by its name as a prefix, so a
+        // remote that holds none (no origin, or one that does not mirror) fails no sweep.
+        refspecs.push(format!("+{0}*:{0}*", crate::names::ORIGIN_LAG));
         // Each target is asked by its name as a prefix, so one the remote no longer holds fails
         // no sweep: it is named as a prune of its copy. A ref that shares the prefix is never
         // taken.
@@ -1428,6 +1457,9 @@ fn settle_swept(
     for (_, local) in targets {
         updates.extend(swept.taken(local, |name, _| name == local));
     }
+    // G1028: the origin's lag record, removed here when the origin removed it.
+    let lag = crate::names::ORIGIN_LAG;
+    updates.extend(swept.taken(lag, |name, _| name == lag));
     sweep::apply(&first.git, &updates);
     // G921: a chain the remote no longer holds, which its shard index records, moved into the
     // shard: it goes from this store too, so a listing reads only live chains. The sweep asks
@@ -1596,6 +1628,13 @@ fn listing(
     }
     if let (Some(detail), Some(hold)) = (result.detail.as_mut(), sections.hold) {
         detail["hold"] = hold.to_json();
+    }
+    // G1028: shown only when the store names an origin or holds its record, and never in a read
+    // of one change, so other reads keep their size.
+    if let Some(detail) = result.detail.as_mut()
+        && !sections.origin.is_null()
+    {
+        detail["origin"] = sections.origin;
     }
     // G619: every read names how old its view of the remote is. G1015 (BACKLOG 436): a read
     // whose fetch failed names the store's last sweep, an upper bound on that age (a fetch since
