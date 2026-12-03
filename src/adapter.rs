@@ -1076,6 +1076,7 @@ fn run_check(
             turn: None,
             rerun: &[],
             retry: 0,
+            may_lack: &[],
         },
         PRODUCER,
         &limits,

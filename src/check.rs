@@ -53,13 +53,20 @@ pub struct Candidate<'a> {
     /// for a test of the adapter: the request then has no `turn`.
     pub turn: Option<&'static str>,
     /// G540: a red post check's run on main's tip names the units that failed in the red's
-    /// newest failing record, sorted: the request's `rerun`. Empty for every other run, and the
-    /// request then has no `rerun`. A retry's `rerun` is the units its previous run failed.
+    /// newest failing record, sorted: the request's `rerun`. A retry's `rerun` is the units its
+    /// previous run failed; a first run of a check main's red holds names the units the red
+    /// failed (G815); a check's run on the base names those and each unit the candidate's run
+    /// failed (G1026). Empty for every other run, and the request then has no `rerun`.
     pub rerun: &'a [String],
     /// 0.6.6: 0 for a check's first run; for a rerun after a `product_failure` that named its
     /// failed units, the rerun's number (1 for the first): the request's `retry`. The adapter
     /// may then run `rerun` alone ([`retry_of`]).
     pub retry: u32,
+    /// G1026: the units of `rerun` a result may leave out, sorted: one it reports neither as a
+    /// unit nor in `plan.gone` is a unit the tree does not have, not one the run did not answer.
+    /// A check's run on the base names the units the candidate's run failed and main's red did
+    /// not: the candidate may add a unit the base lacks (N-3). Empty for every other run.
+    pub may_lack: &'a [String],
 }
 
 /// The change behind a candidate, as its check request names it (`INTERFACES` § 3).
@@ -2267,11 +2274,24 @@ fn base_answer(
     (base, on_base): (&Baseline, &mut Vec<EvidenceRecord>),
 ) -> Result<(Result<EvidenceRecord, String>, Option<String>), String> {
     // G815: the base answers the units main's red failed too, so a candidate that still fails
-    // them is judged no worse than main.
+    // them is judged no worse than main. G1026 (BACKLOG 460; a fleet finding, 2026-12-03: a
+    // batch failed one unit that was red on main since an earlier landing; the base's run
+    // selected the tests of the base's own diff, which held none of that unit's, so the unit
+    // counted as new and a bisect refused an innocent member): it answers each unit the
+    // candidate's run failed as well, whatever the base's own diff selects. The base may lack
+    // such a unit, so its run may leave one out ([`Candidate::may_lack`]).
     let asked = asked_of(limits, entry);
+    let mut rerun: Vec<String> = asked.iter().chain(failing).cloned().collect();
+    rerun.sort();
+    rerun.dedup();
+    let may_lack: Vec<String> = failing
+        .iter()
+        .filter(|id| !asked.contains(id))
+        .cloned()
+        .collect();
     let mut passed_elsewhere = None;
     let inputs = (policy, candidate, entry, base.commit.as_str());
-    let wanted = (producer, asked, failing);
+    let wanted = (producer, rerun.as_slice(), failing);
     if let Some(record) = base_record(
         on_base.iter().chain(&base.records),
         inputs,
@@ -2330,8 +2350,9 @@ fn base_answer(
         policy_provenance: candidate.policy_provenance,
         inputs: candidate.inputs,
         turn: None,
-        rerun: asked,
+        rerun: &rerun,
         retry: 0,
+        may_lack: &may_lack,
     };
     let (mut judged, ran) = run_once(
         git,
@@ -2373,21 +2394,20 @@ fn base_answer(
 
 /// N-3: the first of `records` that answers check `entry` on the base `base` for a
 /// candidate's run that failed `failing` ([`base_answer`]): it answers under exact inputs
-/// ([`answers_on_base`]) and answers the units `asked` again, and `producer` made it, or
-/// it fails each of `failing` (G957). A record of another producer that passes one of them is
-/// named in `passed_elsewhere`.
+/// ([`answers_on_base`]) and answers each unit of `rerun`, those a run of the base here is
+/// asked, and `producer` made it, or it fails each of `failing` (G957). A record of another
+/// producer that passes one of them is named in `passed_elsewhere`.
 fn base_record<'r>(
     records: impl IntoIterator<Item = &'r EvidenceRecord>,
     (policy, candidate, entry, base): (&Policy, &Candidate, &CheckEntry, &str),
-    (producer, asked, failing): (&str, &[String], &[String]),
+    (producer, rerun, failing): (&str, &[String], &[String]),
     passed_elsewhere: &mut Option<String>,
 ) -> Option<&'r EvidenceRecord> {
     for record in records {
-        // G1010: a post run may have run fewer units than a run of the base here would, so it
-        // answers only a failure it ran.
-        if !answers_on_base(record, policy, candidate, entry, base)
-            || !answers_units(record, asked)
-            || (post_run(record) && !answers_units(record, failing))
+        // G1010, G1026: a post run, and the base's own landing, ran what their own changed
+        // paths selected, which may hold none of the units the candidate failed: a record
+        // answers only the units it ran or names gone.
+        if !answers_on_base(record, policy, candidate, entry, base) || !answers_units(record, rerun)
         {
             continue;
         }
@@ -2611,8 +2631,10 @@ struct Place<'a> {
 /// - `git`: only for a check with `inputs = ["history"]` ([`History`]): `{"dir", "object_dir",
 ///   "alternates"?, "refs": {"base", "candidate", "revision"?}}`, so that
 ///   `GIT_DIR=<dir> git log <base>` reads the repository's history, and no write reaches it.
-/// - `rerun`: only on the post run of a red check on main's tip (G540): the ids of the units
-///   that failed in the red's newest failing record. An adapter runs those units as well as the
+/// - `rerun`: on the post run of a red check on main's tip (G540): the ids of the units that
+///   failed in the red's newest failing record; on a check's run on the base of a candidate
+///   that failed (N-3, G1026): those and the units the candidate failed, of which a unit the
+///   result leaves out is one the base does not have. An adapter runs those units as well as the
 ///   ones `changed_paths` reach, and names each one it no longer has in its result's
 ///   `plan.gone`, never dropping one silently. A result that reports a requested unit neither
 ///   among its `checks` nor in `plan.gone` is `unknown`, whatever its other units say: a run that
@@ -3099,11 +3121,24 @@ fn judge(result: &CheckResult, entry: &CheckEntry, candidate: &Candidate) -> Jud
     let failed = units
         .iter()
         .any(|unit| unit.verdict == Verdict::ProductFailure);
-    let mut judged = judge_units(result, entry, units, (candidate.rerun, candidate.retry > 0));
+    // G1026: a unit of `may_lack` that the result leaves out is one the tree does not have.
+    let required: Vec<String> = candidate
+        .rerun
+        .iter()
+        .filter(|id| !candidate.may_lack.contains(id))
+        .cloned()
+        .collect();
+    let mut judged = judge_units(result, entry, units, (&required, candidate.retry > 0));
+    // G1026: a unit of `may_lack` the result leaves out is gone from this tree as well, so the
+    // record answers it for the next candidate that fails it.
     judged.gone = candidate
         .rerun
         .iter()
-        .filter(|id| result.plan.gone.contains(id))
+        .filter(|id| {
+            result.plan.gone.contains(id)
+                || (candidate.may_lack.contains(id)
+                    && !result.checks.iter().any(|unit| &unit.id == *id))
+        })
         .cloned()
         .collect();
     if failed {
@@ -3794,6 +3829,7 @@ printf '{"schema":"bay.check.result/1","exercised":{"commit":"%s","tree":"%s"},"
                 turn: None,
                 rerun: &[],
                 retry: 0,
+                may_lack: &[],
             };
             let limits = Limits {
                 budget: None,

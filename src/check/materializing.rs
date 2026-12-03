@@ -133,6 +133,7 @@ fn run_with(
         turn: None,
         rerun: &[],
         retry: 0,
+        may_lack: &[],
     };
     let limits = Limits {
         budget,

@@ -10158,6 +10158,7 @@ fn run_policy(
                 turn: Some(if ctx.ahead_of_turn { "ahead" } else { "head" }),
                 rerun: &[],
                 retry: 0,
+                may_lack: &[],
             },
             &producer,
             &check::Limits {

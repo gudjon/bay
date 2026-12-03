@@ -38,7 +38,7 @@ use support::{TestBox, check_files, result_json};
 
 /// A shell line that prints a `bay.check.result/1` with `units`, each (id, verdict); a unit
 /// that does not pass says why (`<id> broke`).
-fn result_of(units: &[(&str, &str)]) -> String {
+pub(crate) fn result_of(units: &[(&str, &str)]) -> String {
     let count = units.len();
     let checks: Vec<String> = units
         .iter()
@@ -87,7 +87,7 @@ fn trunk(
 }
 
 /// The records on `tree` in the remote, of this box's producer.
-fn records_on(test_box: &TestBox, remote: &Path, tree: &str) -> Vec<Value> {
+pub(crate) fn records_on(test_box: &TestBox, remote: &Path, tree: &str) -> Vec<Value> {
     let notes = test_box.git_bare(
         remote,
         &["notes", "--ref=refs/notes/bay/evidence/local", "show", tree],
