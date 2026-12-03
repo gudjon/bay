@@ -1338,6 +1338,20 @@ impl<'a> Ctx<'a> {
         pushed
     }
 
+    /// G1012: this process's head, to ride another push ([`crate::queue::Riders`]), leased as
+    /// [`Ctx::push_chain`] leases it.
+    fn chain_riders(&self) -> crate::queue::Riders {
+        let name = change_ref(&self.id);
+        crate::queue::Riders {
+            leases: self
+                .pushed_head
+                .iter()
+                .map(|expected| format!("--force-with-lease={name}:{expected}"))
+                .collect(),
+            refspecs: vec![format!("{}:{name}", self.head)],
+        }
+    }
+
     /// [`Ctx::push_chain`], carrying the evidence notes of [`Ctx::evidence_rides`] in the same
     /// atomic push (BACKLOG 92: one round trip, not two). A refused push falls back to the
     /// order it stands for: the notes alone ([`push_evidence`], whose refusal is this
@@ -6149,7 +6163,8 @@ fn journaled<T>(ctx: &Ctx, judge: impl FnOnce() -> T) -> T {
 }
 
 /// Holds a place in the queue: reserves one if the operation has none, gives up ownership so
-/// no lease must expire before the head reaches it, and reports the position.
+/// no lease must expire before the head reaches it, and reports the position. G1012: the
+/// change's `queued` record rides the push of a new place ([`join_with_record`]).
 fn enqueue(
     ctx: &mut Ctx,
     op_id: &str,
@@ -6159,18 +6174,14 @@ fn enqueue(
     let signer = ctx.executor_signer().ok().flatten();
     let mut queue = crate::queue::Queue::read_shared(ctx.repo)?;
     if queue.of(op_id).is_none() {
-        crate::queue::join(ctx.repo, signer.as_ref(), op_id, &ctx.id)?;
-        queue = crate::queue::Queue::read(ctx.repo)?;
+        queue = join_with_record(ctx, signer.as_ref(), op_id, revision)?;
     }
     let entry = queue
         .of(op_id)
         .cloned()
         .ok_or("the queue reservation vanished")?;
-    let op = ctx.op_mut(op_id);
-    if op.state != OpState::Admitted || op.owner.is_some() {
-        op.state = OpState::Admitted;
-        op.owner = None;
-        op.outcome = Some(Reason::Queued.code().to_owned());
+    if !waits_in_line(ctx.op(op_id)) {
+        mark_queued(ctx.op_mut(op_id));
         ctx.save(revision, None, &format!("queued {op_id} at {}", entry.seq))?;
         ctx.push_chain();
     }
@@ -6196,6 +6207,65 @@ fn enqueue(
         }));
     result.waiting_for = Some("queue".to_owned());
     Ok(result)
+}
+
+/// Whether `op`'s record says it waits in line, held by no one.
+fn waits_in_line(op: &Operation) -> bool {
+    op.state == OpState::Admitted && op.owner.is_none()
+}
+
+/// Records that `op` waits in line: admitted, held by no one.
+fn mark_queued(op: &mut Operation) {
+    op.state = OpState::Admitted;
+    op.owner = None;
+    op.outcome = Some(Reason::Queued.code().to_owned());
+}
+
+/// G1012 (BACKLOG 434; a fleet measurement, 2026-12-02: a push to the fleet's host took about 7 s
+/// whatever it carried, and a join took two, its place and then its change's `queued` record):
+/// joins the line with the change's `queued` record, when one is owed, in the push of the new
+/// place. A refused push takes neither: the record goes back, and [`enqueue`] writes it with the
+/// place the join got, as before. Returns the queue as the join read it after its push.
+///
+/// A place the join gives back as a duplicate of an earlier one (§ 6) leaves the record naming the
+/// later place's number, as a `queued` record written before the duplicate was seen always has.
+fn join_with_record(
+    ctx: &mut Ctx,
+    signer: Option<&Signer>,
+    op_id: &str,
+    revision: &str,
+) -> Result<crate::queue::Queue, String> {
+    let repo = ctx.repo;
+    let change = ctx.id.clone();
+    let before = ctx.head.clone();
+    let was = ctx.op(op_id).clone();
+    // A batch member's chain waits for its batch's push, and a chain carrying evidence or a
+    // landing's records pushes them its own way: those join as before.
+    let rides = !waits_in_line(&was)
+        && ctx.online
+        && ctx.push_mode == PushMode::Now
+        && ctx.evidence_rides.is_none()
+        && ctx.riding_from.is_none();
+    let mut wrote = false;
+    let mut ride = |seq: u64| -> Result<Option<crate::queue::Riders>, String> {
+        if !rides {
+            return Ok(None);
+        }
+        mark_queued(ctx.op_mut(op_id));
+        ctx.save(revision, None, &format!("queued {op_id} at {seq}"))?;
+        wrote = true;
+        Ok(Some(ctx.chain_riders()))
+    };
+    let joined = crate::queue::join_riding(repo, signer, op_id, &change, None, Some(&mut ride));
+    if joined.as_ref().is_ok_and(|joined| joined.rode) {
+        ctx.took();
+    } else {
+        if wrote {
+            ctx.withdraw(&before);
+        }
+        *ctx.op_mut(op_id) = was;
+    }
+    joined.map(|joined| joined.queue)
 }
 
 /// NEW-2, NEW-10 (`crate::throughput`): an operation that holds a place behind the queue's head
@@ -6957,9 +7027,12 @@ fn claim(
     let waiting = op.unavailable.is_some();
     let held =
         op.owner.is_some() && matches!(op.state, OpState::Running | OpState::Checked) && !waiting;
+    // BACKLOG 437: a lease this runner's own earlier process left holds nothing against it.
+    let restarted = held && crate::lease::earlier_process(&ctx.repo.git, &id, op, &name);
     // Another process holds the operation: take it over only once its lease expired, on this
-    // process's own clock. A restarted supervisor watches a full lease again. A holder whose
-    // executor key the registry revoked holds no lease (§ 10a).
+    // process's own clock, or at once when the lease is this runner's earlier process's. Any
+    // other restarted runner watches a full lease again. A holder whose executor key the
+    // registry revoked holds no lease (§ 10a).
     let quiet = holder_lease(
         &ctx.repo.config,
         ctx.find_op(op_id).and_then(|op| op.owner.as_deref()),
@@ -6974,7 +7047,7 @@ fn claim(
             AfterRelease::Stands => {}
         }
     }
-    if held && !holder_revoked(ctx, op_id)? && !lease_expired(ctx, quiet) {
+    if held && !restarted && !holder_revoked(ctx, op_id)? && !lease_expired(ctx, quiet) {
         let mut result = BayResult::new(Decision::Ok).with_change(&id).with_op(op_id);
         result.state = Some("running".to_owned());
         let (owner, epoch) = ctx
@@ -7020,7 +7093,12 @@ fn claim(
             op.state = OpState::Running;
         }
         let epoch = op.epoch;
-        let message = format!("claim {op_id} epoch {epoch} by {name} (process {nonce})");
+        let after = if restarted {
+            ", after its earlier process"
+        } else {
+            ""
+        };
+        let message = format!("claim {op_id} epoch {epoch} by {name} (process {nonce}{after})");
         let before = ctx.head.clone();
         if ctx.save_cas(revision, None, &message)? {
             kill_point("before-claim-push");
@@ -11922,7 +12000,11 @@ fn candidate_message(
 ) -> String {
     let message = bay_message(ctx, revision, request_id, candidate_id, registry_id);
     let config = &ctx.repo.config;
-    let reserved = [config.intent_trailer(), config.actor_trailer()];
+    let reserved = [
+        config.intent_trailer(),
+        config.actor_trailer(),
+        config.requester_trailer(),
+    ];
     let Ok(Some((text, trailers))) =
         crate::change::agent_message(&ctx.repo.git, revision, &reserved)
     else {
@@ -11967,7 +12049,7 @@ fn bay_message(
     let config = &ctx.repo.config;
     let record = &ctx.record;
     format!(
-        "{reference}: change {id}\n\nChange-Id: {id}\nRevision-Id: {revision}\nRequest-Id: {request_id}\nCandidate-Id: {candidate_id}\nRegistry-Id: {registry_id}\nBay-Epoch: {epoch}\n{intent_key}: {reference}@{intent_revision}\n{actor_key}: {actor}\nBay-Session: {session}\n{supersedes}{reverts}{fixes}{after}",
+        "{reference}: change {id}\n\nChange-Id: {id}\nRevision-Id: {revision}\nRequest-Id: {request_id}\nCandidate-Id: {candidate_id}\nRegistry-Id: {registry_id}\nBay-Epoch: {epoch}\n{intent_key}: {reference}@{intent_revision}\n{actor_key}: {actor}\n{requester}Bay-Session: {session}\n{supersedes}{reverts}{fixes}{after}",
         reference = record.intent.reference,
         id = ctx.id,
         intent_key = config.intent_trailer(),
@@ -11988,6 +12070,10 @@ fn bay_message(
             .map_or_else(String::new, |fixed| format!("Fixes: {fixed}\n")),
         after = crate::after::trailers(&record.after),
         actor = record.actor.name,
+        // BACKLOG 438: the person the change was done for, when its start named one.
+        requester = record.requester.as_ref().map_or_else(String::new, |who| {
+            format!("{}: {who}\n", config.requester_trailer())
+        }),
         session = record.actor.session,
     )
 }
@@ -13504,6 +13590,20 @@ fn answers_of(
         {
             row[FAILED_UNITS] = json!(units);
         }
+        // G1014: the producers that passed it and those that failed it, for the red judgement
+        // alone: a pass and a failure that share no producer may be two machines, not a merge.
+        if recorded && matches!(state, "pass" | "flaky" | "product_failure") {
+            for (field, verdict) in [
+                (PASSED_BY, evidence::Verdict::Pass),
+                (FAILED_BY, evidence::Verdict::ProductFailure),
+            ] {
+                let names =
+                    evidence::producers_of(&records, &id, &policy.manifest_digest, key, verdict);
+                if !names.is_empty() {
+                    row[field] = json!(names);
+                }
+            }
+        }
         out.push(row);
     }
     Ok(out)
@@ -13518,6 +13618,12 @@ pub const RERUN_DUE: &str = "rerun_due";
 /// answers `flaky` or `product_failure`: the units its failures failed
 /// ([`evidence::failed_units`]). Absent when a failure names no unit.
 pub const FAILED_UNITS: &str = "failed_units";
+
+/// G1014: the answer row fields, on a row the red judgement reads, of the producers whose
+/// records passed the check and of those whose records failed it
+/// ([`evidence::producers_of`]). Absent when none did.
+pub const PASSED_BY: &str = "passed_by";
+pub const FAILED_BY: &str = "failed_by";
 
 /// The compact terminal record that outlives the drafts (§ 9a). Written once per operation.
 fn write_terminal(

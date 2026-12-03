@@ -5,10 +5,17 @@
 //! command run in a view records in the store it shares. G893: the line also says what the
 //! command wrote: how it chose its output, and its bytes on stdout and stderr. G1001 (a reader,
 //! 2026-11-30: how stale each status read was could be read only by joining saved answers to
-//! sweep times): the line also carries the answer's `stale_s`.
+//! sweep times): the line also carries the answer's `stale_s`. G1015 (BACKLOG 436: 17 of 23
+//! status lines a day named no age, each a `bay status --all`): the fleet map names its age as
+//! `fetch_age_s`, and its line carries that as `stale_s`. BACKLOG 434 part B (a reading,
+//! 2026-12-02: a merged `bay merge` made p50 10 fetches, and no line said which refs they read):
+//! the line names its network Git time by command and the ref families each call named
+//! (`network_by_refs`).
 //!
 //! Guard to mutate: in `src/main.rs`, drop the call of `spent` before the result is rendered, and
-//! no line is written. Mutate `stale_s` to `None` in `spent`, and the `stale_s` test fails.
+//! no line is written. Mutate `stale_s` to `None` in `spent`, and the `stale_s` test fails. Drop
+//! the `fetch_age_s` arm of `stale_of` in `src/spent.rs`, and the fleet map test fails. Drop the
+//! `PROCESS_FAMILIES` count in `record_time` (`src/git.rs`), and the first test fails.
 
 use crate::support;
 
@@ -65,7 +72,26 @@ fn a_status_and_a_start_in_a_view_each_record_one_line_in_the_store() {
         );
         assert!(line["slowest"].is_array(), "{line}");
         assert_eq!(line["retried"], serde_json::json!([]), "{line}");
+        for call in line["network_by_refs"].as_array().unwrap() {
+            let named = call[0].as_str().unwrap();
+            assert!(
+                ["fetch ", "push ", "ls-remote "]
+                    .iter()
+                    .any(|command| named.starts_with(command)),
+                "{line}"
+            );
+            assert!(call[1].is_u64() && call[2].as_u64() > Some(0), "{line}");
+        }
     }
+    // AND the first status, which fetched, names its fetches by the refs they read
+    let first = new[0]["network_by_refs"].as_array().unwrap();
+    assert!(
+        first.iter().any(|call| call[0]
+            .as_str()
+            .is_some_and(|named| named.starts_with("fetch "))),
+        "{}",
+        new[0]
+    );
 }
 
 #[test]
@@ -130,4 +156,27 @@ fn a_status_line_carries_the_age_of_the_view_its_answer_was_read_from() {
     assert_eq!(&status_line["stale_s"], stale, "{status_line}");
     assert_eq!(start_line["command"], "start", "{start_line}");
     assert!(start_line["stale_s"].is_null(), "{start_line}");
+}
+
+#[test]
+fn a_fleet_map_line_carries_the_age_of_its_fetch() {
+    let test_box = TestBox::new();
+    let repo = test_box.repo_any("repo");
+    test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &unchecked_files());
+    let common = repo.join(".git");
+    // GIVEN a store whose status fetched the fleet's refs
+    test_box.bay_ok(&repo, &["status"]);
+
+    // WHEN the fleet map reads the store as that fetch left it
+    let map = test_box.bay_ok(&repo, &["status", "--all"]);
+
+    // THEN its line carries the map's age of its fetch as stale_s
+    let age = &map["detail"]["fetch_age_s"];
+    assert!(age.is_u64(), "{map}");
+    let recorded = lines(&common);
+    let [.., map_line] = recorded.as_slice() else {
+        panic!("{recorded:?}");
+    };
+    assert_eq!(map_line["command"], "status", "{map_line}");
+    assert_eq!(&map_line["stale_s"], age, "{map_line}");
 }

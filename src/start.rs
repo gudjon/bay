@@ -1604,6 +1604,7 @@ fn create(
         },
         actor: me.clone(),
         actor_source: Some(actor_source()),
+        requester: crate::change::requester(),
         base_first: base.to_owned(),
         base: base.to_owned(),
         observed_remote: base.to_owned(),
@@ -1820,6 +1821,8 @@ fn adopt_or_refuse(
         }
         record.actor = me.clone();
         record.actor_source = Some(actor_source());
+        // BACKLOG 438: the requester follows the actor that holds the change.
+        record.requester = crate::change::requester();
         if record.state == ChangeState::Abandoned {
             record.state = ChangeState::Open;
         }

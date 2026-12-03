@@ -76,6 +76,9 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
     );
     // Named before it pins its binary, so an update between the two keeps this version's file.
     let _presence = Presence::hold();
+    // BACKLOG 437: the process names itself as it starts, so its leases name it, and a lease its
+    // earlier process left reads as that process's (`crate::lease::earlier_process`).
+    let _ = crate::lease::process();
     crate::update::pin_own_binary();
     // The supervisor's own sightings of queue heads, on its monotonic clock (§ 6).
     let mut heads: HashMap<u64, HeadSighting> = HashMap::new();

@@ -1704,20 +1704,33 @@ impl Git {
     /// 2026-10-30: a runner's red judgement took 682 s with its thread on a CPU for 12 s; its
     /// evidence read asked for each note at every depth of the notes tree, and each name absent
     /// from the tree cost a `rev-parse` of its own, about 27,000 of them): the `<rev>:<path>`
-    /// names of one rev are resolved by one `ls-tree` a chunk. A listing that fails resolves its
-    /// names one at a time, as any other name is.
+    /// names of one rev are resolved by one `ls-tree` a chunk. G1018 (a fleet finding,
+    /// 2026-12-02: a runner's pass took about 130 s, and 80 s of it went to 12,039 `rev-parse`
+    /// processes, one for each ref of the changes its compaction moved that the store does not
+    /// hold): full ref names are resolved by one `for-each-ref` a chunk ([`Git::refs_at`]). A
+    /// listing that fails resolves its names one at a time, as any other name is.
     fn resolve_names<'a>(&self, names: &'a [String]) -> Vec<(&'a str, String)> {
         let mut by_rev: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut refs: Vec<&str> = Vec::new();
         let mut alone: Vec<String> = Vec::new();
         for name in names {
-            match tree_path(name) {
-                Some((rev, path)) => by_rev.entry(rev).or_default().push(path),
-                None => alone.push(name.clone()),
+            if let Some((rev, path)) = tree_path(name) {
+                by_rev.entry(rev).or_default().push(path);
+            } else if plain_ref(name) {
+                refs.push(name);
+            } else {
+                alone.push(name.clone());
             }
         }
         let mut found: BTreeMap<String, String> = BTreeMap::new();
+        for chunk in name_chunks(&refs) {
+            match self.refs_at(chunk) {
+                Some(listed) => found.extend(listed),
+                None => alone.extend(chunk.iter().map(|name| (*name).to_owned())),
+            }
+        }
         for (rev, paths) in by_rev {
-            for chunk in path_chunks(&paths) {
+            for chunk in name_chunks(&paths) {
                 match self.listed(rev, chunk) {
                     Some(listed) => found.extend(
                         listed
@@ -1755,6 +1768,27 @@ impl Git {
                     let (meta, path) = entry.split_once('\t')?;
                     let oid = meta.split(' ').nth(2)?;
                     Some((path.to_owned(), oid.to_owned()))
+                })
+                .collect(),
+        )
+    }
+
+    /// The refs among `names` (full ref names) this store holds, each with the object id it
+    /// points at: one `for-each-ref`, each name a pattern. It reads no object, so a ref whose
+    /// object the store lacks answers too. A pattern also matches the refs below the name, which
+    /// are left out. `None` when the listing fails.
+    fn refs_at(&self, names: &[&str]) -> Option<Vec<(String, String)>> {
+        let asked: std::collections::HashSet<&str> = names.iter().copied().collect();
+        let mut args = vec!["for-each-ref", "--format=%(objectname) %(refname)"];
+        args.extend_from_slice(names);
+        let out = self.run(&args).ok()?;
+        Some(
+            out.lines()
+                .filter_map(|line| {
+                    let (oid, name) = line.split_once(' ')?;
+                    asked
+                        .contains(name)
+                        .then(|| (name.to_owned(), oid.to_owned()))
                 })
                 .collect(),
         )
@@ -2685,6 +2719,63 @@ pub fn process_times() -> Vec<(String, std::time::Duration, u32)> {
         .collect()
 }
 
+/// BACKLOG 434 part B (a reading of the timing lines, 2026-12-02: a merged `bay merge` made p50
+/// 10 fetches in 16.2 s, and each line named only the Git command, so no line said which refs
+/// those fetches read): this process's time in each network Git command by the ref families
+/// the call names ([`ref_families`]), over every thread, and how many ran.
+static PROCESS_FAMILIES: Mutex<BTreeMap<String, (std::time::Duration, u32)>> =
+    Mutex::new(BTreeMap::new());
+
+/// This process's time in each network Git command so far, by the ref families it named
+/// (`fetch queue+queue-done`), over every thread: call, time, count.
+#[must_use]
+pub fn process_families() -> Vec<(String, std::time::Duration, u32)> {
+    PROCESS_FAMILIES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .map(|(call, (spent, count))| (call.clone(), *spent, *count))
+        .collect()
+}
+
+/// The ref families a network Git call of `args` names. Each argument that names a ref (a
+/// refspec's destination, else its source, or a ref pattern) gives one: `refs/bay/<family>/…`
+/// gives `<family>`, `refs/bay/*` gives `bay`, and another `refs/<x>/…` gives `<x>`
+/// (`heads`, `notes`). Distinct, in order, at most three, joined by `+`. A call that names no
+/// ref (an object id, the whole remote) is `other`.
+fn ref_families(args: &[&str]) -> String {
+    let mut families: Vec<&str> = Vec::new();
+    for &arg in args.iter().skip(1) {
+        let spec = arg.trim_start_matches('+');
+        let named = spec.rsplit_once(':').map_or(spec, |(source, destination)| {
+            if destination.is_empty() {
+                source
+            } else {
+                destination
+            }
+        });
+        let Some(rest) = named.strip_prefix("refs/") else {
+            continue;
+        };
+        let (under, rest) = rest
+            .strip_prefix("bay/")
+            .map_or(("refs", rest), |rest| ("bay", rest));
+        let first = rest.split('/').next().unwrap_or_default();
+        let family = match first.trim_end_matches('*') {
+            "" => under,
+            family => family,
+        };
+        if !families.contains(&family) {
+            families.push(family);
+        }
+    }
+    if families.is_empty() {
+        return "other".to_owned();
+    }
+    families.truncate(3);
+    families.join("+")
+}
+
 fn record_time(args: &[&str], spent: std::time::Duration) {
     let command = args.first().copied().unwrap_or_default().to_owned();
     let named = if NETWORK.contains(&command.as_str()) {
@@ -2692,6 +2783,15 @@ fn record_time(args: &[&str], spent: std::time::Duration) {
     } else {
         "local".to_owned()
     };
+    if NETWORK.contains(&command.as_str()) {
+        let call = format!("{command} {}", ref_families(args));
+        let mut all = PROCESS_FAMILIES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let entry = all.entry(call).or_default();
+        entry.0 += spent;
+        entry.1 += 1;
+    }
     let step = STEP.get();
     STEP_TIMES.with_borrow_mut(|times| {
         let entry = times.entry((step, named)).or_default();
@@ -2926,12 +3026,9 @@ fn named_absent(args: &[&str], output: &Output) -> Vec<String> {
     }
 }
 
-/// The names `cat-file --batch` (`contents`) or `--batch-check` answered `<name> missing`. A
-/// `--batch` answer is a `<oid> <type> <size>` line, the contents and a newline; one this
-/// cannot read ends the scan.
-/// The bytes of paths one `ls-tree` of [`Git::resolve_names`] is given: well under any
-/// platform's command-line limit.
-const LISTED_PATH_BYTES: usize = 8 * 1024;
+/// The bytes of names one listing of [`Git::resolve_names`] is given (the paths of an `ls-tree`,
+/// the refs of a `for-each-ref`): well under any platform's command-line limit.
+const LISTED_NAME_BYTES: usize = 8 * 1024;
 
 /// `name` as the rev and path of a `<rev>:<path>` name that one `ls-tree` of the rev lists:
 /// a rev that is a ref or an object id, never read as an option, and a path of plain
@@ -2949,23 +3046,40 @@ fn tree_path(name: &str) -> Option<(&str, &str)> {
     (plain_rev && plain_path).then_some((rev, path))
 }
 
-/// `paths` in runs of at most [`LISTED_PATH_BYTES`] bytes, each run at least one path.
-fn path_chunks<'a, 'b>(paths: &'b [&'a str]) -> Vec<&'b [&'a str]> {
+/// Whether `name` is a full ref name that one `for-each-ref` of [`Git::resolve_names`] takes as
+/// a pattern of the name alone: `refs/` and components of the bytes [`tree_path`] takes in a
+/// rev, none empty, so no wildcard and no revision syntax. Any other name is resolved on its own.
+fn plain_ref(name: &str) -> bool {
+    name.strip_prefix("refs/").is_some_and(|rest| {
+        rest.split('/').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+        })
+    })
+}
+
+/// `names` in runs of at most [`LISTED_NAME_BYTES`] bytes, each run at least one name.
+fn name_chunks<'a, 'b>(names: &'b [&'a str]) -> Vec<&'b [&'a str]> {
     let mut chunks = Vec::new();
     let (mut start, mut bytes) = (0, 0);
-    for (at, path) in paths.iter().enumerate() {
-        if at > start && bytes + path.len() > LISTED_PATH_BYTES {
-            chunks.push(&paths[start..at]);
+    for (at, name) in names.iter().enumerate() {
+        if at > start && bytes + name.len() > LISTED_NAME_BYTES {
+            chunks.push(&names[start..at]);
             (start, bytes) = (at, 0);
         }
-        bytes += path.len() + 1;
+        bytes += name.len() + 1;
     }
-    if start < paths.len() {
-        chunks.push(&paths[start..]);
+    if start < names.len() {
+        chunks.push(&names[start..]);
     }
     chunks
 }
 
+/// The names `cat-file --batch` (`contents`) or `--batch-check` answered `<name> missing`. A
+/// `--batch` answer is a `<oid> <type> <size>` line, the contents and a newline; one this
+/// cannot read ends the scan.
 fn batch_missing(out: &[u8], contents: bool) -> Vec<String> {
     let mut names = Vec::new();
     let mut rest = out;
@@ -3495,9 +3609,9 @@ fn wait_polling(
 #[cfg(all(test, unix))]
 mod tests {
     use super::{
-        Git, GitError, LISTED_PATH_BYTES, Reader, batch_missing, bound_for, fetch_raced,
-        host_unreached, join_bytes, never_connected, path_chunks, reader, reads_only, ref_read,
-        run_bounded_for, tree_path, wait_polling, wait_until,
+        Git, GitError, LISTED_NAME_BYTES, Reader, batch_missing, bound_for, fetch_raced,
+        host_unreached, join_bytes, name_chunks, never_connected, plain_ref, reader, reads_only,
+        ref_read, run_bounded_for, tree_path, wait_polling, wait_until,
     };
     use crate::result::{GIT_CALL_TIMEOUT, GIT_NETWORK_TIMEOUT};
     use std::process::{Command, Stdio};
@@ -3853,11 +3967,74 @@ mod tests {
         ] {
             assert_eq!(tree_path(name), None, "{name}");
         }
-        let long = "a".repeat(LISTED_PATH_BYTES);
+        let long = "a".repeat(LISTED_NAME_BYTES);
         let paths = ["b", long.as_str(), "c", "d"];
-        let chunks = path_chunks(&paths);
+        let chunks = name_chunks(&paths);
         assert_eq!(chunks.concat(), paths);
         assert_eq!(chunks, [&paths[..1], &paths[1..2], &paths[2..]]);
+    }
+
+    /// G1018: full ref names resolve through one `for-each-ref`, in the order given. A ref whose
+    /// object the store lacks resolves (the fetch of G104b needs its id); an absent ref, and a
+    /// name with refs below it that is no ref, resolve to nothing; any other name resolves alone.
+    #[test]
+    fn ref_names_resolve_a_listing_at_a_time() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let git = Git::new(dir.path());
+        git.run(&["init", "-q"]).unwrap();
+        let write = |text: &str| {
+            git.run_with(
+                &["hash-object", "-w", "--stdin"],
+                &[],
+                Some(text.as_bytes()),
+            )
+            .unwrap()
+        };
+        let (kept, gone) = (write("kept\n"), write("gone\n"));
+        for (name, oid) in [
+            ("refs/x/kept", &kept),
+            ("refs/x/gone", &gone),
+            ("refs/x/deep/one", &kept),
+        ] {
+            git.run(&["update-ref", name, oid]).unwrap();
+        }
+        // the store loses the object refs/x/gone points at
+        let (fan, rest) = gone.split_at(2);
+        std::fs::remove_file(dir.path().join(".git/objects").join(fan).join(rest)).unwrap();
+        let names: Vec<String> = [
+            "refs/x/none",
+            "refs/x/gone",
+            "refs/x/deep",
+            kept.as_str(),
+            "refs/x/kept",
+            "refs/x/deep/one",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        assert_eq!(
+            git.resolve_names(&names),
+            [
+                ("refs/x/gone", gone.clone()),
+                (kept.as_str(), kept.clone()),
+                ("refs/x/kept", kept.clone()),
+                ("refs/x/deep/one", kept.clone()),
+            ]
+        );
+        assert!(plain_ref("refs/bay/landed-intent/a-1_2.x"));
+        for name in [
+            "HEAD",
+            "refs/",
+            "refs/x/",
+            "refs//x",
+            "refs/x*",
+            "refs/x:y",
+            "refs/x^{tree}",
+            "refs/x~1",
+            "refs/x y",
+            "-refs/x",
+        ] {
+            assert!(!plain_ref(name), "{name}");
+        }
     }
 
     /// G135: a call that hangs is killed at its bound and reported as a timeout, never waited
@@ -4330,7 +4507,7 @@ mod tests {
 
 #[cfg(test)]
 mod times {
-    use super::{record_time, take_step_times, take_times};
+    use super::{process_families, record_time, ref_families, take_step_times, take_times};
     use std::time::Duration;
 
     /// G669: a heartbeat's push, or a change placed meanwhile on the same thread as the heartbeat,
@@ -4379,6 +4556,86 @@ mod times {
             "{steps:?}"
         );
         assert!(take_step_times().is_empty());
+    }
+
+    /// BACKLOG 434 part B: a network call is named by the ref families it reads or writes.
+    #[test]
+    fn a_network_call_is_named_by_the_ref_families_it_names() {
+        let queue = [
+            "fetch",
+            "-q",
+            "--no-tags",
+            "--prune",
+            "origin",
+            "+refs/bay/queue/*:refs/bay/queue/*",
+            "+refs/bay/queue-done/*:refs/bay/queue-done/*",
+        ];
+        assert_eq!(ref_families(&queue), "queue+queue-done");
+        let publish = [
+            "push",
+            "--atomic",
+            "git@host:org/repo.git",
+            "--force-with-lease=refs/bay/lease/x:abc",
+            "abc:refs/heads/dev",
+            "def:refs/bay/changes/x",
+            ":refs/bay/lease/x",
+        ];
+        assert_eq!(ref_families(&publish), "heads+changes+lease");
+        assert_eq!(ref_families(&["fetch", "origin", "0123abcd"]), "other");
+        let notes = [
+            "ls-remote",
+            "https://host/org/repo",
+            "refs/notes/bay/evidence/*",
+        ];
+        assert_eq!(ref_families(&notes), "notes");
+        assert_eq!(
+            ref_families(&["fetch", "origin", "+refs/bay/*:refs/bay/*"]),
+            "bay"
+        );
+        let four = [
+            "push",
+            "origin",
+            "a:refs/bay/a/x",
+            "b:refs/bay/b/x",
+            "c:refs/bay/c/x",
+            "d:refs/bay/d/x",
+        ];
+        assert_eq!(ref_families(&four), "a+b+c");
+    }
+
+    /// BACKLOG 434 part B: the process counts each network call under its command and families,
+    /// and a local command under none.
+    #[test]
+    fn the_process_counts_each_network_call_by_its_families() {
+        record_time(
+            &[
+                "fetch",
+                "origin",
+                "+refs/bay/g434-only/*:refs/bay/g434-only/*",
+            ],
+            Duration::from_millis(700),
+        );
+        record_time(
+            &["rev-parse", "refs/bay/g434-local/x"],
+            Duration::from_secs(1),
+        );
+
+        let families = process_families();
+
+        let fetched = families
+            .iter()
+            .find(|(call, _, _)| call == "fetch g434-only")
+            .unwrap_or_else(|| panic!("{families:?}"));
+        assert!(
+            fetched.1 >= Duration::from_millis(700) && fetched.2 >= 1,
+            "{families:?}"
+        );
+        assert!(
+            !families
+                .iter()
+                .any(|(call, _, _)| call.contains("g434-local")),
+            "{families:?}"
+        );
     }
 }
 

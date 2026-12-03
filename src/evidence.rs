@@ -1396,6 +1396,30 @@ pub fn failed_units(
     Some(units.into_iter().collect())
 }
 
+/// G1014: the producers whose records answer `check` (as [`combine`] reads them) with
+/// `verdict`, by name, each once, in order.
+#[must_use]
+pub fn producers_of(
+    records: &[EvidenceRecord],
+    check: &CheckId,
+    manifest_digest: &str,
+    key: Key,
+    verdict: Verdict,
+) -> Vec<String> {
+    let names: std::collections::BTreeSet<&str> = records
+        .iter()
+        .filter(|record| {
+            combines(&record.kind)
+                && &record.check == check
+                && record.manifest_digest == manifest_digest
+                && key.holds(&record.subject)
+                && record.verdict == verdict
+        })
+        .map(|record| record.producer.name.as_str())
+        .collect();
+    names.into_iter().map(str::to_owned).collect()
+}
+
 /// The aggregate over a frozen manifest (G30): complete only when every required (check id,
 /// environment) combines to `pass`, each under its `key`. Counts are never the measure:
 /// twelve green checks may be the wrong twelve.

@@ -5,7 +5,9 @@
 //! network, its slowest Git commands, what a host said on each call tried again, and what it
 //! wrote (G893: how it chose its output, and its bytes on stdout and stderr), and (G1001) how
 //! old the view of the remote it answered with was, so the store alone says how stale each read
-//! was. One `write` of one line, so commands that end together never mix their lines. A day's file is removed after [`KEPT_DAYS`] days. Best
+//! was. BACKLOG 434 part B: and its network Git time by the ref families each call named
+//! (`network_by_refs`: `fetch queue+queue-done`), so a line says which reads and writes of the
+//! remote its time went to. One `write` of one line, so commands that end together never mix their lines. A day's file is removed after [`KEPT_DAYS`] days. Best
 //! effort: a store that cannot be written records nothing, and nothing ever reads it to decide.
 
 use std::io::Write as _;
@@ -23,6 +25,9 @@ const SLOWEST: usize = 5;
 /// The Git commands that ask the remote.
 const NETWORK: [&str; 3] = ["fetch", "push", "ls-remote"];
 
+/// BACKLOG 434 part B: how many network calls, by command and ref families, a line names.
+const NETWORK_NAMED: usize = 8;
+
 /// In a test build, `BAY_TEST_SPENT=off` records nothing.
 fn off() -> bool {
     crate::version::TEST_HOOKS && std::env::var("BAY_TEST_SPENT").is_ok_and(|value| value == "off")
@@ -39,6 +44,16 @@ pub struct Output {
     /// G1001: how old, in seconds, the view of the remote its answer was read from was
     /// (`detail.stale_s`); `None` when the answer names none.
     pub stale_s: Option<u64>,
+}
+
+/// G1001: how old the view of the remote an answer was read from was, as its `detail` names it:
+/// `stale_s`, else (G1015, BACKLOG 436) the fleet map's `fetch_age_s`, since `bay status --all`
+/// reads the store as its last fetch left it.
+#[must_use]
+pub fn stale_of(detail: &serde_json::Value) -> Option<u64> {
+    detail["stale_s"]
+        .as_u64()
+        .or_else(|| detail["fetch_age_s"].as_u64())
 }
 
 /// Records that `command` run in `dir` ended with `decision` and wrote `output`, `began`
@@ -65,6 +80,13 @@ pub fn record(dir: &Path, command: &str, decision: &str, began: Instant, output:
         .take(SLOWEST)
         .map(|(command, spent, count)| json!([command, spent.as_millis(), count]))
         .collect();
+    let mut by_refs = crate::git::process_families();
+    by_refs.sort_by_key(|(_, spent, _)| std::cmp::Reverse(*spent));
+    let by_refs: Vec<_> = by_refs
+        .iter()
+        .take(NETWORK_NAMED)
+        .map(|(call, spent, count)| json!([call, spent.as_millis(), count]))
+        .collect();
     let now = crate::clock::now_rfc3339();
     let line = json!({
         "at": now,
@@ -75,6 +97,7 @@ pub fn record(dir: &Path, command: &str, decision: &str, began: Instant, output:
         "git_calls": times.iter().map(|(_, _, count)| u64::from(*count)).sum::<u64>(),
         "network_ms": network.as_millis(),
         "slowest": slowest,
+        "network_by_refs": by_refs,
         "retried": crate::git::process_retries(),
         "stale_s": output.stale_s,
         "shown": {

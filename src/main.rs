@@ -1503,10 +1503,7 @@ fn spent(dir: &std::path::Path, result: &BayResult, began: std::time::Instant, s
         stdout: shown.out.len(),
         stderr: shown.err.len(),
         stderr_terminal: std::io::IsTerminal::is_terminal(&std::io::stderr()),
-        stale_s: result
-            .detail
-            .as_ref()
-            .and_then(|detail| detail["stale_s"].as_u64()),
+        stale_s: result.detail.as_ref().and_then(bay::spent::stale_of),
     };
     bay::spent::record(dir, &command, &decision, began, &output);
 }

@@ -1597,11 +1597,22 @@ fn listing(
     if let (Some(detail), Some(hold)) = (result.detail.as_mut(), sections.hold) {
         detail["hold"] = hold.to_json();
     }
-    // G619: every read names how old its view of the remote is.
+    // G619: every read names how old its view of the remote is. G1015 (BACKLOG 436): a read
+    // whose fetch failed names the store's last sweep, an upper bound on that age (a fetch since
+    // that recorded no sweep left the view younger), and says so with `fetched` false.
     if let Some(detail) = result.detail.as_mut() {
-        detail["fetched_at"] = json!(fetched_at);
+        let failed = fetched_unix.is_none();
+        let (view_at, view_unix) = if failed {
+            sweep::last(&repo.common_dir).unzip()
+        } else {
+            (fetched_at.clone(), fetched_unix)
+        };
+        detail["fetched_at"] = json!(view_at);
         detail["stale_s"] =
-            json!(fetched_unix.map(|unix| crate::live::unix_now().saturating_sub(unix)));
+            json!(view_unix.map(|unix| crate::live::unix_now().saturating_sub(unix)));
+        if failed {
+            detail["fetched"] = json!(false);
+        }
     }
     let stale_read = stale.is_some();
     let mut warnings: Vec<Value> = stale.into_iter().collect();

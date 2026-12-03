@@ -47,6 +47,14 @@
 //!   holds the same bytes in both trees, the check ran on the same input twice and answered two
 //!   ways: that merge is no cause, so it is not the culprit ([`Suspect::same_read`]), and the
 //!   row says the check is flaky or its environment failed.
+//! - G1014 (BACKLOG 373, a fleet finding, 2026-12-02: one runner's post run passed a check and
+//!   the next landing's run, on the other runner of its environment, failed it; the merge
+//!   between them was a likely culprit, though the check had failed on that runner alone): when
+//!   no producer that passed the check at the pass also failed it at the first failure right
+//!   above it, two producers answered two trees, and their machines may differ where the merge
+//!   does not. That merge is not the culprit ([`Suspect::apart`]); a runner of a producer that
+//!   failed runs the check once at the pass (`crate::bisect`). A pass there names the culprit as
+//!   before; a failure there is its machine's.
 //! - BACKLOG 121: without a culprit, the owner (the newest failure) and the first failure are
 //!   only where the check was seen failing, never a proven cause; each red row's `say` says
 //!   which ([`Red::say`]).
@@ -249,6 +257,19 @@ pub struct Suspect {
     /// of nothing on it, under its own policy (`crate::bisect`), so no merge since caused the
     /// failure: the red is the check's own, and no culprit is named.
     pub base_failed: Option<Mark>,
+    /// G1014: the producers of the pass and of the first failure right above it, when they share
+    /// none: two machines answered two trees, so the first failure is not proven the culprit.
+    pub apart: Option<Apart>,
+}
+
+/// G1014: who answered a red's pass and its first failure right above it, when no producer did
+/// both.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Apart {
+    /// The producers whose records passed the check at the pass.
+    pub passed_by: Vec<String>,
+    /// The producers whose records failed it at the first failure.
+    pub failed_by: Vec<String>,
 }
 
 /// The landing that broke a red post check, as its evidence pins it: the newest pass is its
@@ -326,6 +347,10 @@ impl Suspect {
             "judged_old": self.judged_old.as_ref().map(Mark::to_json),
             "same_read": self.same_read.as_ref().map(Mark::to_json),
             "base_failed": self.base_failed.as_ref().map(Mark::to_json),
+            "apart": self.apart.as_ref().map(|apart| json!({
+                "passed_by": apart.passed_by,
+                "failed_by": apart.failed_by,
+            })),
         })
     }
 }
@@ -494,6 +519,20 @@ impl Red {
                  failed; fix the flaky test, and its next run on main clears the red.",
                 passed.named(),
                 same.named()
+            );
+        }
+        if let (Some(apart), Some(passed)) = (&suspect.apart, &suspect.passed) {
+            return format!(
+                "{check}: it passed at {} on {} and failed at {} on {}, and no producer ran both, \
+                 so that merge is not proven the cause: a runner of {} with bisect_post runs the \
+                 check once at {}; a pass there names the cause, and a failure there is its \
+                 machine's, which then leaves the check to the others for a day.",
+                passed.named(),
+                apart.passed_by.join(", "),
+                suspect.failed.named(),
+                apart.failed_by.join(", "),
+                apart.failed_by.join(" or "),
+                passed.named()
             );
         }
         let seen = if suspect.failed == suspect.newest_failed {
@@ -1779,6 +1818,36 @@ impl<'a> Answers<'a> {
         }))
     }
 
+    /// G1014: who answered `post` at the pass at `pass` and at the first failure at `first`,
+    /// when both rows name their producers and none passed at the one and failed at the other;
+    /// `None` when a producer did both.
+    fn apart(
+        &mut self,
+        pass: usize,
+        first: usize,
+        post: &crate::policy::ManifestEntry,
+    ) -> Result<Option<Apart>, String> {
+        let names = |row: Option<&Value>, field: &str| -> Vec<String> {
+            row.and_then(|row| row[field].as_array())
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(|name| name.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let passed_by = names(self.row(pass, post)?, crate::publish::PASSED_BY);
+        let failed_by = names(self.row(first, post)?, crate::publish::FAILED_BY);
+        let shared = passed_by.iter().any(|name| failed_by.contains(name));
+        Ok(
+            (!passed_by.is_empty() && !failed_by.is_empty() && !shared).then_some(Apart {
+                passed_by,
+                failed_by,
+            }),
+        )
+    }
+
     /// G947: the newest landing from `first`'s first parent down to `pass` that changed `post`
     /// (else `pass`), when the check that judged `pass` (its first parent's, G91) is not the one
     /// that judged `first`; `None` when one check judged both, or either policy cannot be read.
@@ -2037,8 +2106,15 @@ impl<'a> Answers<'a> {
             ),
             _ => false,
         };
+        // G1014: a pass and a first failure that share no producer may be two machines.
+        let apart = match pinned {
+            Some((older, "pass")) if !judged_old && !same_read => self.apart(older, first, post)?,
+            _ => None,
+        };
         let culprit = match pinned {
-            Some(pass) if !judged_old && !same_read => Some(self.culprit(post, first, at, pass)?),
+            Some(pass) if !judged_old && !same_read && apart.is_none() => {
+                Some(self.culprit(post, first, at, pass)?)
+            }
             _ => None,
         };
         let owner = match (&culprit, added) {
@@ -2062,6 +2138,7 @@ impl<'a> Answers<'a> {
                 judged_old: judged_old.then(|| Mark::of(&landings[first])),
                 same_read: same_read.then(|| Mark::of(&landings[first])),
                 base_failed: base_failed.map(|base| Mark::of(&landings[base])),
+                apart,
             },
             owner,
         ))

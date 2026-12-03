@@ -172,6 +172,16 @@ pub fn actor_source() -> ActorSource {
     named_actor().1
 }
 
+/// BACKLOG 438: the person this command's work is done for: `BAY_REQUESTER`, trimmed. Unset,
+/// empty, or holding a control character (a trailer is one line), it names no one.
+#[must_use]
+pub fn requester() -> Option<String> {
+    std::env::var("BAY_REQUESTER")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty() && !value.chars().any(char::is_control))
+}
+
 /// G653: the name the environment gave this process's session, for a hook whose own process has
 /// none (`crate::session::act_as_kept`).
 static SESSION_ACTOR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -232,6 +242,11 @@ pub struct ChangeRecord {
     /// written before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor_source: Option<ActorSource>,
+    /// BACKLOG 438: the person the actor works for, named by the environment of the start that
+    /// gave it the change ([`requester`]); main's commit names it in the requester trailer.
+    /// Absent when none was named, and in a record written before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requester: Option<String>,
     /// The trunk commit at `start`. Written once, never moved.
     pub base_first: String,
     /// The trunk commit the current revision builds on.

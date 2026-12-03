@@ -28,6 +28,12 @@
 //! that batch predicts ([`batch_of`]), not on a batch the head would form from the line as it
 //! stands now. A lease from a holder before G845 names none, and is read as before.
 //!
+//! BACKLOG 437 (a fleet finding, 2026-12-02: a runner restarted while it checked the line's head;
+//! its new process honoured the lease its dead one had left, as every other runner did, and the
+//! head stood 7.5 minutes on a dead holder until the 450 s lease lapsed): a lease also names its
+//! holder's process ([`process`]), and a runner takes over at once a claim its own earlier
+//! process holds ([`earlier_process`]).
+//!
 //! A fetch that judges a holder's liveness brings the leases in the same round trip, pruned, so a
 //! store's copy is the remote's ([`refspec`], [`refspec_of`]). Under a key registry a beat is
 //! signed by the holder's runner key, and the host takes it only from the runner the history names
@@ -79,6 +85,9 @@ pub struct Lease {
     /// checks alone. `None` until it decides, and from a holder before G845.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch: Option<Vec<String>>,
+    /// BACKLOG 437: the holder's process ([`process`]). `None` from a holder before 437.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<String>,
 }
 
 impl Lease {
@@ -91,6 +100,7 @@ impl Lease {
             epoch,
             holder: holder.to_owned(),
             batch: None,
+            process: Some(process().to_owned()),
         }
     }
 
@@ -109,6 +119,56 @@ impl Lease {
     fn after(&self, other: &Self) -> bool {
         (number(&self.op_id), self.epoch) > (number(&other.op_id), other.epoch)
     }
+}
+
+/// BACKLOG 437: this process as a lease names it, `<pid>.<nanos>`: its id and the Unix time, in
+/// nanoseconds, it first named itself, which a runner does as it starts (`crate::executor::run`).
+/// A process that execs a new binary names itself again.
+#[must_use]
+pub fn process() -> &'static str {
+    static PROCESS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PROCESS.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        format!("{}.{nanos}", std::process::id())
+    })
+}
+
+/// BACKLOG 437: whether `op`'s current holder, by this store's lease of `change`, is an earlier
+/// process of runner `me`: the lease holds `op` for `me` and names a process other than this
+/// one that named itself first. That process ended, or is a second process under one runner
+/// name, which loses the claim once; this one takes the claim over at once, and a takeover costs
+/// a repeated check, never a second landing (§ 9a). A change's own run is never judged so: every
+/// clone that is no runner shares bay's default name. A lease that names no process (a holder
+/// before 437) is judged by its age, as before.
+#[must_use]
+pub fn earlier_process(git: &Git, change: &str, op: &Operation, me: &str) -> bool {
+    if me == crate::signing::UNNAMED {
+        return false;
+    }
+    tip(git, change)
+        .and_then(|tip| read(git, &tip).ok().flatten())
+        .is_some_and(|lease| {
+            lease.holder == me
+                && lease.holds(op)
+                && lease
+                    .process
+                    .as_deref()
+                    .is_some_and(|other| before(other, process()))
+        })
+}
+
+/// Whether process `other` is not `mine` and named itself before it ([`process`]).
+fn before(other: &str, mine: &str) -> bool {
+    let named = |id: &str| {
+        id.rsplit_once('.')
+            .and_then(|(_, nanos)| nanos.parse::<u128>().ok())
+    };
+    other != mine
+        && named(other)
+            .zip(named(mine))
+            .is_some_and(|(other, mine)| other < mine)
 }
 
 /// The number of operation `op_id` (`<change>.<n>`) in its change.
@@ -444,6 +504,15 @@ mod tests {
         assert!(holding.due(std::time::Duration::ZERO));
         holding.checks(vec!["c.1".to_owned(), "d.1".to_owned()]);
         assert!(holding.due(hour));
+    }
+
+    /// BACKLOG 437: a lease's process is earlier only when it is another that named itself first.
+    #[test]
+    fn an_earlier_process_is_another_that_named_itself_first() {
+        assert!(super::before("7.100", "9.200"));
+        assert!(!super::before("9.200", "7.100"), "a later process");
+        assert!(!super::before("9.200", "9.200"), "this process");
+        assert!(!super::before("7", "9.200"), "a name with no time");
     }
 
     #[test]

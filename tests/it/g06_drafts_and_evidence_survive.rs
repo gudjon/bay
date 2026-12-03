@@ -30,6 +30,7 @@ fn record(id: &str, base: &str) -> ChangeRecord {
             session: "s1".to_owned(),
         },
         actor_source: None,
+        requester: None,
         base_first: base.to_owned(),
         base: base.to_owned(),
         observed_remote: base.to_owned(),

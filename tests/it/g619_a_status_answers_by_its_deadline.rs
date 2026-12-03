@@ -6,13 +6,16 @@
 //! caller, so a caller that reads the output returns at the deadline; it ends by itself, settles
 //! the store and records itself, so the read after it shows what it brought. A store runs one sweep
 //! at a time: a read that finds one running starts none, and waits for it until its deadline.
-//! `BAY_TEST_SWEEP_DELAY_MS` holds a test build's sweep before it asks the remote.
+//! `BAY_TEST_SWEEP_DELAY_MS` holds a test build's sweep before it asks the remote. G1015
+//! (BACKLOG 436: 6 of 23 status lines a day named no age, each a read whose fetch failed): a read
+//! that cannot reach the remote names the last sweep's time and age, and `detail.fetched` false.
 //!
 //! Guards to mutate: in `src/sweeper.rs`, wait for the sweep's answer whatever the deadline, and
 //! the read past it does not answer in time; give the sweep the caller's stderr, and a caller that
 //! reads the output waits for the sweep's end; in `src/sweep.rs`, take the lock whoever holds it,
 //! and a second read sweeps beside the first; in `src/sweeper.rs`, never see that the running
-//! sweep ended, and a read that waits for it answers stale.
+//! sweep ended, and a read that waits for it answers stale; in `src/status.rs` `listing`, name no
+//! age when the fetch failed, and the unreached read names none.
 
 use crate::support;
 
@@ -22,7 +25,9 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use support::{TestBox, result_json};
 
-use crate::g617_a_listings_sweep_serves_the_reads_in_its_window::{OPEN, move_trunk, shows, store};
+use crate::g617_a_listings_sweep_serves_the_reads_in_its_window::{
+    OPEN, move_trunk, shows, status as windowed, store,
+};
 
 /// `bay status` in `dir` as the reader, with `env`: the result, how long it took, and how many of
 /// its git spawns (its sweep's too) asked the remote.
@@ -189,4 +194,32 @@ fn a_read_while_a_sweep_runs_starts_none_and_names_it() {
     assert!(stale_read(&waited).is_none(), "{waited}");
     assert_eq!(waited["detail"]["main"], next.as_str(), "{waited}");
     assert!(first.wait().unwrap().success());
+}
+
+#[test]
+fn a_read_that_cannot_reach_the_remote_names_its_last_sweeps_age() {
+    let (test_box, _, _, reader, _) = store();
+    // GIVEN a read that swept the remote
+    let (_, first) = windowed(&test_box, &reader, None, "0", "first");
+    let swept = first["detail"]["fetched_at"].clone();
+    assert!(swept.is_string(), "{first}");
+
+    // WHEN the remote cannot be reached, and the next read comes past the sweep's window
+    test_box.git_ok(
+        &reader,
+        &["remote", "set-url", "origin", "/nonexistent/remote.git"],
+    );
+    let (_, unreached) = windowed(&test_box, &reader, None, "0", "unreached");
+
+    // THEN it names the last sweep's time and age, and that it fetched nothing
+    assert!(
+        unreached["freshness"]["fetched_at"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("not fetched"),
+        "{unreached}"
+    );
+    assert_eq!(unreached["detail"]["fetched_at"], swept, "{unreached}");
+    assert!(unreached["detail"]["stale_s"].is_u64(), "{unreached}");
+    assert_eq!(unreached["detail"]["fetched"], false, "{unreached}");
 }

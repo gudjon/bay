@@ -8,7 +8,7 @@
 //! Past [`PACK_LIMIT`] packs, the runner's pass and the status sweep start one
 //! `git repack -d --geometric=2 --write-midx`: it merges only the small packs, so it stays cheap
 //! and keeps the count near the logarithm of the store's size. One starts at most every
-//! [`EVERY_S`] per store (a stamp in `bay/repack.stamp`), detached and at low priority, never in a
+//! [`EVERY_S`] per store (a stamp in `bay/repack.stamp`), detached and at the lowest priority, never in a
 //! command's path; it keeps every object.
 
 use std::path::Path;
@@ -160,22 +160,63 @@ fn claim(common: &Path, name: &str) -> bool {
     true
 }
 
-/// Starts `git <args>` detached, at low priority, with no input or output.
+/// Starts `git <args>` detached, at the lowest priority ([`low`]), with no input or output.
 fn start(args: &[&str]) {
-    let mut cmd = if cfg!(unix) {
-        let mut nice = Command::new("nice");
-        nice.args(["-n", "10", "git"]).args(args);
-        nice
-    } else {
-        let mut git = Command::new("git");
-        git.args(args);
-        git
-    };
+    let mut cmd = low(args, ionice());
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     crate::platform::detach(&mut cmd);
     if let Ok(child) = cmd.spawn() {
         crate::platform::reap(child);
+    }
+}
+
+/// BACKLOG 440 (a fleet finding, 2026-12-02: a geometric repack at nice 10 took 161 % CPU for
+/// 15 s on a box whose own work was in a measured window, load 54): the command [`start`] runs.
+/// On Unix `nice -n 19`, and with `ionice` on the system the idle I/O class too (`ionice -c3`),
+/// so a compaction takes only the time the box leaves over; elsewhere bare `git`.
+fn low(args: &[&str], ionice: bool) -> Command {
+    if cfg!(unix) {
+        let mut nice = Command::new("nice");
+        nice.args(["-n", "19"]);
+        if ionice {
+            nice.args(["ionice", "-c3"]);
+        }
+        nice.arg("git").args(args);
+        nice
+    } else {
+        let mut git = Command::new("git");
+        git.args(args);
+        git
+    }
+}
+
+/// Whether `ionice` is on this process's `PATH` (Linux's util-linux; macOS has none).
+fn ionice() -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("ionice").is_file()))
+}
+
+#[cfg(test)]
+mod tests {
+    /// BACKLOG 440: a compaction starts at nice 19, in the idle I/O class where the system has one.
+    #[test]
+    fn a_compaction_starts_at_the_lowest_priority() {
+        let argv = |ionice: bool| {
+            let cmd = super::low(&["repack", "-d"], ionice);
+            let mut argv = vec![cmd.get_program().to_string_lossy().into_owned()];
+            argv.extend(cmd.get_args().map(|arg| arg.to_string_lossy().into_owned()));
+            argv
+        };
+        if cfg!(unix) {
+            assert_eq!(
+                argv(true),
+                ["nice", "-n", "19", "ionice", "-c3", "git", "repack", "-d"]
+            );
+            assert_eq!(argv(false), ["nice", "-n", "19", "git", "repack", "-d"]);
+        } else {
+            assert_eq!(argv(true), ["git", "repack", "-d"]);
+        }
     }
 }

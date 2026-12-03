@@ -3,9 +3,9 @@
 //! and third runs of one check on one tip, started before the first run had answered). Of the live
 //! runners that serve a post check's environment (and that the check's producers name, where it
 //! names any), one owns the check: the one with the highest weight from the check, its environment
-//! and the runner's name. Another runner runs the check only when no producer answered it in main's
-//! newest landings, when its newest answer is as old as its timeout, or when the owner's presence
-//! reads stale.
+//! and the runner's name. Another runner runs the check only when its newest answer on main's
+//! newest landings is as old as its timeout (with no answer there, a landing that wakes it: G1019),
+//! or when the owner's presence reads stale.
 //!
 //! Guards to mutate: the `left_to` call in `bisect::tips` (`src/bisect.rs`); drop it and the
 //! runner that does not own the check runs it beside its live owner. The timeout test in
@@ -44,14 +44,15 @@ pub(crate) fn weight(runner: &str) -> u64 {
 /// Returns the clone that owns `suite`, the clone that does not, and the file each run of
 /// `suite` writes a line to.
 pub(crate) fn two_runners(test_box: &TestBox, timeout_s: u64) -> (PathBuf, PathBuf, PathBuf) {
-    two_runners_with(test_box, timeout_s, "")
+    two_runners_with(test_box, timeout_s, "", "")
 }
 
-/// [`two_runners`], with `runner` added to the `[runner]` table.
-fn two_runners_with(
+/// [`two_runners`], with `runner` added to the `[runner]` table and `check` to the check's.
+pub(crate) fn two_runners_with(
     test_box: &TestBox,
     timeout_s: u64,
     runner: &str,
+    check: &str,
 ) -> (PathBuf, PathBuf, PathBuf) {
     let repo = test_box.repo_any("repo");
     let remote = test_box.path().join("repo-remote.git");
@@ -67,7 +68,7 @@ fn two_runners_with(
         if path == ".bay/policy.toml" {
             let _ = write!(
                 text,
-                "\n[[check]]\nid = \"suite\"\nenvironment = \"local\"\nstage = \"post\"\ncommand = \"scripts/bay-check suite\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\ntimeout_s = {timeout_s}\n"
+                "\n[[check]]\nid = \"suite\"\nenvironment = \"local\"\nstage = \"post\"\ncommand = \"scripts/bay-check suite\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\ntimeout_s = {timeout_s}\n{check}"
             );
         }
     }
@@ -114,7 +115,7 @@ pub(crate) fn ran_post(test_box: &TestBox, repo: &Path, skew_s: u64) -> String {
         .unwrap_or_default()
 }
 
-fn runs_of(runs: &Path) -> usize {
+pub(crate) fn runs_of(runs: &Path) -> usize {
     std::fs::read_to_string(runs)
         .unwrap_or_default()
         .lines()
@@ -168,7 +169,7 @@ fn a_post_check_its_owner_has_not_answered_within_its_timeout_runs_on_another() 
 fn a_post_check_stays_with_its_owner_for_the_owners_lease() {
     // GIVEN two runners with a 450 s lease, and the owner's answer on the first tip
     let test_box = TestBox::new();
-    let (owner, other, runs) = two_runners_with(&test_box, 600, "lease_s = 450\n");
+    let (owner, other, runs) = two_runners_with(&test_box, 600, "lease_s = 450\n", "");
     land(&test_box, &owner, "src", "src/s0.rs");
     assert_eq!(ran_post(&test_box, &owner, 0), "suite");
     land(&test_box, &owner, "src", "src/s1.rs");

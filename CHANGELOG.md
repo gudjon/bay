@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.7.76
+
+- A compaction of a store's packs and refs runs at `nice 19`, and at `ionice -c3` where it exists.
+- Before, it ran at nice 10 and took CPU from other work on the machine.
+- A lease names its holder's process.
+- A runner that starts again takes over at once a claim that its earlier process left.
+- Before, that runner and every other runner waited the full lease (`lease_s`) on the dead process.
+- A start whose environment names a person (`BAY_REQUESTER`) keeps the name on the change.
+- The landing names the person in a `Requested-by` trailer; `[trailers] requester` renames the key.
+- An older bay refuses the `requester` key.
+- Set it only when every bay that reads the repository is 0.7.76 or later.
+- A status read that cannot reach the remote names the age of the last sweep (`detail.stale_s`) and `detail.fetched` false.
+- Before, it named no age.
+- The timing record of `bay status --all` carries the age of the fleet map's fetch as `stale_s`.
+- A post check that no landing in main's newest 64 answered runs on its owner alone.
+- Another runner runs it only when a landing that wakes it is as old as the check's timeout.
+- Before, every runner that served the check ran it on the same tip.
+- A red whose pass and first failure right above it share no producer names no culprit.
+- Its suspect names the producers on each side as `apart`.
+- A runner of a producer that failed the check runs it once at the pass.
+- A pass there names the culprit as before.
+- A failure there is recorded as an `infra_failure`, and that machine leaves the check to the other machines.
+- Before, the merge between a pass on one machine and a failure on another was the culprit.
+- An undo could then take that merge off main.
+- In a blob-less store, one `for-each-ref` resolves each 8 KiB of the ref names that a read finds absent.
+- Before, each absent name took one `git rev-parse` process.
+- A runner's compaction pass ran about 12,000 of them: about 80 s of a 130 s pass.
+- A bisect step whose run decides nothing (an `infra_failure` or `unknown`) no longer stops the bisect.
+- The next step runs the landing nearest the midpoint that the runner did not run, as `git bisect skip` does.
+- When the runner ran every landing below the range's newest failure, the plan says so once and runs nothing.
+- Before, one such run stopped the bisect, so the red had no culprit and no undo.
+- Each pass then started an empty bisect again.
+- A new place in the queue and its change's `queued` record go to the host in one atomic push.
+- When the host refuses that push, bay pushes the place alone and the record after it, as before.
+- Before, each place took two pushes, and a push to a busy host takes several seconds whatever it carries.
+- The timing record of each command splits its network time by the refs each call read or wrote.
+- The field is `network_by_refs`, for example `fetch queue+queue-done`.
+- Before, it named only the Git command, so it did not say which reads of the remote took the time.
+- An origin serves any object it holds by its id (`uploadpack.allowAnySHA1InWant`).
+- `bay host` sets it, and `bay host serve` sets it on an origin made before.
+- A blob-less runner that reads through an origin fetches the delta bases of its packs by their ids.
+- Over SSH, the origin spoke protocol v0, which refused each such read.
+- Before, the runner could not read such a change and read it again on each pass.
+
 ## 0.7.75
 
 - The stores of one repository on one machine keep each other's rows on the machine's live ref.

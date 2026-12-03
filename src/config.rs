@@ -509,12 +509,14 @@ pub struct Batch {
 
 /// The configurable trailer keys. `Change-Id`, `Revision-Id`, `Request-Id`, `Candidate-Id`,
 /// `Registry-Id`, `Bay-Epoch`, `Bay-Session`, `Bay-Batch` and `Bay-After` are fixed names. The
-/// actor trailer carries the actor's bare name; its session goes in `Bay-Session`.
+/// actor trailer carries the actor's bare name; its session goes in `Bay-Session`. The
+/// requester trailer names the person a change was done for (BACKLOG 438).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Trailers {
     pub intent: Option<String>,
     pub actor: Option<String>,
+    pub requester: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1161,6 +1163,15 @@ impl Config {
             .unwrap_or("Actor")
     }
 
+    /// BACKLOG 438: the key of the trailer naming the person a change was done for.
+    #[must_use]
+    pub fn requester_trailer(&self) -> &str {
+        self.trailers
+            .as_ref()
+            .and_then(|t| t.requester.as_deref())
+            .unwrap_or("Requested-by")
+    }
+
     /// The retention window; one week unless configured.
     #[must_use]
     pub fn retention_window(&self) -> std::time::Duration {
@@ -1421,6 +1432,14 @@ product = "claude"                 # leave this table out when the box does not 
         assert_eq!(policy.evidence_reuse.as_deref(), Some("off"));
         let hooks = config.hooks.as_ref().unwrap();
         assert_eq!(hooks.cache_max_age_s, Some(30));
+    }
+
+    #[test]
+    fn the_requester_trailer_is_requested_by_unless_renamed() {
+        let config: Config = toml::from_str("[trailers]\nactor = \"Seat\"\n").unwrap();
+        assert_eq!(config.requester_trailer(), "Requested-by");
+        let config: Config = toml::from_str("[trailers]\nrequester = \"Asked-by\"\n").unwrap();
+        assert_eq!(config.requester_trailer(), "Asked-by");
     }
 
     #[test]

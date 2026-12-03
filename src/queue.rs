@@ -901,6 +901,70 @@ pub fn join_as(
     change: &str,
     grant: Option<&Grant>,
 ) -> Result<u64, String> {
+    join_riding(repo, signer, op_id, change, grant, None).map(|joined| joined.seq)
+}
+
+/// G1012: what rides a join's first push of its place ([`join_riding`]): `--force-with-lease`
+/// options and refspecs, pushed in one atomic push with the place.
+#[derive(Debug, Default)]
+pub struct Riders {
+    pub leases: Vec<String>,
+    pub refspecs: Vec<String>,
+}
+
+/// G1012: what a join's first push carries with the place it tries, given that place's number;
+/// `None` carries nothing. Asked once, for the first push alone.
+pub type Ride<'a> = &'a mut dyn FnMut(u64) -> Result<Option<Riders>, String>;
+
+/// A place [`join_riding`] holds.
+#[derive(Debug)]
+pub struct Joined {
+    /// The place.
+    pub seq: u64,
+    /// The queue as the join last read it from the remote, holding the place.
+    pub queue: Queue,
+    /// Whether what rode went in the push that took the place.
+    pub rode: bool,
+}
+
+/// Pushes `reservation` to place `name`, create-only (G198: a lease that expects no ref), with
+/// `riders` in the same atomic push (G1012). Says whether the remote took it.
+fn push_place(repo: &Repo, name: &str, reservation: &str, riders: Option<&Riders>) -> bool {
+    let lease = format!("--force-with-lease={name}:");
+    let place = format!("{reservation}:{name}");
+    let mut args = vec!["push", "-q"];
+    if riders.is_some() {
+        args.push("--atomic");
+    }
+    args.push(&lease);
+    if let Some(riders) = riders {
+        args.extend(riders.leases.iter().map(String::as_str));
+    }
+    args.extend([repo.remote(), place.as_str()]);
+    if let Some(riders) = riders {
+        args.extend(riders.refspecs.iter().map(String::as_str));
+    }
+    repo.git.run(&args).is_ok()
+}
+
+/// [`join_as`], with `ride` in the first push of a place (G1012, BACKLOG 434; a fleet
+/// measurement, 2026-12-02: a push to the fleet's host took about 7 s whatever it carried, and a
+/// join took two, its place and then its change's `queued` record). A first push the remote
+/// refuses leaves the later tries to push the place alone, as before; the caller pushes what
+/// would have ridden. The queue the join read after its push comes back with the place, so the
+/// caller need not read the remote again.
+///
+/// # Errors
+///
+/// The remote refuses every attempt, `ride` fails, or a git fault.
+pub fn join_riding(
+    repo: &Repo,
+    signer: Option<&Signer>,
+    op_id: &str,
+    change: &str,
+    grant: Option<&Grant>,
+    mut ride: Option<Ride<'_>>,
+) -> Result<Joined, String> {
     let mut entry = json!({"op_id": op_id, "change": change});
     if let Some(grant) = grant {
         entry["rank"] = json!(grant.rank);
@@ -924,7 +988,12 @@ pub fn join_as(
         // join on its pass's read of the queue, up to [`crate::repo::PASS_READS`] old, so a place
         // another runner reserved since is the operation's, and none is pushed.
         if let Some(held) = queue.of(op_id) {
-            return Ok(held.seq);
+            let seq = held.seq;
+            return Ok(Joined {
+                seq,
+                queue,
+                rode: false,
+            });
         }
         // BACKLOG 326: a grant stands right behind one head; once that head left the line it
         // names no place, and the host would refuse it on every push.
@@ -943,18 +1012,11 @@ pub fn join_as(
             .max()
             .map_or(1, |last| last + 1);
         let name = format!("{QUEUE_PREFIX}{above}");
-        if repo
-            .git
-            .run(&[
-                "push",
-                "-q",
-                // G198: a reservation is create-only, so a lease expects no ref.
-                &format!("--force-with-lease={name}:"),
-                repo.remote(),
-                &format!("{reservation}:{name}"),
-            ])
-            .is_ok()
-        {
+        let riders = match ride.take() {
+            Some(ride) => ride(above)?,
+            None => None,
+        };
+        if push_place(repo, &name, &reservation, riders.as_ref()) {
             let _ = repo.git.run(&["update-ref", &name, &reservation]);
             // Two executors that queue one operation at once both reserve a place. The later
             // one always sees the earlier, since its number is above it, and releases its own,
@@ -971,9 +1033,17 @@ pub fn join_as(
                 .map(|entry| entry.seq)
             {
                 release(repo, signer, above, op_id, "duplicate")?;
-                return Ok(earlier);
+                return Ok(Joined {
+                    seq: earlier,
+                    queue: Queue::read(repo)?,
+                    rode: riders.is_some(),
+                });
             }
-            return Ok(above);
+            return Ok(Joined {
+                seq: above,
+                queue,
+                rode: riders.is_some(),
+            });
         }
     }
     Err(format!(

@@ -55,7 +55,9 @@ Read with `SKILL.md`, whose "Read the result" names the fields every result carr
   sweep that runs on. Act on it: your own pushes are in it, and `bay merge` reads the remote
   itself. Read again later for a fresher answer; do not raise the deadline to wait it out. When the warning names `unreached`, this machine has
   not reached the remote since `unreached.since`: tell the user its network is down. Your work
-  stays safe locally; nothing about the queue is known here until the remote answers.
+  stays safe locally; nothing about the queue is known here until the remote answers. A read
+  with `detail.fetched` false reached no remote at all: its `detail.stale_s` is the age of the
+  last sweep, the oldest the answer can be.
 - `bay status` with `detail.saved_s`: nothing in this clone moved since that answer was built,
   that many seconds ago, so it came back at once. Act on it as on any other read.
 - `bay status` with `detail.warnings` naming `main_not_linear`: a merge pushed outside bay put

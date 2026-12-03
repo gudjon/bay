@@ -185,6 +185,25 @@ pub fn upstream(git: &Git, dir: &Path) -> Result<Option<Upstream>, String> {
     }))
 }
 
+/// G1021: the setting that lets an origin serve any object it holds by its id. A blob-less store
+/// fetches a delta base it lacks by its id alone (G432). Over SSH an origin speaks protocol v0
+/// unless its `sshd` passes `GIT_PROTOCOL`, and v0 refuses a request for an object no ref names;
+/// protocol v2 serves it without this setting.
+const ANY_WANT: &str = "uploadpack.allowAnySHA1InWant";
+
+/// G1021: sets [`ANY_WANT`] on an origin made before it. Whether it set it.
+fn serve_any_object(git: &Git) -> Result<bool, String> {
+    let set = git
+        .config_get_local(ANY_WANT)
+        .map_err(|error| error.message())?;
+    if set.as_deref().map(str::trim) == Some("true") {
+        return Ok(false);
+    }
+    git.run(&["config", ANY_WANT, "true"])
+        .map_err(|error| error.message())?;
+    Ok(true)
+}
+
 /// Makes the new host at `host` an origin of `url` in `through` mode; `bay` is the binary its
 /// hook runs.
 ///
@@ -200,6 +219,8 @@ pub fn configure(host: &Git, bay: &Path, url: &str) -> Result<(), String> {
         (format!("hook.{ORIGIN_HOOK}.event"), "post-receive"),
         // A client that reads with a filter (a partial clone) is served one.
         ("uploadpack.allowFilter".to_owned(), "true"),
+        // G1021: and the delta base it asks for by its id, over protocol v0 too.
+        (ANY_WANT.to_owned(), "true"),
         // In `tail` mode the origin is the only copy of a ref until the tail sends it.
         ("core.fsync".to_owned(), "committed"),
         // A fleet's pushes meet on one table list: wait for its lock, not 100 ms.
@@ -1427,6 +1448,11 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
         Ok(true) => eprintln!("bay origin: removed the update hook; pre-receive judges the trunk"),
         Ok(false) => {}
         Err(why) => eprintln!("bay origin: the update hook stays: {why}"),
+    }
+    match serve_any_object(&git) {
+        Ok(true) => eprintln!("bay origin: serves any object it holds by its id (G1021)"),
+        Ok(false) => {}
+        Err(why) => eprintln!("bay origin: {ANY_WANT} stays unset: {why}"),
     }
     let mut tail = Tail::default();
     let mut due = Due::default();

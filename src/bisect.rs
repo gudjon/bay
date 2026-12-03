@@ -25,8 +25,10 @@
 //!   landing's first parent, the landing's own tree, every path required. Each run is ordinary
 //!   post evidence, signed by this box's producer key outside the sandbox (`DESIGN` § 7) and
 //!   pushed on its notes ref; its body carries `bisect`, the range it was run for.
-//! - A failure keeps the older half, a pass the newer one. Anything else is no verdict: the
-//!   bisect stops `undecided`, and a later pass never runs that landing again.
+//! - A failure keeps the older half, a pass the newer one. Anything else is no verdict, and no
+//!   pass runs that landing again: the next step runs the landing nearest the midpoint that this
+//!   box never ran, as `git bisect skip` passes one by (G1020). With none left, the bisect stops
+//!   `undecided`, and the plan says why once, with no run.
 //! - At one landing left, it runs the check there once more. A second failure confirms it: the
 //!   pass below and the failure pin it, so the red judgement (`crate::red`) names it `culprit`
 //!   and it owns the red. A pass makes that landing `flaky`, which decides nothing: the range
@@ -405,7 +407,16 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
         let Some(electors) = electors(entry, machine.as_deref(), &live, &unable) else {
             continue;
         };
-        if left_to(entry, (&keys.executor_name, &electors), last, (landed, now)).is_some() {
+        let due = || overdue(git, &policy, entry, &tip, now);
+        if left_to(
+            entry,
+            (&keys.executor_name, &electors),
+            last,
+            (landed, now),
+            due,
+        )
+        .is_some()
+        {
             continue;
         }
         // BACKLOG 117: a check no worker answered here lately waits, and this pass runs the
@@ -844,28 +855,85 @@ struct LastRun {
 /// rendezvous hashing): it stays with one runner while that runner stays live, and only the checks
 /// of a runner that leaves move.
 ///
-/// `None`, so `me` runs it, when no runner answered the check on main's newest [`RAN_SPAN`]
-/// landings (`last`), or one of the check's own timeouts has passed since both its newest answer
-/// and main's tip (`landed`, the tip's commit time): a runner that reads live and does not run
-/// the check (its worker busy or down, say) leaves it to the others after that long.
+/// `None`, so `me` runs it, when one of the check's own timeouts has passed since both its newest
+/// answer on main's newest [`RAN_SPAN`] landings (`last`) and main's tip (`landed`, the tip's
+/// commit time): a runner that reads live and does not run the check (its worker busy or down,
+/// say) leaves it to the others after that long. With no answer there, since a landing there that
+/// wakes the check (`overdue`, G1019).
 ///
 /// G829 (a fleet finding, 2026-11-20: a check last answered 14 min before a new tip landed ran
 /// on the tip on both runners of its environment, 4 min after it landed, under a 15 min timeout):
 /// the timeout counted from the check's newest answer alone, so once that answer was older than
 /// the timeout when a runner came to the tip, every runner ran the check there. It counts from
 /// the tip's landing too, the first moment the check's owner could run it on the tip.
+///
+/// G1019 (BACKLOG 441, a fleet finding, 2026-12-02: a post check that wakes on its own paths had
+/// no answer on main's newest 64 landings, so both runners of its environment ran it on one tip,
+/// 587 s each, 4 s apart): with no answer there, the check goes to its owner too, until a landing
+/// that wakes it is as old as its timeout ([`overdue`], read only when the owner is another).
 fn left_to(
     entry: &crate::policy::CheckEntry,
     (me, live): (&str, &[Value]),
     last: Option<&LastRun>,
     (landed, now): (Option<u64>, u64),
+    overdue: impl FnOnce() -> bool,
 ) -> Option<String> {
-    let at = last?.at?;
-    if now.saturating_sub(at.max(landed.unwrap_or(0))) >= entry.timeout_s {
+    let owner = owner_of(entry, me, live);
+    if owner == me {
         return None;
     }
-    let owner = owner_of(entry, me, live);
-    (owner != me).then(|| owner.to_owned())
+    match last {
+        Some(last) => {
+            let at = last.at?;
+            if now.saturating_sub(at.max(landed.unwrap_or(0))) >= entry.timeout_s {
+                return None;
+            }
+        }
+        None if overdue() => return None,
+        None => {}
+    }
+    Some(owner.to_owned())
+}
+
+/// G1019: whether a landing on main's newest [`RAN_SPAN`] landings from `tip` that is at least
+/// `entry`'s timeout old (by `now`) wakes it under `policy`: then the check has waited that
+/// long for an answer on main's line, and [`left_to`] lets any runner run it. A line bay cannot
+/// read is overdue, so the runner runs the check.
+fn overdue(
+    git: &Git,
+    policy: &crate::policy::Policy,
+    entry: &crate::policy::CheckEntry,
+    tip: &str,
+    now: u64,
+) -> bool {
+    let span = RAN_SPAN.to_string();
+    let Ok(out) = git.run(&[
+        "log",
+        "--first-parent",
+        "--max-count",
+        &span,
+        "--format=%H %ct",
+        tip,
+    ]) else {
+        return true;
+    };
+    let line: Vec<(&str, u64)> = out
+        .lines()
+        .filter_map(|row| {
+            let (commit, at) = row.split_once(' ')?;
+            Some((commit, at.trim().parse().ok()?))
+        })
+        .collect();
+    let Some(&(start, _)) = line.last() else {
+        return true;
+    };
+    let before = now.saturating_sub(entry.timeout_s);
+    let Some(&(old, _)) = line.iter().find(|(_, at)| *at <= before) else {
+        return false;
+    };
+    old != start
+        && check::changed_paths(git, start, old)
+            .map_or(true, |changed| policy.unwoken(entry, &changed).is_none())
 }
 
 /// G822: the runner that runs `entry`: of `me` and the runners whose presence reads live
@@ -978,7 +1046,8 @@ fn could_not_run(record: &EvidenceRecord) -> bool {
 ///
 /// Returns the machines that could not run `id` lately. For each such machine, its two newest
 /// records of `id` on main's line (`landings`) both say that it could not run the check
-/// ([`could_not_run`]), and the newer record is less than [`UNABLE_FOR_S`] old. Each record
+/// ([`could_not_run`]), or (G1014) its newest one failed it on a tree that passed elsewhere
+/// ([`APART`]), and the newest record is less than [`UNABLE_FOR_S`] old. Each record
 /// names its machine through its producer: this runner's own producer (`own`), or the
 /// producer that a live presence (`live`) names. A record whose producer is not mapped to a
 /// machine is ignored. The result changes placement only: when a machine's records leave the
@@ -998,7 +1067,9 @@ fn unable_machines(
         machine_of.insert(own_producer, machine);
     }
     let mut seen: BTreeSet<&str> = BTreeSet::new();
-    let mut runs: BTreeMap<&str, Vec<(u64, bool)>> = BTreeMap::new();
+    // Each record's time, whether it could not run the check, and whether it is a failure at a
+    // red's pass that is the machine's (G1014).
+    let mut runs: BTreeMap<&str, Vec<(u64, bool, bool)>> = BTreeMap::new();
     for record in landings.iter().flat_map(|(_, records)| records) {
         if record.kind != evidence::KIND_CHECK
             || record.check != *id
@@ -1012,18 +1083,20 @@ fn unable_machines(
         ) else {
             continue;
         };
-        runs.entry(machine)
-            .or_default()
-            .push((at, could_not_run(record)));
+        runs.entry(machine).or_default().push((
+            at,
+            could_not_run(record),
+            record.unknown.contains_key(APART),
+        ));
     }
     runs.into_iter()
         .filter_map(|(machine, mut runs)| {
-            runs.sort_unstable_by_key(|run| std::cmp::Reverse(run.0));
-            let newest = runs.first()?.0;
-            (runs.len() >= 2
-                && runs[..2].iter().all(|run| run.1)
-                && now.saturating_sub(newest) < UNABLE_FOR_S)
-                .then(|| machine.to_owned())
+            // G1014: a failure at a red's pass follows the failure it judges, so of two records
+            // in one second it is the newer.
+            runs.sort_unstable_by_key(|run| std::cmp::Reverse((run.0, run.2)));
+            let (newest, _, apart) = *runs.first()?;
+            let unable = apart || (runs.len() >= 2 && runs[..2].iter().all(|run| run.1));
+            (unable && now.saturating_sub(newest) < UNABLE_FOR_S).then(|| machine.to_owned())
         })
         .collect()
 }
@@ -1253,7 +1326,17 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
                 &red,
                 &suspect.newest_failed,
             )?;
-        if !new_check && suspect.landings.len() < 2 && !unconfirmed(git, &red, suspect)? {
+        // G1014: a pass and a first failure that share no producer run once at the pass, on a
+        // runner of a producer that failed.
+        let apart = !new_check
+            && suspect.apart.is_some()
+            && apart_here(
+                git,
+                &Writer::of(git, &keys, registry.as_ref())?,
+                &red,
+                suspect,
+            )?;
+        if !new_check && !apart && suspect.landings.len() < 2 && !unconfirmed(git, &red, suspect)? {
             continue;
         }
         if !new_check && let Some(base) = &suspect.base_failed {
@@ -1278,18 +1361,43 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
                 base.named()
             );
             rows.push(not_run(&red, &why, &[]));
+        } else if !new_check
+            && !apart
+            && suspect.passed.is_some()
+            && suspect.landings.len() > 1
+            && probe(
+                git,
+                &Writer::of(git, &keys, registry.as_ref())?,
+                &CheckId::new(&red.check, &red.environment),
+                &suspect.landings,
+            )?
+            .is_none()
+        {
+            // G1020: the bisect would stop at once, with no run, each pass.
+            rows.push(not_run(
+                &red,
+                "this box ran the check at each landing below the range's newest failure, and \
+                 no run decided anything",
+                &[],
+            ));
         } else if !taken.contains(&red.environment) {
             let entry = policy
                 .checks
                 .iter()
                 .find(|entry| entry.id == red.check && entry.environment == red.environment);
-            match bisected_by(
-                git,
-                entry,
-                (&red, suspect),
-                (&keys.executor_name, &live),
-                now,
-            )? {
+            // G1014: the run at the pass is this producer's own, so no runner is elected for it.
+            let owner = if apart {
+                None
+            } else {
+                bisected_by(
+                    git,
+                    entry,
+                    (&red, suspect),
+                    (&keys.executor_name, &live),
+                    now,
+                )?
+            };
+            match owner {
                 Some(owner) => rows.push(not_run(&red, &format!("runner {owner} bisects it"), &[])),
                 None => reds.entry(red.environment.clone()).or_default().push(red),
             }
@@ -1448,6 +1556,30 @@ impl Writer {
     }
 }
 
+/// G1020 (a fleet finding, 2026-12-02: a red post check's bisect ran one landing of twelve, the
+/// run decided nothing, and the bisect stopped; the red stood with no culprit, so no undo came,
+/// and each pass started the same bisect again, which ran nothing): the landing of `range`,
+/// oldest first, that a bisect step runs next, the newest already known to fail. It is the one
+/// nearest the midpoint of the others that this box never ran: a landing whose run here decided
+/// nothing is passed by, as `git bisect skip` passes one by, and never run again. `None` when
+/// this box ran each one.
+fn probe(
+    git: &Git,
+    writer: &Writer,
+    id: &CheckId,
+    range: &[Mark],
+) -> Result<Option<usize>, String> {
+    let midpoint = range.len().saturating_sub(1) / 2;
+    let mut order: Vec<usize> = (0..range.len().saturating_sub(1)).collect();
+    order.sort_by_key(|at| (at.abs_diff(midpoint), *at > midpoint));
+    for at in order {
+        if writer.records(git, &tree_of(git, &range[at].landing)?, id)? == 0 {
+            return Ok(Some(at));
+        }
+    }
+    Ok(None)
+}
+
 /// Bisects `red` over `suspect`'s landings, oldest first, the newest known to fail.
 fn bisect(
     repo: &Repo,
@@ -1477,20 +1609,24 @@ fn bisect(
     if let (None, Some(base)) = (&suspect.passed, suspect.landings.first()) {
         return on_itself(repo, (keys, writer), (red, &id), (window, base), ON_BASE);
     }
+    if let (Some(apart), Some(passed)) = (&suspect.apart, &suspect.passed)
+        && apart_here(git, writer, red, suspect)?
+    {
+        return at_pass(repo, (keys, writer), (red, &id), (window, passed), apart);
+    }
     let mut range: Vec<Mark> = suspect.landings.clone();
     let bound = bound(range.len());
     let probes = probes(range.len());
     let mut tested: Vec<Value> = Vec::new();
     let mut stopped = None;
     while range.len() > 1 && tested.len() < probes {
-        // The newest landing of the range already failed: the midpoint of the others.
-        let at = (range.len() - 1) / 2;
-        let mark = range[at].clone();
-        // A landing this box already ran that still decides nothing is not run again.
-        if writer.records(git, &tree_of(git, &mark.landing)?, &id)? > 0 {
+        // The newest landing of the range already failed: the one nearest the midpoint of the
+        // others that this box never ran.
+        let Some(at) = probe(git, writer, &id, &range)? else {
             stopped = Some("undecided");
             break;
-        }
+        };
+        let mark = range[at].clone();
         let verdict = match run_at(
             repo,
             keys,
@@ -1506,10 +1642,8 @@ fn bisect(
         match verdict {
             Verdict::ProductFailure => range.truncate(at + 1),
             Verdict::Pass => range = range.split_off(at + 1),
-            Verdict::InfraFailure | Verdict::Unknown => {
-                stopped = Some("undecided");
-                break;
-            }
+            // G1020: no verdict. Its record passes it by from now on.
+            Verdict::InfraFailure | Verdict::Unknown => {}
         }
     }
     let outcome = match stopped {
@@ -1546,6 +1680,71 @@ fn bisect(
         "tested": tested,
         "runs": tested.len(),
         "bound": bound,
+    }))
+}
+
+/// G1014: the record field of a run at a red's pass by a producer that failed the first failure
+/// ([`at_pass`]), on a run that failed there: the producers that passed it there. The run's
+/// verdict is then an `infra_failure`: the tree passed elsewhere, so the failure is the
+/// machine's, and the machine leaves the check to the others ([`unable_machines`]).
+pub(crate) const APART: &str = "apart";
+
+/// G1014: whether this box's producer (`writer`) failed `red`'s check at the first failure of
+/// `suspect`, right above a pass no producer of the failure shares ([`crate::red::Apart`]), and
+/// has no record of the check at the pass yet. Its one run there tells its machine from the
+/// merge, and is never run twice.
+fn apart_here(git: &Git, writer: &Writer, red: &Red, suspect: &Suspect) -> Result<bool, String> {
+    let (Some(apart), Some(passed)) = (&suspect.apart, &suspect.passed) else {
+        return Ok(false);
+    };
+    if !apart.failed_by.contains(&writer.name) {
+        return Ok(false);
+    }
+    let id = CheckId::new(&red.check, &red.environment);
+    Ok(writer.records(git, &tree_of(git, &passed.landing)?, &id)? == 0)
+}
+
+/// The outcomes of [`at_pass`]: a pass, and a failure that is the machine's (G1014).
+const AT_PASS: (&str, &str) = ("apart_passed", "apart_failed");
+
+/// G1014: the one run of `red`'s check (`id`) at its pass (`mark`), judged as its post run was
+/// (G91), by a producer that failed the first failure right above it while `apart`'s producers
+/// passed the pass. A pass makes this producer answer both trees, so the next judgement names the
+/// culprit as before. A failure is recorded as an `infra_failure` with [`APART`] (`run_at`):
+/// the pass stands, and this machine leaves the check to the others.
+fn at_pass(
+    repo: &Repo,
+    (keys, writer): (&Keys, &Writer),
+    (red, id): (&Red, &CheckId),
+    (window, mark): (Value, &Mark),
+    apart: &crate::red::Apart,
+) -> Result<Value, String> {
+    let mut window = window;
+    window[APART] = json!(apart.passed_by);
+    let answer = match run_at(
+        repo,
+        keys,
+        writer,
+        (id, ("bisect", window)),
+        (&mark.landing, None, &[]),
+        Under::FirstParent,
+    )? {
+        Ok(answer) => answer,
+        Err(why) => return Ok(not_run(red, &why, &[])),
+    };
+    let outcome = match answer.verdict {
+        Verdict::Pass => AT_PASS.0,
+        Verdict::InfraFailure if answer.apart => AT_PASS.1,
+        Verdict::ProductFailure | Verdict::InfraFailure | Verdict::Unknown => "undecided",
+    };
+    Ok(json!({
+        "check": red.check,
+        "environment": red.environment,
+        "outcome": outcome,
+        "culprit": null,
+        "tested": [tested_json(mark, answer.verdict)],
+        "runs": 1,
+        "bound": 1,
     }))
 }
 
@@ -1802,7 +2001,31 @@ fn run_at(
         if !warm {
             record.policy_provenance = None;
         }
-        record.unknown.insert(field.to_owned(), body.clone());
+        // G1014: a run at a red's pass by a producer that failed the first failure ([`at_pass`])
+        // carries the producers that passed there, which its record keeps on a failure alone.
+        let mut body = body.clone();
+        let apart = body.as_object_mut().and_then(|body| body.remove(APART));
+        record.unknown.insert(field.to_owned(), body);
+        if let Some(apart) = apart
+            && record.verdict == Verdict::ProductFailure
+        {
+            let passed_by: Vec<&str> = apart
+                .as_array()
+                .map(|names| names.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let failed = record
+                .why
+                .take()
+                .map(|why| format!(": {why}"))
+                .unwrap_or_default();
+            record.verdict = Verdict::InfraFailure;
+            record.why = Some(format!(
+                "this machine failed the check on a tree that passed on {}, so the failure is the \
+                 machine's, not the code's{failed}",
+                passed_by.join(", ")
+            ));
+            record.unknown.insert(APART.to_owned(), apart);
+        }
         // The producer signs outside the check's sandbox, after reading its output (§ 7).
         if let Some(signer) = &writer.signer {
             record.sign(&signer.key)?;
@@ -1897,6 +2120,8 @@ fn answered(
 struct Answer {
     verdict: Verdict,
     flaky: bool,
+    /// G1014: a record of the run is a failure at a red's pass made the machine's ([`APART`]).
+    apart: bool,
 }
 
 impl Answer {
@@ -1916,6 +2141,9 @@ impl Answer {
         Some(Self {
             verdict,
             flaky: failed && passed,
+            apart: records
+                .iter()
+                .any(|record| record.unknown.contains_key(APART)),
         })
     }
 
