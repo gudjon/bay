@@ -76,6 +76,10 @@ const TAIL_STATE: &str = "bay/tail-state";
 const MARK_TTL: Duration = Duration::from_secs(120);
 /// The part of the hook's bound a forward leaves for what follows it.
 const FORWARD_MARGIN: Duration = Duration::from_secs(2);
+/// The words that begin each refusal the origin's forward gives (G1023): the hosted remote's
+/// answer or a fault of the forward, never bay's judgement of the push, so a publisher pushes
+/// again as it does after the hosted remote's own refusal (`publish.rs` `judged_by_bay`).
+pub const SAYS: &str = "bay origin:";
 /// G935: the waits before the origin forwards again a push the hosted remote refused only
 /// because it could not check it.
 const UNCHECKED_WAITS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
@@ -303,7 +307,9 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
     // push it refuses never reaches the hosted remote.
     let within = within.saturating_sub(FORWARD_MARGIN);
     if within < Duration::from_secs(1) {
-        return Err("bay origin: the hook's bound left no time to forward the push".to_owned());
+        return Err(format!(
+            "{SAYS} the hook's bound left no time to forward the push"
+        ));
     }
     let mark = Mark::write(dir, &sent)?;
     let pushed = push_checked(&git.reading_quarantine(), &upstream.url, &sent, within);
@@ -315,8 +321,8 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
         return Ok(());
     }
     mark.remove();
-    let pushed = pushed
-        .map_err(|why| format!("bay origin: the hosted remote did not take the push: {why}"))?;
+    let pushed =
+        pushed.map_err(|why| format!("{SAYS} the hosted remote did not take the push: {why}"))?;
     let refusals = pushed.refusals();
     if !pushed
         .rejected
@@ -324,7 +330,7 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
         .any(|(_, why)| crate::git::ref_moved(why))
     {
         return Err(format!(
-            "bay origin: the hosted remote refused the push: {refusals}"
+            "{SAYS} the hosted remote refused the push: {refusals}"
         ));
     }
     let names: BTreeSet<&str> = sent.iter().map(|update| update.name.as_str()).collect();
@@ -343,7 +349,7 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
         Err(why) => format!("the origin could not take the hosted remote's values: {why}"),
     };
     Err(format!(
-        "bay origin: moved on the hosted remote (stale info): {refusals}; {took}"
+        "{SAYS} moved on the hosted remote (stale info): {refusals}; {took}"
     ))
 }
 
@@ -394,7 +400,7 @@ impl Mark {
         std::fs::create_dir_all(&at)
             .and_then(|()| std::fs::write(&writing, text))
             .and_then(|()| crate::durable::rename(&writing, &path))
-            .map_err(|error| format!("bay origin: cannot write the in-flight mark: {error}"))?;
+            .map_err(|error| format!("{SAYS} cannot write the in-flight mark: {error}"))?;
         Ok(Self(path))
     }
 

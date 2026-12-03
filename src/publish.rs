@@ -3436,8 +3436,17 @@ fn batch_reds(ctx: &mut Ctx, members: &[throughput::Member], trunk: &str) -> Res
 
 /// Whether a refused push was refused by bay's own host hook, which judged it (its lines read
 /// `remote: bay: ...`): a judgement, never a fault to retry.
+///
+/// G1023 (a fleet finding, 2026-12-03: a head checked on an unmoved main was refused by GitHub's
+/// GH006, which bay's origin relayed, and the head failed and went to the back of the line, where
+/// the same refusal pushed straight to GitHub is pushed again and lands): a line the origin wrote
+/// as it forwarded the push ([`crate::origin::SAYS`]) is the hosted remote's answer or a fault of
+/// the forward, never bay's judgement.
 fn judged_by_bay(error: &str) -> bool {
-    error.contains("remote: bay:")
+    let relayed = format!("remote: bay: {}", crate::origin::SAYS);
+    error
+        .match_indices("remote: bay:")
+        .any(|(at, _)| !error[at..].starts_with(&relayed))
 }
 
 /// Whether a refused push was refused because this machine may not update the ref (GitHub's
@@ -10802,8 +10811,17 @@ const HANDOFFS: u32 = 2;
 /// takes it there at once: `None` (it is released, as before) when it holds no place, no other
 /// live runner serves them, or it was kept there [`HANDOFFS`] times or for one lease already,
 /// so a busy box never holds the line.
+///
+/// G1022 (a fleet measurement, 2026-12-03: a head whose check environment two runners of one
+/// machine served, through one worker, was claimed by each in turn for 28 minutes; each claim
+/// waited out the adapter's queue for the same `unavailable` answer, and the five changes behind
+/// it, checked ahead of their turn, waited): the other runner must be on another machine, and on
+/// none that could not run it. A runner on this machine shares the worker that did not start the
+/// check (G950), so a place kept for it holds the line for nothing. A machine that cannot be read
+/// keeps no place.
 fn keeps_place(ctx: &Ctx, op_id: &str, environments: &[String]) -> Option<KeptPlace> {
     let place = crate::queue::Queue::read(ctx.repo).ok()?.of(op_id)?.seq;
+    let machine = crate::live::machine(&ctx.repo.git).ok()?;
     let now = now_ms();
     let (since_ms, handoffs) = ctx
         .op(op_id)
@@ -10814,7 +10832,7 @@ fn keeps_place(ctx: &Ctx, op_id: &str, environments: &[String]) -> Option<KeptPl
     let lease = u64::try_from(ctx.repo.config.lease().as_millis()).unwrap_or(u64::MAX);
     (handoffs < HANDOFFS
         && now.saturating_sub(since_ms) < lease
-        && live_runner_serving(ctx, environments))
+        && live_runner_elsewhere(ctx, &machine, &ctx.op(op_id).unable, environments))
     .then_some(KeptPlace {
         place,
         since_ms,
@@ -14072,6 +14090,31 @@ mod tests {
             assert!(
                 !super::refused_for_permission(&format!("{push}{transient}")),
                 "{transient}"
+            );
+        }
+    }
+
+    /// G1023: a refusal bay's origin relays from its hosted remote, or a fault of its forward, is
+    /// no judgement of bay's, so the publisher pushes it again; bay's own refusals stay judgements.
+    #[test]
+    fn a_refusal_the_origin_relays_is_no_judgement_of_bays() {
+        let push = "git push -q --atomic origin x:refs/heads/main failed: ";
+        for judged in [
+            "remote: bay: the publication queue is held\n",
+            "remote: bay: HOOK_TIMEOUT: the hook on main exceeded its 30s bound\n",
+            "remote: bay: bay origin: the hosted remote refused the push: it said: error: GH006\nremote: bay: the publication queue is held\n",
+        ] {
+            assert!(super::judged_by_bay(&format!("{push}{judged}")), "{judged}");
+        }
+        for relayed in [
+            "remote: bay: bay origin: the hosted remote refused the push: it said: error: GH006: Protected unknown update failed for refs/bay/changes/a. / error:; refs/bay/changes/a [remote rejected] (protected unknown hook declined)\n",
+            "remote: bay: bay origin: the hosted remote did not take the push: timed out\n",
+            "remote: bay: bay origin: the hook's bound left no time to forward the push\n",
+            "remote: error: GH009: something went wrong.\n",
+        ] {
+            assert!(
+                !super::judged_by_bay(&format!("{push}{relayed}")),
+                "{relayed}"
             );
         }
     }

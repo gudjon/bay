@@ -18,8 +18,9 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use support::{TestBox, check_files, passing_result, result_json};
 
-/// A runner's clone of `remote` named `name`, which declares the environment `local`.
-fn runner(test_box: &TestBox, remote: &Path, name: &str) -> PathBuf {
+/// A runner's clone of `remote` named `name` on machine `machine`, which declares the
+/// environment `local`. A place is kept only for a runner on another machine (G1022).
+fn runner(test_box: &TestBox, remote: &Path, name: &str, machine: &str) -> PathBuf {
     let clone = test_box.clone_of(remote, name);
     test_box.git_ok(&clone, &["config", "bay.runnerName", name]);
     test_box.git_ok(
@@ -27,6 +28,7 @@ fn runner(test_box: &TestBox, remote: &Path, name: &str) -> PathBuf {
         &["config", "bay.producerName", &format!("{name}-checks")],
     );
     test_box.git_ok(&clone, &["config", "bay.checkEnvironment", "local"]);
+    test_box.git_ok(&clone, &["config", "bay.machine", machine]);
     clone
 }
 
@@ -101,8 +103,8 @@ fn pass(test_box: &TestBox, clone: &Path) -> Value {
 #[test]
 fn a_free_serving_runner_takes_a_busy_workers_change_in_its_place() {
     let (test_box, repo, remote) = line(1);
-    let a = runner(&test_box, &remote, "exec-a");
-    let b = runner(&test_box, &remote, "exec-b");
+    let a = runner(&test_box, &remote, "exec-a", "box-a");
+    let b = runner(&test_box, &remote, "exec-b", "box-b");
     // GIVEN runner B is live
     let _ = pass(&test_box, &b);
     let (change, place) = queue(&test_box, &repo, "first");
@@ -133,8 +135,8 @@ fn a_free_serving_runner_takes_a_busy_workers_change_in_its_place() {
 #[test]
 fn two_busy_runners_hand_a_change_on_at_most_twice() {
     let (test_box, repo, remote) = line(3);
-    let a = runner(&test_box, &remote, "exec-a");
-    let b = runner(&test_box, &remote, "exec-b");
+    let a = runner(&test_box, &remote, "exec-a", "box-a");
+    let b = runner(&test_box, &remote, "exec-b", "box-b");
     let _ = pass(&test_box, &b);
     let (change, place) = queue(&test_box, &repo, "first");
 
