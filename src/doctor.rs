@@ -1989,7 +1989,7 @@ fn check_cpus_row(git: &Git, report: &mut Report) {
                 .collect();
             let shown = Cpus {
                 key,
-                cpus: &cpus,
+                list: &cpus,
                 listed: &listed,
                 recovery: &recovery,
             };
@@ -2005,7 +2005,7 @@ fn check_cpus_row(git: &Git, report: &mut Report) {
 /// set, its CPUs, and the row's recovery.
 struct Cpus<'a> {
     key: &'a str,
-    cpus: &'a str,
+    list: &'a str,
     listed: &'a [u32],
     recovery: &'a str,
 }
@@ -2029,7 +2029,7 @@ impl Cpus<'_> {
     /// runners with different CPUs may share one list.
     fn row(&self, own: Option<&[u32]>, runners: &[(u32, Option<Vec<u32>>)]) -> Value {
         let Some(own) = own else {
-            return json!({"name": "check-cpus", "key": self.key, "cpus": self.cpus,
+            return json!({"name": "check-cpus", "key": self.key, "cpus": self.list,
                 "state": "degraded",
                 "note": "the CPUs this process may run on could not be read in /proc/self/status"});
         };
@@ -2074,7 +2074,7 @@ impl Cpus<'_> {
             }
             shown.push(json!({"pid": pid, "count": got, "outside": out}));
         }
-        let mut row = json!({"name": "check-cpus", "key": self.key, "cpus": self.cpus,
+        let mut row = json!({"name": "check-cpus", "key": self.key, "cpus": self.list,
             "count": count, "outside": outside,
             "state": if degraded { "degraded" } else { "green" }});
         if !shown.is_empty() {
@@ -2284,7 +2284,7 @@ mod tests {
         let listed = [2, 3, 4, 5, 14, 15, 16, 17];
         let shown = Cpus {
             key: "bay.checkCpus",
-            cpus: "2-5,14-17",
+            list: "2-5,14-17",
             listed: &listed,
             recovery: "set a CPU list",
         };

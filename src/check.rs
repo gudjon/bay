@@ -1894,6 +1894,21 @@ fn asked_of<'a>(limits: &'a Limits, entry: &CheckEntry) -> &'a [String] {
         .map_or(&[], |(_, units)| units.as_slice())
 }
 
+/// G1026: the units a check's run on the base answers: those `asked` and each one the
+/// candidate's run failed (`failing`), once each, sorted; and those of the failed units that
+/// were not asked, which the base may lack ([`Candidate::may_lack`]).
+fn base_units(asked: &[String], failing: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut rerun: Vec<String> = asked.iter().chain(failing).cloned().collect();
+    rerun.sort();
+    rerun.dedup();
+    let may_lack = failing
+        .iter()
+        .filter(|id| !asked.contains(id))
+        .cloned()
+        .collect();
+    (rerun, may_lack)
+}
+
 /// G815: whether `record` answers each of `units`: as a unit it ran, or one its plan names gone.
 fn answers_units(record: &EvidenceRecord, units: &[String]) -> bool {
     let gone = record
@@ -2289,15 +2304,7 @@ fn base_answer(
     // counted as new and a bisect refused an innocent member): it answers each unit the
     // candidate's run failed as well, whatever the base's own diff selects. The base may lack
     // such a unit, so its run may leave one out ([`Candidate::may_lack`]).
-    let asked = asked_of(limits, entry);
-    let mut rerun: Vec<String> = asked.iter().chain(failing).cloned().collect();
-    rerun.sort();
-    rerun.dedup();
-    let may_lack: Vec<String> = failing
-        .iter()
-        .filter(|id| !asked.contains(id))
-        .cloned()
-        .collect();
+    let (rerun, may_lack) = base_units(asked_of(limits, entry), failing);
     let mut passed_elsewhere = None;
     let inputs = (policy, candidate, entry, base.commit.as_str());
     let wanted = (producer, rerun.as_slice(), failing);
