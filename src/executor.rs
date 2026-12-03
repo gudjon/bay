@@ -610,6 +610,26 @@ const LOCKS: &str = "executor.lock.d";
 /// so it counts as live. A file that names no version (an older bay's) keeps nothing.
 #[must_use]
 pub fn live_versions() -> Vec<String> {
+    files()
+        .into_iter()
+        .filter_map(|(pid, text)| {
+            let version = text.lines().nth(1)?.trim().to_owned();
+            (!version.is_empty() && alive(pid)).then_some(version)
+        })
+        .collect()
+}
+
+/// G1025: the pids of the live executors on this box, from their files.
+#[must_use]
+pub fn live_pids() -> Vec<u32> {
+    files()
+        .into_iter()
+        .filter_map(|(pid, _)| alive(pid).then_some(pid))
+        .collect()
+}
+
+/// The executor files on this box: each one's pid, and its text.
+fn files() -> Vec<(u32, String)> {
     let Some(dir) = crate::update::state_dir().map(|dir| dir.join(LOCKS)) else {
         return Vec::new();
     };
@@ -620,9 +640,7 @@ pub fn live_versions() -> Vec<String> {
         .flatten()
         .filter_map(|entry| {
             let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
-            let text = std::fs::read_to_string(entry.path()).ok()?;
-            let version = text.lines().nth(1)?.trim().to_owned();
-            (!version.is_empty() && alive(pid)).then_some(version)
+            Some((pid, std::fs::read_to_string(entry.path()).ok()?))
         })
         .collect()
 }

@@ -915,7 +915,16 @@ pub(crate) fn pinnable(cpus: String) -> Result<String, String> {
 /// G955: the CPUs this process may run on, as `Cpus_allowed_list` in `/proc/self/status`
 /// names them. `None` where there is no such file.
 pub(crate) fn own_cpus() -> Option<Vec<u32>> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    allowed_in(&std::fs::read_to_string("/proc/self/status").ok()?)
+}
+
+/// G1025: the CPUs process `pid` may run on, as [`own_cpus`] reads them for this one.
+pub(crate) fn cpus_of(pid: u32) -> Option<Vec<u32>> {
+    allowed_in(&std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?)
+}
+
+/// The CPUs a process `status` (`/proc/<pid>/status`) names in `Cpus_allowed_list`.
+fn allowed_in(status: &str) -> Option<Vec<u32>> {
     let list = status
         .lines()
         .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))?;

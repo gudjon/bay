@@ -1966,7 +1966,9 @@ fn read_paths_row(
 /// many of its CPUs this process may run on (a runner under a supervisor may have other CPUs;
 /// its checks get the list's CPUs among its own). Degraded when this machine cannot pin a check
 /// to the list (every check is then refused, naming it), or none of its CPUs is one this
-/// process may run on (a check then cannot start). No row when the box sets none.
+/// process may run on (a check then cannot start). No row when the box sets none. G1025: and,
+/// for each live runner of this box, how many CPUs of the list its checks get, and which not
+/// ([`Cpus::row`]).
 fn check_cpus_row(git: &Git, report: &mut Report) {
     let key = crate::check::CPUS_KEY;
     let recovery = format!(
@@ -1979,28 +1981,113 @@ fn check_cpus_row(git: &Git, report: &mut Report) {
         Ok(None) => return,
         Ok(Some(cpus)) => {
             let listed = crate::check::cpu_list(&cpus).unwrap_or_default();
-            match crate::check::own_cpus() {
-                Some(own) => {
-                    let count = listed.iter().filter(|cpu| own.contains(cpu)).count();
-                    let mut row = json!({"name": "check-cpus", "key": key, "cpus": cpus,
-                        "count": count, "state": if count == 0 { "degraded" } else { "green" }});
-                    if count == 0 {
-                        row["note"] = json!(
-                            "no CPU of the list is one this process may run on: a check cannot start"
-                        );
-                        row["recovery"] = json!(recovery);
-                    }
-                    row
-                }
-                None => json!({"name": "check-cpus", "key": key, "cpus": cpus,
-                    "state": "degraded",
-                    "note": "the CPUs this process may run on could not be read in /proc/self/status"}),
-            }
+            // G1025: each live runner of this box pins its checks to the list's CPUs among its
+            // own, which its service manager may have narrowed.
+            let runners: Vec<(u32, Option<Vec<u32>>)> = crate::executor::live_pids()
+                .into_iter()
+                .map(|pid| (pid, crate::check::cpus_of(pid)))
+                .collect();
+            let shown = Cpus {
+                key,
+                cpus: &cpus,
+                listed: &listed,
+                recovery: &recovery,
+            };
+            shown.row(crate::check::own_cpus().as_deref(), &runners)
         }
         Err(why) => json!({"name": "check-cpus", "key": key, "state": "degraded", "note": why,
             "recovery": recovery}),
     };
     report.rows.push(row);
+}
+
+/// G955, G1025: what the `check-cpus` row shows of the box's CPU list: its key, the list as
+/// set, its CPUs, and the row's recovery.
+struct Cpus<'a> {
+    key: &'a str,
+    cpus: &'a str,
+    listed: &'a [u32],
+    recovery: &'a str,
+}
+
+impl Cpus<'_> {
+    /// The CPUs of the list outside `own`: a check pinned by a process that may run on `own`
+    /// runs on the list's other CPUs, with no word.
+    fn outside(&self, own: &[u32]) -> Vec<u32> {
+        self.listed
+            .iter()
+            .filter(|cpu| !own.contains(cpu))
+            .copied()
+            .collect()
+    }
+
+    /// The row, with `own` the CPUs this process may run on (`None` unread) and `runners` each
+    /// live runner of this box with its own (`None` unread). It counts, for this process and for
+    /// each runner, the CPUs of the list a check gets there and names those `outside` (G1025: on
+    /// one box a runner's unit had 4 of the 8 listed CPUs). Degraded where a check gets none, as
+    /// a check cannot start there; CPUs outside a runner's own are a note, never degraded, as
+    /// runners with different CPUs may share one list.
+    fn row(&self, own: Option<&[u32]>, runners: &[(u32, Option<Vec<u32>>)]) -> Value {
+        let Some(own) = own else {
+            return json!({"name": "check-cpus", "key": self.key, "cpus": self.cpus,
+                "state": "degraded",
+                "note": "the CPUs this process may run on could not be read in /proc/self/status"});
+        };
+        let text = |cpus: &[u32]| {
+            cpus.iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let outside = self.outside(own);
+        let count = self.listed.len() - outside.len();
+        let mut notes = Vec::new();
+        let mut degraded = count == 0;
+        if count == 0 {
+            notes.push(
+                "no CPU of the list is one this process may run on: a check cannot start"
+                    .to_owned(),
+            );
+        }
+        let mut shown = Vec::new();
+        for (pid, set) in runners {
+            let Some(set) = set else {
+                shown.push(json!({"pid": pid, "count": null, "outside": null}));
+                continue;
+            };
+            let out = self.outside(set);
+            let got = self.listed.len() - out.len();
+            if got == 0 {
+                degraded = true;
+                notes.push(format!(
+                    "runner {pid} may run on CPUs {} and none of the list: its checks cannot start",
+                    text(set)
+                ));
+            } else if !out.is_empty() {
+                notes.push(format!(
+                    "runner {pid} may run on CPUs {}: its checks run on {got} of the {} listed, \
+                     not on {}",
+                    text(set),
+                    self.listed.len(),
+                    text(&out)
+                ));
+            }
+            shown.push(json!({"pid": pid, "count": got, "outside": out}));
+        }
+        let mut row = json!({"name": "check-cpus", "key": self.key, "cpus": self.cpus,
+            "count": count, "outside": outside,
+            "state": if degraded { "degraded" } else { "green" }});
+        if !shown.is_empty() {
+            row["runners"] = json!(shown);
+        }
+        if !notes.is_empty() {
+            row["note"] = json!(notes.join("; "));
+        }
+        if degraded {
+            row["recovery"] = json!(self.recovery);
+        }
+        row
+    }
 }
 
 /// The installed skill at `$HOME/.claude/skills/bay/` (or `$CLAUDE_CONFIG_DIR/skills/bay/`
@@ -2162,7 +2249,7 @@ pub fn saved(dir: &Path) -> BayResult {
 
 #[cfg(test)]
 mod tests {
-    use super::{Report, sandbox_row};
+    use super::{Cpus, Report, sandbox_row};
     use crate::check::Sandbox;
     use crate::result::Reason;
 
@@ -2187,5 +2274,60 @@ mod tests {
         assert_eq!(chose_none["state"], "green");
         assert_eq!(chose_none["kind"], "none");
         assert!(reason.is_none());
+    }
+
+    /// G1025: a runner whose own CPUs hold part of the list is named with the CPUs of the list
+    /// its checks do not get, and the row stays green; one that holds none of it degrades the
+    /// row; one whose CPUs could not be read is shown unread.
+    #[test]
+    fn the_cpu_row_names_the_listed_cpus_outside_each_runner() {
+        let listed = [2, 3, 4, 5, 14, 15, 16, 17];
+        let shown = Cpus {
+            key: "bay.checkCpus",
+            cpus: "2-5,14-17",
+            listed: &listed,
+            recovery: "set a CPU list",
+        };
+        let all: Vec<u32> = (0..24).collect();
+        let half = vec![2, 3, 4, 5];
+        let row = shown.row(Some(&all), &[(11, Some(half.clone()))]);
+        assert_eq!(row["state"], "green", "{row}");
+        assert_eq!(row["count"], 8, "{row}");
+        assert_eq!(row["outside"], serde_json::json!([]), "{row}");
+        assert_eq!(
+            row["runners"],
+            serde_json::json!([{"pid": 11, "count": 4, "outside": [14, 15, 16, 17]}]),
+            "{row}"
+        );
+        assert_eq!(
+            row["note"],
+            "runner 11 may run on CPUs 2,3,4,5: its checks run on 4 of the 8 listed, not on \
+             14,15,16,17",
+            "{row}"
+        );
+        assert!(row.get("recovery").is_none(), "{row}");
+
+        let row = shown.row(
+            Some(&all),
+            &[(11, Some(half)), (12, Some(vec![30])), (13, None)],
+        );
+        assert_eq!(row["state"], "degraded", "{row}");
+        assert_eq!(row["runners"][1]["count"], 0, "{row}");
+        assert_eq!(row["runners"][2]["count"], serde_json::Value::Null, "{row}");
+        assert!(
+            row["note"].as_str().is_some_and(
+                |note| note.contains("runner 12 may run on CPUs 30 and none of the list")
+            ),
+            "{row}"
+        );
+        assert_eq!(row["recovery"], "set a CPU list", "{row}");
+
+        // With no live runner the row is G955's: no `runners`.
+        let row = shown.row(Some(&all), &[]);
+        assert_eq!(row["state"], "green", "{row}");
+        assert!(
+            row.get("runners").is_none() && row.get("note").is_none(),
+            "{row}"
+        );
     }
 }
