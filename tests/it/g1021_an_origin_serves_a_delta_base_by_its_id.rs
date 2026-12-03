@@ -54,6 +54,27 @@ fn any_want(test_box: &TestBox, origin: &Path) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+/// Gives `origin` one ref, a commit of the empty tree on `refs/heads/main`. A fetch over
+/// protocol v0 from a remote that names no ref ends before it sends a want ("no matching remote
+/// head"), and a fleet origin always names main.
+fn name_one_ref(test_box: &TestBox, origin: &Path) {
+    let tree = test_box.git_bare(origin, &["hash-object", "-t", "tree", "-w", "/dev/null"]);
+    let commit = test_box.git_bare(
+        origin,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit-tree",
+            tree.trim(),
+            "-m",
+            "seed",
+        ],
+    );
+    test_box.git_bare(origin, &["update-ref", "refs/heads/main", commit.trim()]);
+}
+
 /// A blob the origin holds and no ref names: its id.
 fn unnamed_blob(test_box: &TestBox, origin: &Path) -> String {
     let file = test_box.path().join("base.txt");
@@ -91,6 +112,7 @@ fn an_origin_serves_an_object_no_ref_names_by_its_id() {
     let test_box = TestBox::new();
     let origin = made_origin(&test_box);
     assert_eq!(any_want(&test_box, &origin), "true");
+    name_one_ref(&test_box, &origin);
     let oid = unnamed_blob(&test_box, &origin);
     let (read, said) = read_by_id_v0(&test_box, &origin, &oid, "store-new.git");
     assert!(read, "{said}");

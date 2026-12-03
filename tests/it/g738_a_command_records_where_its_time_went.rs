@@ -83,15 +83,20 @@ fn a_status_and_a_start_in_a_view_each_record_one_line_in_the_store() {
             assert!(call[1].is_u64() && call[2].as_u64() > Some(0), "{line}");
         }
     }
-    // AND the first status, which fetched, names its fetches by the refs they read
-    let first = new[0]["network_by_refs"].as_array().unwrap();
-    assert!(
-        first.iter().any(|call| call[0]
-            .as_str()
-            .is_some_and(|named| named.starts_with("fetch "))),
-        "{}",
-        new[0]
-    );
+    // AND the start, which fetched trunk in its own process, names its fetches by the refs they
+    // read (a status leaves its sweep to a child process, whose fetches are not on its line)
+    let fetched = new.iter().any(|line| {
+        line["network_by_refs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|call| {
+                call[0]
+                    .as_str()
+                    .is_some_and(|named| named.starts_with("fetch "))
+            })
+    });
+    assert!(fetched, "{new:#?}");
 }
 
 #[test]

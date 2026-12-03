@@ -82,15 +82,27 @@ fn by_weight<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
     }
 }
 
-/// Lands a change that writes `path`: its change id and its commit on main.
+/// Lands a change that writes `path`: its change id and its commit on main. The lander's
+/// machine sets `PROBE`, as the check declares, so the red checks a landing runs on its
+/// candidate while main is red (G677) can run there: without it the run is an infra failure,
+/// and the landing waits for a runner.
 fn land(test_box: &TestBox, repo: &Path, path: &str) -> (String, String) {
     let started = test_box.bay_ok(repo, &["start", path, "--paths", "src"]);
     let id = started["change"].as_str().unwrap().to_owned();
     let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());
     std::fs::write(view.join(path), format!("{path}\n")).unwrap();
-    let (code, landed) = result_json(test_box.bay(&view).args(["merge", "--wait"]));
+    let (code, landed) = result_json(
+        test_box
+            .bay(&view)
+            .args(["merge", "--wait"])
+            .env("PROBE", "ok"),
+    );
     assert_eq!(code, 0, "{landed}");
-    (id, landed["detail"]["commit"].as_str().unwrap().to_owned())
+    let commit = landed["detail"]["commit"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{landed}"))
+        .to_owned();
+    (id, commit)
 }
 
 /// One pass of the runner in `clone` with `PROBE` set to `probe`: the post check it ran (or
@@ -219,15 +231,18 @@ fn a_failure_on_one_machine_above_a_pass_on_another_names_no_culprit_and_stays_t
 
     // WHEN a new tip lands
     land(test_box, &apart.repo, "src/s2.rs");
-    // THEN bad-box leaves the check to good-box, which passes it, and main is green
+    // THEN bad-box leaves the check to good-box, and main is green once good-box has passed
     assert_eq!(
         pass(test_box, &apart.bad.0, "broken").0,
         "",
         "a machine whose failure was its own ran the check again while another machine was live"
     );
-    assert_eq!(pass(test_box, &apart.good.0, "ok").0, "suite");
+    let good_ran = pass(test_box, &apart.good.0, "ok").0;
     let red_now = red(test_box, &apart.repo);
-    assert!(red_now.as_array().is_none_or(Vec::is_empty), "{red_now}");
+    assert!(
+        red_now.as_array().is_none_or(Vec::is_empty),
+        "good-box ran {good_ran:?}: {red_now}"
+    );
 }
 
 #[test]

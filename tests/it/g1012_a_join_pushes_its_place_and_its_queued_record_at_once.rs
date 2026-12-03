@@ -89,19 +89,45 @@ fn traced_pass(held: &Held, clone: &Path) -> (Value, Vec<String>) {
     (ran, pushes(&trace))
 }
 
-/// The host's record of change `id`, and the subjects of its chain, newest first.
-fn host_chain(held: &Held, id: &str) -> (Value, Vec<String>) {
-    let name = format!("refs/bay/changes/{id}");
+/// The commit a traced `push` sent to change `id`'s chain: the source of its refspec.
+fn carried_head(push: &str, id: &str) -> String {
+    let name = format!(":refs/bay/changes/{id}");
+    let spec = push
+        .split(' ')
+        .find(|word| word.ends_with(&name) && !word.starts_with("--"))
+        .unwrap_or_else(|| panic!("no refspec of {id} in {push}"));
+    spec.trim_start_matches('+')
+        .strip_suffix(&name)
+        .unwrap()
+        .to_owned()
+}
+
+/// The record at commit `at` on the host, and that commit's subject. The pass goes on to claim
+/// the change it joined, so the chain's tip is a later record.
+fn host_record_at(held: &Held, at: &str) -> (Value, String) {
     let record = held
         .test_box
-        .git_bare(&held.remote, &["show", &format!("{name}:change.json")]);
-    let subjects = held
+        .git_bare(&held.remote, &["show", &format!("{at}:change.json")]);
+    let subject = held
         .test_box
-        .git_bare(&held.remote, &["log", "--format=%s", &name]);
+        .git_bare(&held.remote, &["log", "-1", "--format=%s", at]);
     (
         serde_json::from_str(&record).unwrap(),
-        subjects.lines().map(str::to_owned).collect(),
+        subject.trim().to_owned(),
     )
+}
+
+/// The commits of change `id`'s chain on the host, and their subjects, newest first.
+fn host_chain(held: &Held, id: &str) -> Vec<(String, String)> {
+    let name = format!("refs/bay/changes/{id}");
+    held.test_box
+        .git_bare(&held.remote, &["log", "--format=%H %s", &name])
+        .lines()
+        .map(|line| {
+            let (sha, subject) = line.split_once(' ').unwrap_or((line, ""));
+            (sha.to_owned(), subject.to_owned())
+        })
+        .collect()
 }
 
 /// Whether the host's record of `id` says its operation `op_id` waits in line, held by no one.
@@ -140,10 +166,24 @@ fn a_join_pushes_its_place_and_its_queued_record_in_one_push() {
         "{pushes:#?}"
     );
 
-    // AND the host's record says it waits in line, at the place it took
-    let (record, subjects) = host_chain(&held, &second);
-    assert!(waits_in_line(&record, &op_id), "{record:#}");
-    assert_eq!(subjects[0], format!("queued {op_id} at 2"), "{subjects:#?}");
+    // AND the record that push carried says it waits in line, at the place it took, and the
+    // host's chain holds it
+    let carried = carried_head(places[0], &second);
+    let (record, subject) = host_record_at(&held, &carried);
+    let chain_on_host = host_chain(&held, &second);
+    assert!(
+        waits_in_line(&record, &op_id),
+        "{record:#} {chain_on_host:#?}"
+    );
+    assert_eq!(
+        subject,
+        format!("queued {op_id} at 2"),
+        "{chain_on_host:#?}"
+    );
+    assert!(
+        chain_on_host.iter().any(|(sha, _)| *sha == carried),
+        "{carried} {chain_on_host:#?}"
+    );
 
     held.go();
     let _ = holder.wait();
@@ -152,14 +192,15 @@ fn a_join_pushes_its_place_and_its_queued_record_in_one_push() {
 #[test]
 fn a_refused_join_push_takes_the_place_alone_and_writes_the_record_after() {
     // GIVEN a head that holds its check, a change submitted behind it with no place, and a host
-    // that refuses the first push that takes a place
+    // that refuses each push that makes a new place and carries a record with it (Git's own
+    // retry of a refused push of records, `git::host_refused`, sends the same push again)
     let (held, mut holder, other, second) = behind_a_held_head();
     let op_id = format!("{second}.1");
     let refused = held.test_box.path().join("refused");
     write_executable(
         &held.remote.join("hooks/pre-receive"),
         &format!(
-            "#!/bin/sh\nwhile read old new name; do\n  case \"$name\" in refs/bay/queue/*) if [ ! -e '{refused}' ]; then\n    : > '{refused}'\n    echo 'the test refuses this push once' >&2\n    exit 1\n  fi;; esac\ndone\nexit 0\n",
+            "#!/bin/sh\nplace=0\nchain=0\nwhile read old new name; do\n  case \"$name\" in\n    refs/bay/queue/*) case \"$old\" in *[!0]*) ;; *) place=1 ;; esac ;;\n    refs/bay/changes/*) chain=1 ;;\n  esac\ndone\nif [ $place = 1 ] && [ $chain = 1 ]; then\n  : > '{refused}'\n  echo 'the test refuses a new place and a record in one push' >&2\n  exit 1\nfi\nexit 0\n",
             refused = refused.display()
         ),
     );
@@ -169,8 +210,8 @@ fn a_refused_join_push_takes_the_place_alone_and_writes_the_record_after() {
     assert!(refused.exists(), "{pushes:#?}");
     assert_eq!(ran_for(&ran, &second)["decision"], "queued", "{ran}");
 
-    // THEN the refused push carried the place and the chain, the next took the place alone, and
-    // a later push carried the chain
+    // THEN each refused push carried the place and the chain, the last took the place alone,
+    // and a later push carried the chain
     let chain = format!(":refs/bay/changes/{second}");
     let places: Vec<usize> = pushes
         .iter()
@@ -178,24 +219,45 @@ fn a_refused_join_push_takes_the_place_alone_and_writes_the_record_after() {
         .filter(|(_, push)| push.contains(":refs/bay/queue/"))
         .map(|(at, _)| at)
         .collect();
-    assert_eq!(places.len(), 2, "{pushes:#?}");
-    assert!(pushes[places[0]].contains(&chain), "{pushes:#?}");
-    assert!(!pushes[places[1]].contains(&chain), "{pushes:#?}");
-    assert!(
-        pushes[places[1] + 1..]
-            .iter()
-            .any(|push| push.contains(&chain)),
-        "{pushes:#?}"
-    );
-
-    // AND the host's record says it waits in line, written once, at the place it took
-    let (record, subjects) = host_chain(&held, &second);
-    assert!(waits_in_line(&record, &op_id), "{record:#}");
-    let queued: Vec<&String> = subjects
+    let Some((&alone, refused_places)) = places.split_last() else {
+        panic!("{pushes:#?}");
+    };
+    assert!(!refused_places.is_empty(), "{pushes:#?}");
+    for &at in refused_places {
+        assert!(pushes[at].contains(&chain), "{pushes:#?}");
+    }
+    assert!(!pushes[alone].contains(&chain), "{pushes:#?}");
+    let Some(record_push) = pushes[alone + 1..]
         .iter()
-        .filter(|subject| subject.starts_with("queued "))
+        .find(|push| push.contains(&chain))
+    else {
+        panic!("{pushes:#?}");
+    };
+
+    // AND the record that push carried says it waits in line, at the place it took, and the
+    // host's chain holds one queued record
+    let carried = carried_head(record_push, &second);
+    let (record, subject) = host_record_at(&held, &carried);
+    let chain_on_host = host_chain(&held, &second);
+    assert!(
+        waits_in_line(&record, &op_id),
+        "{record:#} {chain_on_host:#?}"
+    );
+    assert_eq!(
+        subject,
+        format!("queued {op_id} at 2"),
+        "{chain_on_host:#?}"
+    );
+    let queued: Vec<&str> = chain_on_host
+        .iter()
+        .filter(|(_, subject)| subject.starts_with("queued "))
+        .map(|(_, subject)| subject.as_str())
         .collect();
-    assert_eq!(queued, [&format!("queued {op_id} at 2")], "{subjects:#?}");
+    assert_eq!(
+        queued,
+        [format!("queued {op_id} at 2")],
+        "{chain_on_host:#?}"
+    );
 
     held.go();
     let _ = holder.wait();
