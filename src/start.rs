@@ -1751,7 +1751,9 @@ const ADOPT_ATTEMPTS: usize = 3;
 /// The intent already has a live change (§ 4): the same actor adopts it, unless another live
 /// session of that name holds it (`CHANGE_HELD`, [`live_holder`]); anyone adopts it once it is
 /// abandoned, superseded without a landing, or idle past the takeover window on this observer's
-/// clock; otherwise `CHANGE_SUPERSEDED` names it. Adopting another actor's change is one more
+/// clock; otherwise `CHANGE_SUPERSEDED` names it. A start by intent never adopts another
+/// actor's change whose operation waits in the queue: only `--adopt` does (G1027). Adopting
+/// another actor's change is one more
 /// live change `me` holds, so the policy's `limit` applies to it (G264). An adoption whose push
 /// meets a chain a runner moved in between reads it again and adopts on it, up to
 /// [`ADOPT_ATTEMPTS`] times (G402).
@@ -1782,6 +1784,20 @@ fn adopt_or_refuse(
             ChangeState::Abandoned | ChangeState::Superseded | ChangeState::NoEffect
         );
     if !free {
+        // G1027 (BACKLOG 461; a fleet finding, 2026-12-03: a start by intent watched another
+        // actor's change for the whole window and took it over while its operation waited in
+        // the queue): a change in the queue makes no edits, so its quiet is no sign its actor
+        // left. A start by intent leaves it to its actor at once; `--adopt` takes it over.
+        if !request.adopt
+            && let Some(op) = record.operations.iter().find(|op| record.waits(op))
+        {
+            return Ok(BayResult::blocked(Reason::ChangeSuperseded)
+                .with_change(change)
+                .with_detail(json!({"held_by": record.actor,
+                    "held_by_source": record.actor_source,
+                    "why": format!("its operation {} waits in the queue", op.op_id),
+                    "recovery": format!("bay start {change} --adopt takes it over")})));
+        }
         if let Some(why) = holder_works(repo, change, &remote, &record.actor.name)? {
             return Ok(BayResult::blocked(Reason::ChangeSuperseded)
                 .with_change(change)
