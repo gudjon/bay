@@ -981,6 +981,11 @@ struct Ctx<'a> {
     /// G796: the trees of this visit's candidates whose checks a move of main stopped: a check
     /// that finished there carries onto a later candidate ([`carry_over`]).
     stopped_trees: Vec<String>,
+    /// G1032: the checks this visit ran for its operation that no attempt records, each a round
+    /// of a batch that did not land (`kind` `batch`) or a candidate's check main's move stopped
+    /// (`stopped`), at most [`OTHER_CHECKS_MAX`]. Its terminal record carries them
+    /// ([`terminal_record`]).
+    other_checks: Vec<serde_json::Value>,
     /// G861: this visit's last check ahead of its turn gave way to a head nobody runs
     /// ([`HeadWatch`]): it is no verdict, and nothing of it is recorded.
     yielded: std::cell::Cell<bool>,
@@ -1059,6 +1064,7 @@ impl<'a> Ctx<'a> {
             visit: Visit::Own,
             stopped: std::cell::RefCell::new(None),
             stopped_trees: Vec::new(),
+            other_checks: Vec::new(),
             yielded: std::cell::Cell::new(false),
             batch_unnamed: std::cell::Cell::new(false),
             unmarked: std::cell::RefCell::new(Vec::new()),
@@ -3303,6 +3309,7 @@ fn batch(
     };
     let planned = stopped;
     let _batched = Batched::new(&members);
+    let rounds_before = ctx.other_checks.len();
     // N-8: a held trunk publishes no batch, whose members need not all be fixes; the head
     // runs its ordinary path, judged by the hold alone.
     if crate::hold::held(repo, trunk).is_some() {
@@ -3342,6 +3349,9 @@ fn batch(
         return Ok(None);
     };
     let landing = &members[..size];
+    // G1032: a batch that lands names its rounds on its attempt (`batch.checks`), whose time its
+    // `check_s` holds, so its terminal record does not count them again.
+    ctx.other_checks.truncate(rounds_before);
     let landed = land_batch(ctx, &mut others, landing, trunk, &id);
     // G754: once its batch is done, a head that runs on alone keeps the lone rule.
     ctx.membership = Membership::Alone;
@@ -4013,6 +4023,7 @@ fn bisect_batch(
         // G845: the lease names the members this check covers.
         let covered = members[..prefix].iter().map(|member| member.op_id.clone());
         names_batch(ctx, op_id, covered.collect());
+        let started = std::time::Instant::now();
         let (verdict, refusal) = run_policy(
             ctx,
             op_id,
@@ -4026,15 +4037,32 @@ fn bisect_batch(
         )?;
         // G796: a batch main's move stopped is no batch; its head builds again on the new main.
         // G910: nor is one whose head another runner took.
-        if ctx.stopped.borrow().is_some()
-            || taken_over(ctx, op_id)
-            || refusal
-                .as_ref()
-                .is_some_and(|refusal| refusal.reason == Some(Reason::CheckUnavailable))
+        let ended = if ctx.stopped.borrow().is_some() {
+            "stopped"
+        } else if taken_over(ctx, op_id) {
+            "taken"
+        } else if refusal
+            .as_ref()
+            .is_some_and(|refusal| refusal.reason == Some(Reason::CheckUnavailable))
         {
+            "unavailable"
+        } else if refusal.as_ref().is_some_and(machine_gaps) {
+            "no_answer"
+        } else if refusal.is_none() {
+            "passed"
+        } else {
+            "failed"
+        };
+        other_check(
+            &mut ctx.other_checks,
+            json!({"kind": "batch", "batch": id, "members": prefix, "of": members.len(),
+                "tree": tip.tree, "verdict": verdict, "ended": ended,
+                "seconds": started.elapsed().as_secs()}),
+        );
+        if matches!(ended, "stopped" | "taken" | "unavailable") {
             return Ok(None);
         }
-        if refusal.as_ref().is_some_and(machine_gaps) {
+        if ended == "no_answer" {
             let tree = tip.tree.get(..10).unwrap_or(&tip.tree);
             eprintln!(
                 "bay runner: {op_id} batch-{id}: the first {prefix} of {} on {tree} gave no answer on this machine; the search ends: it names no member, so the head goes on alone",
@@ -4044,12 +4072,7 @@ fn bisect_batch(
             return Ok(None);
         }
         search.record(prefix, refusal.is_none());
-        let outcome = if refusal.is_none() {
-            "passed"
-        } else {
-            "failed"
-        };
-        said(prefix, &tip.tree, outcome, &search);
+        said(prefix, &tip.tree, ended, &search);
         checks.push(json!({"members": prefix, "tree": tip.tree, "verdict": verdict}));
         kill_point("before-batch-evidence-push");
         push_evidence(ctx.repo, &ctx.producer()?.0)?;
@@ -9294,6 +9317,7 @@ fn build_and_check(
         Err(refusal) => return Ok(Err(refusal)),
     };
     ctx.step.set("check");
+    let started = std::time::Instant::now();
     let (has_policy, verdict, refusal) = check_candidate(
         ctx,
         op_id,
@@ -9307,10 +9331,16 @@ fn build_and_check(
     if let Some(taken) = taken_from(ctx, op_id, revision)? {
         return Ok(Err(taken));
     }
-    // G796: main moved while the candidate was checked; nothing of it is persisted.
+    // G796: main moved while the candidate was checked; nothing of it is persisted but its time
+    // (G1032).
     if ctx.stopped.borrow().is_some()
         && let Some(stopped) = refusal
     {
+        let seconds = started.elapsed().as_secs();
+        other_check(
+            &mut ctx.other_checks,
+            json!({"kind": "stopped", "candidate": candidate_id, "tree": tree, "seconds": seconds}),
+        );
         return Ok(Err(stopped));
     }
     let refusal = judged_outcome(ctx, op_id, &candidate_id, refusal, &judged);
@@ -10794,6 +10824,19 @@ fn machine_gaps(refusal: &BayResult) -> bool {
             .as_ref()
             .and_then(|detail| detail["checks"].as_array())
             .is_some_and(|rows| !rows.is_empty() && rows.iter().all(machine_gap))
+}
+
+/// G1032: the most checks a visit keeps for its terminal record ([`Ctx::other_checks`]).
+const OTHER_CHECKS_MAX: usize = 32;
+
+/// G1032 (a fleet reading, 2026-12-03: a head checked a batch of 11 four times, about 16 min
+/// each, and landed alone; its terminal record held only the lone check, 7 s of a check phase of
+/// 83 min, so a reading of the records found no check-bound landing): keeps `row`, a check of
+/// this visit no attempt records, in `rows` (the visit's [`Ctx::other_checks`]).
+fn other_check(rows: &mut Vec<serde_json::Value>, row: serde_json::Value) {
+    if rows.len() < OTHER_CHECKS_MAX {
+        rows.push(row);
+    }
 }
 
 /// Whether `row`, a gap of a refusal, is one the adapter gave this machine no judged answer for:
@@ -13739,6 +13782,16 @@ fn terminal_record(
     // ROADMAP § 3: queue wait and check time, from the commit times of the chain's own states.
     if let Some(fields) = record.as_object_mut() {
         fields.extend(crate::timing::of(&ctx.repo.git, &ctx.head, op, outcome));
+    }
+    // G1032: the checks this visit ran that no attempt records, and their time.
+    if !ctx.other_checks.is_empty() {
+        let seconds: u64 = ctx
+            .other_checks
+            .iter()
+            .filter_map(|row| row["seconds"].as_u64())
+            .sum();
+        record["other_checks"] = json!(ctx.other_checks);
+        record["other_check_s"] = json!(seconds);
     }
     if let Some(why) = published
         .filter(|_| outcome == "published")

@@ -7,8 +7,12 @@
 //! The check gives no answer for a request that names no change (a batch's or a bisection
 //! prefix's) and passes a lone change's.
 //!
-//! Guard to mutate, in `src/publish.rs` `bisect_batch`: the `machine_gaps` stop (drop it and the
-//! search halves the batch to its head before the head runs alone: two more runs).
+//! G1032: the head's terminal record keeps the batch round, which no attempt records, with its
+//! time: before, a head that searched a batch for an hour and landed alone read as a 7 s check.
+//!
+//! Guards to mutate, in `src/publish.rs`: in `bisect_batch`, the `machine_gaps` stop (drop it
+//! and the search halves the batch to its head before the head runs alone: two more runs); in
+//! `terminal_record`, the `other_checks` field.
 
 #![cfg(unix)]
 
@@ -58,4 +62,21 @@ fn a_batch_that_gives_no_answer_on_its_machine_lets_the_head_go_on_alone() {
         ],
         "{requests:#?}"
     );
+    // AND the head's terminal record keeps its batch round and its time
+    let status = held.test_box.bay_ok(&held.repo, &["status", &ids[0]]);
+    let record = status["detail"]["changes"][0]["terminal"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{status}"))
+        .iter()
+        .find(|record| record["outcome"] == "merged")
+        .unwrap_or_else(|| panic!("{status}"))
+        .clone();
+    let rounds = record["other_checks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{record}"));
+    assert_eq!(rounds.len(), 1, "{record}");
+    assert_eq!(rounds[0]["kind"], "batch", "{record}");
+    assert_eq!(rounds[0]["members"], 3, "{record}");
+    assert_eq!(rounds[0]["ended"], "no_answer", "{record}");
+    assert!(record["other_check_s"].as_u64().is_some(), "{record}");
 }

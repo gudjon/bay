@@ -18,6 +18,9 @@
 //!   the trunk push. `ended_at` (any other outcome): the first chain state that records the
 //!   operation in a terminal state.
 //! - `attempts`: how many candidates were checked.
+//! - `other_checks[]` and `other_check_s` (G1032), written by the runner beside these: the checks
+//!   its visit ran that no attempt records (a head's batch rounds, a check main's move stopped),
+//!   each with its wall `seconds`, and their sum.
 //!
 //! Derived, each only when its inputs are present: `queue_wait_s` is `head_at` less `queued_at`
 //! (less `submitted_at` when it never queued); `check_s` the sum of every attempt's
@@ -55,6 +58,8 @@ pub const FIELDS: &[&str] = &[
     "rework_s",
     "final_s",
     "rework",
+    "other_checks",
+    "other_check_s",
 ];
 
 /// The most chain states read back from the head.
@@ -369,10 +374,13 @@ fn put_after(out: &mut Map<String, Value>, key: &str, value: Option<u64>) {
 /// G759: why operation `op_id`'s work was given back, by cause, read from its chain states: a
 /// head that yielded (`yielded <op> at <seq>: <cause>`) and a claim given back after a fault
 /// (`released <op> epoch <n> after a fault: <cause>`). Each counts as `main_moved`,
-/// `member_left` (a batch member left before its push) or `other`.
+/// `member_left` (a batch member left before its push) or `other`. G1032: a head that built
+/// again in place on main's move (`main moved under <op> at <seq>: built again on <main>`) gave
+/// its stopped check back too, and counts as `main_moved`.
 fn rework(states: &[State], op_id: &str) -> Value {
     let yielded = format!("yielded {op_id} ");
     let released = format!("released {op_id} ");
+    let built_again = format!("main moved under {op_id} at ");
     let (mut main_moved, mut member_left, mut other, mut yields) = (0u64, 0u64, 0u64, 0u64);
     for state in states {
         let cause = if state.subject.starts_with(&yielded) {
@@ -383,6 +391,8 @@ fn rework(states: &[State], op_id: &str) -> Value {
                 .subject
                 .split_once("after a fault: ")
                 .map(|(_, cause)| cause)
+        } else if state.subject.starts_with(&built_again) {
+            Some(state.subject.as_str())
         } else {
             None
         };
@@ -429,9 +439,11 @@ mod tests {
             state("yielded c.1 at 7: main moved"),
             state("released c.1 epoch 3 after a fault: the host refused"),
             state("released c.10 epoch 1 after a fault: main moved under the batch"),
+            state("main moved under c.1 at 9: built again on 0123456789"),
+            state("main moved under c.10 at 9: built again on 0123456789"),
         ];
         let counted = super::rework(&states, "c.1");
-        assert_eq!(counted["main_moved"], 2, "{counted}");
+        assert_eq!(counted["main_moved"], 3, "{counted}");
         assert_eq!(counted["member_left"], 1, "{counted}");
         assert_eq!(counted["other"], 1, "{counted}");
         assert_eq!(counted["yields"], 1, "{counted}");
