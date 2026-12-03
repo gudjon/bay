@@ -3970,6 +3970,13 @@ fn lane_failure_rate(
 /// evidence as it finishes (G802), so a runner that stops mid-search keeps what it checked. A
 /// prefix whose tree a search before this one already failed ([`failed_before`]) fails with no
 /// run. Returns the search and what each check found; `None` when no worker answered.
+///
+/// G1031 (a fleet reading, 2026-12-03: a head's batch of 11 ran four rounds of about 16 min, each
+/// check `unknown` at its time limit on a machine that could not finish it, and each round halved
+/// the batch as if a member had failed; the head then landed alone in 7 s, and ten changes waited
+/// 69 min behind it): a prefix that gave no answer on this machine ([`machine_gaps`]) names no
+/// member, so the search ends there with `None`. The head goes on alone, where a gap of its own
+/// goes to another machine (G915, G950).
 fn bisect_batch(
     ctx: &mut Ctx,
     op_id: &str,
@@ -4025,6 +4032,15 @@ fn bisect_batch(
                 .as_ref()
                 .is_some_and(|refusal| refusal.reason == Some(Reason::CheckUnavailable))
         {
+            return Ok(None);
+        }
+        if refusal.as_ref().is_some_and(machine_gaps) {
+            let tree = tip.tree.get(..10).unwrap_or(&tip.tree);
+            eprintln!(
+                "bay runner: {op_id} batch-{id}: the first {prefix} of {} on {tree} gave no answer on this machine; the search ends: it names no member, so the head goes on alone",
+                members.len()
+            );
+            push_evidence(ctx.repo, &ctx.producer()?.0)?;
             return Ok(None);
         }
         search.record(prefix, refusal.is_none());
@@ -10717,13 +10733,10 @@ fn handed_to_runners(
     refusal: &BayResult,
     trunk: &str,
 ) -> Option<BayResult> {
-    if ctx.visit == Visit::Place || refusal.reason != Some(Reason::CheckUnknown) {
+    if ctx.visit == Visit::Place || !machine_gaps(refusal) {
         return None;
     }
     let rows = refusal.detail.as_ref()?["checks"].as_array()?;
-    if rows.is_empty() || !rows.iter().all(machine_gap) {
-        return None;
-    }
     let machine = crate::live::machine(&ctx.repo.git).ok()?;
     if ctx.op(op_id).unable.contains(&machine) {
         return None;
@@ -10770,6 +10783,17 @@ fn handed_to_runners(
         detail["machine"] = json!(machine);
     }
     Some(waiting)
+}
+
+/// Whether `refusal` is a `CHECK_UNKNOWN` whose every gap is this machine's ([`machine_gap`]): no
+/// check judged the candidate, so no change is to blame for it (G950, G1031).
+fn machine_gaps(refusal: &BayResult) -> bool {
+    refusal.reason == Some(Reason::CheckUnknown)
+        && refusal
+            .detail
+            .as_ref()
+            .and_then(|detail| detail["checks"].as_array())
+            .is_some_and(|rows| !rows.is_empty() && rows.iter().all(machine_gap))
 }
 
 /// Whether `row`, a gap of a refusal, is one the adapter gave this machine no judged answer for:
