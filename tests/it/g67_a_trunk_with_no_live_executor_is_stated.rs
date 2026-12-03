@@ -3,10 +3,11 @@
 //! Each `bay runner run` pass publishes the executor's presence, `refs/bay/executor/<name>`:
 //! one parentless commit whose `presence.json` names the executor, its machine, its bay and Git,
 //! the environments the box serves, the time of the pass, the operation whose lease it holds
-//! (G1029) and the queue depth it saw. `bay status` fetches it with the fleet refs, `bay status --all` lists
-//! it with its age and `stale`, and `bay doctor --role runner` shows the box's own. With
-//! operations queued and no fresh presence, `bay status` warns `no_live_executor`: never a
-//! refusal, and never a first fetch of an old presence read as a live executor.
+//! (G1029), the queue depth it saw and the age past which bay's readers judge it stale (G1030).
+//! `bay status` fetches it with the fleet refs, `bay status --all` lists it with its age and
+//! `stale`, and `bay doctor --role runner` shows the box's own. With operations queued and no
+//! fresh presence, `bay status` warns `no_live_executor`: never a refusal, and never a first
+//! fetch of an old presence read as a live executor.
 
 use crate::support;
 
@@ -110,7 +111,7 @@ fn an_executor_pass_publishes_its_presence_and_replaces_the_last_one() {
 
 #[test]
 fn the_fleet_map_lists_each_executor_with_its_version_and_environments() {
-    let (test_box, repo, _remote, executor) = seeded();
+    let (test_box, repo, remote, executor) = seeded();
     test_box.git_ok(&executor, &["config", "bay.machine", "box-exec"]);
     test_box.git_ok(
         &executor,
@@ -143,6 +144,10 @@ fn the_fleet_map_lists_each_executor_with_its_version_and_environments() {
         "{fleet}"
     );
     assert!(seen["last_pass"].is_string(), "{fleet}");
+    // G1030: the record carries the bar bay's readers judge it by, so a reader outside bay
+    // needs no copy of the rule.
+    let (_, record) = presence(&test_box, &remote, "local");
+    assert_eq!(record["stale_after_s"], seen["stale_after_s"], "{record}");
 
     // The box's own presence, in doctor.
     let (_, doctor) = result_json(test_box.bay(&executor).args(["doctor", "--role", "runner"]));

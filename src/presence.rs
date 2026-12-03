@@ -269,9 +269,11 @@ impl Beat {
         }
     }
 
+    /// G1030: `stale_after_s` is the bar [`age`] applies to this record under this runner's
+    /// config. bay's own readers judge by their own config; a reader outside bay reads the field.
     fn record(&self, repo: &Repo, keys: &Keys, holding: Option<&str>, queue_depth: usize) -> Value {
         let served = crate::check::Served::read(&repo.git);
-        json!({
+        let mut record = json!({
             "schema": PRESENCE_SCHEMA,
             "executor": keys.executor_name,
             "machine": crate::live::machine(&repo.git).ok(),
@@ -288,7 +290,13 @@ impl Beat {
             "holding": holding,
             "queue_depth": queue_depth,
             "posting": self.pieces(),
-        })
+        });
+        record["stale_after_s"] = json!(stale_after_s(
+            &record,
+            repo.config.takeover().as_secs(),
+            repo.config.progress_deadline().as_secs()
+        ));
+        record
     }
 }
 
@@ -617,15 +625,26 @@ pub fn age(record: &Value, since: u64, now: u64, window: u64, deadline: u64) -> 
     let fetched = now.saturating_sub(since);
     let own = crate::live::unix_at(record).map(|at| now.saturating_sub(at));
     let age_s = own.map_or(fetched, |own| own.max(fetched));
-    let cadence = record["cadence_s"].as_u64().unwrap_or(0);
-    let mut stale_after_s = STALE_CADENCES.saturating_mul(cadence).max(window);
-    if record["holding"].is_string() {
-        stale_after_s = stale_after_s.saturating_add(deadline);
-    }
+    let stale_after_s = stale_after_s(record, window, deadline);
     Age {
         age_s,
         stale_after_s,
         stale: own.is_none() || age_s >= stale_after_s,
+    }
+}
+
+/// The age past which [`age`] judges `record` stale under a takeover window of `window` and a
+/// progress deadline of `deadline` seconds: three cadences or the window, the longer, and the
+/// deadline more while the record names an operation. G1030: a runner writes it into its own
+/// record by its own config, so a reader outside bay needs no copy of this rule.
+#[must_use]
+pub fn stale_after_s(record: &Value, window: u64, deadline: u64) -> u64 {
+    let cadence = record["cadence_s"].as_u64().unwrap_or(0);
+    let stale_after_s = STALE_CADENCES.saturating_mul(cadence).max(window);
+    if record["holding"].is_string() {
+        stale_after_s.saturating_add(deadline)
+    } else {
+        stale_after_s
     }
 }
 
