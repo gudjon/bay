@@ -39,6 +39,7 @@
 //! signed by the holder's runner key, and the host takes it only from the runner the history names
 //! as the holder (`crate::hook`).
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -121,9 +122,10 @@ impl Lease {
     }
 }
 
-/// BACKLOG 437: this process as a lease names it, `<pid>.<nanos>`: its id and the Unix time, in
-/// nanoseconds, it first named itself, which a runner does as it starts (`crate::executor::run`).
-/// A process that execs a new binary names itself again.
+/// BACKLOG 437: this process as a lease names it, `<boot>/<pid>.<nanos>`: the running kernel's boot
+/// id, the process id, and the Unix time, in nanoseconds, it first named itself, which a runner does
+/// as it starts (`crate::executor::run`). A process that execs a new binary names itself again. A
+/// system with no boot id (no `/proc`) names `<pid>.<nanos>`.
 #[must_use]
 pub fn process() -> &'static str {
     static PROCESS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -131,17 +133,25 @@ pub fn process() -> &'static str {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
-        format!("{}.{nanos}", std::process::id())
+        let pid = std::process::id();
+        match std::fs::read_to_string(BOOT_ID) {
+            Ok(boot) if !boot.trim().is_empty() => format!("{}/{pid}.{nanos}", boot.trim()),
+            _ => format!("{pid}.{nanos}"),
+        }
     })
 }
 
-/// BACKLOG 437: whether `op`'s current holder, by this store's lease of `change`, is an earlier
-/// process of runner `me`: the lease holds `op` for `me` and names a process other than this
-/// one that named itself first. That process ended, or is a second process under one runner
-/// name, which loses the claim once; this one takes the claim over at once, and a takeover costs
-/// a repeated check, never a second landing (§ 9a). A change's own run is never judged so: every
-/// clone that is no runner shares bay's default name. A lease that names no process (a holder
-/// before 437) is judged by its age, as before.
+/// The running kernel's boot id: one value per machine and boot.
+const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
+
+/// BACKLOG 437: whether `op`'s current holder, by this store's lease of `change`, is an ended
+/// process of runner `me`: the lease holds `op` for `me` and names a process that ended
+/// ([`ended`]). This process takes such a claim over at once, and a takeover costs a repeated
+/// check, never a second landing (§ 9a). A live process under the same runner name keeps its
+/// claim: two processes may serve one name, and each would otherwise take the other's head
+/// in turn (G1024). A change's own run is never judged so: every clone that is no runner shares
+/// bay's default name. A lease that names no process (a holder before 437), or one this machine
+/// cannot judge, is judged by its age, as before.
 #[must_use]
 pub fn earlier_process(git: &Git, change: &str, op: &Operation, me: &str) -> bool {
     if me == crate::signing::UNNAMED {
@@ -155,20 +165,26 @@ pub fn earlier_process(git: &Git, change: &str, op: &Operation, me: &str) -> boo
                 && lease
                     .process
                     .as_deref()
-                    .is_some_and(|other| before(other, process()))
+                    .is_some_and(|other| ended(other, process(), Path::new("/proc")))
         })
 }
 
-/// Whether process `other` is not `mine` and named itself before it ([`process`]).
-fn before(other: &str, mine: &str) -> bool {
-    let named = |id: &str| {
-        id.rsplit_once('.')
-            .and_then(|(_, nanos)| nanos.parse::<u128>().ok())
+/// G1024: whether process `other` ([`process`]) ended, as process `mine` sees it with `proc`
+/// as the kernel's process table. Only a process of this machine's running kernel (the same
+/// boot id) is judged: it ended when it is not `mine` and either had this process's id (this
+/// process exec'd over it) or the kernel lists no such id. A process of another machine or an
+/// earlier boot, or a name with no boot id, is never judged ended.
+fn ended(other: &str, mine: &str, proc: &Path) -> bool {
+    let parts = |id: &str| -> Option<(String, String)> {
+        let (boot, rest) = id.split_once('/')?;
+        let (pid, nanos) = rest.rsplit_once('.')?;
+        (!boot.is_empty() && pid.parse::<u32>().is_ok() && nanos.parse::<u128>().is_ok())
+            .then(|| (boot.to_owned(), pid.to_owned()))
     };
-    other != mine
-        && named(other)
-            .zip(named(mine))
-            .is_some_and(|(other, mine)| other < mine)
+    let (Some((boot, pid)), Some((my_boot, my_pid))) = (parts(other), parts(mine)) else {
+        return false;
+    };
+    other != mine && boot == my_boot && (pid == my_pid || !proc.join(&pid).exists())
 }
 
 /// The number of operation `op_id` (`<change>.<n>`) in its change.
@@ -506,13 +522,30 @@ mod tests {
         assert!(holding.due(hour));
     }
 
-    /// BACKLOG 437: a lease's process is earlier only when it is another that named itself first.
+    /// G1024: a lease's process ended only when this kernel lists it no more, or this process
+    /// exec'd over it; a live process, another machine's, or a name with no boot is not judged.
     #[test]
-    fn an_earlier_process_is_another_that_named_itself_first() {
-        assert!(super::before("7.100", "9.200"));
-        assert!(!super::before("9.200", "7.100"), "a later process");
-        assert!(!super::before("9.200", "9.200"), "this process");
-        assert!(!super::before("7", "9.200"), "a name with no time");
+    fn a_process_ended_only_when_this_kernel_lists_it_no_more() {
+        let proc = tempfile::tempdir().unwrap();
+        std::fs::create_dir(proc.path().join("7")).unwrap();
+        let ended = |other: &str, mine: &str| super::ended(other, mine, proc.path());
+        assert!(
+            ended("b/5.100", "b/9.200"),
+            "a process the kernel lists no more"
+        );
+        assert!(ended("b/9.100", "b/9.200"), "this process before its exec");
+        assert!(
+            !ended("b/7.100", "b/9.200"),
+            "a live process under the same name"
+        );
+        assert!(!ended("b/9.200", "b/9.200"), "this process");
+        assert!(
+            !ended("a/5.100", "b/9.200"),
+            "another machine or an earlier boot"
+        );
+        assert!(!ended("5.100", "b/9.200"), "a name with no boot");
+        assert!(!ended("b/5.100", "9.200"), "this process has no boot");
+        assert!(!ended("b/x.100", "b/9.200"), "a name with no process id");
     }
 
     #[test]

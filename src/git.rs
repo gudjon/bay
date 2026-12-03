@@ -4020,7 +4020,7 @@ mod tests {
                 ("refs/x/deep/one", kept.clone()),
             ]
         );
-        assert!(plain_ref("refs/bay/landed-intent/a-1_2.x"));
+        assert!(plain_ref("refs/x/intent/a-1_2.x"));
         for name in [
             "HEAD",
             "refs/",

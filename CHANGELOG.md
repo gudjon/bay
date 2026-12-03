@@ -6,6 +6,8 @@
 - Before, it ran at nice 10 and took CPU from other work on the machine.
 - A lease names its holder's process.
 - A runner that starts again takes over at once a claim that its earlier process left.
+- It does so only when that process ended on the same machine.
+- A live process under the same runner name keeps its claim.
 - Before, that runner and every other runner waited the full lease (`lease_s`) on the dead process.
 - A start whose environment names a person (`BAY_REQUESTER`) keeps the name on the change.
 - The landing names the person in a `Requested-by` trailer; `[trailers] requester` renames the key.

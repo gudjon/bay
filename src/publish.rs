@@ -7027,10 +7027,10 @@ fn claim(
     let waiting = op.unavailable.is_some();
     let held =
         op.owner.is_some() && matches!(op.state, OpState::Running | OpState::Checked) && !waiting;
-    // BACKLOG 437: a lease this runner's own earlier process left holds nothing against it.
+    // BACKLOG 437: a lease this runner's own ended process left holds nothing against it (G1024).
     let restarted = held && crate::lease::earlier_process(&ctx.repo.git, &id, op, &name);
     // Another process holds the operation: take it over only once its lease expired, on this
-    // process's own clock, or at once when the lease is this runner's earlier process's. Any
+    // process's own clock, or at once when the lease names this runner's ended process. Any
     // other restarted runner watches a full lease again. A holder whose executor key the
     // registry revoked holds no lease (§ 10a).
     let quiet = holder_lease(

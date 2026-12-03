@@ -52,8 +52,29 @@ elif [ "$(uname -s)" = Darwin ] && [ -x /usr/bin/sandbox-exec ]; then
     sandbox=sandbox-exec
 fi
 
+# A box that runs other work beside the gate sets BAY_GATE_HOLD_LOAD=<n>: before each step the
+# gate waits while load1, less the gate's own runnable processes, is above n. Where
+# /proc/loadavg is absent nothing waits. A step that has started runs to its end.
+hold() {
+    limit=${BAY_GATE_HOLD_LOAD:-}
+    if [ -z "$limit" ] || [ ! -r /proc/loadavg ]; then
+        return 0
+    fi
+    session=$(ps -o sid= -p $$ | tr -d ' ')
+    while :; do
+        load=$(cut -d' ' -f1 /proc/loadavg | cut -d. -f1)
+        own=$(ps -o stat= --sid "$session" 2>/dev/null | grep -c '^R')
+        if [ $((load - own)) -le "$limit" ]; then
+            return 0
+        fi
+        echo "gate: HOLD load1 $load less the gate's own $own is over $limit" >&2
+        sleep 30
+    done
+}
+
 run() {
     name=$1; shift
+    hold
     echo "gate: $name" >&2
     "$@"
     case $name in
@@ -90,6 +111,7 @@ if [ "${BAY_GATE_SERIAL:-}" = 1 ]; then
         run "test-$(echo "$format" | tr / -)" env BAY_TEST_FORMATS="$format" cargo test -q
     done
 else
+    hold
     echo "gate: build tests" >&2
     # The gate's own scratch, under the target directory cargo already ignores.
     logs="$root/target/gate"
@@ -108,6 +130,7 @@ else
         b = l[h]; for (i = h + 1; i < k; i++) b = b "," l[i]
         print a " " b }')
     # The script's own arguments stay as they are: the halves are read by position here.
+    hold
     half=1
     pids=
     for format in $formats; do
