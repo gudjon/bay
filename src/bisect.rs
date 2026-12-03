@@ -1282,6 +1282,7 @@ fn probes(landings: usize) -> usize {
 /// each red post check over more than one landing. One piece for each environment this box
 /// serves that none of `taken` names, with every such red check of it; a check that cannot be
 /// bisected here is its row.
+#[allow(clippy::too_many_lines)]
 fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Planned, String> {
     if !repo.config.bisect_post() {
         return Ok((Vec::new(), Vec::new()));
@@ -1924,6 +1925,7 @@ enum Under {
 
 /// Runs `red`'s post check on landing `commit` `under` a policy and records its verdict as this
 /// box's post evidence on the landing's tree, pushed. `Ok(Err(why))` when it cannot run here.
+#[allow(clippy::too_many_lines)]
 fn run_at(
     repo: &Repo,
     keys: &Keys,

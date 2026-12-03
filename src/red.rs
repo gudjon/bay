@@ -2017,6 +2017,7 @@ impl<'a> Answers<'a> {
     /// added the check, which ends the range. With it, the landing that owns the red: the
     /// culprit when the pass sits right below the first failure, else the landing that added
     /// the check, else `at`.
+    #[allow(clippy::too_many_lines)]
     fn suspect(
         &mut self,
         post: &crate::policy::ManifestEntry,

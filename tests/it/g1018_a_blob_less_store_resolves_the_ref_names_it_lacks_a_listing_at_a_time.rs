@@ -77,8 +77,8 @@ fn calls(trace: &Path, word: &str, names: &[String]) -> Vec<Vec<String>> {
                 .iter()
                 .filter_map(|arg| arg.as_str().map(str::to_owned))
                 .collect();
-            let named = argv.iter().any(|arg| names.contains(arg));
-            (named && argv.iter().any(|arg| arg == word)).then_some(argv)
+            let given_one = argv.iter().any(|arg| names.contains(arg));
+            (given_one && argv.iter().any(|arg| arg == word)).then_some(argv)
         })
         .collect()
 }
