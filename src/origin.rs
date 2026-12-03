@@ -288,6 +288,24 @@ fn tailed(name: &str) -> bool {
     owned(name) && !LOCAL.iter().any(|prefix| name.starts_with(prefix))
 }
 
+/// BACKLOG 445 (a fleet reading, 2026-12-03: an origin in `through` mode mirrored 19,537 strays
+/// in a day and named no writer, so a move of one runner to the origin could not be graded on its
+/// own): where the stray `name` sits. A runner's own refs, its journal under [`names::LOG`] and
+/// its presence under [`names::EXECUTOR`], name the runner; any other ref names its namespace.
+fn stray_kind(name: &str) -> String {
+    for runners in [names::LOG, names::EXECUTOR] {
+        if let Some(rest) = name.strip_prefix(runners) {
+            let space = runners.trim_start_matches(names::BAY);
+            return format!("{space}{}", rest.split('/').next().unwrap_or_default());
+        }
+    }
+    let (notes, rest) = match name.strip_prefix(names::NOTES) {
+        Some(rest) => ("notes/", rest),
+        None => ("", name.strip_prefix(names::BAY).unwrap_or(name)),
+    };
+    format!("{notes}{}", rest.split('/').next().unwrap_or_default())
+}
+
 /// The origin's part of a push's judgement, after bay's own checks pass (`pre-receive`): each
 /// pushed ref the origin does not own in its mode goes to the hosted remote first, all or none,
 /// by compare-and-swap on the value the push replaces. `within` is what is left of the hook's
@@ -697,7 +715,7 @@ fn listing(git: &Git, url: &str, heads: bool) -> Result<BTreeMap<String, String>
 }
 
 /// What a mirror pass did.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Mirrored {
     /// Refs set to the hosted remote's value.
     taken: usize,
@@ -705,6 +723,8 @@ struct Mirrored {
     deleted: usize,
     /// Of those, refs of bay's own: another writer wrote them to the hosted remote.
     strays: usize,
+    /// BACKLOG 445: the strays by where they sit ([`stray_kind`]).
+    strays_by: BTreeMap<String, usize>,
     /// Refs left as they were: a write moved them first.
     left: usize,
     /// A listing of every ref showed [`names::ORIGIN_TAILS`] on the hosted remote.
@@ -825,6 +845,7 @@ fn mirror(
         }
         if owned(name) {
             mirrored.strays += 1;
+            *mirrored.strays_by.entry(stray_kind(name)).or_default() += 1;
         }
     }
     Ok(mirrored)
@@ -1443,6 +1464,7 @@ impl Pass {
         self.tails_mark.is_none()
             && self
                 .mirrored
+                .as_ref()
                 .is_none_or(|m| m.taken + m.deleted + m.left == 0)
             && self
                 .tailed
@@ -1456,10 +1478,11 @@ impl Pass {
             "mode": upstream.mode.name(),
             "configured": upstream.configured.name(),
             "tails_mark": self.tails_mark,
-            "mirrored": self.mirrored.map(|m| json!({
+            "mirrored": self.mirrored.as_ref().map(|m| json!({
                 "taken": m.taken,
                 "deleted": m.deleted,
                 "strays": m.strays,
+                "strays_by": m.strays_by,
                 "left": m.left,
             })),
             "tailed": self.tailed.map(|t| json!({
@@ -1675,9 +1698,10 @@ fn serve_round(
             &[HEADS, names::BAY, names::NOTES],
             &|_| true,
         )?;
+        let marked = swept.marked;
         pass.mirrored = Some(swept);
         // BACKLOG 290: an origin that works through again says so to the peers of its fleet.
-        if swept.marked {
+        if marked {
             unmark(git, &upstream.url)?;
             pass.tails_mark = Some("removed");
         }
@@ -1693,6 +1717,16 @@ fn serve_round(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stray_names_the_runner_whose_ref_it_is_and_else_its_namespace() {
+        assert_eq!(stray_kind("refs/bay/log/exec-a"), "log/exec-a");
+        assert_eq!(stray_kind("refs/bay/executor/exec-a"), "executor/exec-a");
+        assert_eq!(stray_kind("refs/bay/changes/abc"), "changes");
+        assert_eq!(stray_kind("refs/bay/queue-done/12/x"), "queue-done");
+        assert_eq!(stray_kind("refs/notes/bay/evidence/x"), "notes/evidence");
+        assert_eq!(stray_kind("refs/bay/registry"), "registry");
+    }
 
     #[test]
     fn a_push_reads_as_the_refs_it_took_and_refused() {

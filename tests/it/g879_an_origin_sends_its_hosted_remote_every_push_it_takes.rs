@@ -205,6 +205,8 @@ fn a_serve_pass_takes_what_another_writer_pushed_to_the_hosted_remote() {
     assert_eq!(mirrored["taken"], 2, "{served}");
     // Only the record is bay's own: the stray a move to `tail` waits for none of.
     assert_eq!(mirrored["strays"], 1, "{served}");
+    // BACKLOG 445: and names where it sits, so a reader sees which writer went around the origin.
+    assert_eq!(mirrored["strays_by"]["test"], 1, "{served}");
     assert_eq!(
         value(&test_box, &origin, "refs/bay/test/peer"),
         Some(record.clone())
