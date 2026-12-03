@@ -2,6 +2,28 @@
 
 ## 0.7.76
 
+- A check's run on the base names in `rerun` each unit that the candidate failed.
+- It names the units of main's red there, as before.
+- A base record answers only the units that it ran or named gone.
+- A failing unit that the base result leaves out is new, as before.
+- The record names it gone, so the next candidate uses that base run again.
+- Before, an adapter that selects by changed paths ran the base's own diff, not the candidate's failing units.
+- Such a unit counted as new, and a bisect refused a change that did not break it.
+- A runner keeps a place in the line only for a live runner on another machine.
+- A runner on its own machine shares the worker that did not start the check.
+- A machine that cannot be read keeps no place.
+- Before, any other live runner kept the place, and the line waited for a hand-off that could not succeed.
+- A push refusal that an origin relays from its hosted remote is pushed again.
+- Before, the publisher read it as bay's own refusal.
+- Then a checked head failed and went to the back of the line.
+- A start by intent answers `CHANGE_SUPERSEDED` at once for another actor's change that waits in the queue.
+- The answer names `bay start <change> --adopt`, which still takes the change over.
+- Before, the start watched the change for the whole takeover window and then took it over.
+- The `check-cpus` row of `bay doctor` shows how many CPUs of `bay.checkCpus` a check gets.
+- It shows this for this process and for each live runner of the machine.
+- It names the listed CPUs that a check does not get (`outside`, `runners[]`).
+- A runner that gets none of the listed CPUs degrades the row.
+- Before, a check lost the listed CPUs outside its runner's own CPU set with no word.
 - A compaction of a store's packs and refs runs at `nice 19`, and at `ionice -c3` where it exists.
 - Before, it ran at nice 10 and took CPU from other work on the machine.
 - A lease names its holder's process.
