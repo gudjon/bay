@@ -40,6 +40,7 @@
 //! as the holder (`crate::hook`).
 
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -266,6 +267,23 @@ fn fetch(repo: &Repo, change: &str) {
     ]);
 }
 
+/// G1029 (BACKLOG 463; a fleet finding, 2026-12-03: a runner's presence named the first
+/// operation of the line that waited, one another runner held or none did, so a reader counted
+/// a runner busy on the head while it ran nothing): the operations this process holds a lease
+/// on now, one entry a holding, from its claim until a later holder takes it, a push releases
+/// it, or its visit ends ([`holds`]).
+static HELD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// G1029: whether this process holds the lease of operation `op_id` now ([`HELD`]): what a
+/// runner's presence names (`crate::presence`).
+#[must_use]
+pub fn holds(op_id: &str) -> bool {
+    HELD.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|held| held == op_id)
+}
+
 /// What a holder keeps between its beats, from its claim until its visit ends.
 pub struct Holding {
     lease: Lease,
@@ -282,11 +300,18 @@ pub struct Holding {
     /// The push that ended this visit released this lease ([`Self::released_riding`]): this
     /// holder beats no more.
     released: bool,
+    /// G1029: the operation is in [`HELD`] for this holding.
+    listed: bool,
 }
 
 impl Holding {
+    /// A holding of `lease`, which this process claimed: its operation is in [`HELD`] until
+    /// the holding ends.
     #[must_use]
-    pub const fn new(lease: Lease) -> Self {
+    pub fn new(lease: Lease) -> Self {
+        HELD.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(lease.op_id.clone());
         Self {
             lease,
             tree: None,
@@ -294,6 +319,18 @@ impl Holding {
             beaten: None,
             taken: false,
             released: false,
+            listed: true,
+        }
+    }
+
+    /// G1029: this holding's operation leaves [`HELD`], once: another runner took the claim, a
+    /// push released the lease, or the visit ended.
+    fn unlist(&mut self) {
+        if std::mem::take(&mut self.listed) {
+            let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(at) = held.iter().position(|op| *op == self.lease.op_id) {
+                held.swap_remove(at);
+            }
         }
     }
 
@@ -345,6 +382,7 @@ impl Holding {
                 .is_some_and(|other| other.after(&self.lease))
         {
             self.taken = true;
+            self.unlist();
             return;
         }
         let Ok(commit) = self.commit(git, signer) else {
@@ -452,12 +490,14 @@ impl Holding {
             let _ = git.run(&["update-ref", "-d", &lease_ref(&self.lease.change), &pushed]);
         }
         self.released = true;
+        self.unlist();
     }
 
     /// Releases the lease as the holder's visit ends: its own last beat, or an older holder's
     /// lease this store holds, is deleted from the remote by compare-and-swap, and from this
     /// store. A later holder's lease is left alone.
     pub fn release(&mut self, repo: &Repo) {
+        self.unlist();
         let git = &repo.git;
         let name = lease_ref(&self.lease.change);
         let Some(seen) = tip(git, &self.lease.change) else {
@@ -480,6 +520,13 @@ impl Holding {
             &format!(":{name}"),
         ]);
         let _ = git.run(&["update-ref", "-d", &name, &seen]);
+    }
+}
+
+/// G1029: a holding dropped on any path leaves [`HELD`].
+impl Drop for Holding {
+    fn drop(&mut self) {
+        self.unlist();
     }
 }
 

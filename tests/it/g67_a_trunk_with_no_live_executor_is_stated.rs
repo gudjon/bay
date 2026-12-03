@@ -2,8 +2,8 @@
 //!
 //! Each `bay runner run` pass publishes the executor's presence, `refs/bay/executor/<name>`:
 //! one parentless commit whose `presence.json` names the executor, its machine, its bay and Git,
-//! the environments the box serves, the time of the pass, the operation it drives first and the
-//! queue depth it saw. `bay status` fetches it with the fleet refs, `bay status --all` lists
+//! the environments the box serves, the time of the pass, the operation whose lease it holds
+//! (G1029) and the queue depth it saw. `bay status` fetches it with the fleet refs, `bay status --all` lists
 //! it with its age and `stale`, and `bay doctor --role runner` shows the box's own. With
 //! operations queued and no fresh presence, `bay status` warns `no_live_executor`: never a
 //! refusal, and never a first fetch of an old presence read as a live executor.
@@ -82,8 +82,10 @@ fn an_executor_pass_publishes_its_presence_and_replaces_the_last_one() {
     // No pid: the machine names the box.
     assert!(record.get("pid").is_none(), "{record}");
 
-    // With an operation queued, the next pass names it as the one it drives first, and its
-    // presence replaces the last one: one parentless commit, never a growing chain.
+    // With an operation queued, the next pass's presence replaces the last one: one parentless
+    // commit, never a growing chain. G1029: it names the operation only while it holds its
+    // lease: the pass's own write as it begins names none, and a beat inside the visit, when a
+    // heartbeat passed, names this one.
     let (_, view) = test_box.start_and_edit(&repo);
     let (code, queued) = result_json(
         test_box
@@ -96,7 +98,10 @@ fn an_executor_pass_publishes_its_presence_and_replaces_the_last_one() {
     once(&test_box, &executor);
     let (second, record) = presence(&test_box, &remote, "local");
     assert_ne!(first, second);
-    assert_eq!(record["holding"], op_id.as_str(), "{record}");
+    assert!(
+        record["holding"].is_null() || record["holding"] == op_id.as_str(),
+        "{record}"
+    );
     assert_eq!(
         test_box.git_bare(&remote, &["rev-list", "--count", "refs/bay/executor/local"]),
         "1"

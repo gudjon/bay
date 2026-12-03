@@ -1077,14 +1077,11 @@ fn pass(
         None => Arrivals::new(&records),
     };
     sweep_ended(repo, &queue, &records);
-    let holding = records
-        .iter()
-        .flat_map(|record| record.operations.iter().filter(|op| record.waits(op)))
-        .next()
-        .map(|op| op.op_id.as_str());
     let depth = live_depth(&queue);
-    // BACKLOG 277: the pass goes on while its presence is pushed.
-    beat.publish_beside(shared, holding, depth);
+    // BACKLOG 277: the pass goes on while its presence is pushed. G1029 (BACKLOG 463): it names
+    // no operation, as a pass holds no lease as it begins; a visit's beats name the one it holds
+    // ([`crate::presence::Beat::during`]).
+    beat.publish_beside(shared, None, depth);
     // An event a past run lost between the chain and the log is written now (G9), and a log
     // record whose push failed is pushed again.
     let mut recovered = match publish::recover_events(repo, &records) {
@@ -2135,8 +2132,8 @@ fn run_op(
     arrivals: &mut Arrivals,
 ) -> Vec<Value> {
     // A pass carries the whole queue, so it can run long: its presence beats before each
-    // operation and once a heartbeat during it, naming it, never only at the pass's start, so a
-    // busy runner never reads as gone.
+    // operation and once a heartbeat during it, naming it while this runner holds its lease
+    // (G1029), never only at the pass's start, so a busy runner never reads as gone.
     let step = publish::Step::new("read");
     let began = std::time::Instant::now();
     let _ = crate::git::take_times(0);

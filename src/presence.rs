@@ -7,8 +7,8 @@
 //! names the executor, its machine (`bay.machine`, never a pid), the producer it writes evidence
 //! as (`bay.producerName`, when it names one: G807), its bay and Git versions, the
 //! check environments the box serves (`bay.checkEnvironment`), the time the pass began, the
-//! longest gap it leaves between two writes while idle (`cadence_s`), the operation the pass
-//! drives first, if any (`holding`), and the live queue depth it saw. Under a key registry it is
+//! longest gap it leaves between two writes while idle (`cadence_s`), the operation whose lease
+//! it holds as it writes, if any (`holding`, G1029), and the live queue depth it saw. Under a key registry it is
 //! signed by the executor key, and the host hook takes it only from the executor it is named for.
 //!
 //! A looping executor writes it at most once per heartbeat (`[runner] heartbeat_s`). A write
@@ -23,7 +23,7 @@
 //! fetched long after it was written never reads as fresh; a skewed clock can only make it read
 //! older, and a stale presence is a warning, never a refusal. It is stale past three of its own
 //! cadences or the takeover window, whichever is longer, plus the progress deadline while it
-//! names an operation it drives, since an executor inside an operation writes nothing.
+//! names an operation it holds, since an executor inside an operation writes nothing.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -140,7 +140,8 @@ impl Beat {
     ///
     /// G789 (a fleet measurement, 2026-11-18: a push is 3 to 8 s at load): the first beat goes
     /// beside `work`, never ahead of it, so a runner that takes the next head after a landing
-    /// starts its visit at once.
+    /// starts its visit at once. G1029: a beat names `holding` only while this process holds
+    /// its lease ([`named`]).
     pub fn during<T>(
         &mut self,
         repo: &Repo,
@@ -202,11 +203,11 @@ impl Beat {
                     return;
                 }
                 if first {
-                    ticker.publish(repo, Some(holding), queue_depth);
+                    ticker.publish(repo, named(holding, first), queue_depth);
                 }
                 while !done.load(std::sync::atomic::Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(250));
-                    ticker.publish(repo, Some(holding), queue_depth);
+                    ticker.publish(repo, named(holding, first), queue_depth);
                     if !done.load(std::sync::atomic::Ordering::SeqCst) {
                         beside();
                     }
@@ -289,6 +290,14 @@ impl Beat {
             "posting": self.pieces(),
         })
     }
+}
+
+/// G1029: what a beat names as its `holding`. In a visit ([`Beat::during`]), the visit's
+/// operation only while this process holds its lease ([`crate::lease::holds`]): a visit of an
+/// operation another runner holds, or one this runner waits for, names none. In post work
+/// ([`Beat::meanwhile`]), its name, always.
+fn named(holding: &str, visit: bool) -> Option<&str> {
+    (!visit || crate::lease::holds(holding)).then_some(holding)
 }
 
 /// BACKLOG 277b: waits for the write `started` while `done` is unset, and takes its outcome
