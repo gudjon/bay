@@ -390,7 +390,7 @@ pub fn macos_profile(
 
 #[cfg(test)]
 mod tests {
-    use super::{bwrap_args, macos_profile, real, unseen_links, unseen_on_path};
+    use super::{bwrap_args, macos_profile, unseen_on_path};
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
@@ -446,6 +446,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_to_a_file_the_sandbox_hides_is_named() {
+        use super::{real, unseen_links};
         let home = tempfile::tempdir().unwrap();
         let (tools, store) = (home.path().join("tools"), home.path().join("store"));
         std::fs::create_dir(&tools).unwrap();

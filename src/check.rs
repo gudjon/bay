@@ -3642,10 +3642,7 @@ fn make_writable(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ExitStatus, Judged, NO_SANDBOX, STDERR_KEPT, Sandbox, Verdict, check_path, masked,
-        told_stderr,
-    };
+    use super::{NO_SANDBOX, Sandbox, check_path, masked};
 
     /// On macOS the developer tools' `bin` goes just ahead of `/usr/bin`, where the shims that
     /// start them are; a path without `/usr/bin`, or no tools, is the policy's own.
@@ -3944,6 +3941,7 @@ printf '{"schema":"bay.check.result/1","exercised":{"commit":"%s","tree":"%s"},"
     #[cfg(unix)]
     #[test]
     fn an_unknown_with_no_unit_keeps_the_end_of_the_adapters_stderr() {
+        use super::{ExitStatus, Judged, STDERR_KEPT, Verdict, told_stderr};
         use std::os::unix::process::ExitStatusExt as _;
         let status = ExitStatus::from_raw(256);
         let stderr = "starting\nsh: 1: pnpm: not found\n";
