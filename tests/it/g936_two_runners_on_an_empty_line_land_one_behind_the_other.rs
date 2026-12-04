@@ -125,6 +125,10 @@ fn two_lands_behind_one(
     one: &str,
     runner_a: std::process::Child,
 ) -> Value {
+    // A's check of one starts before its lease names one alone (G845): the next heartbeat pushes
+    // that lease. B reads the line once the host holds it, or B plans one's batch itself, with two
+    // in it, and does not check two ahead.
+    support::wait_lease_names(&held.remote, one, &[format!("{one}.1")]);
     let two = submitted(held, "two", "ui");
     let beside = held.pass(b);
     let runs: Vec<Vec<String>> = held.requests().iter().map(changed).collect();
