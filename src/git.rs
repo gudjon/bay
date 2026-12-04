@@ -1349,13 +1349,15 @@ impl Git {
         // to read, so it is answered at once. G847: so is a call that reached no host. G934: and
         // a fetch that lost its local ref update to another writer of this store.
         for wait in HOST_RETRY_WAITS {
+            let raced = fetch_raced(args, &output.stderr);
             if output.status.success()
                 || !(host_refused(args, &output.stderr)
                     || host_unreached(args, &output.stderr)
-                    || fetch_raced(args, &output.stderr))
+                    || raced)
             {
                 break;
             }
+            let wait = retry_wait(raced, wait);
             // BACKLOG 218: no retry this process's deadline would cut.
             if crate::deadline::bounded(wait) != Some(wait) {
                 break;
@@ -3220,6 +3222,17 @@ const HOST_RETRY_WAITS: [std::time::Duration; 2] = [
     std::time::Duration::from_secs(3),
 ];
 
+/// G1038 (a measurement, 2026-12-03: 29 of 337 merges in one clone tried a raced fetch again): the
+/// wait before a fetch that lost a ref to another writer of its store is tried again. That writer
+/// holds the ref only for its own ref update, so the wait for a host does not apply.
+const RACED_FETCH_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// The wait before a failed call is tried again: [`RACED_FETCH_WAIT`] for a fetch that lost a ref
+/// to another writer of its store, else `wait`.
+fn retry_wait(raced: bool, wait: std::time::Duration) -> std::time::Duration {
+    if raced { RACED_FETCH_WAIT } else { wait }
+}
+
 /// W10: whether a failed `git <args>` is a push of bay's records alone that the host refused
 /// itself (`[remote rejected]`), not one refused because a ref moved (a lease, a lock held by
 /// another writer, a fetch first), which its caller reads again.
@@ -3674,7 +3687,7 @@ mod tests {
     use super::{
         Git, GitError, LISTED_NAME_BYTES, Reader, batch_missing, bound_for, fetch_raced,
         host_unreached, join_bytes, name_chunks, never_connected, plain_ref, reader, reads_only,
-        ref_read, run_bounded_for, tree_path, wait_polling, wait_until,
+        ref_read, retry_wait, run_bounded_for, tree_path, wait_polling, wait_until,
     };
     use crate::result::{GIT_CALL_TIMEOUT, GIT_NETWORK_TIMEOUT};
     use std::process::{Command, Stdio};
@@ -3726,6 +3739,18 @@ mod tests {
             &["fetch", "origin"],
             b"fatal: couldn't find remote ref refs/heads/x\n"
         ));
+    }
+
+    /// G1038: a raced fetch is tried again after the short wait; any other call keeps the wait for
+    /// its host.
+    #[test]
+    fn a_raced_fetch_waits_less_than_a_host() {
+        let host = std::time::Duration::from_secs(3);
+        assert_eq!(
+            retry_wait(true, host),
+            std::time::Duration::from_millis(200)
+        );
+        assert_eq!(retry_wait(false, host), host);
     }
 
     /// BACKLOG 290: a call that reached no git on its host is one an origin never took; a

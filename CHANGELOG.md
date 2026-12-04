@@ -47,6 +47,8 @@
 - Kept files now carry the time 2000-01-02.
 - After the update, each store writes its files again once, and the prune removes the old files.
 - Before, an adapter hashed each file: 23-33 s a run, where bay made the tree in 1-3 s.
+- A fetch that loses a local ref to another fetch of the same store is tried again after 0.2 s.
+- Before, it waited 1 s, the wait for a host. On one machine, 29 of 337 merges in a day waited so.
 
 ## 0.7.76
 
