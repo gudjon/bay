@@ -49,6 +49,10 @@
 - Before, an adapter hashed each file: 23-33 s a run, where bay made the tree in 1-3 s.
 - A fetch that loses a local ref to another fetch of the same store is tried again after 0.2 s.
 - Before, it waited 1 s, the wait for a host. On one machine, 29 of 337 merges in a day waited so.
+- Before a check that reads history runs in a blob-less clone, bay walks only the commits that its last walk of the same paths did not reach.
+- The store keeps that commit for each set of paths, under `bay/history/` in its Git directory.
+- A mark that names a commit the store does not hold is no mark, and bay walks the whole history again.
+- Before, each run walked the whole history: on one machine, 11-18 s a run of each such check, even when no object was absent.
 
 ## 0.7.76
 

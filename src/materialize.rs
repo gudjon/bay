@@ -605,6 +605,11 @@ fn fetch_ids(
 /// out, so the set fetched is never smaller than the one the globs match. A full clone, or a
 /// check without `when_paths`, is asked nothing.
 ///
+/// G1039: the store keeps, for each set of pathspecs, the last commit whose whole history under
+/// them it held after this call ([`history_mark`]). The next call walks only the commits that
+/// commit does not reach, which are complete for no earlier call; a whole walk of a long trunk
+/// took 13 s on every run of a check, even when no object was absent.
+///
 /// # Errors
 ///
 /// [`Unmade::TimedOut`] at `deadline`; [`Unmade::Failed`], naming how many objects are absent,
@@ -627,24 +632,100 @@ pub fn prefetch_history(
     let Some(remote) = promisor_remote(git)? else {
         return Ok(());
     };
-    let missing = missing_history(git, commit, &pathspecs, deadline)?;
-    if missing.is_empty() {
+    let mark = history_mark(git, &pathspecs);
+    let reached = mark
+        .as_deref()
+        .and_then(|mark| reached_at(git, mark, deadline));
+    if reached.as_deref() == Some(commit) {
         return Ok(());
     }
-    fetch_ids(git, &remote, &missing, deadline, |error| {
-        format!(
-            "{} objects of the history this check reads are absent from this partial clone, and fetching them from its promisor remote {remote} failed: {error}",
-            missing.len()
-        )
-    })?;
-    let left = missing_history(git, commit, &pathspecs, deadline)?;
-    if left.is_empty() {
-        Ok(())
-    } else {
-        Err(Unmade::Failed(format!(
-            "{} objects of the history this check reads are still absent from this partial clone after fetching them from its promisor remote {remote}",
-            left.len()
-        )))
+    let missing = missing_history(git, commit, reached.as_deref(), &pathspecs, deadline)?;
+    if !missing.is_empty() {
+        fetch_ids(git, &remote, &missing, deadline, |error| {
+            format!(
+                "{} objects of the history this check reads are absent from this partial clone, and fetching them from its promisor remote {remote} failed: {error}",
+                missing.len()
+            )
+        })?;
+        let left = missing_history(git, commit, reached.as_deref(), &pathspecs, deadline)?;
+        if !left.is_empty() {
+            return Err(Unmade::Failed(format!(
+                "{} objects of the history this check reads are still absent from this partial clone after fetching them from its promisor remote {remote}",
+                left.len()
+            )));
+        }
+    }
+    if let Some(mark) = &mark {
+        keep_mark(mark, commit);
+    }
+    Ok(())
+}
+
+/// G1039: how long a history mark no prefetch rewrote is kept: a set of pathspecs no check
+/// declares any more (a policy revision changed it) leaves one file, removed after this.
+const MARK_UNUSED_FOR: Duration = Duration::from_hours(168);
+
+/// G1039: the file in which the store keeps the last commit whose whole history under
+/// `pathspecs` it held after a prefetch: one file per set of pathspecs, named by their digest,
+/// under `<common dir>/bay/history/`. `None` when the store's directory cannot be read.
+fn history_mark(git: &Git, pathspecs: &[String]) -> Option<PathBuf> {
+    use sha2::{Digest as _, Sha256};
+    let common = git.common_dir().ok()?;
+    let key = crate::agent_settings::hex(&Sha256::digest(pathspecs.join("\0").as_bytes()));
+    Some(Path::new(&common).join("bay").join("history").join(key))
+}
+
+/// G1039: the commit `mark` names, when the store holds it (asked with lazy fetching off). A
+/// mark that names no object id, or a commit the store does not hold, names none, and the
+/// whole history is walked again.
+fn reached_at(git: &Git, mark: &Path, deadline: Instant) -> Option<String> {
+    let text = std::fs::read_to_string(mark).ok()?;
+    let commit = text.trim();
+    if !crate::compact::is_object_id(commit) {
+        return None;
+    }
+    let envs = [NO_REPLACE, ("GIT_NO_LAZY_FETCH", "1")];
+    let object = format!("{commit}^{{commit}}");
+    git.run_bytes_for(
+        &["cat-file", "-e", &object],
+        &envs,
+        None,
+        remaining(deadline).ok()?,
+    )
+    .ok()
+    .map(|_| commit.to_owned())
+}
+
+/// G1039: records in `mark` that the store held `commit`'s whole history under its pathspecs.
+/// The name is written whole and moved into place, so a reader never reads half of one; two
+/// runners of one store each write a commit that is complete. A failure costs the next
+/// prefetch one whole walk, never a check. Marks older than [`MARK_UNUSED_FOR`] are removed.
+fn keep_mark(mark: &Path, commit: &str) {
+    let Some(dir) = mark.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let part = mark.with_extension(format!("{}.part", std::process::id()));
+    let kept =
+        std::fs::write(&part, format!("{commit}\n")).and_then(|()| std::fs::rename(&part, mark));
+    if kept.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    let Ok(marks) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in marks.flatten() {
+        let unused = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age >= MARK_UNUSED_FOR);
+        if unused {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -670,23 +751,13 @@ fn history_pathspec(glob: &str) -> String {
 fn missing_history(
     git: &Git,
     commit: &str,
+    reached: Option<&str>,
     pathspecs: &[String],
     deadline: Instant,
 ) -> Result<Vec<String>, Unmade> {
     let envs = [NO_REPLACE, ("GIT_NO_LAZY_FETCH", "1")];
-    let mut args = vec![
-        "log",
-        "--raw",
-        "--no-abbrev",
-        "--no-renames",
-        "--full-history",
-        "-m",
-        "--root",
-        "--format=",
-        commit,
-        "--",
-    ];
-    args.extend(pathspecs.iter().map(String::as_str));
+    let walk = history_walk(commit, reached, pathspecs);
+    let args: Vec<&str> = walk.iter().map(String::as_str).collect();
     let changes = git
         .run_bytes_for(&args, &envs, None, remaining(deadline)?)
         .map_err(|error| from_git(&error))?;
@@ -707,6 +778,31 @@ fn missing_history(
         .filter_map(|line| line.strip_suffix(" missing"))
         .map(str::to_owned)
         .collect())
+}
+
+/// The change walk of [`missing_history`]: `commit`'s history under `pathspecs`, without the
+/// commits `reached` reaches when a history mark names it (G1039). Their versions were held
+/// when that mark was written, so only the commits `commit` alone reaches can add one.
+fn history_walk(commit: &str, reached: Option<&str>, pathspecs: &[String]) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "log",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--full-history",
+        "-m",
+        "--root",
+        "--format=",
+        commit,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    if let Some(reached) = reached {
+        args.push(format!("^{reached}"));
+    }
+    args.push("--".to_owned());
+    args.extend(pathspecs.iter().cloned());
+    args
 }
 
 /// The blob ids on both sides of each `--raw` change line (`:<old mode> <new mode> <old id>
@@ -1861,5 +1957,53 @@ mod tests {
         ] {
             assert!(super::windows_plain(part.as_bytes()), "{part}");
         }
+    }
+
+    /// G1039: with a history mark, the change walk leaves out every commit the mark's commit
+    /// reaches; without one it walks the whole history.
+    #[test]
+    fn a_history_mark_leaves_out_the_commits_it_reaches() {
+        let specs = vec![":(glob)cfg/*.json".to_owned()];
+        let whole = super::history_walk("c2", None, &specs);
+        assert!(!whole.iter().any(|arg| arg.starts_with('^')), "{whole:?}");
+        let part = super::history_walk("c2", Some("c1"), &specs);
+        let at = part.iter().position(|arg| arg == "--").unwrap();
+        assert_eq!(part[at - 2..at], ["c2", "^c1"], "{part:?}");
+        assert_eq!(part[at + 1..], [":(glob)cfg/*.json"], "{part:?}");
+    }
+
+    /// G1039: a mark names a commit only when the store holds it, and each set of pathspecs
+    /// has a mark of its own.
+    #[test]
+    fn a_history_mark_names_only_a_commit_the_store_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = repository(&dir.path().join("repo"));
+        add(&git, "cfg/v.json", b"{}\n", "100644");
+        let commit = commit_all(&git);
+        let mark = super::history_mark(&git, &[":(glob)cfg/*.json".to_owned()]).unwrap();
+        let other = super::history_mark(&git, &[":(glob)src/**".to_owned()]).unwrap();
+        assert_ne!(mark, other);
+        assert_eq!(super::reached_at(&git, &mark, far()), None, "no mark yet");
+        super::keep_mark(&mark, &commit);
+        assert_eq!(super::reached_at(&git, &mark, far()), Some(commit.clone()));
+        assert_eq!(
+            super::reached_at(&git, &other, far()),
+            None,
+            "another set's mark"
+        );
+        super::keep_mark(&mark, &"1".repeat(commit.len()));
+        assert_eq!(
+            super::reached_at(&git, &mark, far()),
+            None,
+            "a commit the store lacks"
+        );
+        std::fs::write(&mark, "not a commit\n").unwrap();
+        assert_eq!(super::reached_at(&git, &mark, far()), None, "no object id");
+        let names: Vec<_> = std::fs::read_dir(mark.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(names.len(), 1, "a part file was left: {names:?}");
     }
 }
