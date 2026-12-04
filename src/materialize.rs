@@ -136,9 +136,44 @@ fn made(
     tick();
     stream(git, &blobs, dir, deadline, links, tick)?;
     if let Some(store) = &store {
-        store.keep_all(&blobs, dir);
+        store.keep_all(git, &blobs, dir, deadline)?;
     }
     Ok(())
+}
+
+/// G1037: the entries [`materialize`] writes for `commit` and `paths`, each as `git ls-tree -r
+/// -l -z` lists it: `<mode> SP <type> SP <oid> SP <size> TAB <path> NUL`, the size padded with
+/// spaces on its left, and `-` for a submodule. A check's request names it, so an adapter
+/// knows each file's blob without hashing the file ([`kept_mtime_s`]).
+///
+/// # Errors
+///
+/// As [`materialize`], for the listing alone.
+pub fn listing(
+    git: &Git,
+    commit: &str,
+    paths: Option<&[String]>,
+    deadline: Instant,
+) -> Result<Vec<u8>, Unmade> {
+    Ok(listed(git, commit, paths, deadline, true)?.1)
+}
+
+/// G1037: the modification time, in Unix seconds, of every file the store keeps
+/// ([`KEPT_AT`]). A file of a tree at this time, with no write bit, of its listed size and
+/// executable exactly when its listing says so, holds its listed blob's bytes: bay hashed them
+/// before it kept the file, and a write to the file changes its time. A file with any other
+/// time or mode an adapter hashes itself.
+#[cfg(unix)]
+#[must_use]
+pub fn kept_mtime_s() -> Option<u64> {
+    Some(KEPT_AT.as_secs())
+}
+
+/// Where no file is kept, none is at a kept time.
+#[cfg(not(unix))]
+#[must_use]
+pub fn kept_mtime_s() -> Option<u64> {
+    None
 }
 
 /// A fleet finding (2026-10-26): a check whose tree is the whole repository wrote ~4 GB for
@@ -157,9 +192,12 @@ struct Store {
     dir: PathBuf,
 }
 
-/// The modification time every kept file carries: 2000-01-01, which no write leaves.
+/// The modification time every kept file carries: 2000-01-02, which no write leaves. G1037:
+/// a file is kept only once its bytes are hashed to its blob ([`hashed`]), and the day moved
+/// from 2000-01-01 with that rule, so a file an earlier bay kept unhashed is neither linked nor
+/// trusted: it is written and hashed again once, and the prune removes the old one.
 #[cfg(unix)]
-const KEPT_AT: Duration = Duration::from_hours(262_968);
+const KEPT_AT: Duration = Duration::from_hours(262_992);
 
 /// How often unused kept files (no tree links them) are removed.
 #[cfg(unix)]
@@ -247,15 +285,29 @@ impl Store {
         Ok(rest)
     }
 
-    /// Keeps every file of `blobs` just written under `dir`: read-only, at [`KEPT_AT`], and
-    /// linked into the store. A file that cannot be kept stays as written.
-    fn keep_all(&self, blobs: &[Entry], dir: &Path) {
+    /// Keeps every file of `blobs` just written under `dir` whose bytes hash to its blob
+    /// ([`hashed`]): read-only, at [`KEPT_AT`], and linked into the store. A file that cannot
+    /// be kept, or that was not hashed before `deadline`, stays as written.
+    ///
+    /// # Errors
+    ///
+    /// [`Unmade::Failed`] when the bytes of a file are not its blob's: the tree is not the
+    /// commit's.
+    fn keep_all(
+        &self,
+        git: &Git,
+        blobs: &[Entry],
+        dir: &Path,
+        deadline: Instant,
+    ) -> Result<(), Unmade> {
         use std::os::unix::fs::PermissionsExt as _;
-        for blob in blobs.iter().filter(|blob| blob.mode != Mode::Symlink) {
-            let Ok(place) = blob.place(dir) else {
-                continue;
-            };
-            let kept = std::fs::File::open(&place).and_then(|file| {
+        let placed: Vec<(&Entry, PathBuf)> = blobs
+            .iter()
+            .filter(|blob| blob.mode != Mode::Symlink)
+            .filter_map(|blob| Some((blob, blob.place(dir).ok()?)))
+            .collect();
+        for (blob, place) in hashed(git, &placed, deadline)? {
+            let kept = std::fs::File::open(place).and_then(|file| {
                 file.set_modified(std::time::UNIX_EPOCH + KEPT_AT)?;
                 let mode = if blob.mode == Mode::Executable {
                     0o555
@@ -274,8 +326,9 @@ impl Store {
             if !kept_intact_any(&entry) {
                 let _ = std::fs::remove_file(&entry);
             }
-            let _ = std::fs::hard_link(&place, &entry);
+            let _ = std::fs::hard_link(place, &entry);
         }
+        Ok(())
     }
 
     /// At most once per [`PRUNE_EVERY`], removes every kept file no tree has linked for
@@ -399,7 +452,75 @@ impl Store {
         Ok(blobs)
     }
 
-    fn keep_all(&self, _: &[Entry], _: &Path) {}
+    #[allow(clippy::unnecessary_wraps)]
+    fn keep_all(&self, _: &Git, _: &[Entry], _: &Path, _: Instant) -> Result<(), Unmade> {
+        Ok(())
+    }
+}
+
+/// G1037: the files of `placed` whose bytes one `git hash-object --no-filters --stdin-paths`
+/// hashed to their blob before `deadline`; none when the call fails or the deadline passes, so
+/// those files stay as written and an adapter hashes them. Each is named by its absolute path;
+/// one that holds a newline cannot be named to `--stdin-paths`, so its file is never kept.
+///
+/// # Errors
+///
+/// [`Unmade::Failed`] when a file's bytes hash to another blob.
+#[cfg(unix)]
+fn hashed<'a>(
+    git: &Git,
+    placed: &'a [(&'a Entry, PathBuf)],
+    deadline: Instant,
+) -> Result<Vec<(&'a Entry, &'a Path)>, Unmade> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let named: Vec<(&Entry, &Path, PathBuf)> = placed
+        .iter()
+        .filter_map(|(blob, place)| {
+            let whole = std::path::absolute(place).ok()?;
+            let plain = !whole.as_os_str().as_bytes().contains(&b'\n');
+            plain.then_some((*blob, place.as_path(), whole))
+        })
+        .collect();
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut input = Vec::with_capacity(named.len() * 96);
+    for (_, _, whole) in &named {
+        input.extend_from_slice(whole.as_os_str().as_bytes());
+        input.push(b'\n');
+    }
+    let Ok(left) = remaining(deadline) else {
+        return Ok(Vec::new());
+    };
+    let Ok(out) = git.run_bytes_for(
+        &["hash-object", "--no-filters", "--stdin-paths"],
+        &[],
+        Some(&input),
+        left,
+    ) else {
+        return Ok(Vec::new());
+    };
+    let ids: Vec<&[u8]> = out
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .collect();
+    if ids.len() != named.len() {
+        return Ok(Vec::new());
+    }
+    for ((blob, place, _), id) in named.iter().zip(&ids) {
+        if *id != blob.oid.as_bytes() {
+            return Err(Unmade::Failed(format!(
+                "{}: the bytes written hash to {}, not to the tree's blob {}",
+                place.display(),
+                String::from_utf8_lossy(id),
+                blob.oid
+            )));
+        }
+    }
+    Ok(named
+        .into_iter()
+        .map(|(blob, place, _)| (blob, place))
+        .collect())
 }
 
 /// In a partial clone, fetches every blob of `blobs` the store lacks in one batched fetch per
@@ -834,20 +955,28 @@ fn list(
     paths: Option<&[String]>,
     deadline: Instant,
 ) -> Result<Vec<Entry>, Unmade> {
+    Ok(listed(git, commit, paths, deadline, false)?.0)
+}
+
+/// [`list`]; with `long`, each entry's `git ls-tree -l -z` record as well, each ended by NUL.
+fn listed(
+    git: &Git,
+    commit: &str,
+    paths: Option<&[String]>,
+    deadline: Instant,
+    long: bool,
+) -> Result<(Vec<Entry>, Vec<u8>), Unmade> {
     if paths.is_some_and(<[String]>::is_empty) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let keep = paths.map(Keep::new);
     // Literal pathspecs: a policy path is a name, never a pattern; the listing is filtered
     // again below, so a prefix never stands for a sibling (`board` for `board2/`).
-    let mut args = vec![
-        "--literal-pathspecs",
-        "ls-tree",
-        "-r",
-        "-z",
-        "--full-tree",
-        commit,
-    ];
+    let mut args = vec!["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree"];
+    if long {
+        args.push("-l");
+    }
+    args.push(commit);
     if let Some(paths) = paths.filter(|paths| paths.len() <= PATHSPEC_MAX) {
         args.push("--");
         args.extend(paths.iter().map(|path| path.trim_end_matches('/')));
@@ -856,11 +985,12 @@ fn list(
         .run_bytes_for(&args, &[NO_REPLACE], None, remaining(deadline)?)
         .map_err(|error| from_git(&error))?;
     let mut entries = Vec::new();
+    let mut records = Vec::new();
     for record in out
         .split(|byte| *byte == 0)
         .filter(|record| !record.is_empty())
     {
-        let entry = parse(record).ok_or_else(|| {
+        let entry = parse(record, long).ok_or_else(|| {
             Unmade::Failed(format!(
                 "git ls-tree gave the entry {:?}",
                 String::from_utf8_lossy(record)
@@ -876,13 +1006,18 @@ fn list(
                 String::from_utf8_lossy(&entry.path)
             )));
         }
+        if long {
+            records.extend_from_slice(record);
+            records.push(0);
+        }
         entries.push(entry);
     }
-    Ok(entries)
+    Ok((entries, records))
 }
 
-/// One `<mode> SP <type> SP <oid> TAB <path>` record of `git ls-tree -z`.
-fn parse(record: &[u8]) -> Option<Entry> {
+/// One `<mode> SP <type> SP <oid> TAB <path>` record of `git ls-tree -z`; with `long`, of
+/// `git ls-tree -l -z`, whose size (padded with spaces, `-` for a submodule) follows the oid.
+fn parse(record: &[u8], long: bool) -> Option<Entry> {
     let tab = record.iter().position(|byte| *byte == b'\t')?;
     let head = std::str::from_utf8(&record[..tab]).ok()?;
     let mut words = head.split(' ');
@@ -896,8 +1031,13 @@ fn parse(record: &[u8]) -> Option<Entry> {
         _ => return None,
     };
     let plain_oid = !oid.is_empty() && oid.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let sized = !long || {
+        let mut rest = words.by_ref().filter(|word| !word.is_empty());
+        rest.next()
+            .is_some_and(|size| size == "-" || size.bytes().all(|byte| byte.is_ascii_digit()))
+    };
     let path = &record[tab + 1..];
-    (plain_oid && words.next().is_none()).then(|| Entry {
+    (plain_oid && sized && words.next().is_none()).then(|| Entry {
         mode,
         oid: oid.to_owned(),
         path: path.to_vec(),
@@ -1314,6 +1454,99 @@ mod tests {
         );
         assert_ne!(one.ino(), two.ino());
         assert_eq!(std::fs::read(owned.join("a.txt")).unwrap(), b"one\n");
+    }
+
+    /// G1037: every kept file is at the time a request names, read-only, and was hashed to its
+    /// blob before it was kept; a file whose bytes are another blob's fails the tree.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_kept_only_once_its_bytes_hash_to_its_blob() {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let git = repository(&dir.path().join("repo"));
+        add(&git, "a.txt", b"one\n", "100644");
+        let commit = commit_all(&git);
+        let out = dir.path().join("out");
+        materialize(&git, &commit, None, &out, far(), &mut || {}).unwrap();
+        let meta = std::fs::metadata(out.join("a.txt")).unwrap();
+        assert_eq!(
+            u64::try_from(meta.mtime()).ok(),
+            super::kept_mtime_s(),
+            "a kept file is at the kept time"
+        );
+        assert_eq!(super::kept_mtime_s(), Some(946_771_200), "2000-01-02");
+        assert!(meta.permissions().readonly());
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("a.txt"), b"two\n").unwrap();
+        let one = git
+            .run_with(
+                &["hash-object", "--no-filters", "--stdin"],
+                &[],
+                Some(&b"one\n"[..]),
+            )
+            .unwrap();
+        let blob = super::Entry {
+            mode: super::Mode::File,
+            oid: one,
+            path: b"a.txt".to_vec(),
+        };
+        let placed = vec![(&blob, other.join("a.txt"))];
+        let refused = super::hashed(&git, &placed, far());
+        assert!(
+            matches!(&refused, Err(super::Unmade::Failed(why)) if why.contains("hash to")),
+            "a file whose bytes are another blob's fails the tree"
+        );
+        std::fs::write(other.join("a.txt"), b"one\n").unwrap();
+        assert_eq!(super::hashed(&git, &placed, far()).unwrap().len(), 1);
+    }
+
+    /// G1037: a long `ls-tree` record parses with its size, a submodule's `-` too; a short
+    /// reading of it does not.
+    #[test]
+    fn a_long_record_parses_with_its_size() {
+        let oid = "e".repeat(40);
+        let file = format!("100644 blob {oid}     12\tdir/a.txt");
+        let module = format!("160000 commit {oid}       -\tvendor/lib");
+        let entry = super::parse(file.as_bytes(), true).unwrap();
+        assert_eq!(
+            (entry.oid.as_str(), entry.path.as_slice()),
+            (oid.as_str(), &b"dir/a.txt"[..])
+        );
+        assert!(super::parse(module.as_bytes(), true).is_some());
+        assert!(super::parse(file.as_bytes(), false).is_none());
+        let short = format!("100644 blob {oid}\tdir/a.txt");
+        assert!(super::parse(short.as_bytes(), true).is_none());
+        assert!(super::parse(short.as_bytes(), false).is_some());
+    }
+
+    /// G1037: the listing names exactly the files a path list makes, each with its blob and
+    /// size, as `git ls-tree -l` gives them.
+    #[test]
+    fn the_listing_names_what_the_tree_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = repository(&dir.path().join("repo"));
+        for path in ["board/a", "board/b/c", "boardx/d", "top.md"] {
+            add(&git, path, path.as_bytes(), "100644");
+        }
+        let commit = commit_all(&git);
+        let paths = vec!["board/".to_owned(), "top.md".to_owned()];
+        let listed = super::listing(&git, &commit, Some(&paths), far()).unwrap();
+        let out = dir.path().join("out");
+        materialize(&git, &commit, Some(&paths), &out, far(), &mut || {}).unwrap();
+        let mut named = Vec::new();
+        for record in listed.split(|byte| *byte == 0).filter(|r| !r.is_empty()) {
+            let text = std::str::from_utf8(record).unwrap();
+            let (head, path) = text.split_once('\t').unwrap();
+            let words: Vec<&str> = head.split_whitespace().collect();
+            let bytes = std::fs::read(out.join(path)).unwrap();
+            assert_eq!(words[3], bytes.len().to_string(), "{path}");
+            let file = out.join(path).display().to_string();
+            let written = git.run(&["hash-object", "--no-filters", &file]).unwrap();
+            assert_eq!(written, words[2], "{path}");
+            named.push(path.to_owned());
+        }
+        assert_eq!(named, ["board/a", "board/b/c", "top.md"]);
     }
 
     /// A kept file that a check changed anyway is never linked into a later tree: that tree

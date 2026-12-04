@@ -2027,6 +2027,12 @@ fn run_once(
             (&mut *hooks.beat, limits.heartbeat),
         )?,
     };
+    // G1037: the listing is part of the tree an adapter reads, so its time is in G906's.
+    let listing = if not_run.is_none() {
+        write_listing(git, entry, candidate, &dir)
+    } else {
+        None
+    };
     // G906: the time bay spent writing the check's files, apart from the check's own seconds
     // in its record, so a journal shows what a faster tree could save on each box.
     if not_run.is_none() {
@@ -2046,6 +2052,7 @@ fn run_once(
         None
     };
     let kept = paths_tree(git, entry, candidate, &dir);
+    let linked = entry.footprint != crate::policy::FootprintMode::Observed;
     let place = Place {
         tree: &tree_dir,
         adapter: &adapter_dir,
@@ -2057,6 +2064,7 @@ fn run_once(
         about,
         history: history.as_ref(),
         paths_tree: kept.as_deref(),
+        listing: listing.as_deref().map(|listing| (listing, linked)),
         stop: &stop,
         tools: limits.sandbox.tools.as_deref(),
     };
@@ -2622,6 +2630,9 @@ struct Place<'a> {
     /// The tree of the candidate kept to what the check's tree holds, for a check whose tree
     /// is not the whole candidate's ([`paths_tree`]).
     paths_tree: Option<&'a str>,
+    /// G1037: the listing of what the check's tree holds of the candidate ([`write_listing`]),
+    /// and whether the tree's files are linked from the store, so that a kept one is trusted.
+    listing: Option<(&'a Path, bool)>,
     /// G796: whether main's move stopped the check: its adapter is killed.
     stop: &'a dyn Fn() -> bool,
     /// The developer tools on macOS ([`Sandbox::tools`]).
@@ -2635,6 +2646,14 @@ struct Place<'a> {
 /// - `candidate.paths_tree`: only for a check whose tree is part of the candidate's (its
 ///   `paths`, or `materialize = "changed"`): the Git tree of exactly that part, which the files
 ///   it got hash to.
+/// - `candidate.listing` (G1037): `{"path", "kept_mtime_s"?}`, the file in the run's scratch
+///   that lists the candidate's entries the check's tree holds, as `git ls-tree -r -l -z` gives
+///   them (`crate::materialize::listing`), and, when the tree's files are linked from the store,
+///   the modification time of a kept file (`crate::materialize::kept_mtime_s`). A file of the
+///   tree at that time, with no write bit, of its listed size and executable exactly when its
+///   entry is, holds its listed blob's bytes, so an adapter takes its id from the listing; it
+///   hashes any other file. Absent when bay could not write the listing: an adapter then hashes
+///   every file, as before. The files a manifest keeps outside Git are not in it.
 /// - `materialized`: `"changed"`, only for a check with `materialize = "changed"` (N-18): its
 ///   tree holds only the request's `changed_paths` that the candidate still has, and the
 ///   entry's `paths`.
@@ -2699,6 +2718,13 @@ fn request(
     if let Some(tree) = place.paths_tree {
         request["candidate"]["paths_tree"] = json!(tree);
     }
+    if let Some((listing, linked)) = place.listing {
+        let mut named = json!({"path": listing.display().to_string()});
+        if let Some(kept) = crate::materialize::kept_mtime_s().filter(|_| linked) {
+            named["kept_mtime_s"] = json!(kept);
+        }
+        request["candidate"]["listing"] = named;
+    }
     if let Some(fields) = request.as_object_mut() {
         fields.extend(place.about.clone());
         if let Some(history) = place.history {
@@ -2706,6 +2732,27 @@ fn request(
         }
     }
     request
+}
+
+/// G1037 (a measurement, 2026-12-03: a check whose tree is the whole repository spent 23-33 s of
+/// each run hashing its 53,000 files to prove them the candidate's, about 10,000 s a day on one
+/// box's runners, where bay made the tree in 1-3 s): the entries the check's tree holds, with
+/// each blob's id and size, written to `listing` in the run's scratch, so an adapter hashes
+/// only the files bay has not. `None` when the listing cannot be written: the request then names
+/// none.
+fn write_listing(
+    git: &Git,
+    entry: &CheckEntry,
+    candidate: &Candidate,
+    dir: &Path,
+) -> Option<PathBuf> {
+    let kept = entry.materialized(candidate.changed_paths);
+    let deadline = Instant::now() + Duration::from_secs(entry.materialize_timeout_s.0);
+    let listed =
+        crate::materialize::listing(git, candidate.commit, kept.as_deref(), deadline).ok()?;
+    let path = dir.join("listing");
+    std::fs::write(&path, listed).ok()?;
+    Some(path)
 }
 
 /// A fleet finding (2026-10-26): an adapter that checks its tree against the candidate's
