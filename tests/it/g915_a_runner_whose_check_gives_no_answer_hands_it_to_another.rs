@@ -6,8 +6,13 @@
 //! other runner checks it again (unknown never passes) and lands it. With no other live runner it
 //! blocks as before, and a blocked `CHECK_UNKNOWN` names the machine the check ran on.
 //!
-//! The adapter gives no answer when its declared `PROBE` variable says `silent` and passes
-//! otherwise.
+//! G1011 (the 5-whys of a slow line, 2026-12-02: a required check that ran past its timeout on a
+//! loaded runner ended unknown, and the next head paid the same timeout there): a check that runs
+//! past its `timeout_s` gives no answer in the same way, so it is handed on the same way, and with no
+//! other live runner it blocks, which lets the head go.
+//!
+//! The adapter gives no answer when its declared `PROBE` variable says `silent`, runs past its
+//! timeout when it says `slow`, and passes otherwise.
 //!
 //! Guard to mutate, in `src/publish.rs` `handed_to_runners`: answering `None` for a runner's
 //! pass (`ctx.visit != Visit::Own`): the pass blocks `CHECK_UNKNOWN`.
@@ -21,16 +26,28 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use support::{TestBox, check_files, passing_result, result_json};
 
+/// The `timeout_s` of the check in [`setup_timing_out`]: a quick pass ends well inside it.
+const TIMEOUT_S: u32 = 4;
+
 /// A repository whose one check declares `PROBE` and gives no answer when it is `silent`, its
 /// machine named `dev-box`. Returns the repository and the remote.
 fn setup(test_box: &TestBox) -> (PathBuf, PathBuf) {
+    setup_with(test_box, 60)
+}
+
+/// [`setup`] with a check whose `timeout_s` is [`TIMEOUT_S`], which `PROBE=slow` runs past.
+fn setup_timing_out(test_box: &TestBox) -> (PathBuf, PathBuf) {
+    setup_with(test_box, TIMEOUT_S)
+}
+
+fn setup_with(test_box: &TestBox, timeout_s: u32) -> (PathBuf, PathBuf) {
     let repo = test_box.repo_any("repo");
     let remote = test_box.path().join("repo-remote.git");
     let files: Vec<(String, String)> = check_files(
-        "[ \"$PROBE\" = silent ] && exit 0",
+        "[ \"$PROBE\" = silent ] && exit 0\n[ \"$PROBE\" = slow ] && sleep 60",
         &passing_result(1),
         1,
-        60,
+        timeout_s,
     )
     .into_iter()
     .map(|(path, text)| {
@@ -171,5 +188,60 @@ fn a_blocked_check_with_no_answer_names_the_machine_it_ran_on() {
             .unwrap_or_default()
             .contains("no clear answer on dev-box"),
         "{result}"
+    );
+}
+
+#[test]
+fn a_runner_whose_check_runs_past_its_timeout_hands_it_to_another_live_runner() {
+    let test_box = TestBox::new();
+    let (repo, remote) = setup_timing_out(&test_box);
+    let bad = runner(&test_box, &remote, "exec-a", "bad-box");
+    let good = runner(&test_box, &remote, "exec-b", "good-box");
+    // GIVEN a live runner on good-box, and a change waiting on a quiet main
+    pass(&test_box, &good, "ok");
+    let id = submitted(&test_box, &repo);
+
+    // WHEN the runner on bad-box takes it and its check runs past its timeout_s there
+    let first = pass(&test_box, &bad, "slow");
+
+    // THEN it hands the change on, keeping its place, and nothing blocks it
+    assert_eq!(
+        first["detail"]["ran"][0]["reason"],
+        "CHECK_UNAVAILABLE",
+        "{first}\nCHAIN {:#?}",
+        chain(&test_box, &remote, &id)
+    );
+    // AND the runner on good-box checks it again and lands it
+    let second = pass(&test_box, &good, "ok");
+    assert!(
+        test_box.trunk_change_ids(&remote).contains(&id),
+        "the change did not land: {second}\nCHAIN {:#?}",
+        chain(&test_box, &remote, &id)
+    );
+    let subjects = chain(&test_box, &remote, &id);
+    assert!(
+        !subjects
+            .iter()
+            .any(|subject| subject.starts_with("blocked")),
+        "{subjects:#?}"
+    );
+}
+
+#[test]
+fn with_no_other_live_runner_a_check_past_its_timeout_blocks_and_lets_the_head_go() {
+    let test_box = TestBox::new();
+    let (repo, remote) = setup_timing_out(&test_box);
+    let bad = runner(&test_box, &remote, "exec-a", "bad-box");
+    let id = submitted(&test_box, &repo);
+    let first = pass(&test_box, &bad, "slow");
+    assert_eq!(
+        first["detail"]["ran"][0]["reason"],
+        "CHECK_UNKNOWN",
+        "{first}\nCHAIN {:#?}",
+        chain(&test_box, &remote, &id)
+    );
+    assert!(
+        first.to_string().contains("timed out"),
+        "the refusal does not say the check timed out: {first}"
     );
 }
