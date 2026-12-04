@@ -38,6 +38,9 @@
 - When a run of the new check failed on the merge that changed it, only that merge is told.
 - Before, the merge that changed the check was told that the check first failed there.
 - The merge that added the failure was told nothing.
+- An origin now forwards a push again when its hosted remote refused it with no cause.
+- That is a refusal where no ref was taken, each ref says `failed` and the remote said nothing more.
+- Before, a `bay start` through that origin failed with exit 20, and the same start worked a minute later.
 - The idle wait of a session ends at once when the change of its queued operation is gone.
 - Retention removes a change's ref on the remote some time after the change ended.
 - Before, the wait polled the remote for an hour, then woke the session to say it still waited.

@@ -10,8 +10,8 @@
 //!   on the value the push replaces. When the hosted remote refuses because a ref moved there,
 //!   the origin takes the hosted remote's values and refuses the push as stale, so the client
 //!   reads them and tries again. When the hosted remote refuses only because it could not check
-//!   the push (its objects or their large-file content), the origin forwards it again, twice at
-//!   most, within the hook's bound. `bay host serve` mirrors into the origin what other writers
+//!   the push (its objects or their large-file content), or refuses each ref as `failed` and says
+//!   no cause (G1054), the origin forwards it again, twice at most, within the hook's bound. `bay host serve` mirrors into the origin what other writers
 //!   push to the hosted remote directly.
 //! - `tail`: the origin is the authority for bay's refs and notes. The hook sends only the
 //!   other refs, main among them, so a landing is still a compare-and-swap on the hosted
@@ -82,9 +82,9 @@ const FORWARD_MARGIN: Duration = Duration::from_secs(2);
 /// answer or a fault of the forward, never bay's judgement of the push, so a publisher pushes
 /// again as it does after the hosted remote's own refusal (`publish.rs` `judged_by_bay`).
 pub const SAYS: &str = "bay origin:";
-/// G935: the waits before the origin forwards again a push the hosted remote refused only
-/// because it could not check it.
-const UNCHECKED_WAITS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+/// G935, G1054: the waits before the origin forwards again a push the hosted remote can take
+/// the next time ([`Pushed::again`]).
+const AGAIN_WAITS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
 /// The most refs one tail push sends.
 const TAIL_BATCH: usize = 200;
 /// How long the tail leaves a ref the hosted remote refused for a reason other than a move.
@@ -584,11 +584,37 @@ impl Pushed {
                 .iter()
                 .all(|(_, why)| unchecked(why) || collateral(why))
     }
+
+    /// G1054 (a fleet reading, 2026-12-04 20:15Z: a `bay start` through an origin in `through`
+    /// mode failed with rc 20, since the hosted remote refused its refs as `failed` and said
+    /// nothing more; the same start 53 s later was taken): whether the hosted remote took no ref
+    /// and refused each one as `failed`, with no words of its own. No ref names a cause, so the
+    /// fault is the hosted remote's, and the same push can be forwarded again.
+    fn unexplained(&self) -> bool {
+        self.taken.is_empty()
+            && self.said.is_empty()
+            && !self.rejected.is_empty()
+            && self
+                .rejected
+                .iter()
+                .all(|(_, why)| why.ends_with("(failed)"))
+    }
+
+    /// Why the hosted remote can take the same push the next time, if it can.
+    fn again(&self) -> Option<&'static str> {
+        if self.unchecked() {
+            Some("could not check the push")
+        } else if self.unexplained() {
+            Some("refused the push and said no cause")
+        } else {
+            None
+        }
+    }
 }
 
-/// [`push`], atomic, forwarded again after each of [`UNCHECKED_WAITS`] while the hosted remote
-/// refuses it only because it could not check it ([`Pushed::unchecked`]) and `within` leaves
-/// time for the wait and a push.
+/// [`push`], atomic, forwarded again after each of [`AGAIN_WAITS`] while the hosted remote
+/// refuses it in a way it can take the next time ([`Pushed::again`]) and `within` leaves time for
+/// the wait and a push.
 ///
 /// # Errors
 ///
@@ -601,13 +627,16 @@ fn push_checked(
 ) -> Result<Pushed, String> {
     let deadline = Instant::now() + within;
     let mut pushed = push(git, url, updates, true, within);
-    for wait in UNCHECKED_WAITS {
+    for wait in AGAIN_WAITS {
         let left = deadline.saturating_duration_since(Instant::now());
-        if !pushed.as_ref().is_ok_and(Pushed::unchecked) || left < wait + Duration::from_secs(1) {
+        let Some(why) = pushed.as_ref().ok().and_then(Pushed::again) else {
+            break;
+        };
+        if left < wait + Duration::from_secs(1) {
             break;
         }
         crate::stderr_line!(
-            "bay origin: the hosted remote could not check the push; forwarding it again in {}s",
+            "bay origin: the hosted remote {why}; forwarding it again in {}s",
             wait.as_secs()
         );
         std::thread::sleep(wait);
@@ -1794,6 +1823,31 @@ mod tests {
         let part = "*\tabc:refs/bay/changes/a\t[new reference]\n!\tdef:refs/heads/main\t[remote rejected] (missing necessary objects)\n";
         assert!(!Pushed::read(part).unchecked());
         assert!(!Pushed::default().unchecked());
+    }
+
+    #[test]
+    fn a_push_the_hosted_remote_refused_with_no_cause_is_forwarded_again() {
+        let failed = "!\tabc:refs/bay/changes/a\t[remote rejected] (failed)\n!\tdef:refs/bay/intent/i/1\t[remote rejected] (failed)\n";
+        assert!(!Pushed::read(failed).unchecked());
+        assert_eq!(
+            Pushed::read(failed).again(),
+            Some("refused the push and said no cause")
+        );
+        // Its own words name a cause, which the next push meets again.
+        let gh013 = "remote: error: GH013: Repository rule violations found\n";
+        assert_eq!(Pushed::read(failed).heard(gh013).again(), None);
+        // A ref with a cause makes the others collateral, not unexplained.
+        let caused = "!\tabc:refs/bay/changes/a\t[remote rejected] (failed)\n!\tdef:refs/heads/main\t[remote rejected] (pre-receive hook declined)\n";
+        assert_eq!(Pushed::read(caused).again(), None);
+        // A push the hosted remote took in part is not sent again.
+        let part = "*\tabc:refs/bay/changes/a\t[new reference]\n!\tdef:refs/bay/intent/i/1\t[remote rejected] (failed)\n";
+        assert_eq!(Pushed::read(part).again(), None);
+        let missing = "!\tabc:refs/bay/changes/a\t[remote rejected] (failed)\n!\tdef:refs/heads/main\t[remote rejected] (missing necessary objects)\n";
+        assert_eq!(
+            Pushed::read(missing).again(),
+            Some("could not check the push")
+        );
+        assert_eq!(Pushed::default().again(), None);
     }
 
     #[test]
