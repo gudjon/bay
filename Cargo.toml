@@ -26,6 +26,11 @@ assert_cmd = "2.2.2"
 predicates = "3.1.4"
 tempfile = "3.27.0"
 
+# The gate's evidence writer runs its own test with the suite (G1047).
+[[example]]
+name = "gate_evidence"
+test = true
+
 [lints.rust]
 unsafe_code = "forbid"
 

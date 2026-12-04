@@ -93,6 +93,10 @@ fn record(
         signature: None,
         unknown: serde_json::Map::new(),
     };
+    // G1047: the gate pushes its records only at its end, so a run that stopped or failed keeps
+    // the records it made in this clone. A run again on that commit takes the next free
+    // `-again-<n>` id, as a runner's try does (G958), and both runs stay on the tree.
+    record.id = evidence::unused_id(git, producer, &record)?;
     record.sign(Path::new(key))?;
     evidence::append(git, producer, &record)?;
     Ok(record.id)
@@ -141,4 +145,69 @@ fn now_rfc3339(git: &Git) -> Result<String, String> {
         .output()
         .map_err(|error| error.to_string())?;
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// G1047 (BACKLOG 475; a gate box, 2026-12-04: a gate stopped after its first three records was
+/// run again on the same commit, and its first record was refused: "two different records under
+/// one evidence id"). The gate pushes its records only at its end, so a run that stops leaves its
+/// records in the clone. A run again on that commit takes the next free `-again-<n>` id.
+///
+/// Guard to mutate: `record`'s call of `evidence::unused_id` (the id as built: the second record
+/// is refused, as the gate box saw).
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{Git, Path, evidence, record};
+    use std::process::Command;
+
+    /// `git` in `dir`, with no configuration but the one this test gives.
+    fn git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "gate")
+            .env("GIT_AUTHOR_EMAIL", "gate@example.invalid")
+            .env("GIT_COMMITTER_NAME", "gate")
+            .env("GIT_COMMITTER_EMAIL", "gate@example.invalid")
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn a_run_again_on_a_commit_with_kept_records_takes_the_next_free_id() {
+        // GIVEN a clone with one commit, and a producer key
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        let key = dir.path().join("key");
+        let made = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", "gate", "-f"])
+            .arg(&key)
+            .status()
+            .unwrap();
+        assert!(made.success(), "ssh-keygen made no key");
+        let key = key.to_str().unwrap();
+        let clone = Git::new(repo.clone());
+        // AND a run that kept its fmt record and stopped before it pushed
+        let first = record(&clone, ["gate", key, "fmt", "linux"], None).unwrap();
+
+        // WHEN the gate runs fmt again on that commit, and the new record differs
+        let again = record(&clone, ["gate", key, "fmt", "linux"], Some("bwrap"));
+
+        // THEN the run goes on under the next free id, and both records stay on the tree
+        let again = again.unwrap();
+        assert_eq!(again, format!("{first}-again-1"));
+        let tree = clone.run(&["rev-parse", "HEAD^{tree}"]).unwrap();
+        let ids: Vec<String> = evidence::records_for(&clone, tree.trim())
+            .unwrap()
+            .into_iter()
+            .map(|kept| kept.id)
+            .collect();
+        assert_eq!(ids, [first, again]);
+    }
 }
