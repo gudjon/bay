@@ -3268,8 +3268,17 @@ fn describe(
         let record_state = receipt_state(record, unsynced, op, published);
         let reason = op.outcome.as_deref().and_then(Reason::from_code);
         let lease = lease(repo, record, op, published, read);
+        // BACKLOG 431 (b): while a runner holds it, the step of a red batch's search its check is.
+        let bisect = if lease.is_null() {
+            Value::Null
+        } else {
+            crate::lease::bisect_of(&repo.git, &record.id, op)
+                .and_then(|step| serde_json::to_value(step).ok())
+                .unwrap_or(Value::Null)
+        };
         let mut operation = json!({
             "lease": lease,
+            "bisect": bisect,
             "owner": op.owner,
             "receipt": record_state,
             "allowed": reason.map(Reason::allowed),

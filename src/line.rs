@@ -516,6 +516,8 @@ fn taken(repo: &Repo, placed: &BTreeSet<&str>, now: u64, unread: &mut Vec<Value>
                 "state": op.state,
                 // G845: the operations its check covers, its own first; null while it plans.
                 "checks": lease.batch,
+                // BACKLOG 431 (b): the step of a red batch's search its check is; null for none.
+                "bisect": lease.bisect,
                 "beat_at": crate::clock::rfc3339_of(beat),
                 "requested_at": at.map(crate::clock::rfc3339_of),
                 "waited_s": at.map(|at| now.saturating_sub(at)),
@@ -579,11 +581,17 @@ fn taken_schema() -> Value {
     let count = json!({"type": "integer", "minimum": 0});
     let maybe = |kind: Value| json!({"anyOf": [kind, {"type": "null"}]});
     let strings = json!({"type": "array", "items": string});
+    let search = json!({
+        "type": "object",
+        "required": ["of", "prefix", "done", "left"],
+        "additionalProperties": false,
+        "properties": {"of": count, "prefix": count, "done": count, "left": count},
+    });
     json!({
         "type": "object",
         "required": [
             "change", "op_id", "intent", "actor", "paths", "runner", "state", "checks",
-            "beat_at", "requested_at", "waited_s",
+            "bisect", "beat_at", "requested_at", "waited_s",
         ],
         "additionalProperties": false,
         "properties": {
@@ -595,6 +603,7 @@ fn taken_schema() -> Value {
             "runner": string,
             "state": {"enum": ["running", "checked"]},
             "checks": maybe(strings),
+            "bisect": maybe(search),
             "beat_at": string,
             "requested_at": maybe(string.clone()),
             "waited_s": maybe(count),

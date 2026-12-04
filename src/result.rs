@@ -2398,6 +2398,22 @@ fn ended_say(id: &str, row: &Value) -> Option<String> {
     }
 }
 
+/// BACKLOG 431 (b): the sentence of a change a runner checks now. When that check is a step of a
+/// red batch's search (`operation.bisect`), it says where the search stands.
+fn checked_now_say(id: &str, bisect: &Value) -> String {
+    let field = |name: &str| bisect[name].as_u64();
+    let (Some(of), Some(prefix), Some(done), Some(left)) =
+        (field("of"), field("prefix"), field("done"), field("left"))
+    else {
+        return format!("{id} is being checked now.");
+    };
+    let steps = if done == 1 { "step" } else { "steps" };
+    let checks = if left == 1 { "check" } else { "checks" };
+    format!(
+        "{id} is being checked now: its batch of {of} failed, so bay checks parts of it to find the change that fails. It checks the first {prefix} now, after {done} {steps}; at most {left} {checks} are left, this one included."
+    )
+}
+
 fn change_state_say(result: &BayResult) -> Option<String> {
     let id = result.change.as_deref()?;
     let [row] = result
@@ -2429,7 +2445,7 @@ fn change_state_say(result: &BayResult) -> Option<String> {
     // sentence said "being checked now" for six hours while no runner served the change.
     match op["lease"].as_str() {
         Some("suspected expired") => return Some(expired_lease_say(id, &row["eta"])),
-        Some(_) => return Some(format!("{id} is being checked now.")),
+        Some(_) => return Some(checked_now_say(id, &op["bisect"])),
         None => {}
     }
     // G776: a change held until others merge names the first one not on main yet, and what
@@ -2774,6 +2790,21 @@ mod tests {
             json!({"environments": [{"environment": "r", "runners": 1}]}),
         );
         assert!(held.contains("is being checked now."), "{held}");
+        let mut result = BayResult::ok(json!({"changes": [{
+            "change": "abcd1234",
+            "intent": "Fix the parser",
+            "state": "ready",
+            "operation": {"lease": "held", "outcome": null,
+                "bisect": {"of": 6, "prefix": 3, "done": 1, "left": 2}},
+        }]}));
+        result.change = Some("abcd1234".to_owned());
+        let searched = result.say();
+        assert!(
+            searched.contains(
+                "its batch of 6 failed, so bay checks parts of it to find the change that fails. It checks the first 3 now, after 1 step; at most 2 checks are left, this one included."
+            ),
+            "{searched}"
+        );
         let unserved = said(
             "suspected expired",
             json!({"environments": [{"environment": "r", "runners": 0}, {"environment": "py", "runners": 2}]}),

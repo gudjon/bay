@@ -1538,6 +1538,8 @@ pub struct Bisect {
     size: usize,
     passed: usize,
     failed: Option<usize>,
+    /// BACKLOG 431 (b): the prefixes judged so far.
+    done: usize,
 }
 
 impl Bisect {
@@ -1547,6 +1549,7 @@ impl Bisect {
             size,
             passed: 0,
             failed: None,
+            done: 0,
         }
     }
 
@@ -1562,11 +1565,34 @@ impl Bisect {
 
     /// Records the verdict of `prefix`.
     pub fn record(&mut self, prefix: usize, passed: bool) {
+        self.done += 1;
         if passed {
             self.passed = self.passed.max(prefix);
         } else {
             self.failed = Some(self.failed.map_or(prefix, |failed| failed.min(prefix)));
         }
+    }
+
+    /// BACKLOG 431 (b): the prefixes judged so far, each one checked or one that failed before.
+    #[must_use]
+    pub const fn done(&self) -> usize {
+        self.done
+    }
+
+    /// BACKLOG 431 (b): the most checks the search may still run, the next one included: a
+    /// prefix that fails halves the next one, and the first that passes ends the search. With n
+    /// the next prefix, that is the bit length of n. 0 once the search ended.
+    #[must_use]
+    pub const fn most_left(&self) -> usize {
+        let Some(mut next) = self.next_prefix() else {
+            return 0;
+        };
+        let mut left = 0;
+        while next > 0 {
+            left += 1;
+            next >>= 1;
+        }
+        left
     }
 
     /// The largest prefix that passed; 0 when none did.
@@ -2166,6 +2192,39 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// BACKLOG 431 (b): before each prefix the search counts the prefixes it judged and the most
+    /// checks it may still run, this one included. The most is never short of what runs, and a
+    /// head that fails takes all of it.
+    #[test]
+    fn a_bisection_counts_its_steps_and_the_most_checks_left() {
+        for size in 2..=16 {
+            for culprit in 1..=size {
+                let mut bisect = Bisect::new(size);
+                let mut steps = Vec::new();
+                while let Some(prefix) = bisect.next_prefix() {
+                    steps.push((bisect.done(), bisect.most_left()));
+                    bisect.record(prefix, prefix < culprit);
+                }
+                for (step, &(done, left)) in steps.iter().enumerate() {
+                    let to_go = steps.len() - step;
+                    assert_eq!(done, step, "{size} {culprit}: {steps:?}");
+                    assert!(left >= to_go, "{size} {culprit}: {steps:?}");
+                    if culprit == 1 {
+                        assert_eq!(left, to_go, "{size}: {steps:?}");
+                    }
+                }
+                assert_eq!(bisect.most_left(), 0, "{size} {culprit}");
+                assert_eq!(bisect.done(), steps.len(), "{size} {culprit}");
+            }
+        }
+        let mut bisect = Bisect::new(6);
+        bisect.record(6, false);
+        assert_eq!(
+            (bisect.next_prefix(), bisect.done(), bisect.most_left()),
+            (Some(3), 1, 2)
+        );
     }
 
     /// BACKLOG 431: after each prefix the runner's line says what the search does next, and at

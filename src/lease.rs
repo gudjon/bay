@@ -90,6 +90,25 @@ pub struct Lease {
     /// BACKLOG 437: the holder's process ([`process`]). `None` from a holder before 437.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<String>,
+    /// BACKLOG 431 (b): the step of a red batch's search that the holder's check is. `None` when
+    /// its check is no such step, and from a holder before 431.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bisect: Option<Search>,
+}
+
+/// BACKLOG 431 (b; a fleet reading, 2026-12-02: a head's batch of 11 went red and its search ran
+/// four checks of 15-17 min each, and no read named the search, so a peer read the head as a dead
+/// check): where a holder's search of a red batch stands while it checks one prefix.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Search {
+    /// The members of the batch that went red.
+    pub of: usize,
+    /// The check under way covers the first `prefix` members.
+    pub prefix: usize,
+    /// The prefixes the search judged before this one.
+    pub done: usize,
+    /// The most checks the search may still run, this one included.
+    pub left: usize,
 }
 
 impl Lease {
@@ -103,6 +122,7 @@ impl Lease {
             holder: holder.to_owned(),
             batch: None,
             process: Some(process().to_owned()),
+            bisect: None,
         }
     }
 
@@ -232,6 +252,18 @@ pub fn batch_of(git: &Git, change: &str, op: &Operation) -> Option<Vec<String>> 
         .filter(|members| members.first() == Some(&op.op_id))
 }
 
+/// BACKLOG 431 (b): the step of a red batch's search that `op`'s current holder checks now, as
+/// its lease of `change` names it in this store. `None` when this store holds no lease of that
+/// holder, or its check is no such step (or the holder is before 431).
+#[must_use]
+pub fn bisect_of(git: &Git, change: &str, op: &Operation) -> Option<Search> {
+    read(git, &tip(git, change)?)
+        .ok()
+        .flatten()
+        .filter(|lease| lease.holds(op))?
+        .bisect
+}
+
 /// What a watcher of `change`'s holder sees move (§ 9a): the history's `head` and the lease, as
 /// this store holds them. Either one moving shows the holder alive.
 #[must_use]
@@ -347,14 +379,24 @@ impl Holding {
     }
 
     /// G845: this holder's check covers `members` (operation ids, its own first), and its next
-    /// beat says so ([`batch_of`]). A record that would pass [`LEASE_MAX_BYTES`] names none.
-    pub fn checks(&mut self, members: Vec<String>) {
-        let mut lease = self.lease.clone();
-        lease.batch = Some(members);
+    /// beat says so ([`batch_of`]); BACKLOG 431 (b): with `bisect`, the step of a red batch's
+    /// search that check is ([`bisect_of`]). A record that would pass [`LEASE_MAX_BYTES`] names
+    /// no step; if it is still too long, it names the step and no batch.
+    pub fn checks(&mut self, members: Vec<String>, bisect: Option<Search>) {
         let limit = usize::try_from(LEASE_MAX_BYTES).unwrap_or(usize::MAX);
         // The record is written with a newline after it.
-        if serde_json::to_string_pretty(&lease).map_or(true, |text| text.len() >= limit) {
-            lease.batch = None;
+        let fits = |lease: &Lease| {
+            serde_json::to_string_pretty(lease).is_ok_and(|text| text.len() < limit)
+        };
+        let mut lease = self.lease.clone();
+        lease.batch = Some(members);
+        lease.bisect = bisect;
+        if !fits(&lease) {
+            let step = lease.bisect.take();
+            if !fits(&lease) {
+                lease.batch = None;
+                lease.bisect = step;
+            }
         }
         if lease != self.lease {
             self.lease = lease;
@@ -467,6 +509,14 @@ impl Holding {
             .map_err(|error| error.message())
     }
 
+    /// BACKLOG 431 (b): the search this holder's check was a step of ended, and its next beat
+    /// names none.
+    pub fn searched(&mut self) {
+        if self.lease.bisect.take().is_some() {
+            self.tree = None;
+        }
+    }
+
     /// G867: the release of this holder's own last beat, to ride the push that ends its visit:
     /// the lease that push expects, and the refspec that deletes it. None when this store's lease
     /// is not the one this holder last pushed: [`Self::release`] then judges it apart.
@@ -532,7 +582,7 @@ impl Drop for Holding {
 
 #[cfg(test)]
 mod tests {
-    use super::{Holding, Lease};
+    use super::{Holding, Lease, Search};
 
     #[test]
     fn a_later_operation_or_epoch_is_a_later_holder() {
@@ -547,13 +597,52 @@ mod tests {
     #[test]
     fn a_holder_names_its_batch_unless_the_record_would_be_too_long() {
         let mut holding = Holding::new(Lease::new("c", "c.1", 1, "a"));
-        holding.checks(vec!["c.1".to_owned(), "d.1".to_owned()]);
+        holding.checks(vec!["c.1".to_owned(), "d.1".to_owned()], None);
         assert_eq!(
             holding.lease.batch,
             Some(vec!["c.1".to_owned(), "d.1".to_owned()])
         );
-        holding.checks((0..200).map(|n| format!("m{n:07}.1")).collect());
+        holding.checks((0..200).map(|n| format!("m{n:07}.1")).collect(), None);
         assert_eq!(holding.lease.batch, None);
+    }
+
+    /// BACKLOG 431 (b): a holder names the step of a red batch's search with its batch. A record
+    /// too long for both keeps the batch and drops the step; one too long for the batch keeps the
+    /// step. The search's end clears the step, and its next beat is due.
+    #[test]
+    fn a_holder_names_its_search_step_after_its_batch() {
+        let step = Search {
+            of: 6,
+            prefix: 3,
+            done: 1,
+            left: 2,
+        };
+        let members =
+            |count: usize| -> Vec<String> { (0..count).map(|n| format!("m{n:07}.1")).collect() };
+        let mut holding = Holding::new(Lease::new("c", "c.1", 1, "a"));
+        holding.checks(members(3), Some(step.clone()));
+        assert_eq!(holding.lease.batch, Some(members(3)));
+        assert_eq!(holding.lease.bisect, Some(step.clone()));
+        let fits_alone = (1..200)
+            .find(|&count| {
+                let mut lease = Lease::new("c", "c.1", 1, "a");
+                lease.batch = Some(members(count));
+                lease.bisect = Some(step.clone());
+                serde_json::to_string_pretty(&lease).unwrap().len() >= 1024
+            })
+            .unwrap();
+        holding.checks(members(fits_alone), Some(step.clone()));
+        assert_eq!(holding.lease.batch, Some(members(fits_alone)));
+        assert_eq!(holding.lease.bisect, None);
+        holding.checks(members(200), Some(step.clone()));
+        assert_eq!(holding.lease.batch, None);
+        assert_eq!(holding.lease.bisect, Some(step));
+        holding.tree = Some("t1".to_owned());
+        holding.searched();
+        assert_eq!(
+            (holding.lease.bisect.clone(), holding.tree.clone()),
+            (None, None)
+        );
     }
 
     #[test]
@@ -565,7 +654,7 @@ mod tests {
         holding.beaten = Some((std::time::Instant::now(), "t1".to_owned()));
         assert!(!holding.due(hour));
         assert!(holding.due(std::time::Duration::ZERO));
-        holding.checks(vec!["c.1".to_owned(), "d.1".to_owned()]);
+        holding.checks(vec!["c.1".to_owned(), "d.1".to_owned()], None);
         assert!(holding.due(hour));
     }
 
@@ -599,7 +688,8 @@ mod tests {
     fn a_record_from_before_g845_reads_with_no_batch_and_writes_none() {
         let text = r#"{"schema":"bay.lease/1","change":"c","op_id":"c.1","epoch":1,"holder":"a"}"#;
         let lease: Lease = serde_json::from_str(text).unwrap();
-        assert_eq!(lease.batch, None);
-        assert!(!serde_json::to_string(&lease).unwrap().contains("batch"));
+        assert_eq!((lease.batch.clone(), lease.bisect.clone()), (None, None));
+        let written = serde_json::to_string(&lease).unwrap();
+        assert!(!written.contains("batch") && !written.contains("bisect"));
     }
 }

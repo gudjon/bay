@@ -3080,7 +3080,7 @@ fn run_attempts(
                 continue;
             }
             // G845: the lease names this operation alone as what its check covers.
-            names_batch(ctx, op_id, vec![op_id.to_owned()]);
+            names_batch(ctx, op_id, vec![op_id.to_owned()], None);
             match build_and_check(ctx, op_id, &revision, &trunk, approved)? {
                 Ok(attempt) => attempt,
                 Err(_) if ctx.stopped.borrow().is_some() => {
@@ -3322,7 +3322,7 @@ fn batch(
     let policy = policy.judging_red(&ctx.red_ids());
     ctx.step.set("check");
     let id = throughput::batch_id(op_id, trunk)?;
-    let Some((search, mut checks)) = bisect_batch(ctx, op_id, trunk, &policy, &members, &id)?
+    let Some((search, mut checks)) = search_batch(ctx, op_id, trunk, &policy, &members, &id)?
     else {
         return taken_from(ctx, op_id, revision);
     };
@@ -3977,6 +3977,28 @@ fn lane_failure_rate(
     throughput::failure_rate(outcomes)
 }
 
+/// BACKLOG 431 (b): [`bisect_batch`], and then the holder's lease names its search no more,
+/// however the search ended.
+fn search_batch(
+    ctx: &mut Ctx,
+    op_id: &str,
+    trunk: &str,
+    policy: &policy::Policy,
+    members: &[throughput::Member],
+    id: &str,
+) -> Result<Option<(throughput::Bisect, Vec<serde_json::Value>)>, String> {
+    let searched = bisect_batch(ctx, op_id, trunk, policy, members, id);
+    if let Some(lease) = ctx
+        .lease
+        .borrow_mut()
+        .as_mut()
+        .filter(|lease| lease.of(op_id))
+    {
+        lease.searched();
+    }
+    searched
+}
+
 /// Checks the batch `members` on `trunk` as the head's (heartbeats and producer), the whole
 /// first and then the bisection's prefixes, each its predicted tip, and pushes each one's
 /// evidence as it finishes (G802), so a runner that stops mid-search keeps what it checked. A
@@ -3989,6 +4011,9 @@ fn lane_failure_rate(
 /// 69 min behind it): a prefix that gave no answer on this machine ([`machine_gaps`]) names no
 /// member, so the search ends there with `None`. The head goes on alone, where a gap of its own
 /// goes to another machine (G915, G950).
+///
+/// BACKLOG 431 (b): from its second prefix on, the lease names the step of the search each check
+/// is ([`crate::lease::Search`]), so a read of the head says where the search stands.
 fn bisect_batch(
     ctx: &mut Ctx,
     op_id: &str,
@@ -4022,9 +4047,16 @@ fn bisect_batch(
             "bay runner: {op_id} batch-{id}: checks the first {prefix} of {}",
             members.len()
         );
-        // G845: the lease names the members this check covers.
+        // G845: the lease names the members this check covers; BACKLOG 431 (b): once the whole
+        // batch was judged, the step of the search this check is, too.
         let covered = members[..prefix].iter().map(|member| member.op_id.clone());
-        names_batch(ctx, op_id, covered.collect());
+        let step = (search.done() > 0).then(|| crate::lease::Search {
+            of: members.len(),
+            prefix,
+            done: search.done(),
+            left: search.most_left(),
+        });
+        names_batch(ctx, op_id, covered.collect(), step);
         let started = std::time::Instant::now();
         let (verdict, refusal) = run_policy(
             ctx,
@@ -4146,7 +4178,7 @@ fn join_or_cut<'a>(
         return Ok(None);
     }
     ctx.step.set("check");
-    let again = match bisect_batch(ctx, op_id, trunk, policy, &landing[..size], id) {
+    let again = match search_batch(ctx, op_id, trunk, policy, &landing[..size], id) {
         Ok(Some((search, more))) => {
             checks.extend(more);
             search.passed()
@@ -11577,11 +11609,12 @@ fn heartbeat(ctx: &Ctx, op_id: &str) {
 }
 
 /// G845: the holder's lease names `members` (operation ids, `op_id` first) as what its check of
-/// `op_id` covers (`crate::lease::Holding::checks`). G867: when a place outside `members` stands
+/// `op_id` covers (`crate::lease::Holding::checks`), and BACKLOG 431 (b) `bisect`, the step of a
+/// red batch's search that check is. G867: when a place outside `members` stands
 /// in the line, the beat that says so goes out now, before the check starts, since that place
 /// passes the head only once the lease names its batch ([`batch_behind`]). With none, the next
 /// due beat says it.
-fn names_batch(ctx: &Ctx, op_id: &str, members: Vec<String>) {
+fn names_batch(ctx: &Ctx, op_id: &str, members: Vec<String>, bisect: Option<crate::lease::Search>) {
     let waited_on = crate::queue::Queue::local(&ctx.repo.git).is_ok_and(|queue| {
         queue
             .line()
@@ -11594,7 +11627,7 @@ fn names_batch(ctx: &Ctx, op_id: &str, members: Vec<String>) {
         .as_mut()
         .filter(|lease| lease.of(op_id))
     {
-        lease.checks(members);
+        lease.checks(members, bisect);
     }
     if waited_on {
         heartbeat(ctx, op_id);

@@ -19,6 +19,13 @@
 //! BACKLOG 431 (a fleet reading, 2026-12-02: a search of four checks ran over an hour and no line
 //! named the red or a prefix, so the runner read as a dead check): the runner's journal names
 //! each prefix as it starts, and its verdict with what the search does next.
+//!
+//! BACKLOG 431 (b): while a check is a step of the search, the holder's lease names that step, and
+//! a status of the head from another clone says where the search stands: the batch that failed,
+//! the prefix checked now, the steps done and the most checks left. The whole batch's own check is
+//! no step. Guards to mutate: in `src/publish.rs` `bisect_batch`, give `names_batch` no step (the
+//! status names none); in `src/throughput.rs`, make `Bisect::most_left` the next prefix (the
+//! status says 3 checks are left, not 2).
 
 // Each case runs shell scripts (the check adapter, the relay), so these run on Unix only.
 #![cfg(unix)]
@@ -145,6 +152,71 @@ fn a_red_batch_lands_its_first_passing_prefix_at_once() {
             "no line says {words:?}: {journal}"
         );
     }
+}
+
+/// A runner process, killed when the case ends.
+struct Running(std::process::Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn a_head_that_searches_a_red_batch_says_where_the_search_stands() {
+    // GIVEN six changes in line, the sixth failing, and a check that holds its first two runs
+    let (held, ids) = line("false");
+    held.hold_run(1);
+    held.hold_run(2);
+    let executor = held.executor("exec", PRODUCER);
+    let observer = held.test_box.clone_of(&held.remote, "observer");
+    let mut runner = Running(
+        held.test_box
+            .bay_process(&executor)
+            .args(["runner", "run", "--once"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let read = || {
+        let status = held.test_box.bay_ok(&observer, &["status", &ids[0]]);
+        let bisect = status["detail"]["changes"][0]["operation"]["bisect"].clone();
+        (bisect, status)
+    };
+
+    // WHEN the runner checks the whole batch, and then the first half of it
+    held.wait_held_run(1);
+    let (whole, whole_status) = read();
+    held.go_run(1);
+    held.wait_held_run(2);
+    let (half, half_status) = read();
+    held.go_run(2);
+    let began = Instant::now();
+    while runner.0.try_wait().unwrap().is_none() {
+        assert!(
+            began.elapsed() < Duration::from_secs(180),
+            "the runner never ended"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    // THEN the whole batch's check is no step of a search
+    assert!(whole.is_null(), "{whole_status}");
+    // AND during the first half, the head names the step: of the batch of six that failed, the
+    // first three now, one step done and at most two checks left, this one included
+    assert_eq!(
+        half,
+        serde_json::json!({"of": 6, "prefix": 3, "done": 1, "left": 2}),
+        "{half_status}"
+    );
+    let said = half_status["say"].as_str().unwrap_or_default();
+    assert!(
+        said.contains("its batch of 6 failed") && said.contains("It checks the first 3 now"),
+        "{half_status}"
+    );
 }
 
 #[test]
