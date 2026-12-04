@@ -24,6 +24,14 @@
 //! G520: [`commit_dirs`] reads, with the same tokenizer, the directories a shell command makes a
 //! Git commit in, so the agent hook refuses one in another actor's view (`VIEW_NOT_YOURS`). For
 //! that one judgement a literal `cd <dir>` earlier in the line is followed.
+//!
+//! G1040: a push is judged in the repository it runs in. The trunk, the targets and the branch
+//! checked out are read where the push runs: the agent's cwd, moved by a literal `cd <dir>`
+//! earlier in the line and by each `git -C <dir>`, joined in order as Git joins them. A
+//! directory only a shell could name (`$dir`, `` `…` ``, `~`) is not followed: the push is
+//! judged where the line stood. A command that pushes nothing opens no repository.
+
+use std::path::{Path, PathBuf};
 
 /// One denial: the deny-list shape the command matched, the shell wrapper it was found in, and
 /// the line the agent is told. `shape` and `wrapped` come from fixed lists, never from the
@@ -52,7 +60,7 @@ const SHELLS: [(&str, &str); 5] = [
 /// name; `current` is the branch checked out where the command runs, if any.
 #[must_use]
 pub fn denied(command: &str, trunk: &str, current: Option<&str>) -> Option<Denial> {
-    denied_with(command, Trunk::Named(trunk), &[], current)
+    denied_targets(command, trunk, &[], current)
 }
 
 /// [`denied`] where `targets` are the refs of the config's `[[target]]`s (NEW-5): a push to one
@@ -64,7 +72,28 @@ pub fn denied_targets(
     targets: &[String],
     current: Option<&str>,
 ) -> Option<Denial> {
-    denied_with(command, Trunk::Named(trunk), targets, current)
+    let ground = Ground {
+        trunk: Some(trunk.to_owned()),
+        targets: targets.to_vec(),
+        current: current.map(str::to_owned),
+    };
+    denied_in(command, Path::new(""), &|_: &Path| ground.clone(), 0)
+}
+
+/// What a push is judged against, read in the repository it runs in (G1040): the trunk, the
+/// refs of the config's `[[target]]`s (NEW-5) and the branch checked out there.
+#[derive(Clone)]
+struct Ground {
+    /// `None`: the repository names no trunk bay can read ([`Trunk::Unknown`]).
+    trunk: Option<String>,
+    targets: Vec<String>,
+    current: Option<String>,
+}
+
+impl Ground {
+    fn trunk(&self) -> Trunk<'_> {
+        self.trunk.as_deref().map_or(Trunk::Unknown, Trunk::Named)
+    }
 }
 
 /// The trunk a push is judged against.
@@ -76,43 +105,42 @@ enum Trunk<'a> {
     Unknown,
 }
 
-fn denied_with(
-    command: &str,
-    trunk: Trunk<'_>,
-    targets: &[String],
-    current: Option<&str>,
-) -> Option<Denial> {
-    denied_in(command, trunk, targets, current, 0)
-}
-
-/// [`denied_with`] for a command `depth` shell scripts deep.
+/// The commands of `command`, `depth` shell scripts deep, each judged where it runs: `here`,
+/// moved by a literal `cd` earlier in the line (G1040). `ground` reads what a push in a
+/// directory is judged against.
 fn denied_in(
     command: &str,
-    trunk: Trunk<'_>,
-    targets: &[String],
-    current: Option<&str>,
+    here: &Path,
+    ground: &dyn Fn(&Path) -> Ground,
     depth: usize,
 ) -> Option<Denial> {
-    simple_commands(command)
-        .into_iter()
-        .find_map(|words| denied_simple(&words, trunk, targets, current, depth))
+    let mut here = here.to_path_buf();
+    for words in simple_commands(command) {
+        if let Some(dir) = moved_to(&words, &here) {
+            here = dir;
+            continue;
+        }
+        if let Some(denial) = denied_simple(&words, &here, ground, depth) {
+            return Some(denial);
+        }
+    }
+    None
 }
 
 /// One simple command: its Git, then each shell `-c` script among its words. A denial found in
 /// a script names the outermost wrapper.
 fn denied_simple(
     words: &[String],
-    trunk: Trunk<'_>,
-    targets: &[String],
-    current: Option<&str>,
+    here: &Path,
+    ground: &dyn Fn(&Path) -> Ground,
     depth: usize,
 ) -> Option<Denial> {
-    if let Some(denial) = denied_git(words, trunk, targets, current) {
+    if let Some(denial) = denied_git(words, here, ground) {
         return Some(denial);
     }
     shell_scripts(words).into_iter().find_map(|(wrapper, script)| {
         let denial = if depth < MAX_DEPTH {
-            denied_in(script, trunk, targets, current, depth + 1)?
+            denied_in(script, here, ground, depth + 1)?
         } else if script.to_ascii_lowercase().contains("git") {
             Denial {
                 shape: "nested too deep",
@@ -172,12 +200,8 @@ fn commit_dirs_in(
 ) {
     let mut here = cwd.to_path_buf();
     for words in simple_commands(command) {
-        if let [cd, dir] = words.as_slice()
-            && cd == "cd"
-            && !dir.starts_with(['-', '~'])
-            && !dir.contains(['$', '`'])
-        {
-            here = here.join(dir);
+        if let Some(dir) = moved_to(&words, &here) {
+            here = dir;
             continue;
         }
         out.extend(commit_dir(&words, &here));
@@ -187,6 +211,21 @@ fn commit_dirs_in(
             }
         }
     }
+}
+
+/// The directory a literal `cd <dir>` (`words`) moves to from `here`, or `None` for any other
+/// command and for a `cd` bay does not follow (an option, or a directory only a shell names).
+fn moved_to(words: &[String], here: &Path) -> Option<PathBuf> {
+    match words {
+        [cd, dir] if cd == "cd" && !dir.starts_with('-') => literal_dir(here, dir),
+        _ => None,
+    }
+}
+
+/// `here` joined with the directory `word` names, or `None` when only a shell could name it
+/// (`$dir`, `` `pwd` ``, `~`): bay never expands a word.
+fn literal_dir(here: &Path, word: &str) -> Option<PathBuf> {
+    (!word.starts_with('~') && !word.contains(['$', '`'])).then(|| here.join(word))
 }
 
 /// The directory the `git commit` among `words` runs in, from `here` and its `-C` options.
@@ -595,18 +634,19 @@ fn is_git(word: &str) -> bool {
     command_stem(word).eq_ignore_ascii_case("git")
 }
 
-fn denied_git(
-    words: &[String],
-    trunk: Trunk<'_>,
-    targets: &[String],
-    current: Option<&str>,
-) -> Option<Denial> {
+fn denied_git(words: &[String], here: &Path, ground: &dyn Fn(&Path) -> Ground) -> Option<Denial> {
     let git = words.iter().position(|word| is_git(word))?;
     // Skip git's own options (`-C <dir>`, `-c key=value`, `--git-dir=…`) to the subcommand.
+    // G1040: each `-C` moves where the command runs, joined in order as Git joins them.
+    let mut dir = here.to_path_buf();
     let mut rest = words[git + 1..].iter().peekable();
     let mut subcommand = None;
     while let Some(word) = rest.next() {
-        if word == "-C" || word == "-c" {
+        if word == "-C" {
+            if let Some(next) = rest.next() {
+                dir = literal_dir(&dir, next).unwrap_or(dir);
+            }
+        } else if word == "-c" {
             rest.next();
         } else if !word.starts_with('-') {
             subcommand = Some(word.as_str());
@@ -637,7 +677,15 @@ fn denied_git(
         "branch" if has("-D") => deny("git branch -D"),
         "checkout" if has(".") => deny("git checkout ."),
         "restore" if has(".") => deny("git restore ."),
-        "push" => denied_push(&args, trunk, targets, current),
+        "push" => {
+            let ground = ground(&dir);
+            denied_push(
+                &args,
+                ground.trunk(),
+                &ground.targets,
+                ground.current.as_deref(),
+            )
+        }
         "fetch" => denied_fetch(&args),
         _ => None,
     }
@@ -973,50 +1021,53 @@ pub fn judge_hook(event: &str, input: &str, dir: &std::path::Path) -> Option<Den
     let command = payload["tool_input"]["command"].as_str()?;
     let cwd = payload["cwd"]
         .as_str()
-        .map_or_else(|| dir.to_path_buf(), std::path::PathBuf::from);
-    // G810: the branch checked out matters to a push alone (a bare `git push` from trunk), so
-    // only a command that names one pays for its read.
-    let current = command
-        .contains("push")
-        .then(|| {
-            crate::git::Git::new(&cwd)
-                .run(&["symbolic-ref", "--short", "-q", "HEAD"])
-                .ok()
-        })
-        .flatten();
-    // The trunk is the one every bay command uses (ruling: config location): the bootstrap of
-    // this repository's own git config or its remote's default branch, never a file in the
-    // agent's work tree. Outside a repository a push fails anyway; `main` keeps the shape. G810:
-    // as the last open of the repository read it, while nothing it rests on moved.
-    let denial = match crate::repo::Repo::open_quick(&cwd) {
-        Ok(repo) => denied_targets(
-            command,
-            &repo.bootstrap.trunk,
-            &target_refs(command, &repo),
-            current.as_deref(),
-        ),
-        Err(_) => match crate::repo::Bootstrap::of(&cwd) {
-            None => denied(command, "main", current.as_deref()),
-            Some(Ok(bootstrap)) => {
-                denied_targets(command, &bootstrap.trunk, &[], current.as_deref())
-            }
-            Some(Err(_)) => denied_with(command, Trunk::Unknown, &[], current.as_deref()),
-        },
+        .map_or_else(|| dir.to_path_buf(), PathBuf::from);
+    // G1040: a push is judged where it runs; what it is judged against is read only for a push,
+    // and once for the cwd.
+    let at_cwd = std::cell::OnceCell::new();
+    let ground = |at: &Path| {
+        if at == cwd.as_path() {
+            at_cwd.get_or_init(|| ground_at(&cwd)).clone()
+        } else {
+            ground_at(at)
+        }
     };
-    denial.or_else(|| denied_lane(command, &view_lane_refs(command, &cwd)))
+    denied_in(command, &cwd, &ground, 0)
+        .or_else(|| denied_lane(command, &view_lane_refs(command, &cwd)))
 }
 
-/// NEW-5: the refs of the `[[target]]`s the config at trunk of `repo` declares, to judge
-/// `command` by: none unless it names `push`.
-fn target_refs(command: &str, repo: &crate::repo::Repo) -> Vec<String> {
-    if !command.contains("push") {
-        return Vec::new();
+/// G1040: what a push in `dir` is judged against. The trunk is the one every bay command uses
+/// (ruling: config location): the bootstrap of the repository's own git config or its remote's
+/// default branch, never a file in the agent's work tree. Outside a repository a push fails
+/// anyway; `main` keeps the shape. G810: as the last open of the repository read it, while
+/// nothing it rests on moved. The branch checked out matters to a bare `git push` from trunk.
+fn ground_at(dir: &Path) -> Ground {
+    // A directory the line makes before its push (`mkdir x && cd x && git push`) is not there
+    // yet: Git finds the repository from its nearest ancestor, so bay reads it there.
+    let dir = dir.ancestors().find(|at| at.is_dir()).unwrap_or(dir);
+    let current = crate::git::Git::new(dir)
+        .run(&["symbolic-ref", "--short", "-q", "HEAD"])
+        .ok();
+    let (trunk, targets) = match crate::repo::Repo::open_quick(dir) {
+        Ok(repo) => (
+            Some(repo.bootstrap.trunk.clone()),
+            repo.config
+                .targets
+                .iter()
+                .map(crate::config::Target::reference)
+                .collect(),
+        ),
+        Err(_) => match crate::repo::Bootstrap::of(dir) {
+            None => (Some("main".to_owned()), Vec::new()),
+            Some(Ok(bootstrap)) => (Some(bootstrap.trunk), Vec::new()),
+            Some(Err(_)) => (None, Vec::new()),
+        },
+    };
+    Ground {
+        trunk,
+        targets,
+        current,
     }
-    repo.config
-        .targets
-        .iter()
-        .map(crate::config::Target::reference)
-        .collect()
 }
 
 /// NEW-4: the lane ref patterns to judge `command` by in `cwd`: none unless it names one of the
@@ -1083,6 +1134,36 @@ mod tests {
         let none: Vec<std::path::PathBuf> = Vec::new();
         assert_eq!(dirs("git status && git log"), none);
         assert_eq!(dirs("git show commit"), none);
+    }
+
+    /// G1040: a push is judged in the repository it runs in: `-C` (each joined in order) and a
+    /// literal `cd` move it, inside `bash -c` too; a directory only a shell could name does not.
+    #[test]
+    fn a_push_is_judged_where_it_runs() {
+        use std::path::Path;
+        let ground = |dir: &Path| super::Ground {
+            trunk: Some(
+                if dir.starts_with("/bay") {
+                    "main"
+                } else {
+                    "dev"
+                }
+                .to_owned(),
+            ),
+            targets: Vec::new(),
+            current: Some("topic".to_owned()),
+        };
+        let judged = |command: &str| super::denied_in(command, Path::new("/w"), &ground, 0);
+        assert!(judged("git -C /bay push origin x:main").is_some());
+        assert!(judged("git push origin x:main").is_none());
+        assert!(judged("git -C /bay push origin x:dev").is_none());
+        assert!(judged("git -C / -C bay push origin x:main").is_some());
+        assert!(judged("cd /bay && git push origin x:main").is_some());
+        assert!(judged("cd /bay; cd /w && git push origin x:main").is_none());
+        assert!(judged("bash -c 'cd /bay && git push origin x:main'").is_some());
+        assert!(judged("cd /bay && bash -c 'git push origin x:main'").is_some());
+        assert!(judged("git -C \"$B\" push origin x:dev").is_some());
+        assert!(judged("git -C ~/bay push origin x:dev").is_some());
     }
 
     /// G322 (owed by the hooks research, claim 12): every spelling of a force push is refused,
