@@ -4070,3 +4070,4 @@ mod materializing;
 pub mod observe;
 mod reuse;
 pub mod sandbox;
+pub mod virtual_tree;

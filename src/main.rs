@@ -263,6 +263,24 @@ enum Command {
     /// for that read
     #[command(hide = true)]
     Sweep { change: Option<String> },
+    /// The tree of a commit, mounted read-only for one command, and the read set of what the
+    /// command found, missed, listed and read there (`bay.read-set/1`)
+    #[command(hide = true)]
+    VirtualTree {
+        /// The commit whose tree is served
+        rev: String,
+        /// Where the tree is mounted: an empty directory
+        mount: PathBuf,
+        /// Where the read set is written
+        #[arg(long)]
+        read_set: PathBuf,
+        /// Serve the view: bay's own call inside the namespaces it made
+        #[arg(long, hide = true)]
+        inside: bool,
+        /// The command and its arguments
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     /// This machine's live summary ref (started by the agent hook once per heartbeat)
     #[command(hide = true)]
     Live {
@@ -799,6 +817,7 @@ fn config_refusal(cli: &Cli) -> Option<BayResult> {
             | Command::Update { .. }
             | Command::Hook { .. }
             | Command::Sweep { .. }
+            | Command::VirtualTree { .. }
             | Command::Plugin { .. }
             | Command::Assets {
                 action: AssetsAction::Store { .. }
@@ -1168,6 +1187,21 @@ fn main() -> ExitCode {
         Command::Sweep { change } => {
             bay::status::sweep_child(&cli.dir, change.as_deref());
             return ExitCode::SUCCESS;
+        }
+        Command::VirtualTree {
+            rev,
+            mount,
+            read_set,
+            inside,
+            command,
+        } => {
+            // The command's own exit code, not a bay result: 125 when the view failed.
+            let code = if inside {
+                bay::check::virtual_tree::serve(&cli.dir, &rev, &mount, &read_set, &command)
+            } else {
+                bay::check::virtual_tree::run(&cli.dir, &rev, &mount, &read_set, &command)
+            };
+            return ExitCode::from(code);
         }
         command @ Command::Status { .. } => status(&cli.dir, command),
         Command::Queue { deadline } => queue(&cli.dir, deadline),

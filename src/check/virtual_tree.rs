@@ -1,0 +1,975 @@
+//! S7 step 1 (BACKLOG 449): a read-only view of one commit's tree, served from the object
+//! store over FUSE, that records what a command found, looked up in vain, listed and read in it.
+//!
+//! `bay virtual-tree <rev> <dir> --read-set <file> -- <command>` (hidden) runs `<command>` with
+//! the tree of `<rev>` mounted at `<dir>`, and writes the read set to `<file>` ([`SCHEMA`]):
+//! each path the command found (`present`), looked up and did not find (`absent`), listed
+//! (`listed`) or opened (`read`). A failed lookup is in the set because a command that asks
+//! whether a file exists depends on its absence; the access times of a written tree
+//! ([`super::observe`]) cannot show that, nor a lookup that reads no bytes.
+//!
+//! bay needs no FUSE library and no unsafe code. It runs itself again in a new user and mount
+//! namespace (`unshare -Urm`), where it is root: there it opens `/dev/fuse` and gives the file
+//! to `mount` as its stdin (`fd=0`). The kernel refuses a device opened outside the namespace,
+//! and refuses the mount to a user that is not root of the namespace. Every file belongs to that
+//! root, which is the caller outside. The mount goes with the namespace when the command ends:
+//! there is no unmount step, and no mount is left behind.
+//!
+//! Objects come from one `git cat-file --batch-command`, read when the kernel first asks: a
+//! directory when a lookup or a listing reaches it, a size when a lookup finds a file, the bytes
+//! when the file is opened. The store fetches nothing (`GIT_NO_LAZY_FETCH`).
+//!
+//! A fault of the view (the mount refused, an object the store lacks) is in the set, and the run
+//! answers [`VIEW_FAILED`], never the command's code: unknown is never a pass.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::path::Path;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use serde_json::{Value, json};
+
+use crate::git::Git;
+
+/// The schema of a read set.
+pub const SCHEMA: &str = "bay.read-set/1";
+/// What a run answers when the view failed, whatever the command answered.
+pub const VIEW_FAILED: u8 = 125;
+/// How long the kernel may keep an answer, in seconds: the tree never changes.
+const VALID_S: u64 = 86_400;
+/// The most bytes the kernel may send in one write. The view takes none, but the kernel needs
+/// a size.
+const MAX_WRITE: u32 = 128 * 1024;
+/// The buffer one request is read into: [`MAX_WRITE`] and the headers.
+const BUFFER: usize = 128 * 1024 + 4096;
+/// The newest minor version of the protocol (major 7) that the view speaks.
+const MINOR: u32 = 31;
+/// The header of a request: `len`, `opcode`, `unique`, `nodeid`, `uid`, `gid`, `pid`.
+const IN_HEADER: usize = 40;
+/// The kernel keeps an opened file's pages: its bytes never change.
+const FOPEN_KEEP_CACHE: u32 = 2;
+
+const S_IFDIR: u32 = 0o040_000;
+const S_IFREG: u32 = 0o100_000;
+const S_IFLNK: u32 = 0o120_000;
+const DT_DIR: u32 = 4;
+const DT_REG: u32 = 8;
+const DT_LNK: u32 = 10;
+
+// The answers, as positive numbers; a reply carries the negative.
+const ENOENT: i32 = 2;
+const EIO: i32 = 5;
+const EBADF: i32 = 9;
+const ENOTDIR: i32 = 20;
+const EISDIR: i32 = 21;
+const EINVAL: i32 = 22;
+const EROFS: i32 = 30;
+const ENOSYS: i32 = 38;
+const EPROTO: i32 = 71;
+// The errors of a read of the device that the server reads again after.
+const EINTR: i32 = 4;
+const EAGAIN: i32 = 11;
+
+/// The opcodes the view serves (`include/uapi/linux/fuse.h`).
+mod op {
+    pub const LOOKUP: u32 = 1;
+    pub const FORGET: u32 = 2;
+    pub const GETATTR: u32 = 3;
+    pub const READLINK: u32 = 5;
+    pub const OPEN: u32 = 14;
+    pub const READ: u32 = 15;
+    pub const STATFS: u32 = 17;
+    pub const RELEASE: u32 = 18;
+    pub const FLUSH: u32 = 25;
+    pub const INIT: u32 = 26;
+    pub const OPENDIR: u32 = 27;
+    pub const READDIR: u32 = 28;
+    pub const RELEASEDIR: u32 = 29;
+    pub const INTERRUPT: u32 = 36;
+    pub const DESTROY: u32 = 38;
+    pub const BATCH_FORGET: u32 = 42;
+    /// The opcodes that write; the view answers each with `EROFS` (the mount is `ro` too).
+    pub const WRITES: &[u32] = &[4, 6, 8, 9, 10, 11, 12, 13, 16, 21, 24, 35, 43, 45, 47, 51];
+}
+
+/// Runs `command` with the tree of `rev` (in the repository at `repo`) mounted read-only at
+/// `dir`, in a new user and mount namespace, and leaves its read set in `read_set`. Answers the
+/// command's exit code, or [`VIEW_FAILED`] when the view failed: the set then names the fault.
+#[must_use]
+pub fn run(repo: &Path, rev: &str, dir: &Path, read_set: &Path, command: &[String]) -> u8 {
+    let (Ok(repo), Ok(dir), Ok(read_set)) = (
+        std::path::absolute(repo),
+        std::path::absolute(dir),
+        std::path::absolute(read_set),
+    ) else {
+        eprintln!("bay: virtual-tree: a path cannot be made absolute");
+        return VIEW_FAILED;
+    };
+    let _ = std::fs::remove_file(&read_set);
+    let entered = enter(&repo, rev, &dir, &read_set, command);
+    let record = std::fs::read_to_string(&read_set)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .filter(|record| record["schema"] == SCHEMA);
+    let why = match (record, entered) {
+        (Some(record), _) if record["fault"].is_null() => {
+            return record["exit"]
+                .as_u64()
+                .and_then(|code| u8::try_from(code).ok())
+                .unwrap_or(VIEW_FAILED);
+        }
+        (Some(record), _) => record["fault"]
+            .as_str()
+            .unwrap_or("the view failed")
+            .to_owned(),
+        (None, Err(why)) => {
+            write_record(&read_set, None, &Seen::fault(&why));
+            why
+        }
+        (None, Ok(())) => {
+            let why = "the view wrote no read set".to_owned();
+            write_record(&read_set, None, &Seen::fault(&why));
+            why
+        }
+    };
+    eprintln!("bay: virtual-tree: {why}");
+    VIEW_FAILED
+}
+
+/// Starts this program again inside a new user and mount namespace, as [`serve`].
+fn enter(
+    repo: &Path,
+    rev: &str,
+    dir: &Path,
+    read_set: &Path,
+    command: &[String],
+) -> Result<(), String> {
+    let program = std::env::current_exe()
+        .map_err(|error| format!("bay cannot name its own program: {error}"))?;
+    Command::new("unshare")
+        .args(["-Urm", "--propagation", "private"])
+        .arg(program)
+        .arg("-C")
+        .arg(repo)
+        .arg("virtual-tree")
+        .arg(rev)
+        .arg(dir)
+        .arg("--read-set")
+        .arg(read_set)
+        .arg("--inside")
+        .arg("--")
+        .args(command)
+        .status()
+        .map(drop)
+        .map_err(|error| format!("unshare could not start: {error}"))
+}
+
+/// Inside the namespaces [`run`] made: mounts the tree of `rev` at `dir`, serves it while
+/// `command` runs, and writes the read set. Answers the command's exit code (128 when a signal
+/// ended it), or [`VIEW_FAILED`] when the view failed.
+#[must_use]
+pub fn serve(repo: &Path, rev: &str, dir: &Path, read_set: &Path, command: &[String]) -> u8 {
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let exit = match start(repo, rev, dir, &seen) {
+        Ok(()) => run_command(command),
+        Err(why) => {
+            note(&seen, |seen| seen.fail(why));
+            None
+        }
+    };
+    // Each answer is noted before it is sent, so the set holds all the command was told.
+    let seen = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if !write_record(read_set, exit, &seen) || seen.fault.is_some() {
+        return VIEW_FAILED;
+    }
+    exit.and_then(|code| u8::try_from(code).ok())
+        .unwrap_or(VIEW_FAILED)
+}
+
+/// Writes the read set; `false` when it cannot be written.
+fn write_record(path: &Path, exit: Option<i32>, seen: &Seen) -> bool {
+    let record = json!({
+        "schema": SCHEMA,
+        "exit": exit,
+        "fault": seen.fault,
+        "present": seen.present,
+        "absent": seen.absent,
+        "listed": seen.listed,
+        "read": seen.read,
+    });
+    std::fs::write(path, format!("{record}\n")).is_ok()
+}
+
+/// Resolves the tree, mounts it at `dir` and starts its server.
+fn start(repo: &Path, rev: &str, dir: &Path, seen: &Arc<Mutex<Seen>>) -> Result<(), String> {
+    let git = Git::new(repo);
+    let tree = git
+        .run(&[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{rev}^{{tree}}"),
+        ])
+        .map_err(|error| format!("{rev} names no tree: {}", error.message()))?;
+    // Every time in the view is the commit's; a tree named alone has none.
+    let time = git
+        .run(&[
+            "show",
+            "-s",
+            "--format=%ct",
+            "--end-of-options",
+            &format!("{rev}^{{commit}}"),
+        ])
+        .ok()
+        .and_then(|time| time.trim().parse().ok())
+        .unwrap_or(0);
+    let store = Store::open(&git)?;
+    let device = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/fuse")
+        .map_err(|error| format!("/dev/fuse cannot be opened: {error}"))?;
+    let given = device
+        .try_clone()
+        .map_err(|error| format!("/dev/fuse cannot be given to mount: {error}"))?;
+    // The kernel sends INIT once the mount is made, and holds every request until the server
+    // answers it: `mount` itself never waits for the server.
+    let mounted = Command::new("mount")
+        .args(["-i", "-t", "fuse", "-o"])
+        .arg("fd=0,rootmode=40000,user_id=0,group_id=0,ro,default_permissions")
+        .arg("bayview")
+        .arg(dir)
+        .stdin(Stdio::from(given))
+        .status()
+        .map_err(|error| format!("mount could not start: {error}"))?;
+    if !mounted.success() {
+        return Err(format!(
+            "mount refused the view at {}: {mounted}",
+            dir.display()
+        ));
+    }
+    let mut server = Server {
+        nodes: vec![Node {
+            parent: 1,
+            path: String::new(),
+            kind: Kind::Dir,
+            oid: tree.clone(),
+            size: None,
+            children: None,
+        }],
+        files: Vec::new(),
+        store,
+        raw: tree.len() / 2,
+        time,
+        seen: Arc::clone(seen),
+    };
+    std::thread::Builder::new()
+        .name("virtual-tree".to_owned())
+        .spawn(move || server.serve(&device))
+        .map(drop)
+        .map_err(|error| format!("the view's server could not start: {error}"))
+}
+
+/// Runs the command to its end: its exit code, 128 when a signal ended it, 127 when it could
+/// not start; `None` for no command.
+fn run_command(command: &[String]) -> Option<i32> {
+    let (program, args) = command.split_first()?;
+    match Command::new(program).args(args).status() {
+        Ok(status) => Some(status.code().unwrap_or(128)),
+        Err(error) => {
+            eprintln!("bay: virtual-tree: {program} could not start: {error}");
+            Some(127)
+        }
+    }
+}
+
+/// What the command did in the view, by path from the tree's root (`""` is the root).
+#[derive(Clone, Debug, Default)]
+struct Seen {
+    present: BTreeSet<String>,
+    absent: BTreeSet<String>,
+    listed: BTreeSet<String>,
+    read: BTreeSet<String>,
+    /// The first fault of the view.
+    fault: Option<String>,
+}
+
+impl Seen {
+    fn fault(why: &str) -> Self {
+        Self {
+            fault: Some(why.to_owned()),
+            ..Self::default()
+        }
+    }
+
+    fn fail(&mut self, why: String) {
+        self.fault.get_or_insert(why);
+    }
+}
+
+fn note(seen: &Mutex<Seen>, record: impl FnOnce(&mut Seen)) {
+    record(&mut seen.lock().unwrap_or_else(PoisonError::into_inner));
+}
+
+/// One long-lived `git cat-file --batch-command`: the objects of the view, read as they are
+/// asked for.
+struct Store {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+
+impl Store {
+    fn open(git: &Git) -> Result<Self, String> {
+        let mut child = git
+            .command()
+            .args(["cat-file", "--batch-command"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("git cat-file could not start: {error}"))?;
+        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+            return Err("git cat-file started with no pipes".to_owned());
+        };
+        Ok(Self {
+            child,
+            input,
+            output: BufReader::new(output),
+        })
+    }
+
+    /// The size of blob `oid`.
+    fn size(&mut self, oid: &str) -> Result<u64, String> {
+        let (found, size) = self.ask("info", oid)?;
+        expect(oid, &found, "blob")?;
+        Ok(size)
+    }
+
+    /// The bytes of `oid`, an object of type `kind`. The bytes are read whatever the type, so
+    /// the next answer starts where it should.
+    fn contents(&mut self, oid: &str, kind: &str) -> Result<Vec<u8>, String> {
+        let (found, size) = self.ask("contents", oid)?;
+        let size = usize::try_from(size).map_err(|_| format!("object {oid} is too large"))?;
+        let mut bytes = vec![0; size + 1];
+        self.output
+            .read_exact(&mut bytes)
+            .map_err(|error| format!("git cat-file stopped: {error}"))?;
+        if bytes.pop() != Some(b'\n') {
+            return Err("git cat-file answered out of step".to_owned());
+        }
+        expect(oid, &found, kind)?;
+        Ok(bytes)
+    }
+
+    /// Sends one command and reads its header line: the object's type and size.
+    fn ask(&mut self, command: &str, oid: &str) -> Result<(String, u64), String> {
+        writeln!(self.input, "{command} {oid}")
+            .and_then(|()| self.input.flush())
+            .map_err(|error| format!("git cat-file stopped: {error}"))?;
+        let mut line = String::new();
+        self.output
+            .read_line(&mut line)
+            .map_err(|error| format!("git cat-file stopped: {error}"))?;
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words.as_slice() {
+            [_, "missing"] => Err(format!("object {oid} is missing from the store")),
+            [_, found, size] => size
+                .parse()
+                .map(|size| ((*found).to_owned(), size))
+                .map_err(|_| format!("git cat-file answered {:?}", line.trim_end())),
+            _ => Err(format!("git cat-file answered {:?}", line.trim_end())),
+        }
+    }
+}
+
+/// An object of the type the view needs, or the fault that it is not.
+fn expect(oid: &str, found: &str, kind: &str) -> Result<(), String> {
+    if found == kind {
+        Ok(())
+    } else {
+        Err(format!("object {oid} is a {found}, not a {kind}"))
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// What a tree entry is in the view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Dir,
+    /// A submodule's commit: an empty directory.
+    Gitlink,
+    File,
+    Exec,
+    Link,
+}
+
+impl Kind {
+    fn of(mode: &[u8]) -> Self {
+        match mode {
+            b"40000" | b"040000" => Self::Dir,
+            b"160000" => Self::Gitlink,
+            b"100755" => Self::Exec,
+            b"120000" => Self::Link,
+            _ => Self::File,
+        }
+    }
+
+    fn mode(self) -> u32 {
+        match self {
+            Self::Dir | Self::Gitlink => S_IFDIR | 0o755,
+            Self::Exec => S_IFREG | 0o755,
+            Self::Link => S_IFLNK | 0o777,
+            Self::File => S_IFREG | 0o644,
+        }
+    }
+
+    fn dirent(self) -> u32 {
+        match self {
+            Self::Dir | Self::Gitlink => DT_DIR,
+            Self::Link => DT_LNK,
+            Self::File | Self::Exec => DT_REG,
+        }
+    }
+
+    fn is_dir(self) -> bool {
+        matches!(self, Self::Dir | Self::Gitlink)
+    }
+}
+
+/// One entry of the tree. Its inode is its index plus 1, so the root (index 0) is inode 1.
+struct Node {
+    parent: u64,
+    path: String,
+    kind: Kind,
+    oid: String,
+    /// A blob's size, read at the first lookup that finds it.
+    size: Option<u64>,
+    /// A directory's entries, by name, read at the first lookup or listing in it.
+    children: Option<Vec<(Vec<u8>, u64)>>,
+}
+
+/// The inode of the node at `index`.
+fn ino_of(index: usize) -> u64 {
+    u64::try_from(index).map_or(u64::MAX, |index| index + 1)
+}
+
+/// The entries of a binary tree object, `(mode, name, oid)`, with object ids `raw` bytes long;
+/// `None` when it is malformed.
+fn parse_tree(mut bytes: &[u8], raw: usize) -> Option<Vec<(Vec<u8>, Vec<u8>, String)>> {
+    let mut entries = Vec::new();
+    while !bytes.is_empty() {
+        let space = bytes.iter().position(|&byte| byte == b' ')?;
+        let rest = &bytes[space + 1..];
+        let nul = rest.iter().position(|&byte| byte == 0)?;
+        let oid = rest.get(nul + 1..nul + 1 + raw)?;
+        let hex = oid
+            .iter()
+            .fold(String::with_capacity(raw * 2), |mut hex, byte| {
+                let _ = write!(hex, "{byte:02x}");
+                hex
+            });
+        entries.push((bytes[..space].to_vec(), rest[..nul].to_vec(), hex));
+        bytes = &rest[nul + 1 + raw..];
+    }
+    Some(entries)
+}
+
+/// `dir/name`, or `name` at the root.
+fn join(dir: &str, name: &[u8]) -> String {
+    let name = String::from_utf8_lossy(name);
+    if dir.is_empty() {
+        name.into_owned()
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
+}
+
+/// The answer to one request.
+enum Reply {
+    /// The request takes no answer (`FORGET`, `INTERRUPT`).
+    None,
+    Error(i32),
+    Data(Vec<u8>),
+}
+
+/// The bytes of `reply` to request `unique`: the header (`len`, `-errno`, `unique`) and the
+/// body.
+fn frame(unique: u64, reply: &Reply) -> Option<Vec<u8>> {
+    let (error, body): (i32, &[u8]) = match reply {
+        Reply::None => return None,
+        Reply::Error(errno) => (-errno, &[]),
+        Reply::Data(body) => (0, body),
+    };
+    let len = u32::try_from(16 + body.len()).ok()?;
+    let mut out = Vec::with_capacity(16 + body.len());
+    out.extend(len.to_le_bytes());
+    out.extend(error.to_le_bytes());
+    out.extend(unique.to_le_bytes());
+    out.extend_from_slice(body);
+    Some(out)
+}
+
+/// The answer to `INIT`: protocol 7, at most minor [`MINOR`], no optional feature.
+fn init(body: &[u8]) -> Reply {
+    let (Some(major), Some(minor), Some(readahead)) =
+        (u32_at(body, 0), u32_at(body, 4), u32_at(body, 8))
+    else {
+        return Reply::Error(EINVAL);
+    };
+    if major != 7 {
+        return Reply::Error(EPROTO);
+    }
+    let minor = minor.min(MINOR);
+    let mut out = Vec::with_capacity(64);
+    // major, minor, max_readahead (the kernel's), flags (none)
+    for value in [7, minor, readahead, 0_u32] {
+        out.extend(value.to_le_bytes());
+    }
+    // max_background and congestion_threshold: the kernel's own
+    out.extend([0_u8; 4]);
+    out.extend(MAX_WRITE.to_le_bytes());
+    // time_gran: 1 ns
+    out.extend(1_u32.to_le_bytes());
+    out.resize(64, 0);
+    // Before 7.23 the answer ends after max_write.
+    if minor < 23 {
+        out.truncate(24);
+    }
+    Reply::Data(out)
+}
+
+/// `fuse_attr` (88 bytes): every time is the commit's, every entry the namespace root's.
+fn attr(ino: u64, size: u64, kind: Kind, time: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(88);
+    // ino, size, blocks, atime, mtime, ctime
+    for value in [ino, size, size.div_ceil(512), time, time, time] {
+        out.extend(value.to_le_bytes());
+    }
+    let nlink = if kind.is_dir() { 2 } else { 1 };
+    // atimensec, mtimensec, ctimensec, mode, nlink, uid, gid, rdev, blksize, flags
+    for value in [0, 0, 0, kind.mode(), nlink, 0, 0, 0, 4096, 0_u32] {
+        out.extend(value.to_le_bytes());
+    }
+    out
+}
+
+/// The server of one view: the nodes read so far, the opened files and the store.
+struct Server {
+    nodes: Vec<Node>,
+    /// The bytes of each opened file, by handle.
+    files: Vec<Option<Vec<u8>>>,
+    store: Store,
+    /// The length of an object id in bytes: 20 (SHA-1) or 32 (SHA-256).
+    raw: usize,
+    time: u64,
+    seen: Arc<Mutex<Seen>>,
+}
+
+impl Server {
+    /// Reads requests from `device` and answers each, until the mount is gone. The device takes
+    /// a whole answer in one write or none of it, so `write_all` writes once.
+    fn serve(&mut self, device: &File) {
+        let mut buffer = vec![0_u8; BUFFER];
+        let (mut reader, mut writer) = (device, device);
+        loop {
+            let read = match reader.read(&mut buffer) {
+                Ok(read) => read,
+                // ENOENT: the request was interrupted before it was read.
+                Err(error) if matches!(error.raw_os_error(), Some(EINTR | EAGAIN | ENOENT)) => {
+                    continue;
+                }
+                // ENODEV: the mount is gone.
+                Err(_) => return,
+            };
+            let request = &buffer[..read];
+            let (Some(opcode), Some(unique), Some(nodeid)) =
+                (u32_at(request, 4), u64_at(request, 8), u64_at(request, 16))
+            else {
+                self.fail(format!("the kernel sent a request of {read} bytes"));
+                return;
+            };
+            let body = request.get(IN_HEADER..).unwrap_or_default();
+            let reply = self.answer(opcode, nodeid, body);
+            if let Some(out) = frame(unique, &reply)
+                && let Err(error) = writer.write_all(&out)
+                && error.raw_os_error() != Some(ENOENT)
+            {
+                self.fail(format!("an answer could not be sent: {error}"));
+                return;
+            }
+            if opcode == op::DESTROY {
+                return;
+            }
+        }
+    }
+
+    fn answer(&mut self, opcode: u32, nodeid: u64, body: &[u8]) -> Reply {
+        match opcode {
+            op::INIT => init(body),
+            op::LOOKUP => self.lookup(nodeid, body),
+            op::GETATTR => self.getattr(nodeid),
+            op::READLINK => self.readlink(nodeid),
+            op::OPEN => self.open(nodeid, body),
+            op::READ => self.read(body),
+            op::RELEASE => self.release(body),
+            op::OPENDIR => self.opendir(nodeid),
+            op::READDIR => self.readdir(nodeid, body),
+            op::STATFS => Reply::Data(self.statfs()),
+            op::FLUSH | op::RELEASEDIR | op::DESTROY => Reply::Data(Vec::new()),
+            op::FORGET | op::BATCH_FORGET | op::INTERRUPT => Reply::None,
+            other if op::WRITES.contains(&other) => Reply::Error(EROFS),
+            _ => Reply::Error(ENOSYS),
+        }
+    }
+
+    /// Notes the first fault of the view; a store fault answers `EIO`.
+    fn fail(&self, why: String) -> Reply {
+        note(&self.seen, |seen| seen.fail(why));
+        Reply::Error(EIO)
+    }
+
+    /// The index of inode `ino`, when it names a node.
+    fn index(&self, ino: u64) -> Option<usize> {
+        usize::try_from(ino)
+            .ok()?
+            .checked_sub(1)
+            .filter(|&index| index < self.nodes.len())
+    }
+
+    /// Reads the entries of the directory at `index` once.
+    fn load(&mut self, index: usize) -> Result<(), String> {
+        if self.nodes[index].children.is_some() {
+            return Ok(());
+        }
+        let entries = if self.nodes[index].kind == Kind::Dir {
+            let bytes = self.store.contents(&self.nodes[index].oid, "tree")?;
+            parse_tree(&bytes, self.raw)
+                .ok_or_else(|| format!("tree {} is malformed", self.nodes[index].oid))?
+        } else {
+            Vec::new()
+        };
+        let parent = ino_of(index);
+        let mut children = Vec::with_capacity(entries.len());
+        for (mode, name, oid) in entries {
+            let path = join(&self.nodes[index].path, &name);
+            self.nodes.push(Node {
+                parent,
+                path,
+                kind: Kind::of(&mode),
+                oid,
+                size: None,
+                children: None,
+            });
+            children.push((name, ino_of(self.nodes.len() - 1)));
+        }
+        // Git sorts a directory's name as if it ended with '/'; a lookup searches plain order. A
+        // tree holds each name once, so the inode never decides the order.
+        children.sort_unstable();
+        self.nodes[index].children = Some(children);
+        Ok(())
+    }
+
+    /// The attributes of the node at `index`; a blob's size is read once.
+    fn attr_of(&mut self, index: usize) -> Result<Vec<u8>, String> {
+        let kind = self.nodes[index].kind;
+        let size = match (kind.is_dir(), self.nodes[index].size) {
+            (true, _) => 0,
+            (false, Some(size)) => size,
+            (false, None) => {
+                let size = self.store.size(&self.nodes[index].oid)?;
+                self.nodes[index].size = Some(size);
+                size
+            }
+        };
+        Ok(attr(ino_of(index), size, kind, self.time))
+    }
+
+    fn lookup(&mut self, parent: u64, body: &[u8]) -> Reply {
+        let name = body.split(|&byte| byte == 0).next().unwrap_or_default();
+        let Some(index) = self.index(parent) else {
+            return Reply::Error(ENOENT);
+        };
+        if !self.nodes[index].kind.is_dir() {
+            return Reply::Error(ENOTDIR);
+        }
+        if let Err(why) = self.load(index) {
+            return self.fail(why);
+        }
+        let path = join(&self.nodes[index].path, name);
+        let found = self.nodes[index].children.as_ref().and_then(|children| {
+            children
+                .binary_search_by(|(child, _)| child.as_slice().cmp(name))
+                .ok()
+                .map(|at| children[at].1)
+        });
+        let Some(child) = found.and_then(|ino| self.index(ino)) else {
+            note(&self.seen, |seen| {
+                seen.absent.insert(path);
+            });
+            return Reply::Error(ENOENT);
+        };
+        let attr = match self.attr_of(child) {
+            Ok(attr) => attr,
+            Err(why) => return self.fail(why),
+        };
+        note(&self.seen, |seen| {
+            seen.present.insert(path);
+        });
+        // nodeid, generation, entry_valid, attr_valid, their nanoseconds, the attributes
+        let mut out = Vec::with_capacity(40 + attr.len());
+        for value in [ino_of(child), 0, VALID_S, VALID_S] {
+            out.extend(value.to_le_bytes());
+        }
+        out.extend([0_u8; 8]);
+        out.extend(attr);
+        Reply::Data(out)
+    }
+
+    fn getattr(&mut self, ino: u64) -> Reply {
+        let Some(index) = self.index(ino) else {
+            return Reply::Error(ENOENT);
+        };
+        match self.attr_of(index) {
+            // attr_valid, its nanoseconds, a pad, the attributes
+            Ok(attr) => {
+                let mut out = Vec::with_capacity(16 + attr.len());
+                out.extend(VALID_S.to_le_bytes());
+                out.extend([0_u8; 8]);
+                out.extend(attr);
+                Reply::Data(out)
+            }
+            Err(why) => self.fail(why),
+        }
+    }
+
+    fn readlink(&mut self, ino: u64) -> Reply {
+        let Some(index) = self.index(ino) else {
+            return Reply::Error(ENOENT);
+        };
+        if self.nodes[index].kind != Kind::Link {
+            return Reply::Error(EINVAL);
+        }
+        match self.store.contents(&self.nodes[index].oid, "blob") {
+            Ok(target) => {
+                let path = self.nodes[index].path.clone();
+                note(&self.seen, |seen| {
+                    seen.read.insert(path);
+                });
+                Reply::Data(target)
+            }
+            Err(why) => self.fail(why),
+        }
+    }
+
+    fn open(&mut self, ino: u64, body: &[u8]) -> Reply {
+        let Some(index) = self.index(ino) else {
+            return Reply::Error(ENOENT);
+        };
+        if self.nodes[index].kind.is_dir() {
+            return Reply::Error(EISDIR);
+        }
+        // O_WRONLY or O_RDWR: the view takes no write.
+        if u32_at(body, 0).is_some_and(|flags| flags & 3 != 0) {
+            return Reply::Error(EROFS);
+        }
+        let bytes = match self.store.contents(&self.nodes[index].oid, "blob") {
+            Ok(bytes) => bytes,
+            Err(why) => return self.fail(why),
+        };
+        let path = self.nodes[index].path.clone();
+        note(&self.seen, |seen| {
+            seen.read.insert(path);
+        });
+        let handle = if let Some(free) = self.files.iter().position(Option::is_none) {
+            self.files[free] = Some(bytes);
+            free
+        } else {
+            self.files.push(Some(bytes));
+            self.files.len() - 1
+        };
+        // fh, open_flags, a pad
+        let mut out = Vec::with_capacity(16);
+        out.extend(u64::try_from(handle).unwrap_or(u64::MAX).to_le_bytes());
+        out.extend(FOPEN_KEEP_CACHE.to_le_bytes());
+        out.extend(0_u32.to_le_bytes());
+        Reply::Data(out)
+    }
+
+    /// The opened file a request's `fh` names.
+    fn file(&self, body: &[u8]) -> Option<usize> {
+        let handle = usize::try_from(u64_at(body, 0)?).ok()?;
+        self.files.get(handle)?.as_ref().map(|_| handle)
+    }
+
+    fn read(&self, body: &[u8]) -> Reply {
+        let (Some(handle), Some(offset), Some(size)) =
+            (self.file(body), u64_at(body, 8), u32_at(body, 16))
+        else {
+            return Reply::Error(EBADF);
+        };
+        let bytes = self.files[handle].as_deref().unwrap_or_default();
+        let start = usize::try_from(offset).map_or(bytes.len(), |offset| offset.min(bytes.len()));
+        let end = usize::try_from(size).map_or(bytes.len(), |size| {
+            start.saturating_add(size).min(bytes.len())
+        });
+        Reply::Data(bytes[start..end].to_vec())
+    }
+
+    fn release(&mut self, body: &[u8]) -> Reply {
+        if let Some(handle) = self.file(body) {
+            self.files[handle] = None;
+        }
+        Reply::Data(Vec::new())
+    }
+
+    fn opendir(&mut self, ino: u64) -> Reply {
+        let Some(index) = self.index(ino) else {
+            return Reply::Error(ENOENT);
+        };
+        if !self.nodes[index].kind.is_dir() {
+            return Reply::Error(ENOTDIR);
+        }
+        if let Err(why) = self.load(index) {
+            return self.fail(why);
+        }
+        // fh 0, no flags, a pad
+        Reply::Data(vec![0; 16])
+    }
+
+    fn readdir(&mut self, ino: u64, body: &[u8]) -> Reply {
+        let (Some(offset), Some(size)) = (u64_at(body, 8), u32_at(body, 16)) else {
+            return Reply::Error(EINVAL);
+        };
+        let Some(index) = self.index(ino) else {
+            return Reply::Error(ENOENT);
+        };
+        if !self.nodes[index].kind.is_dir() {
+            return Reply::Error(ENOTDIR);
+        }
+        if let Err(why) = self.load(index) {
+            return self.fail(why);
+        }
+        let path = self.nodes[index].path.clone();
+        note(&self.seen, |seen| {
+            seen.listed.insert(path);
+        });
+        let node = &self.nodes[index];
+        let dots = [
+            (b".".as_slice(), ino, DT_DIR),
+            (b"..".as_slice(), node.parent, DT_DIR),
+        ];
+        let children = node.children.as_deref().unwrap_or_default();
+        let entries = dots.into_iter().chain(children.iter().map(|(name, child)| {
+            let kind = self
+                .index(*child)
+                .map_or(DT_REG, |at| self.nodes[at].kind.dirent());
+            (name.as_slice(), *child, kind)
+        }));
+        let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+        let limit = usize::try_from(size).unwrap_or(usize::MAX);
+        let mut out = Vec::new();
+        // Each `fuse_dirent`: ino, the offset of the next, namelen, type, the name padded to 8.
+        for (at, (name, child, kind)) in entries.enumerate().skip(skip) {
+            let whole = (24 + name.len()).next_multiple_of(8);
+            if out.len() + whole > limit {
+                break;
+            }
+            out.extend(child.to_le_bytes());
+            out.extend(u64::try_from(at + 1).unwrap_or(u64::MAX).to_le_bytes());
+            out.extend(u32::try_from(name.len()).unwrap_or(u32::MAX).to_le_bytes());
+            out.extend(kind.to_le_bytes());
+            out.extend_from_slice(name);
+            out.resize(out.len() + whole - 24 - name.len(), 0);
+        }
+        Reply::Data(out)
+    }
+
+    /// `fuse_kstatfs` (80 bytes): no free space, one file per node read so far.
+    fn statfs(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(80);
+        let files = u64::try_from(self.nodes.len()).unwrap_or(u64::MAX);
+        // blocks, bfree, bavail, files, ffree
+        for value in [0, 0, 0, files, 0_u64] {
+            out.extend(value.to_le_bytes());
+        }
+        // bsize, namelen, frsize, a pad
+        for value in [4096, 255, 4096, 0_u32] {
+            out.extend(value.to_le_bytes());
+        }
+        out.resize(80, 0);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Kind, Reply, frame, init, parse_tree};
+
+    /// A tree's entries are read with an object id of either length.
+    #[test]
+    fn a_tree_object_is_read_for_both_object_formats() {
+        for raw in [20, 32] {
+            let mut tree = Vec::new();
+            tree.extend_from_slice(b"100644 a.txt\0");
+            tree.extend(vec![0xab; raw]);
+            tree.extend_from_slice(b"40000 dir\0");
+            tree.extend(vec![0x01; raw]);
+            let entries = parse_tree(&tree, raw).expect("a well formed tree");
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].1, b"a.txt");
+            assert_eq!(entries[0].2, "ab".repeat(raw));
+            assert_eq!(Kind::of(&entries[1].0), Kind::Dir);
+            assert!(
+                parse_tree(&tree[..tree.len() - 1], raw).is_none(),
+                "a cut tree"
+            );
+        }
+    }
+
+    /// INIT is answered with protocol 7 and at most the view's minor; an old kernel gets the
+    /// short answer it reads.
+    #[test]
+    fn init_is_answered_in_the_kernels_size() {
+        let body = |minor: u32| [7_u32, minor, 4096, 0].map(u32::to_le_bytes).concat();
+        let Reply::Data(new) = init(&body(34)) else {
+            panic!("no answer")
+        };
+        assert_eq!(new.len(), 64);
+        assert_eq!(new[4..8], 31_u32.to_le_bytes());
+        let Reply::Data(old) = init(&body(19)) else {
+            panic!("no answer")
+        };
+        assert_eq!(old.len(), 24);
+        assert!(matches!(
+            init(&[8_u32, 0, 0, 0].map(u32::to_le_bytes).concat()),
+            Reply::Error(71)
+        ));
+    }
+
+    #[test]
+    fn an_error_is_sent_negative_and_a_forget_unanswered() {
+        let out = frame(9, &Reply::Error(2)).expect("an answer");
+        assert_eq!(out.len(), 16);
+        assert_eq!(out[4..8], (-2_i32).to_le_bytes());
+        assert_eq!(out[8..16], 9_u64.to_le_bytes());
+        assert!(frame(9, &Reply::None).is_none());
+    }
+}
