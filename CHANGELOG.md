@@ -38,6 +38,10 @@
 - When a run of the new check failed on the merge that changed it, only that merge is told.
 - Before, the merge that changed the check was told that the check first failed there.
 - The merge that added the failure was told nothing.
+- The idle wait of a session ends at once when the change of its queued operation is gone.
+- Retention removes a change's ref on the remote some time after the change ended.
+- Before, the wait polled the remote for an hour, then woke the session to say it still waited.
+- So each idle hour cost the session a turn with nothing to do.
 
 ## 0.7.77
 

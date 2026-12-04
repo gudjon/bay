@@ -7,7 +7,8 @@
 //! the remote and wakes the session (exit 2) with one line for each one that ended: merged, once
 //! main holds it (G875), or refused, with its reason. The line removes the marker, so a second
 //! wait has nothing to say, and with no talk policy it ends at once. An operation whose change
-//! has landed is merged, whatever state its own record was left in (G880).
+//! has landed is merged, whatever state its own record was left in (G880). One whose change
+//! retention removed, on the remote and in the clone, ends its wait untold (G1052).
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -185,6 +186,45 @@ fn a_merged_operation_whose_record_reads_admitted_wakes_the_session_once_as_merg
     assert_eq!(code, 0, "{again}");
     assert_eq!(again, "", "a second wake with no new outcome");
     assert!(took < Duration::from_secs(20), "{took:?}");
+}
+
+/// G1052: the marker of an operation whose change retention removed kept each idle wait of the
+/// session polling the remote for its whole hour. At the end it woke the session with a line that
+/// the operation was still `unread`, and with nothing to do.
+#[test]
+fn an_operation_whose_change_retention_removed_ends_its_wait_untold() {
+    let test_box = TestBox::new();
+    let (id, repo, remote, _) = queued(&test_box, false);
+    // GIVEN the change ended, and retention removed its chain on the remote and in the clone
+    let name = format!("refs/bay/changes/{id}");
+    test_box.git_ok(&remote, &["update-ref", "-d", &name]);
+    test_box.git_ok(&repo, &["update-ref", "-d", &name]);
+    // WHEN the session goes idle (a wait that polls on is stopped at the time limit)
+    let began = Instant::now();
+    let out = test_box
+        .bay(&repo)
+        .env("BAY_SESSION", SESSION)
+        .env("BAY_TEST_TALK_POLL_MS", "20")
+        .args(["hook", "talk-wait"])
+        .write_stdin(format!(
+            "{{\"session_id\": \"{SESSION}\", \"hook_event_name\": \"Stop\"}}"
+        ))
+        .timeout(Duration::from_secs(40))
+        .output()
+        .unwrap();
+    let took = began.elapsed();
+    let told = String::from_utf8_lossy(&out.stderr);
+    // THEN nothing wakes it, and the wait ends at once
+    assert_eq!(out.status.code(), Some(0), "{told}");
+    assert_eq!(told, "", "a wake for a change that is gone");
+    assert!(took < Duration::from_secs(20), "{took:?}");
+    // AND the marker is gone, so no later wait reads the change again
+    let marker = std::fs::read_dir(repo.join(".git/bay/awaiting"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|actor| actor.path().join(format!("{id}.1")).exists());
+    assert!(!marker, "the marker of {id}.1 is still there");
 }
 
 #[test]

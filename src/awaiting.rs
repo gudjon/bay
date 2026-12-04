@@ -19,6 +19,8 @@
 //! operation whose change has a later operation is removed untold: the later one has its own.
 //! An operation whose change has ended is no longer waited for, whatever state its own record
 //! was left in (G880): merged when main holds one of its attempts' commits, else removed untold.
+//! G1052: so is one whose change neither the remote nor this store holds any more. Retention
+//! removes a change's ref once the change has ended, and its marker is removed untold.
 //!
 //! G1041 (BACKLOG 450): where the repository sets `[view] refresh_on_conflict`, the line of a
 //! `MERGE_CONFLICT` refusal is followed by the refresh the agent would run next. The wait runs
@@ -33,7 +35,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::change::{Chain, ChangeState, OpState};
+use crate::change::{Chain, ChainError, ChangeState, OpState};
 use crate::repo::Repo;
 use crate::result::{BayResult, Decision, Reason};
 
@@ -152,13 +154,17 @@ pub fn hear(repo: &Repo, actor: &str, session: Option<&str>) -> Heard {
         .collect();
     changes.dedup();
     // One round trip for every marked chain. A chain the remote cannot answer is read as this
-    // store holds it, and its operation waits on.
-    let _ = repo.remote_chains(&changes);
+    // store holds it, and its operation waits on. G1052: a chain the remote answered it lacks is
+    // gone, once this store lacks it too.
+    let unread = repo.remote_chains(&changes);
     let chain = Chain::new(&repo.git);
     let mut heard = Heard::default();
     for (op, path) in marked {
         let change = change_of(&op).unwrap_or_default();
-        match ended(repo, &chain, change, &op) {
+        let gone = unread
+            .iter()
+            .any(|(unread, why)| unread == change && retired(change, why));
+        match ended(repo, &chain, change, &op, gone) {
             End::Waits(state) => {
                 heard.waiting += 1;
                 let _ = writeln!(
@@ -193,7 +199,7 @@ pub fn hear(repo: &Repo, actor: &str, session: Option<&str>) -> Heard {
 enum End {
     /// Under way, or merged where main does not hold it yet: in this state.
     Waits(&'static str),
-    /// A later operation of its change carries it: removed untold.
+    /// A later operation of its change carries it, or its change is gone: removed untold.
     Passed,
     /// Ended: the line to tell.
     Told(String),
@@ -201,9 +207,25 @@ enum End {
     Conflict(String),
 }
 
-fn ended(repo: &Repo, chain: &Chain, change: &str, op: &str) -> End {
-    let Ok((_, record)) = chain.read(change) else {
-        return End::Waits("unread");
+/// G1052: Git's answer when the remote holds no ref of `change`'s chain. Retention removes that
+/// ref once the change has ended. Any other failure (the network, a refused read) is no such
+/// answer, and the operation waits on.
+fn retired(change: &str, why: &str) -> bool {
+    why.contains(&format!(
+        "couldn't find remote ref {}",
+        crate::change::change_ref(change)
+    ))
+}
+
+/// Where operation `op` of `change` stands; `gone` when the remote answered that it holds no
+/// chain of the change ([`retired`]).
+fn ended(repo: &Repo, chain: &Chain, change: &str, op: &str, gone: bool) -> End {
+    let record = match chain.read(change) {
+        Ok((_, record)) => record,
+        // G1052: neither the remote nor this store holds the change: it ended, and retention
+        // removed it. Before, its operation waited `unread` at the end of every wait.
+        Err(ChainError::NotFound) if gone => return End::Passed,
+        Err(_) => return End::Waits("unread"),
     };
     let Some(operation) = record
         .operations
@@ -361,7 +383,7 @@ fn merged_line(change: &str, op: &str, commit: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{change_of, seq};
+    use super::{change_of, retired, seq};
 
     #[test]
     fn an_operation_id_names_its_change() {
@@ -371,5 +393,18 @@ mod tests {
         assert_eq!(change_of("abcd2345."), None);
         assert_eq!(change_of("../x.1"), None);
         assert!(seq("abcd2345.2") > seq("abcd2345.1"));
+    }
+
+    /// G1052: only the remote's answer that it holds no chain of this change ends its wait.
+    #[test]
+    fn only_a_missing_chain_on_the_remote_reads_as_retired() {
+        let missing = "fatal: couldn't find remote ref refs/bay/changes/abcd2345";
+        assert!(retired("abcd2345", missing));
+        assert!(!retired("abcd2346", missing));
+        assert!(!retired(
+            "abcd2345",
+            "git fetch failed: fatal: unable to access 'https://h/r/': Could not resolve host: h"
+        ));
+        assert!(!retired("abcd2345", "no such change"));
     }
 }
