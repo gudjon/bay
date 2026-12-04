@@ -17,6 +17,7 @@ pub mod change;
 pub mod check;
 pub mod claims;
 pub mod clock;
+pub mod comments;
 pub mod commit_graph;
 pub mod compact;
 pub mod completion;
