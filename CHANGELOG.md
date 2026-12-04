@@ -28,6 +28,9 @@
 - The sentence of the change says the same. A `taken` row of `bay queue` names the step too.
 - Before, a read showed only that the head was being checked.
 - So a search of an hour looked like a check that stopped.
+- A check ahead of its turn stops when it gives way to a head that nobody runs.
+- Its runner then lands that head, and now it visits the check's change again in the same pass.
+- Before, that change waited for the runner's next pass, a whole interval later.
 
 ## 0.7.77
 

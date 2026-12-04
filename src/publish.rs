@@ -989,6 +989,8 @@ struct Ctx<'a> {
     /// G861: this visit's last check ahead of its turn gave way to a head nobody runs
     /// ([`HeadWatch`]): it is no verdict, and nothing of it is recorded.
     yielded: std::cell::Cell<bool>,
+    /// G1048: the change of the head that check gave way to, which [`ahead_of_turn`] names.
+    gave_way: std::cell::RefCell<Option<String>>,
     /// G867: this visit's queue gate found a place ahead that another runner holds, whose lease
     /// names no batch yet ([`batch_behind`]): its wait ends at that runner's next beat.
     batch_unnamed: std::cell::Cell<bool>,
@@ -1066,6 +1068,7 @@ impl<'a> Ctx<'a> {
             stopped_trees: Vec::new(),
             other_checks: Vec::new(),
             yielded: std::cell::Cell::new(false),
+            gave_way: std::cell::RefCell::new(None),
             batch_unnamed: std::cell::Cell::new(false),
             unmarked: std::cell::RefCell::new(Vec::new()),
         })
@@ -6363,7 +6366,15 @@ fn ahead_of_turn(ctx: &mut Ctx, op_id: &str, trunk: &str, mut result: BayResult)
         return result;
     }
     ctx.step.set("ahead");
-    let precheck = match precheck(ctx, op_id, trunk) {
+    let checked = precheck(ctx, op_id, trunk);
+    // G1048 (BACKLOG 479): the head the check gave way to is named, so the pass that lands that
+    // head visits this operation again at once (`crate::executor`), never after its interval.
+    if let Some(head) = ctx.gave_way.take()
+        && let Some(detail) = result.detail.as_mut()
+    {
+        detail["gave_way"] = json!(head);
+    }
+    let precheck = match checked {
         Ok(None) => return result,
         Ok(Some(precheck)) => precheck,
         Err(error) => json!({"error": error}),
@@ -10207,6 +10218,7 @@ fn run_policy(
                     ctx.id
                 );
                 ctx.yielded.set(true);
+                *ctx.gave_way.borrow_mut() = Some(head);
             }
             return;
         }
@@ -10285,6 +10297,7 @@ fn run_policy(
         return Ok(("unknown", Some(waiting)));
     }
     ctx.yielded.set(false);
+    *ctx.gave_way.borrow_mut() = None;
     // G638: a failure a carried waiver answers ended the run before the checks after it; they
     // run now, as they would after a waiver of this exact candidate (`finished_checks`).
     let failed: Vec<evidence::CheckId> = check::failed(&records)

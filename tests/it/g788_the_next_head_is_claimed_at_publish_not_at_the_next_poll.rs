@@ -10,6 +10,10 @@
 //! runner claims the head a minute later); the probe between a pass's operations, or the
 //! `waited` rule beside it (the busy runner claims it only after its pass and its wait); in
 //! `src/publish.rs` `read_line_fetched`, the fetch of the unread places (the batch lands alone).
+//!
+//! G1048 (BACKLOG 479): a check ahead of its turn that gave way to the head, which its own runner
+//! then landed, is visited again in that pass. Guard to mutate: in `src/executor.rs`, the visit
+//! again after the take (the change behind waits out the interval).
 
 #![cfg(unix)]
 
@@ -49,9 +53,19 @@ fn runner(held: &Held, name: &str, environment: &str) -> PathBuf {
 
 /// A looping runner in `clone`, its journal (stderr) gathered line by line.
 fn looping(held: &Held, clone: &Path) -> (std::process::Child, Arc<Mutex<Vec<String>>>) {
+    looping_with(held, clone, &[])
+}
+
+/// [`looping`], with `env` set for the runner.
+fn looping_with(
+    held: &Held,
+    clone: &Path,
+    env: &[(&str, &str)],
+) -> (std::process::Child, Arc<Mutex<Vec<String>>>) {
     let mut child = held
         .test_box
         .bay_process(clone)
+        .envs(env.iter().copied())
         .args(["--json", "runner", "run", "--interval-s", INTERVAL_S])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -207,6 +221,45 @@ fn a_runner_busy_in_its_pass_claims_the_next_head_between_operations() {
 
     // THEN the busy runner claims the new head next, in the same pass, before its next check
     // ahead (of the change behind) ends and before its next pass
+    claimed_soon(&held, &second, landed, &journal);
+    held.go_run(3);
+    let merged = until(Duration::from_secs(180), || {
+        let ids = held.test_box.trunk_change_ids(&held.remote);
+        ids.contains(&second) && ids.contains(&third)
+    });
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(merged, "{:?}", journal.lock().unwrap());
+}
+
+#[test]
+fn a_check_ahead_that_gave_way_to_the_head_runs_again_once_its_runner_lands_that_head() {
+    let (held, first, second, holder, other) =
+        line_with_held_head("[runner]\nlease_s = 60\nheartbeat_s = 1\nahead = 4\n");
+    let third = held.queue("third", "lib");
+
+    // GIVEN the runner that serves the changes behind the head checks the last ahead of its
+    // turn, held, and asks the line for its head each second
+    held.hold_run(2);
+    held.hold_run(3);
+    let (mut child, journal) = looping_with(&held, &other, &[("BAY_TEST_HEAD_PROBE_S", "1")]);
+    held.wait_held_run(2);
+
+    // WHEN another runner publishes the head, and the held check gives way to the new head,
+    // which nobody runs
+    let landed = publish_first(&held, holder, &first);
+    let gave_way = until(Duration::from_secs(BOUND_S), || {
+        journal
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains(&format!("gives way to {second}")))
+    });
+    assert!(gave_way, "{:?}", journal.lock().unwrap());
+    held.go_run(2);
+
+    // THEN the runner lands that head, and in the same pass runs the change that gave way to
+    // it, now the head, never after its quarter-hour wait
     claimed_soon(&held, &second, landed, &journal);
     held.go_run(3);
     let merged = until(Duration::from_secs(180), || {

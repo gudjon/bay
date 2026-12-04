@@ -1132,6 +1132,10 @@ fn pass(
                 return Ok(ran);
             }
             let rows = run_op(repo, (id, &op_id), None, depth, beat, &mut arrivals);
+            let gave_way = rows
+                .first()
+                .and_then(|row| row["detail"]["gave_way"].as_str())
+                .map(str::to_owned);
             record_rows(repo, rows, (&mut ran, &mut taken, parked));
             // G788: a head that moved on the remote since this pass read the line (another
             // runner's publish freed it) is read afresh, so it is taken below, in this pass. An
@@ -1158,8 +1162,21 @@ fn pass(
             {
                 let visit = (head_id.as_str(), head_op.as_str());
                 let rows = run_op(repo, visit, Some(took), depth, beat, &mut arrivals);
+                let landed = rows.first().is_some_and(|row| row["decision"] == "merged");
                 record_rows(repo, rows, (&mut ran, &mut taken, parked));
                 taken.insert(head_op);
+                // G1048 (BACKLOG 479; a release gate, 2026-12-04: a check ahead of its turn gave
+                // way to the head, this runner landed that head, and the change behind it waited
+                // out the runner's whole interval): the operation whose check gave way to the
+                // head just landed is visited again now, once. Only a landing leads to it, so it
+                // never loops.
+                if landed
+                    && gave_way.as_deref() == Some(head_id.as_str())
+                    && !taken.contains(&op_id)
+                {
+                    let rows = run_op(repo, (id, &op_id), None, depth, beat, &mut arrivals);
+                    record_rows(repo, rows, (&mut ran, &mut taken, parked));
+                }
             }
             // G177, G789: a landing whose probe no operation beside it made probes now.
             if std::mem::take(&mut arrivals.owed)
