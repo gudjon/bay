@@ -101,7 +101,7 @@ const MAX_READ: usize = 100;
 const MAX_TOLD: usize = 256;
 
 /// The longest notice line, in characters.
-const MAX_LINE: usize = 300;
+pub(crate) const MAX_LINE: usize = 300;
 /// The cap of a talk's line. Each part of it is bounded (names of at most 32 characters, a
 /// 16-character id, a 20-character time, the fixed words), so the longest is 343 characters and
 /// is never cut: the cap only guards.

@@ -90,6 +90,43 @@ pub fn declared_paths(paths: Vec<String>) -> Vec<String> {
 
 #[must_use]
 pub fn start(dir: &Path, request: &StartRequest) -> BayResult {
+    start_with(dir, request, None)
+}
+
+/// G1041: why the idle wait's refresh stopped when a write reached the view since its checkpoint.
+pub const WRITE_DURING_REFRESH: &str = "the view holds a write made during the refresh";
+
+/// G1041: what the idle wait's refresh asks right before the view moves: `Some(why)` stops it
+/// there (the session started a turn), `None` lets it go on.
+pub type Busy<'a> = &'a dyn Fn() -> Option<String>;
+
+/// G1041 (BACKLOG 450): `bay start <id>`, run by the idle wait after a `MERGE_CONFLICT` refusal
+/// (`[view] refresh_on_conflict`, `crate::awaiting`): the refresh the agent would run next. It is
+/// that start, except right before the view moves: it freezes the view again and needs the draft
+/// its checkpoint froze, and it asks `busy`. A write since the checkpoint, or a `Some(why)`, stops
+/// it there, before the view moves and before the chain records a move; the result is `failed`
+/// and says why.
+#[must_use]
+pub fn refresh_for_wait(dir: &Path, id: &str, busy: Busy<'_>) -> BayResult {
+    let request = StartRequest {
+        intent: None,
+        new: false,
+        intent_revision: "1".to_owned(),
+        paths: Vec::new(),
+        inputs: Vec::new(),
+        resume: Some(id.to_owned()),
+        reverts: None,
+        fixes: None,
+        lane: None,
+        from: None,
+        after: Vec::new(),
+        saved: None,
+        adopt: false,
+    };
+    start_with(dir, &request, Some(busy))
+}
+
+fn start_with(dir: &Path, request: &StartRequest, busy: Option<Busy<'_>>) -> BayResult {
     let repo = match Repo::open_fetched_with(dir, &start_reads(request)) {
         Ok(repo) => repo,
         Err(error) => return error.into_result(),
@@ -129,6 +166,7 @@ pub fn start(dir: &Path, request: &StartRequest) -> BayResult {
             request.from.as_deref(),
             &request.paths,
             request.fixes.as_deref(),
+            busy,
         ),
         None if request.adopt => Err(format!(
             "--adopt takes the id of a change to take over, and {} names no change here or on \
@@ -2194,6 +2232,7 @@ fn resume(
     from: Option<&str>,
     paths: &[String],
     fixes: Option<&str>,
+    busy: Option<Busy<'_>>,
 ) -> Result<BayResult, String> {
     if !is_change_id(id) {
         return Err(format!("{id} is not a change id"));
@@ -2319,7 +2358,7 @@ fn resume(
     let moved_paths = if trunk == record.base {
         Vec::new()
     } else {
-        match bring_in_trunk(repo, &chain, &head, &mut record, &draft, &trunk)? {
+        match bring_in_trunk(repo, &chain, &head, &mut record, &draft, &trunk, busy)? {
             Ok(changed) => changed,
             Err(refusal) => return Ok(refusal),
         }
@@ -2519,6 +2558,7 @@ fn bring_in_trunk(
     record: &mut ChangeRecord,
     draft: &str,
     trunk: &str,
+    busy: Option<Busy<'_>>,
 ) -> Result<Result<Vec<String>, BayResult>, String> {
     let old_base = record.base.clone();
     // `--no-renames`: which paths changed is read from trees alone, never from blob contents.
@@ -2549,6 +2589,22 @@ fn bring_in_trunk(
         .unwrap_or_else(|| "resume onto trunk".to_owned());
     let rebased = crate::change::commit_on_by(&repo.git, &tree, trunk, &message, draft)
         .map_err(|error| error.message())?;
+    // G1041: the idle wait's refresh moves the view only when no write reached it since its
+    // checkpoint and its session has not started a turn; else nothing moves and nothing is
+    // appended. A turn records its start before its agent can call a tool, so no write of that
+    // turn reaches the view while it moves.
+    if let Some(busy) = busy {
+        let view = repo.view_path(&record.id);
+        test_write_during_refresh(&view);
+        let now = freeze_draft(&Git::new(&view), &old_base, "checkpoint")
+            .map_err(|error| error.message())?;
+        if !crate::change::same_draft(&repo.git, &now, draft).map_err(|error| error.message())? {
+            return Err(WRITE_DURING_REFRESH.to_owned());
+        }
+        if let Some(why) = busy() {
+            return Err(why);
+        }
+    }
     // G212: the sparse checkout fetches only the declared files it writes.
     Git::new(repo.view_path(&record.id))
         .fetching()
@@ -2577,6 +2633,25 @@ fn bring_in_trunk(
         .append(head, record, &rebased, "resume: trunk moved")
         .map_err(|error| error.message())?;
     Ok(Ok(changed))
+}
+
+/// G1041: in a test build, `BAY_TEST_REFRESH_WRITE` names a file of the view that gets one more
+/// line right before the idle wait's refresh freezes the view again: a write that reached the view
+/// during the refresh. A release build never reads it.
+fn test_write_during_refresh(view: &Path) {
+    use std::io::Write as _;
+    if !crate::version::TEST_HOOKS {
+        return;
+    }
+    let Some(name) = std::env::var_os("BAY_TEST_REFRESH_WRITE") else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .append(true)
+        .open(view.join(name))
+    {
+        let _ = writeln!(file, "written during the refresh");
+    }
 }
 
 /// The newest draft of change `id` ([`Chain::latest_draft`]).

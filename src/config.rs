@@ -339,10 +339,16 @@ pub const DEFAULT_SERVE_STALE_S: u64 = 60;
 /// `[view] warm_history` (G175): whether `bay start` and `start --resume` also fetch the history
 /// of the view's declared paths (`crate::view::warm_history`). Off by default: a view costs what
 /// the task reads (G18), and history is read only by a task that asks for it.
+///
+/// `[view] refresh_on_conflict` (G1041, BACKLOG 450): whether a session's idle wait runs `bay
+/// start <change>` itself after a runner refused the change `MERGE_CONFLICT`, so the agent wakes to
+/// main in its view and the conflict markers in it (`crate::awaiting`). Off by default: it moves a
+/// view while its agent is not looking, so a repository switches it on when it wants that.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct View {
     pub warm_history: Option<bool>,
+    pub refresh_on_conflict: Option<bool>,
 }
 
 /// `[red] window` (NEW-6): how many first-parent trunk commits a red judgement (G244) and the
@@ -1091,6 +1097,16 @@ impl Config {
             .unwrap_or(false)
     }
 
+    /// Whether an idle wait refreshes a view after a `MERGE_CONFLICT` refusal (`[view]
+    /// refresh_on_conflict`, G1041).
+    #[must_use]
+    pub fn refresh_on_conflict(&self) -> bool {
+        self.view
+            .as_ref()
+            .and_then(|view| view.refresh_on_conflict)
+            .unwrap_or(false)
+    }
+
     /// How many first-parent trunk commits a red judgement reads back (`[red] window`, NEW-6).
     #[must_use]
     pub fn red_window(&self) -> usize {
@@ -1482,6 +1498,23 @@ product = "claude"                 # leave this table out when the box does not 
         );
         assert!(Config::parse("[view]\nwarm_history = \"yes\"\n").is_err());
         assert!(Config::parse("[view]\nwarm = true\n").is_err());
+    }
+
+    #[test]
+    fn the_refresh_after_a_conflict_is_off_unless_configured() {
+        // G1041.
+        assert!(!Config::default().refresh_on_conflict());
+        assert!(
+            Config::parse("[view]\nrefresh_on_conflict = true\n")
+                .unwrap()
+                .refresh_on_conflict()
+        );
+        assert!(
+            !Config::parse("[view]\nrefresh_on_conflict = false\n")
+                .unwrap()
+                .refresh_on_conflict()
+        );
+        assert!(Config::parse("[view]\nrefresh_on_conflict = 1\n").is_err());
     }
 
     #[test]

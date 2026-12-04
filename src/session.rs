@@ -438,20 +438,8 @@ const TAIL_BYTES: u64 = 64 * 1024;
 /// record here.
 #[must_use]
 pub fn last_activity(repo: &Repo, record: &ChangeRecord, now: u64) -> Option<Value> {
-    use std::io::{Read as _, Seek as _, SeekFrom};
     let session = SessionId::parse(&record.actor.session)?;
-    let path = repo
-        .common_dir
-        .join("bay")
-        .join("sessions")
-        .join(format!("{}.jsonl", session.as_str()));
-    let mut file = std::fs::File::open(path).ok()?;
-    let length = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(TAIL_BYTES)))
-        .ok()?;
-    let mut tail = Vec::new();
-    file.read_to_end(&mut tail).ok()?;
-    let text = String::from_utf8_lossy(&tail);
+    let text = record_tail(repo, &session)?;
     text.lines().rev().find_map(|line| {
         let line: Value = serde_json::from_str(line).ok()?;
         let kind = line["activity"].as_str().or_else(|| {
@@ -474,6 +462,48 @@ pub fn last_activity(repo: &Repo, record: &ChangeRecord, now: u64) -> Option<Val
             out["waiting_for"] = Value::from(what);
         }
         Some(out)
+    })
+}
+
+/// The end of `session`'s work record, at most [`TAIL_BYTES`]; `None` when it left none here.
+fn record_tail(repo: &Repo, session: &SessionId) -> Option<String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let path = repo
+        .common_dir
+        .join("bay")
+        .join("sessions")
+        .join(format!("{}.jsonl", session.as_str()));
+    let mut file = std::fs::File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(TAIL_BYTES)))
+        .ok()?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+    Some(String::from_utf8_lossy(&tail).into_owned())
+}
+
+/// G1041: the state `session` is in, from the last line of its work record that says one, with
+/// no Git call: `working` (a step, a refused step, a subagent), `idle`, `waiting` on a person, or
+/// `ended`. `None` when the session left no record here.
+#[must_use]
+pub fn state_of(repo: &Repo, session: &str) -> Option<&'static str> {
+    let session = SessionId::parse(session)?;
+    let text = record_tail(repo, &session)?;
+    text.lines().rev().find_map(|line| {
+        let line: Value = serde_json::from_str(line).ok()?;
+        if line["activity"].is_string() {
+            return Some("working");
+        }
+        match (line["state"].as_str(), line["event"].as_str()) {
+            (Some(state), _) if state.starts_with("blocked") => Some("working"),
+            (Some("working"), _) | (None, Some("subagent_start" | "subagent_stop")) => {
+                Some("working")
+            }
+            (Some("idle"), _) => Some("idle"),
+            (Some("waiting"), _) => Some("waiting"),
+            (Some("ended"), _) => Some("ended"),
+            _ => None,
+        }
     })
 }
 

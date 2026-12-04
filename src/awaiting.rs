@@ -20,6 +20,13 @@
 //! An operation whose change has ended is no longer waited for, whatever state its own record
 //! was left in (G880): merged when main holds one of its attempts' commits, else removed untold.
 //!
+//! G1041 (BACKLOG 450): where the repository sets `[view] refresh_on_conflict`, the line of a
+//! `MERGE_CONFLICT` refusal is followed by the refresh the agent would run next. The wait runs
+//! `bay start <change>` itself when its session is idle and the change's view here is this actor's,
+//! and a second line says that main is in the view and which paths hold the conflict markers. The
+//! refresh stops before the view moves when a write reached the view since its checkpoint, or the
+//! session started a turn, and the line says why (`crate::start::refresh_for_wait`).
+//!
 //! A line is bay's own words, as a notice is (ruling R13): the change and operation ids, a reason
 //! code bay knows, and a commit id; never text from the record.
 
@@ -168,6 +175,15 @@ pub fn hear(repo: &Repo, actor: &str, session: Option<&str>) -> Heard {
                     heard.lines.push_str(&told);
                 }
             }
+            // G1041: and after a conflict's line, the refresh the agent would run next.
+            End::Conflict(told) => {
+                if std::fs::remove_file(&path).is_ok() {
+                    heard.lines.push_str(&told);
+                    heard
+                        .lines
+                        .push_str(&refreshed(repo, actor, session, change));
+                }
+            }
         }
     }
     heard
@@ -181,6 +197,8 @@ enum End {
     Passed,
     /// Ended: the line to tell.
     Told(String),
+    /// Refused `MERGE_CONFLICT`: the line to tell, and then the refresh (G1041).
+    Conflict(String),
 }
 
 fn ended(repo: &Repo, chain: &Chain, change: &str, op: &str) -> End {
@@ -231,6 +249,9 @@ fn ended(repo: &Repo, chain: &Chain, change: &str, op: &str) -> End {
         {
             End::Waits("blocked")
         }
+        OpState::Blocked if outcome == Some(Reason::MergeConflict.code()) => {
+            End::Conflict(crate::notice::op_line(change, "refused", outcome, op))
+        }
         OpState::Blocked => End::Told(crate::notice::op_line(change, "refused", outcome, op)),
         OpState::Failed => End::Told(crate::notice::op_line(change, "failed", outcome, op)),
         OpState::Superseded => End::Told(crate::notice::op_line(change, "superseded", outcome, op)),
@@ -239,6 +260,85 @@ fn ended(repo: &Repo, chain: &Chain, change: &str, op: &str) -> End {
         OpState::Running => End::Waits("running"),
         OpState::Checked => End::Waits("checked"),
     }
+}
+
+/// Why the wait's refresh stopped when its session started a turn (G1041).
+const TURN_STARTED: &str = "the session started a turn";
+
+/// G1041 (BACKLOG 450, plan S8): after the line of a `MERGE_CONFLICT` refusal of `change`, the
+/// refresh the agent would run next, `bay start <change>`, run by the wait itself when the
+/// repository sets `[view] refresh_on_conflict`, the wait's `session` is idle and the change's
+/// view here is `actor`'s. Empty when the key is off or a guard does not hold: then the refusal's
+/// line is all the session hears, as before.
+fn refreshed(repo: &Repo, actor: &str, session: Option<&str>, change: &str) -> String {
+    let Some(session) = session.filter(|_| repo.config.refresh_on_conflict()) else {
+        return String::new();
+    };
+    let idle = || crate::session::state_of(repo, session) == Some("idle");
+    let view = repo.view_path(change);
+    if !idle() || crate::view::actor_at(&view).is_none_or(|(_, owner)| owner != actor) {
+        return String::new();
+    }
+    let busy = || (!idle()).then(|| TURN_STARTED.to_owned());
+    let result = crate::start::refresh_for_wait(&repo.opened_in, change, &busy);
+    refreshed_line(change, &result)
+}
+
+/// The line of the wait's refresh of `change` (G1041), in bay's own words: commit ids, the view's
+/// path, a reason code, a why bay wrote, and last the paths with markers, so a cut at the line's
+/// length drops paths and never the next step.
+fn refreshed_line(change: &str, result: &BayResult) -> String {
+    let detail = result.detail.clone().unwrap_or_default();
+    let short = |key: &str| {
+        let sha = detail[key].as_str().unwrap_or_default();
+        if sha.len() >= 12 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            sha[..12].to_owned()
+        } else {
+            "its tip".to_owned()
+        }
+    };
+    let ran = format!("bay: change {change}: bay ran `bay start {change}`");
+    let not_run = |why: &str| {
+        format!(
+            "bay: change {change}: bay did not refresh its view: {why}; run bay start {change} yourself"
+        )
+    };
+    let text = match (&result.decision, result.reason.as_ref()) {
+        (_, Some(Reason::MergeConflict)) => {
+            let paths: Vec<&str> = detail["conflicts"]
+                .as_array()
+                .map(|paths| paths.iter().filter_map(serde_json::Value::as_str).collect())
+                .unwrap_or_default();
+            format!(
+                "{ran}: main {} is in its view {}; resolve the conflict markers there, then bay merge; markers in {}",
+                short("trunk"),
+                detail["view"].as_str().unwrap_or("here"),
+                if paths.is_empty() {
+                    "the paths bay status lists".to_owned()
+                } else {
+                    paths.join(", ")
+                }
+            )
+        }
+        (Decision::Ok, _) => format!(
+            "{ran}: main {} is in its view, and the change merges onto it with no conflict now; run bay merge",
+            short("base")
+        ),
+        (_, Some(reason)) => not_run(reason.code()),
+        _ => not_run(
+            detail
+                .as_str()
+                .filter(|why| [TURN_STARTED, crate::start::WRITE_DURING_REFRESH].contains(why))
+                .unwrap_or("an error"),
+        ),
+    };
+    let mut out: String = text
+        .chars()
+        .filter(|char| !char.is_control())
+        .take(crate::notice::MAX_LINE)
+        .collect();
+    out.push('\n');
+    out
 }
 
 /// The line of an operation that needed no merge.

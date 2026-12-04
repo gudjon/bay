@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.78
+
+- A repository can set `[view] refresh_on_conflict = true`. It is off by default.
+- Then the idle wait that tells a session of a `MERGE_CONFLICT` refusal also runs `bay start <change>`.
+- It runs only when the session is idle and the view is the actor's.
+- The view moves onto main with the conflict markers, and a second line names the paths.
+- The refresh stops before the view moves when a write reached the view after its checkpoint.
+- It stops too when the session started a turn. The line then says why.
+- Before, the agent read the refusal and ran `bay start` itself in its next turn.
+
 ## 0.7.77
 
 - `bay status` and `bay status --all` show how far the origin's hosted trunk lags (`detail.origin.main`: `lag_s`, `checked_s`, `stray`, `refusal`).
