@@ -88,7 +88,7 @@ fn a_looping_runner_never_waits_on_another_runners_lease() {
 
     // THEN it visited the held operation and went on to pass after pass, never waiting inside
     // the visit (each pass fetches every chain once)
-    let text = std::fs::read_to_string(&journal).unwrap();
+    let text = crate::support::unstamped(&std::fs::read_to_string(&journal).unwrap());
     let visits = text
         .lines()
         .filter(|line| line.starts_with(&format!("bay runner: {id}.1 ")))

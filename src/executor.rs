@@ -134,7 +134,7 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
         // A fleet finding (2026-10-26): a release the remote refused was reported only by
         // `--once`, so a looping runner held a dead head for hours without a word.
         if let Some(why) = unreleased.as_ref().filter(|_| !once) {
-            eprintln!("bay runner: a queue place could not be released: {why}");
+            crate::stderr_line!("bay runner: a queue place could not be released: {why}");
         }
         let mut notes = Vec::new();
         let mut advanced = Vec::new();
@@ -212,10 +212,10 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
             return BayResult::ok(detail);
         }
         if let Some(message) = &unreleased {
-            eprintln!("bay runner: {message}");
+            crate::stderr_line!("bay runner: {message}");
         }
         for row in advanced.iter().filter(|row| row.get("error").is_some()) {
-            eprintln!("bay runner: {row}");
+            crate::stderr_line!("bay runner: {row}");
         }
         // A looping supervisor never reaches the end of `main`: a pass that fetched trunk
         // leaves the coordination cache now (`crate::coord`).
@@ -329,7 +329,7 @@ fn ends(result: BayResult, retries: bool, dir: &Path, interval: Duration) -> Opt
     if !retries || repository_gone(dir) {
         return Some(result);
     }
-    eprintln!(
+    crate::stderr_line!(
         "bay runner: this pass failed, the next tries again: {}",
         result.say()
     );
@@ -407,7 +407,7 @@ fn exec_in_place(path: &Path, who: &str) {
         use std::os::unix::process::CommandExt as _;
         crate::git::close_open_readers();
         let error = Command::new(path).args(std::env::args_os().skip(1)).exec();
-        eprintln!("bay {who}: cannot start {}: {error}", path.display());
+        crate::stderr_line!("bay {who}: cannot start {}: {error}", path.display());
     }
     #[cfg(not(unix))]
     let _ = (path, who);
@@ -443,18 +443,18 @@ impl OwnBinary {
             .version()
             .filter(|_| MOVES && self.binary.takes_arguments())
         else {
-            eprintln!("bay {who}: {}", self.binary.stays(who));
+            crate::stderr_line!("bay {who}: {}", self.binary.stays(who));
             self.binary.accept();
             return;
         };
         if let Some(pin) = pinned_elsewhere(&next) {
             if self.binary.hold() {
-                eprintln!("bay {who}: {}", self.binary.pinned(&next, &pin, who));
+                crate::stderr_line!("bay {who}: {}", self.binary.pinned(&next, &pin, who));
             }
             return;
         }
         if let Some(path) = self.binary.path.clone() {
-            eprintln!("bay {who}: moves to bay {next}");
+            crate::stderr_line!("bay {who}: moves to bay {next}");
             exec_in_place(&path, who);
         }
         self.binary.accept();
@@ -1046,7 +1046,7 @@ fn pass(
     let mut unread = HashSet::new();
     for (change, why) in repo.fetch_chains().map_err(|error| error.message())? {
         let why = why.lines().map(str::trim).collect::<Vec<_>>().join("; ");
-        eprintln!("bay runner: {change} could not be read from the remote: {why}");
+        crate::stderr_line!("bay runner: {change} could not be read from the remote: {why}");
         unread.insert(change);
     }
     let mut chains = chain.read_all().map_err(|error| error.message())?;
@@ -1189,7 +1189,7 @@ fn pass(
         match crate::compact::over(repo, &chains) {
             Ok(over) => over,
             Err(error) => {
-                eprintln!("bay runner: compaction: {error}");
+                crate::stderr_line!("bay runner: compaction: {error}");
                 ran.push(json!({"compacted": null, "error": error}));
                 None
             }
@@ -1398,7 +1398,7 @@ fn post_started(
         // planned row that says what it said the pass before is not written again.
         let took = began.elapsed().as_secs();
         for line in post.fresh_lines(&plan.rows) {
-            eprintln!("bay runner: {line} ({took}s)");
+            crate::stderr_line!("bay runner: {line} ({took}s)");
         }
         rows.extend(plan.rows);
         for piece in plan.pieces {
@@ -1443,7 +1443,7 @@ fn box_busy(repo: &Repo) -> bool {
         Err(error) => format!("box busy: {error}"),
     };
     if crate::load::say_now("post") {
-        eprintln!("bay runner: post work waits: {why}");
+        crate::stderr_line!("bay runner: post work waits: {why}");
     }
     true
 }
@@ -1471,14 +1471,14 @@ fn reexec_point(
         .version()
         .filter(|_| moves && binary.takes_arguments())
     else {
-        eprintln!("bay runner: {}", binary.stays("runner"));
+        crate::stderr_line!("bay runner: {}", binary.stays("runner"));
         binary.accept();
         return None;
     };
     match pinned_elsewhere(&next) {
         None if !post.idle() => {
             if waits_for.as_deref() != Some(next.as_str()) {
-                eprintln!(
+                crate::stderr_line!(
                     "bay runner: waits for {} post piece(s) to end before it moves to bay {next}",
                     post.pending()
                 );
@@ -1498,7 +1498,7 @@ fn reexec_point(
         }
         Some(pin) => {
             if binary.hold() {
-                eprintln!("bay runner: {}", binary.pinned(&next, &pin, "runner"));
+                crate::stderr_line!("bay runner: {}", binary.pinned(&next, &pin, "runner"));
             }
             None
         }
@@ -2181,7 +2181,7 @@ fn run_op(
     }
     // BACKLOG 280: a wait for the box's load is named at most once a minute.
     if result.reason != Some(Reason::BoxBusy) || crate::load::say_now(op_id) {
-        eprintln!(
+        crate::stderr_line!(
             "bay runner: {}",
             journal_line(repo, id, op_id, &result, &step, began)
         );
@@ -2189,7 +2189,7 @@ fn run_op(
     let mut rows = vec![row(id, op_id, &result)];
     for (change, member, landed) in publish::members_landed() {
         let landed = landed.with_op(member.clone());
-        eprintln!(
+        crate::stderr_line!(
             "bay runner: {}, in {op_id}'s batch",
             named(repo, &change, &member, op_line(&member, &landed))
         );
@@ -2421,7 +2421,7 @@ impl Arrivals {
         }
         let changes: Vec<String> = new.iter().map(|(change, _)| change.clone()).collect();
         for (change, why) in repo.remote_chains(&changes) {
-            eprintln!("bay runner: {change} could not be read from the remote: {why}");
+            crate::stderr_line!("bay runner: {change} could not be read from the remote: {why}");
         }
         let mut new: Vec<(u64, String, String)> = new
             .into_iter()
@@ -2478,7 +2478,7 @@ fn place_arrival(repo: &Repo, change: &str, request: &str, holding: &str) -> Opt
     let last = step.get();
     let result = receipted(repo, change, last, result).with_op(op_id.clone());
     let line = journal_line(repo, change, &op_id, &result, &step, began);
-    eprintln!("bay runner: {line}, placed while {holding} ran");
+    crate::stderr_line!("bay runner: {line}, placed while {holding} ran");
     Some(row(change, &op_id, &result))
 }
 
@@ -2501,7 +2501,7 @@ fn abandoned_head(repo: &Repo, just: &str) -> Option<(String, String)> {
     let record = Chain::new(&repo.git).record_at(&tip).ok()?;
     if let Some(reason) = finished(&record, &head) {
         if let Err(why) = pass_on_or_release(repo, Some(&record), &head, &reason) {
-            eprintln!(
+            crate::stderr_line!(
                 "bay runner: queue place {} could not be released: {why}",
                 head.seq
             );
@@ -2588,7 +2588,7 @@ fn sweep_ended(repo: &Repo, queue: &Queue, records: &[ChangeRecord]) {
             word_of_change(record)
         };
         if let Err(why) = pass_on_or_release(repo, Some(record), entry, &reason) {
-            eprintln!(
+            crate::stderr_line!(
                 "bay runner: queue place {} could not be released: {why}",
                 entry.seq
             );
@@ -2820,14 +2820,14 @@ fn compaction(repo: &Repo, chains: &[HeldChain], over: &crate::compact::Over) ->
                 [index] => index.clone(),
                 indexes => format!("{} shards", indexes.len()),
             };
-            eprintln!(
+            crate::stderr_line!(
                 "bay runner: compacted {} of at most {} names into {into}{recorded} in {:.1} s",
                 pushed.names.len(),
                 pushed.batch,
                 pushed.took.as_secs_f64()
             );
             if let Some(unread) = &pushed.talks_unread {
-                eprintln!("bay runner: compaction: {unread}");
+                crate::stderr_line!("bay runner: compaction: {unread}");
             }
             Some(json!({
                 "compacted": pushed.names,
@@ -2839,7 +2839,7 @@ fn compaction(repo: &Repo, chains: &[HeldChain], over: &crate::compact::Over) ->
             }))
         }
         Err(error) => {
-            eprintln!("bay runner: compaction: {error}");
+            crate::stderr_line!("bay runner: compaction: {error}");
             Some(json!({"compacted": null, "error": error}))
         }
     }

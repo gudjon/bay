@@ -631,7 +631,7 @@ impl Config {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if said.is_none() {
-            eprintln!(
+            crate::stderr_line!(
                 "bay: {why}; judging by the last valid {CONFIG_PATH}, at {used}, until a fix merges"
             );
             *said = Some(serde_json::json!({"broken_at": commit, "used": used, "why": why}));

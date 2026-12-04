@@ -2099,7 +2099,7 @@ fn holder_works(
     }
     // G994: a watch of the whole window says so before it starts, so a caller's timeout is never
     // read as a hang.
-    eprintln!(
+    crate::stderr_line!(
         "bay: change {change} of {actor} was last worked on {} s ago; watching it for up to {} s \
          before taking it over",
         quiet.map_or_else(

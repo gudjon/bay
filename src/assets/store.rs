@@ -92,7 +92,7 @@ fn hex(id: &str) -> &str {
 /// The store beside the repository at `root`.
 fn local(root: &Path, verb: &str, args: &[String]) -> i32 {
     let fail = |why: String| {
-        eprintln!("bay store: {why}");
+        crate::stderr_line!("bay store: {why}");
         EXIT_FAILED
     };
     if !root.exists() {
@@ -198,7 +198,7 @@ fn ssh_command() -> Vec<String> {
 /// connection, so a file never needs a path on the other side.
 fn ssh(host: &str, path: &str, verb: &str, args: &[String]) -> i32 {
     let fail = |why: String| {
-        eprintln!("bay store: {why}");
+        crate::stderr_line!("bay store: {why}");
         EXIT_FAILED
     };
     let (remote_args, local_in, local_out): (Vec<String>, Option<&str>, Option<&str>) =
@@ -271,7 +271,7 @@ fn ssh(host: &str, path: &str, verb: &str, args: &[String]) -> i32 {
 /// The store under the https remote `url` (`<remote>/bay-store/v1/`), as Landingbay serves it.
 fn https(url: &str, verb: &str, args: &[String]) -> i32 {
     let fail = |why: String| {
-        eprintln!("bay store: {why}");
+        crate::stderr_line!("bay store: {why}");
         EXIT_FAILED
     };
     let base = format!("{url}/bay-store/v1");

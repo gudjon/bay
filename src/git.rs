@@ -1540,7 +1540,7 @@ impl Git {
             Some(Err(why)) => {
                 // A caller may keep the call's failure without its words (a merge queued for a
                 // remote it cannot reach), so the process says why it waits as well.
-                eprintln!("{}", why.trim());
+                crate::stderr_line!("{}", why.trim());
                 if let Ok(failed) = &mut output {
                     failed.stderr.extend_from_slice(why.as_bytes());
                 }
@@ -1655,7 +1655,7 @@ impl Git {
                         .insert(key, Instant::now() + ORIGIN_DOWN_FOR);
                 }
                 let first = why.lines().find(|line| never_connected(line)).unwrap_or("");
-                eprintln!(
+                crate::stderr_line!(
                     "bay origin: ORIGIN_UNREACHABLE {origin}: {}; it works through {shown_hosted}, so this store's calls go there for {} s",
                     first.trim(),
                     ORIGIN_DOWN_FOR.as_secs()

@@ -1092,6 +1092,31 @@ pub fn result_json(cmd: &mut Command) -> (i32, serde_json::Value) {
     (code, value)
 }
 
+/// A runner's journal as a reader reads it: the UTC time that a runner whose stderr is a file
+/// puts before each line (G1043) taken off. A line with no such time stays as it is.
+pub fn unstamped(journal: &str) -> String {
+    journal
+        .split_inclusive('\n')
+        .map(|line| match line.split_once(' ') {
+            Some((time, rest)) if is_utc(time) => rest,
+            _ => line,
+        })
+        .collect()
+}
+
+/// Whether `time` is a UTC time in the form `2026-12-02T10:15:00Z`.
+pub fn is_utc(time: &str) -> bool {
+    let bytes = time.as_bytes();
+    bytes.len() == 20
+        && bytes.iter().enumerate().all(|(at, byte)| match at {
+            4 | 7 => *byte == b'-',
+            10 => *byte == b'T',
+            13 | 16 => *byte == b':',
+            19 => *byte == b'Z',
+            _ => byte.is_ascii_digit(),
+        })
+}
+
 /// The doctor row named `name`.
 pub fn row<'a>(result: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
     result["detail"]["rows"]

@@ -238,7 +238,7 @@ static STEP: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 /// G656: the update is now on `text`. Heard only through [`Ticker`], so stdout stays one result.
 fn step(text: &str) {
     if TEST_HOOKS && std::env::var_os("BAY_TEST_UPDATE_STEPS").is_some() {
-        eprintln!("step: {text}");
+        crate::stderr_line!("step: {text}");
     }
     if let Ok(mut current) = STEP.lock() {
         text.clone_into(&mut current);

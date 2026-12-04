@@ -1973,7 +1973,10 @@ fn saying_still<T>(what: &str, work: impl FnOnce() -> T) -> T {
             while !done.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(250).min(every));
                 if began.elapsed() >= next && !done.load(Ordering::SeqCst) {
-                    eprintln!("bay: {what} still running ({}s)", began.elapsed().as_secs());
+                    crate::stderr_line!(
+                        "bay: {what} still running ({}s)",
+                        began.elapsed().as_secs()
+                    );
                     next += every;
                 }
             }
@@ -2733,7 +2736,7 @@ fn tree_made(
     making: Instant,
 ) -> Option<PathBuf> {
     let listing = write_listing(git, entry, candidate, dir);
-    eprintln!(
+    crate::stderr_line!(
         "bay: check {} on {} tree made in {:.1}s ({})",
         entry.id,
         short(candidate.commit),

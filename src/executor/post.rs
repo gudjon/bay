@@ -127,7 +127,7 @@ impl Post {
             .spawn(move || {
                 let began = std::time::Instant::now();
                 let done = piece.run(&repo);
-                eprintln!(
+                crate::stderr_line!(
                     "bay runner: {} ({}s)",
                     super::post_line(&kinded(kind, done.clone())),
                     began.elapsed().as_secs()
@@ -192,7 +192,7 @@ fn joined(running: Running) -> (&'static str, Value) {
     } = running;
     let done = thread.join().unwrap_or_else(|_| {
         let why = format!("the post work in {environment} stopped on a panic");
-        eprintln!("bay runner: {why}");
+        crate::stderr_line!("bay runner: {why}");
         json!({"error": why})
     });
     (kind, done)

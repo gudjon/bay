@@ -329,7 +329,7 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
         ),
     };
     if let Some(said) = &said {
-        eprintln!("{said}");
+        crate::stderr_line!("{said}");
     }
     let output = crate::spent::Output {
         how: "hook",
@@ -390,17 +390,17 @@ pub fn hook(event: &str, args: &[String]) -> u8 {
         return 0;
     }
     let ("update", [refname, old, new]) = (event, args) else {
-        eprintln!("bay: unknown host hook call: {event} {}", args.join(" "));
+        crate::stderr_line!("bay: unknown host hook call: {event} {}", args.join(" "));
         return 1;
     };
     match judge_update(&git, refname, old, new) {
         Ok(None) => 0,
         Ok(Some(why)) => {
-            eprintln!("bay: {why}");
+            crate::stderr_line!("bay: {why}");
             1
         }
         Err(error) => {
-            eprintln!(
+            crate::stderr_line!(
                 "bay: the host hook could not judge {refname}: {}",
                 error.message()
             );

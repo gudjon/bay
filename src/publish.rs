@@ -3161,7 +3161,7 @@ fn publish_checked(
     // BACKLOG 294 (a fleet measurement, 2026-11-25: solo landings made four publishing pushes, not
     // one, and no record said why the first was refused): the runner's journal names the refusal.
     if !records_apart() {
-        eprintln!(
+        crate::stderr_line!(
             "bay runner: {op_id} landing push refused: {}",
             host_said(&refused)
         );
@@ -3533,7 +3533,7 @@ fn say_commit_keyed(
         throughput::fold(git, policy, trunk, revision)?
         && let Some(entry) = policy.commit_keyed_woken(&changed)
     {
-        eprintln!(
+        crate::stderr_line!(
             "bay runner: {op_id} no batch: check {} is keyed by its commit",
             entry.id
         );
@@ -3757,7 +3757,7 @@ fn batch_plan(
     // R7, G420: a rule that keeps every batch off says so in the journal, as a batch that ends
     // does (measured 2026-10-27: one changed-only check kept a fleet's batches off unseen).
     if let Some(why) = no_batch(ctx, &policy, trunk) {
-        eprintln!("bay runner: {op_id} no batch: {why}");
+        crate::stderr_line!("bay runner: {op_id} no batch: {why}");
         return Ok(None);
     }
     // G789: the line as the remote holds it now. The head's visit may stand on the queue its
@@ -3768,12 +3768,12 @@ fn batch_plan(
     // batches claimed the same members, one landed, and the other gave every member back): a
     // head that runs ahead of its turn, a repair or a change that needs no check, lands alone.
     if queue.head().is_some_and(|head| head.seq != at) {
-        eprintln!("bay runner: {op_id} no batch: it runs ahead of its turn");
+        crate::stderr_line!("bay runner: {op_id} no batch: it runs ahead of its turn");
         return Ok(None);
     }
     // BACKLOG 326: an expedite runs alone.
     if queue.entries.get(&at).is_some_and(|entry| entry.expedite) {
-        eprintln!("bay runner: {op_id} no batch: it is an expedite");
+        crate::stderr_line!("bay runner: {op_id} no batch: it is an expedite");
         return Ok(None);
     }
     let head = throughput::Queued {
@@ -3801,7 +3801,9 @@ fn batch_plan(
     let reds = match crate::red::holding(git, trunk, ctx.registry.as_ref()) {
         Ok(reds) => reds,
         Err(err) => {
-            eprintln!("bay runner: {op_id} no batch: main's red checks did not read: {err}");
+            crate::stderr_line!(
+                "bay runner: {op_id} no batch: main's red checks did not read: {err}"
+            );
             return Ok(None);
         }
     };
@@ -3858,7 +3860,7 @@ fn batch_plan(
         .as_deref()
         .map_or_else(String::new, |change| format!(" at change {change}"));
     let said = |how: &str, stopped: &str, at: &str| {
-        eprintln!(
+        crate::stderr_line!(
             "bay runner: {op_id} batch of {} {how}, stopped: {stopped}{at}{passed_over}",
             members.len()
         );
@@ -4002,7 +4004,7 @@ fn bisect_batch(
     // hour reads as a search, not as a check that hangs.
     let said = |prefix: usize, tree: &str, verdict: &str, search: &throughput::Bisect| {
         let tree = tree.get(..10).unwrap_or(tree);
-        eprintln!(
+        crate::stderr_line!(
             "bay runner: {op_id} batch-{id}: the first {prefix} of {} on {tree} {verdict}; {}",
             members.len(),
             search.next_words()
@@ -4016,7 +4018,7 @@ fn bisect_batch(
             said(prefix, &tip.tree, "failed before, not run again", &search);
             continue;
         }
-        eprintln!(
+        crate::stderr_line!(
             "bay runner: {op_id} batch-{id}: checks the first {prefix} of {}",
             members.len()
         );
@@ -4064,7 +4066,7 @@ fn bisect_batch(
         }
         if ended == "no_answer" {
             let tree = tip.tree.get(..10).unwrap_or(&tip.tree);
-            eprintln!(
+            crate::stderr_line!(
                 "bay runner: {op_id} batch-{id}: the first {prefix} of {} on {tree} gave no answer on this machine; the search ends: it names no member, so the head goes on alone",
                 members.len()
             );
@@ -4133,7 +4135,7 @@ fn join_or_cut<'a>(
     let Some((size, why)) = cut else {
         return Ok(Some(landing.len()));
     };
-    eprintln!(
+    crate::stderr_line!(
         "bay runner: {op_id} batch of {} cut to {size}: {} could not join ({why})",
         landing.len(),
         landing[size].change
@@ -6205,7 +6207,7 @@ fn journaled<T>(ctx: &Ctx, judge: impl FnOnce() -> T) -> T {
         .and_then(|seconds| seconds.parse().ok())
         .unwrap_or(SLOW_RED_S);
     if let Some(cost) = crate::red::last_cost().filter(|cost| cost.seconds >= slow) {
-        eprintln!("bay runner: {} {}", ctx.id, cost.said());
+        crate::stderr_line!("bay runner: {} {}", ctx.id, cost.said());
     }
     out
 }
@@ -6733,7 +6735,9 @@ fn screen(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Option<serde_json::
     if verdict == throughput::PRODUCT_FAILURE
         && let Err(why) = screen_failed_wake(ctx, op_id, &tree)
     {
-        eprintln!("bay runner: {op_id} failed its screen, and its author was not woken: {why}");
+        crate::stderr_line!(
+            "bay runner: {op_id} failed its screen, and its author was not woken: {why}"
+        );
     }
     Ok(Some(shown))
 }
@@ -10157,7 +10161,7 @@ fn run_policy(
         // G910: a holder another runner took over stops its checks at once.
         if taken_over(ctx, op_id) {
             if !halt.moved() {
-                eprintln!(
+                crate::stderr_line!(
                     "bay runner: another runner took {op_id} while {candidate_id} was checked: its checks stop"
                 );
                 halt.stop_all_but(Vec::new());
@@ -10166,7 +10170,7 @@ fn run_policy(
         }
         if let Some(line) = line.as_mut() {
             if let Some(head) = line.gives_way(ctx.repo, halt) {
-                eprintln!(
+                crate::stderr_line!(
                     "bay runner: {} gives way to {head}, a head nobody runs, while {candidate_id} was checked ahead of its turn: its checks stop",
                     ctx.id
                 );
@@ -10175,7 +10179,7 @@ fn run_policy(
             return;
         }
         if let Some(now) = watch_main(ctx, (policy, reusing), trunk, halt) {
-            eprintln!(
+            crate::stderr_line!(
                 "bay runner: {} main moved to {} while {candidate_id} was checked: its checks stop, and it is built again",
                 ctx.id,
                 now.get(..10).unwrap_or(&now)

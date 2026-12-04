@@ -817,7 +817,10 @@ fn host(dir: &std::path::Path, args: HostArgs) -> Result<BayResult, ExitCode> {
         Some(HostAction::Hook { event, args }) => {
             Err(ExitCode::from(bay::host::hook(&event, &args)))
         }
-        Some(HostAction::Serve { path, once }) => Ok(bay::origin::serve(&path, once)),
+        Some(HostAction::Serve { path, once }) => {
+            bay::logline::for_a_log();
+            Ok(bay::origin::serve(&path, once))
+        }
         None => {
             let path = args
                 .path
@@ -898,6 +901,7 @@ fn stderr_is_terminal() -> bool {
 
 /// `bay runner run`: its result, then, between operations, the new version in its place.
 fn executor_run(dir: &std::path::Path, json: bool, once: bool, interval_s: u64) -> ExitCode {
+    bay::logline::for_a_log();
     let result = bay::executor::run(dir, once, std::time::Duration::from_secs(interval_s));
     bay::coord::after_command();
     let code = render(&result, json);
@@ -1521,7 +1525,7 @@ struct Shown {
 impl Shown {
     fn write(self) -> ExitCode {
         print!("{}", self.out);
-        eprint!("{}", self.err);
+        bay::logline::write(&self.err);
         self.code
     }
 }

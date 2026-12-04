@@ -606,7 +606,7 @@ fn push_checked(
         if !pushed.as_ref().is_ok_and(Pushed::unchecked) || left < wait + Duration::from_secs(1) {
             break;
         }
-        eprintln!(
+        crate::stderr_line!(
             "bay origin: the hosted remote could not check the push; forwarding it again in {}s",
             wait.as_secs()
         );
@@ -1115,7 +1115,7 @@ impl Tail {
                 if crate::git::ref_moved(&why) {
                     moved.push(name);
                 } else {
-                    eprintln!("bay origin: the hosted remote refused {name}: {why}");
+                    crate::stderr_line!("bay origin: the hosted remote refused {name}: {why}");
                     self.refused.insert(name, now + REFUSED_BACKOFF);
                     tailed.refused += 1;
                 }
@@ -1127,7 +1127,7 @@ impl Tail {
         let hosted = listing(git, url, false)?;
         for name in moved {
             let there = hosted.get(&name);
-            eprintln!(
+            crate::stderr_line!(
                 "bay origin: STRAY {name}: the hosted remote holds {}, the origin {}; the origin's value goes next",
                 there.map_or("nothing", String::as_str),
                 origin.get(&name).map_or("nothing", String::as_str),
@@ -1184,15 +1184,16 @@ impl Tail {
             None
         };
         if let Some(there) = there {
-            eprintln!(
+            crate::stderr_line!(
                 "bay origin: STRAY {}: the hosted remote holds {there}, which the origin's {} does not hold; it is not written over, and the trunk waits",
-                update.name, update.new,
+                update.name,
+                update.new,
             );
             self.trunk.stray = Some(there);
             self.trunk.refusal = None;
             tailed.strays += 1;
         } else {
-            eprintln!(
+            crate::stderr_line!(
                 "bay origin: the hosted remote refused {}: {refusals}",
                 update.name
             );
@@ -1264,7 +1265,7 @@ impl Tail {
             std::fs::write(&writing, text).and_then(|()| crate::durable::rename(&writing, &path));
         match written {
             Ok(()) => self.trunk.written = Some((kept, now)),
-            Err(error) => eprintln!("bay origin: cannot write the trunk's lag: {error}"),
+            Err(error) => crate::stderr_line!("bay origin: cannot write the trunk's lag: {error}"),
         }
     }
 
@@ -1293,7 +1294,7 @@ impl Tail {
         }
         match write_lag_ref(git, &record) {
             Ok(()) => self.trunk.published = Some((record, now)),
-            Err(why) => eprintln!("bay origin: cannot publish the trunk's lag: {why}"),
+            Err(why) => crate::stderr_line!("bay origin: cannot publish the trunk's lag: {why}"),
         }
     }
 
@@ -1309,7 +1310,7 @@ impl Tail {
             Err(error) => Err(error),
         };
         if let Err(error) = removed {
-            eprintln!(
+            crate::stderr_line!(
                 "bay origin: cannot remove the trunk's lag record: {}",
                 error.message()
             );
@@ -1614,14 +1615,16 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
     // G933: the origin's pre-receive hook judges the trunk rule, so an `update` hook left from
     // an older bay only costs each push a process for each ref.
     match crate::host::drop_update_hook(&git) {
-        Ok(true) => eprintln!("bay origin: removed the update hook; pre-receive judges the trunk"),
+        Ok(true) => {
+            crate::stderr_line!("bay origin: removed the update hook; pre-receive judges the trunk")
+        }
         Ok(false) => {}
-        Err(why) => eprintln!("bay origin: the update hook stays: {why}"),
+        Err(why) => crate::stderr_line!("bay origin: the update hook stays: {why}"),
     }
     match serve_any_object(&git) {
-        Ok(true) => eprintln!("bay origin: serves any object it holds by its id (G1021)"),
+        Ok(true) => crate::stderr_line!("bay origin: serves any object it holds by its id (G1021)"),
         Ok(false) => {}
-        Err(why) => eprintln!("bay origin: {ANY_WANT} stays unset: {why}"),
+        Err(why) => crate::stderr_line!("bay origin: {ANY_WANT} stays unset: {why}"),
     }
     let mut tail = Tail::default();
     let mut due = Due::default();
@@ -1650,8 +1653,8 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
         }
         match round {
             Ok(()) if pass.quiet() => {}
-            Ok(()) => eprintln!("bay origin: {}", pass.detail(path, &upstream)),
-            Err(why) => eprintln!("bay origin: {why}"),
+            Ok(()) => crate::stderr_line!("bay origin: {}", pass.detail(path, &upstream)),
+            Err(why) => crate::stderr_line!("bay origin: {why}"),
         }
         binary.between_passes();
         std::thread::sleep(TICK);

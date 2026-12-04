@@ -13,6 +13,10 @@
 - The line names the time of the judgement (`parts.judge_ms`) and of the forward to the hosted remote (`parts.forward_ms`).
 - It names the forward's push by the refs it sent (`network_by_refs`).
 - Before, nothing told the origin's judgement from its forward.
+- A runner, and an origin that serves, start each line they write to a log file with its UTC time.
+- A log file is a file that the process's stderr goes to, as a service's log is.
+- Through a terminal or a pipe, the lines do not change.
+- Before, no line in a runner's log had a time, so a reader could not tell a live check from a stall.
 
 ## 0.7.77
 

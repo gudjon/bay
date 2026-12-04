@@ -61,14 +61,14 @@ impl Drain {
     /// `interval` (from 1 to 5 s), and goes on once `bay runner drain --cancel` takes the file
     /// away (or a drain with no hold replaces it, which then stops the runner at its point).
     pub fn hold(&mut self, interval: Duration) {
-        eprintln!(
+        crate::stderr_line!(
             "bay runner: held, as bay runner drain --hold asked: it runs no pass until bay runner drain --cancel"
         );
         let look = interval.clamp(Duration::from_secs(1), Duration::from_secs(5));
         while self.holds() {
             std::thread::sleep(look);
         }
-        eprintln!("bay runner: goes on: the hold is taken back");
+        crate::stderr_line!("bay runner: goes on: the hold is taken back");
         self.told = false;
     }
 
@@ -78,7 +78,7 @@ impl Drain {
         let path = self.path.as_deref()?;
         if !post.idle() {
             if !self.told {
-                eprintln!(
+                crate::stderr_line!(
                     "bay runner: waits for {} post piece(s) to end before it stops, as bay runner drain asked",
                     post.pending()
                 );
@@ -95,7 +95,7 @@ impl Drain {
             }
         }) {
             if !self.told {
-                eprintln!(
+                crate::stderr_line!(
                     "bay runner: does not stop: {} cannot be removed ({why}), and a runner started again would stop again",
                     path.display()
                 );
@@ -104,7 +104,7 @@ impl Drain {
             return None;
         }
         ran.extend(post::rows(post.collect()));
-        eprintln!(
+        crate::stderr_line!(
             "bay runner: stops, as bay runner drain asked; its service starts it again with the service's settings"
         );
         Some(BayResult::ok(

@@ -213,7 +213,7 @@ impl Trunk {
             );
             std::thread::sleep(Duration::from_millis(50));
         }
-        std::fs::read_to_string(&log).unwrap()
+        crate::support::unstamped(&std::fs::read_to_string(&log).unwrap())
     }
 }
 
