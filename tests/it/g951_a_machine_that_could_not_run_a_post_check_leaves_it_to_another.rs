@@ -107,10 +107,11 @@ fn a_machine_that_could_not_run_a_post_check_twice_leaves_it_to_another_machine(
     let good = runner(&test_box, &remote, other, "good-box");
 
     // GIVEN the owner on bad-box, where the unit node is an infra_failure, and a live runner
-    // on good-box that ran the check once
+    // on good-box that leaves the check to its live owner, because it has no answer of its own
+    // (G1019)
     land(&test_box, &repo, "src", "src/s0.rs");
     assert_eq!(post(&test_box, &bad, "nonode"), "suite");
-    assert_eq!(post(&test_box, &good, "ok"), "suite");
+    assert_eq!(post(&test_box, &good, "ok"), "");
     // AND one record that bad-box could not run the check does not move it
     land(&test_box, &repo, "src", "src/s1.rs");
     assert_eq!(
@@ -144,19 +145,22 @@ fn with_live_runners_only_on_its_own_machine_it_still_runs_the_check() {
     let bad = runner(&test_box, &remote, owner, "bad-box");
     let sibling = runner(&test_box, &remote, other, "bad-box");
 
-    // GIVEN two records that bad-box could not run the check, and a live runner on bad-box only
+    // GIVEN a record that bad-box could not run the check, and a live runner on bad-box only,
+    // which leaves the check to its live owner, because it has no answer of its own (G1019)
     land(&test_box, &repo, "src", "src/s0.rs");
     assert_eq!(post(&test_box, &bad, "nonode"), "suite");
-    assert_eq!(post(&test_box, &sibling, "nonode"), "suite");
+    assert_eq!(post(&test_box, &sibling, "nonode"), "");
+    // AND a second such record
+    land(&test_box, &repo, "src", "src/s1.rs");
+    assert_eq!(post(&test_box, &bad, "nonode"), "suite");
 
-    // WHEN new tips land
-    // THEN the owner runs the check on each, because no runner on another machine can take it
-    for (n, path) in ["src/s1.rs", "src/s2.rs"].into_iter().enumerate() {
-        land(&test_box, &repo, "src", path);
-        assert_eq!(
-            post(&test_box, &bad, "nonode"),
-            "suite",
-            "tip {n}: the check was left to a runner on the same machine"
-        );
-    }
+    // WHEN a new tip lands
+    land(&test_box, &repo, "src", "src/s2.rs");
+
+    // THEN the owner runs the check, because no runner on another machine can take it
+    assert_eq!(
+        post(&test_box, &bad, "nonode"),
+        "suite",
+        "the check was left to a runner on the same machine"
+    );
 }
