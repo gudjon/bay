@@ -7,7 +7,9 @@
 //! old the view of the remote it answered with was, so the store alone says how stale each read
 //! was. BACKLOG 434 part B: and its network Git time by the ref families each call named
 //! (`network_by_refs`: `fetch queue+queue-done`), so a line says which reads and writes of the
-//! remote its time went to. One `write` of one line, so commands that end together never mix their lines. A day's file is removed after [`KEPT_DAYS`] days. Best
+//! remote its time went to. BACKLOG 447: and that time by the tier each call went to
+//! (`network_by_tier`: `origin`, `origin-down` or `direct`), so a store's lines say what share of
+//! its calls the LAN tier served. One `write` of one line, so commands that end together never mix their lines. A day's file is removed after [`KEPT_DAYS`] days. Best
 //! effort: a store that cannot be written records nothing, and nothing ever reads it to decide.
 
 use std::io::Write as _;
@@ -87,6 +89,10 @@ pub fn record(dir: &Path, command: &str, decision: &str, began: Instant, output:
         .take(NETWORK_NAMED)
         .map(|(call, spent, count)| json!([call, spent.as_millis(), count]))
         .collect();
+    let by_tier: Vec<_> = crate::git::process_tiers()
+        .iter()
+        .map(|(tier, spent, count)| json!([tier, spent.as_millis(), count]))
+        .collect();
     let now = crate::clock::now_rfc3339();
     let line = json!({
         "at": now,
@@ -98,6 +104,7 @@ pub fn record(dir: &Path, command: &str, decision: &str, began: Instant, output:
         "network_ms": network.as_millis(),
         "slowest": slowest,
         "network_by_refs": by_refs,
+        "network_by_tier": by_tier,
         "retried": crate::git::process_retries(),
         "stale_s": output.stale_s,
         "shown": {

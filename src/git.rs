@@ -1489,16 +1489,22 @@ impl Git {
         };
         let began = std::time::Instant::now();
         let mut output = run(routed.as_ref(), timeout);
-        record_time(args, began.elapsed());
+        let first = began.elapsed();
+        record_time(args, first);
         // BACKLOG 290: a call its origin never answered goes to the hosted remote while the
         // origin works through it, within what is left of the process's deadline.
-        let past = match (&routed, &output) {
-            (Some(route), Ok(failed))
+        let unreached = match (&routed, &output) {
+            (Some(_), Ok(failed))
                 if !failed.status.success()
                     && never_connected(&String::from_utf8_lossy(&failed.stderr)) =>
             {
-                Some(self.past_origin(route, &String::from_utf8_lossy(&failed.stderr)))
+                Some(String::from_utf8_lossy(&failed.stderr).into_owned())
             }
+            _ => None,
+        };
+        record_tier(args, routed.is_some(), unreached.is_none(), first);
+        let past = match (&routed, &unreached) {
+            (Some(route), Some(why)) => Some(self.past_origin(route, why)),
             _ => None,
         };
         match past {
@@ -1508,6 +1514,7 @@ impl Git {
                     let began = std::time::Instant::now();
                     output = run(None, left);
                     record_time(args, began.elapsed());
+                    record_tier(args, false, true, began.elapsed());
                 }
             }
             Some(Err(why)) => {
@@ -1624,6 +1631,7 @@ impl Git {
         let began = Instant::now();
         let read = run_bounded_for(cmd, &display, None, bound);
         record_time(&["ls-remote"], began.elapsed());
+        record_tier(&["ls-remote"], false, true, began.elapsed());
         match read {
             Ok(read) if read.status.success() && read.stdout.trim_ascii().is_empty() => {
                 if let Some(common) = self.store_dir() {
@@ -2736,6 +2744,61 @@ pub fn process_families() -> Vec<(String, std::time::Duration, u32)> {
         .iter()
         .map(|(call, (spent, count))| (call.clone(), *spent, *count))
         .collect()
+}
+
+/// BACKLOG 447 (cache tiers, each over 99 % hits; plan row S5: the bay origin is the LAN tier,
+/// the hosted remote the cold one): a network call its store's bay origin served ([`Route`]).
+pub const TIER_ORIGIN: &str = "origin";
+
+/// BACKLOG 447: a network call sent to its store's bay origin that never reached it
+/// ([`never_connected`]), so the store's own remote was asked instead.
+pub const TIER_ORIGIN_DOWN: &str = "origin-down";
+
+/// BACKLOG 447: a network call that went to its store's own remote: the hosted remote, unless the
+/// store's remote is itself an origin (a store with no `bay.origin` that was cloned from one).
+pub const TIER_DIRECT: &str = "direct";
+
+/// BACKLOG 447: this process's time in network Git commands by the tier each call went to
+/// ([`TIER_ORIGIN`], [`TIER_ORIGIN_DOWN`], [`TIER_DIRECT`]), over every thread, and how many
+/// ran, so the share of calls the LAN tier served can be read per store.
+static PROCESS_TIERS: Mutex<BTreeMap<&'static str, (std::time::Duration, u32)>> =
+    Mutex::new(BTreeMap::new());
+
+/// This process's time in network Git commands so far, by the tier each call went to, over
+/// every thread: tier, time, count.
+#[must_use]
+pub fn process_tiers() -> Vec<(&'static str, std::time::Duration, u32)> {
+    PROCESS_TIERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .map(|(tier, (spent, count))| (*tier, *spent, *count))
+        .collect()
+}
+
+/// BACKLOG 447: the tier of a Git call of `args` that `routed` sent to its store's origin or not,
+/// and that `reached` that origin or not; `None` for a call that does not ask a remote.
+fn tier_of(args: &[&str], routed: bool, reached: bool) -> Option<&'static str> {
+    let command = command_of(args)?;
+    if !NETWORK.contains(&command) {
+        return None;
+    }
+    Some(match (routed, reached) {
+        (true, true) => TIER_ORIGIN,
+        (true, false) => TIER_ORIGIN_DOWN,
+        (false, _) => TIER_DIRECT,
+    })
+}
+
+/// BACKLOG 447: counts a Git call of `args` that took `spent` under its tier ([`tier_of`]).
+fn record_tier(args: &[&str], routed: bool, reached: bool, spent: std::time::Duration) {
+    let Some(tier) = tier_of(args, routed, reached) else {
+        return;
+    };
+    let mut all = PROCESS_TIERS.lock().unwrap_or_else(PoisonError::into_inner);
+    let entry = all.entry(tier).or_default();
+    entry.0 += spent;
+    entry.1 += 1;
 }
 
 /// The ref families a network Git call of `args` names. Each argument that names a ref (a
@@ -4507,7 +4570,10 @@ mod tests {
 
 #[cfg(test)]
 mod times {
-    use super::{process_families, record_time, ref_families, take_step_times, take_times};
+    use super::{
+        TIER_DIRECT, TIER_ORIGIN, TIER_ORIGIN_DOWN, process_families, process_tiers, record_tier,
+        record_time, ref_families, take_step_times, take_times, tier_of,
+    };
     use std::time::Duration;
 
     /// G669: a heartbeat's push, or a change placed meanwhile on the same thread as the heartbeat,
@@ -4636,6 +4702,54 @@ mod times {
                 .any(|(call, _, _)| call.contains("g434-local")),
             "{families:?}"
         );
+    }
+
+    /// BACKLOG 447: a network call is counted under the tier it went to: the origin that served
+    /// it, an origin it never reached, or the store's own remote. A local command has no tier.
+    #[test]
+    fn a_network_call_is_counted_under_the_tier_it_went_to() {
+        let fetch = ["fetch", "origin", "+refs/bay/queue/*:refs/bay/queue/*"];
+        assert_eq!(tier_of(&fetch, true, true), Some(TIER_ORIGIN));
+        assert_eq!(tier_of(&fetch, true, false), Some(TIER_ORIGIN_DOWN));
+        assert_eq!(tier_of(&fetch, false, true), Some(TIER_DIRECT));
+        assert_eq!(
+            tier_of(&["push", "origin", "a:refs/heads/main"], false, false),
+            Some(TIER_DIRECT)
+        );
+        assert_eq!(
+            tier_of(&["ls-remote", "origin"], true, true),
+            Some(TIER_ORIGIN)
+        );
+        assert_eq!(
+            tier_of(
+                &["-c", "a.b=c", "fetch", "origin", "refs/bay/x"],
+                true,
+                true
+            ),
+            Some(TIER_ORIGIN)
+        );
+        assert_eq!(tier_of(&["rev-parse", "HEAD"], true, true), None);
+        assert_eq!(tier_of(&[], true, true), None);
+
+        // Other tests in this process count calls too, so each tier grows by at least its own.
+        let before = |tier: &str| {
+            process_tiers()
+                .iter()
+                .find(|(named, _, _)| *named == tier)
+                .map_or((Duration::ZERO, 0), |(_, spent, count)| (*spent, *count))
+        };
+        let (origin_ms, origin_n) = before(TIER_ORIGIN);
+        let (direct_ms, direct_n) = before(TIER_DIRECT);
+        record_tier(&fetch, true, true, Duration::from_millis(300));
+        record_tier(&fetch, false, true, Duration::from_millis(900));
+        record_tier(&["rev-parse", "HEAD"], true, true, Duration::from_secs(5));
+
+        let (origin_after, origin_n_after) = before(TIER_ORIGIN);
+        let (direct_after, direct_n_after) = before(TIER_DIRECT);
+        assert!(origin_after >= origin_ms + Duration::from_millis(300));
+        assert!(origin_n_after > origin_n);
+        assert!(direct_after >= direct_ms + Duration::from_millis(900));
+        assert!(direct_n_after > direct_n);
     }
 }
 

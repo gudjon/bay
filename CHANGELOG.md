@@ -30,6 +30,10 @@
 - An idle runner pass ends a change as landed when its record is still live, its newest operation was refused `CHANGE_ALREADY_MERGED`, and main holds its publication.
 - The operation of the revision that landed, if the change has one, is published, and retention can then cut the change.
 - Before, such a change stayed `ready`: no runner visits a blocked operation, so nothing ended it.
+- The timing record of each command splits its network time by the tier each call went to (`network_by_tier`).
+- The tiers are `origin` (the store's bay origin served it), `origin-down` (it was sent to an origin that never answered) and `direct` (the store's own remote).
+- A store's records then say what share of its calls the origin served.
+- Before, a record did not say whether a call reached the origin or the hosted remote.
 
 ## 0.7.76
 

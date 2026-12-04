@@ -6,12 +6,17 @@
 //! listener) goes to the hosted remote, and the store's calls go there for a while. An origin
 //! that tails says so on the hosted remote first (`refs/bay-origin/tails`): it may hold what the
 //! hosted remote lacks, so a peer waits for it.
+//!
+//! BACKLOG 447: the landing's timing line counts the call its origin never answered as
+//! `origin-down` and the calls that went past it as `direct`. The guard to mutate: in
+//! `src/git.rs` `output_of`, record the first call as reached, and the count of `origin-down` is 0.
 
 // Each case runs shell scripts (the check adapter and an ssh), so these run on Unix only.
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 
+use crate::g738_a_command_records_where_its_time_went as g738;
 use crate::support;
 
 use support::{TestBox, check_files, passing_result};
@@ -92,6 +97,16 @@ fn a_change_lands_on_the_hosted_remote_while_its_origin_does_not_answer() {
     );
     assert!(stderr.contains("Connection refused"), "{stderr}");
     assert_eq!(stderr.matches("ORIGIN_UNREACHABLE").count(), 1, "{stderr}");
+    // BACKLOG 447: its timing line counts the call the origin never answered, and the calls that
+    // went past it to the hosted remote.
+    let recorded = g738::lines(&repo.join(".git"));
+    let merged = recorded
+        .iter()
+        .rev()
+        .find(|line| line["command"] == "merge")
+        .unwrap_or_else(|| panic!("{recorded:?}"));
+    assert!(g738::tier(merged, "origin-down") > 0, "{merged}");
+    assert!(g738::tier(merged, "direct") > 0, "{merged}");
 }
 
 #[test]
