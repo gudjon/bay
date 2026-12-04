@@ -46,6 +46,15 @@
 //! only when this store's logs lack an event the runner would write: the teller reads them, not
 //! every runner on every pass while a red stands. A runner that does not serve the red's environment
 //! is never its teller while one that serves it reads live.
+//!
+//! G1051 (a fleet finding, 2026-12-04: a post check went red on the landing that added a failing
+//! test, and the merge before it, which had edited the check's adapter, was told it was where the
+//! check was first seen failing; the landing that added the test was told nothing): when the
+//! evidence pins no landing and the range ends at a merge that changed the check (G947), that
+//! merge is told it changed the check and that no run of the changed check passed before the
+//! first failure, and the merges on the check's paths after it, up to that failure, are told as
+//! G634 tells a range (or that failure, when none was on its paths). The merge that changed the
+//! check stays the red's fix name ([`Red::fixes`]).
 
 use std::collections::BTreeSet;
 
@@ -55,7 +64,7 @@ use crate::canonical::digest;
 use crate::change::{Chain, ChangeRecord};
 use crate::evidence::{self, CheckId, EvidenceRecord, Verdict};
 use crate::git::Git;
-use crate::red::{Mark, Red};
+use crate::red::{Mark, Red, Suspect};
 use crate::registry::Registry;
 use crate::repo::Repo;
 use crate::signing::{Keys, Signer};
@@ -199,6 +208,12 @@ enum Owns {
     /// `among` merges on the check's paths since the failing run before; `among` is 0 when none
     /// was, and the change is where they were first seen failing.
     Units { units: Vec<String>, among: usize },
+    /// G1051: the red, which the evidence pins on no landing, of a check the change changed
+    /// (G947): no run of the changed check passed before its first failure, at landing `failed`.
+    Changed { failed: String },
+    /// G1051: one of `among` merges on the check's paths after the merge that changed it, up to
+    /// its first failure; `among` is 0 when none was, and the change is that failure.
+    SinceChange { among: usize },
 }
 
 /// The change [`Red::fixes`] names, told that it owns `red`.
@@ -218,22 +233,17 @@ fn range_owners(git: &Git, red: &Red) -> Result<Option<Vec<(String, Owns)>>, Str
     let Some(suspect) = &red.suspect else {
         return Ok(None);
     };
-    if suspect.culprit.is_some() || suspect.added.is_some() || suspect.passed.is_none() {
+    if suspect.culprit.is_some() {
         return Ok(None);
     }
-    let names: Vec<String> = suspect
-        .landings
-        .iter()
-        .map(|mark| format!("{}^1", mark.landing))
-        .collect();
-    let parents = rev_parse(git, &names)?;
-    let pairs: Vec<(&str, &str)> = suspect
-        .landings
-        .iter()
-        .zip(&parents)
-        .map(|(mark, parent)| (mark.landing.as_str(), parent.as_str()))
-        .collect();
-    let changed = crate::check::changed_paths_many(git, &pairs)?;
+    if suspect.changed {
+        return changed_owners(git, red, suspect);
+    }
+    if suspect.added.is_some() || suspect.passed.is_none() {
+        return Ok(None);
+    }
+    let marks: Vec<&Mark> = suspect.landings.iter().collect();
+    let changed = changed_of(git, &marks)?;
     let (to_tell, among) = on_paths(red, suspect.landings.iter().zip(&changed), &suspect.failed);
     Ok(Some(
         to_tell
@@ -242,6 +252,84 @@ fn range_owners(git: &Git, red: &Red) -> Result<Option<Vec<(String, Owns)>>, Str
             .map(|change| (change, Owns::Range { among }))
             .collect(),
     ))
+}
+
+/// G1051: the changes to tell of `red` when the evidence pins no landing and its range ends at
+/// `suspect.added`, a merge that changed the check (G947). `None` when that merge is the first
+/// failure, or a run of the new check failed on it (BACKLOG 348): it is then where the check was
+/// first seen failing, and [`red_owner`] tells it so.
+fn changed_owners(
+    git: &Git,
+    red: &Red,
+    suspect: &Suspect,
+) -> Result<Option<Vec<(String, Owns)>>, String> {
+    let Some(added) = &suspect.added else {
+        return Ok(None);
+    };
+    // BACKLOG 348: the new check failed on `added` itself, so it is where it was first seen
+    // failing, and no merge after it is a cause.
+    if suspect.base_failed.is_some() {
+        return Ok(None);
+    }
+    // The range runs from `added`, its oldest landing, up to the first failure.
+    let after: Vec<&Mark> = suspect
+        .landings
+        .iter()
+        .filter(|mark| mark.landing != added.landing)
+        .collect();
+    if after.is_empty() {
+        return Ok(None);
+    }
+    let changed = changed_of(git, &after)?;
+    Ok(Some(changed_told(
+        red,
+        added,
+        after.into_iter().zip(&changed),
+        &suspect.failed,
+    )))
+}
+
+/// G1051: the merge `added` that changed the check, told so with the first failure `failed`,
+/// then the marks of `after` (the landings after it up to `failed`) told as [`on_paths`] reads
+/// them. A mark of `added`'s own change is told once, as the merge that changed the check.
+fn changed_told<'m, 'c>(
+    red: &Red,
+    added: &'m Mark,
+    after: impl Iterator<Item = (&'m Mark, &'c Vec<String>)>,
+    failed: &'m Mark,
+) -> Vec<(String, Owns)> {
+    let (to_tell, among) = on_paths(red, after, failed);
+    let changer = added.change.as_ref();
+    changer
+        .map(|change| {
+            let failed = failed.landing.clone();
+            (change.clone(), Owns::Changed { failed })
+        })
+        .into_iter()
+        .chain(
+            to_tell
+                .into_iter()
+                .filter_map(|mark| mark.change.clone())
+                .filter(|change| Some(change) != changer)
+                .map(|change| (change, Owns::SinceChange { among })),
+        )
+        .collect()
+}
+
+/// The paths each of `marks` changed against its first parent, in their order: one
+/// `git rev-parse` and one read of the changed paths.
+fn changed_of(git: &Git, marks: &[&Mark]) -> Result<Vec<Vec<String>>, String> {
+    let names: Vec<String> = marks
+        .iter()
+        .map(|mark| format!("{}^1", mark.landing))
+        .collect();
+    let parents = rev_parse(git, &names)?;
+    let pairs: Vec<(&str, &str)> = marks
+        .iter()
+        .zip(&parents)
+        .map(|(mark, parent)| (mark.landing.as_str(), parent.as_str()))
+        .collect();
+    crate::check::changed_paths_many(git, &pairs)
 }
 
 /// The marks of `range` whose changed paths meet `red`'s check, oldest first, and how many;
@@ -400,7 +488,9 @@ fn event_id(red: &Red, owner: &str, owns: &Owns) -> Result<String, String> {
     match owns {
         Owns::Units { .. } => fields["owns"] = json!("units"),
         Owns::Red if red.culprit().is_some() => fields["owns"] = json!("culprit"),
-        Owns::Red | Owns::Range { .. } => {}
+        // G1051: the merge that changed the check keeps the id it had as the red's own owner, so
+        // a red told before is not told to it again.
+        Owns::Red | Owns::Range { .. } | Owns::Changed { .. } | Owns::SinceChange { .. } => {}
     }
     let id = digest(&fields)?;
     Ok(format!("evt_{}", &id.trim_start_matches("sha256:")[..20]))
@@ -437,6 +527,12 @@ fn event(id: &str, red: &Red, owns: &Owns, record: &ChangeRecord) -> Value {
     match owns {
         Owns::Red => {}
         Owns::Range { among } => event["among"] = json!(among),
+        // G1051: the hook's notice tells it from these fields alone (`crate::notice`).
+        Owns::SinceChange { among } => {
+            event["among"] = json!(among);
+            event["since_change"] = json!(true);
+        }
+        Owns::Changed { failed } => event["first_failure"] = json!(failed),
         Owns::Units { units, among } => {
             event["units"] = json!(units);
             event["among"] = json!(among);
@@ -476,6 +572,22 @@ fn said(red: &Red, owns: &Owns, record: &ChangeRecord) -> String {
         Owns::Range { among } => {
             format!(
                 "is one of {among} merges on its paths since it last passed, not a proven cause"
+            )
+        }
+        Owns::Changed { failed } => format!(
+            "changed the check, and no run of the changed check passed before it failed at {}, \
+             not a proven cause",
+            failed.get(..12).unwrap_or(failed)
+        ),
+        Owns::SinceChange { among: 0 } => "is where it was first seen failing after another merge \
+            changed the check, not a proven cause"
+            .to_owned(),
+        Owns::SinceChange { among: 1 } => {
+            "is the one merge on its paths since the check changed, not a proven cause".to_owned()
+        }
+        Owns::SinceChange { among } => {
+            format!(
+                "is one of {among} merges on its paths since the check changed, not a proven cause"
             )
         }
         Owns::Units { units, among } => {
@@ -539,6 +651,59 @@ mod tests {
         ];
         let told = on_paths(&red, marks.iter().zip(&off), &marks[2]);
         assert_eq!(told, (vec![&marks[2]], 0));
+    }
+
+    /// G1051: after a merge that changed the check, that merge is told it changed it, with the
+    /// first failure, and the merges on the check's paths after it are told as a range; with none
+    /// on its paths, the first failure alone, and 0. A mark of the changer's own change is not told
+    /// twice.
+    #[test]
+    fn a_change_of_the_check_is_told_apart_from_the_merges_after_it() {
+        let red = Red {
+            check: "suite".to_owned(),
+            environment: "local".to_owned(),
+            paths: Some(vec!["src/**".to_owned()]),
+            landing: "c".to_owned(),
+            change: None,
+            suspect: None,
+            fix: None,
+            changed_check: false,
+            new_check_failed: false,
+            fix_changed_check: false,
+        };
+        let added = mark("a");
+        let after = [mark("b"), mark("c")];
+        let on = [vec!["conf/b".to_owned()], vec!["src/c.rs".to_owned()]];
+        let told = changed_told(&red, &added, after.iter().zip(&on), &after[1]);
+        assert_eq!(
+            told,
+            vec![
+                (
+                    "a".to_owned(),
+                    Owns::Changed {
+                        failed: "c".to_owned()
+                    }
+                ),
+                ("c".to_owned(), Owns::SinceChange { among: 1 }),
+            ]
+        );
+        let off = [vec!["conf/b".to_owned()], vec!["docs/c.md".to_owned()]];
+        let told = changed_told(&red, &added, after.iter().zip(&off), &after[1]);
+        assert_eq!(told[1], ("c".to_owned(), Owns::SinceChange { among: 0 }));
+        let same = Mark {
+            landing: "b".to_owned(),
+            change: Some("a".to_owned()),
+        };
+        let told = changed_told(&red, &added, [(&same, &on[1])].into_iter(), &same);
+        assert_eq!(
+            told,
+            vec![(
+                "a".to_owned(),
+                Owns::Changed {
+                    failed: "b".to_owned()
+                }
+            )]
+        );
     }
 
     /// G930: a live runner that serves the red's environment tells it, whatever a runner that

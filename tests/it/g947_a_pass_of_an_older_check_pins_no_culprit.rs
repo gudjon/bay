@@ -14,6 +14,13 @@
 //! Guards to mutate, in `src/red.rs`: `Answers::changed_since` always `None` (`next` is named
 //! the culprit), or always `Some` (G919: a flaky landing that passed the red's units is no longer
 //! its pass, and the red names no culprit).
+//!
+//! G1051 (a fleet finding, 2026-12-04: the merge that changed a check was told it was where the
+//! check was first seen failing, and the merge on its paths after it, which added the failing
+//! test, was told nothing): `grow` is told it changed the check, with `next`'s landing, and
+//! `next` is told it is the one merge on the check's paths since the check changed. Guard to
+//! mutate, in `src/red_owner.rs`: drop the `suspect.changed` branch of `range_owners`, and
+//! `next` is told nothing.
 
 // Each case runs shell scripts (the adapter), so these run on Unix only.
 #![cfg(unix)]
@@ -222,6 +229,48 @@ fn a_pass_of_the_old_check_names_no_culprit_and_the_change_of_the_check_owns_the
             && !said.contains("broke it"),
         "{said}"
     );
+}
+
+#[test]
+fn a_red_after_a_change_of_the_check_tells_that_change_and_the_merge_on_its_paths_after_it() {
+    // GIVEN a line that does not bisect, and a cursor older than any event.
+    let line = Line::new(false);
+    let cursor = line.test_box.bay_ok(&line.repo, &["status", "--since"])["detail"]["cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // WHEN a pass of the old check sits right below the first failure of the new one.
+    let (grow, _, next) = line.grown();
+    line.pass();
+
+    // THEN the merge that changed the check is told so, with the first failure, and the one
+    // merge on the check's paths after it is told it is that merge.
+    let watched = line
+        .test_box
+        .bay_ok(&line.repo, &["status", "--since", cursor.as_str()]);
+    let events: Vec<Value> = watched["detail"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "red_owner")
+        .cloned()
+        .collect();
+    let (changer, after): (Vec<&Value>, Vec<&Value>) = events
+        .iter()
+        .partition(|event| event["change"] == grow.as_str());
+    assert_eq!(changer.len(), 1, "{events:?}");
+    assert_eq!(changer[0]["first_failure"], next.as_str(), "{events:?}");
+    let said = changer[0]["line"].as_str().unwrap();
+    assert!(
+        said.contains("changed the check") && !said.contains("first seen failing"),
+        "{said}"
+    );
+    assert_eq!(after.len(), 1, "{events:?}");
+    assert_eq!(after[0]["since_change"], true, "{events:?}");
+    assert_eq!(after[0]["among"], 1, "{events:?}");
+    let said = after[0]["line"].as_str().unwrap();
+    assert!(said.contains("since the check changed"), "{said}");
 }
 
 #[test]

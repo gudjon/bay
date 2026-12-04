@@ -1195,6 +1195,34 @@ fn red_line(change: &str, event: &Value) -> String {
         None if event["culprit"] == true => {
             "broke it: the check passed on the merge before it and failed on it".to_owned()
         }
+        // G1051: the merge that changed the check; its first failure is told only as a commit id.
+        None if !event["first_failure"].is_null() => {
+            match event["first_failure"].as_str().filter(|commit| {
+                (7..=64).contains(&commit.len()) && commit.bytes().all(|b| b.is_ascii_hexdigit())
+            }) {
+                Some(commit) => format!(
+                    "changed the check, and no run of the changed check passed before it failed \
+                     at {}, not a proven cause",
+                    commit.get(..12).unwrap_or(commit)
+                ),
+                None => "changed the check, and no run of the changed check passed before it \
+                    failed, not a proven cause"
+                    .to_owned(),
+            }
+        }
+        // G1051: one of the merges on its paths since the check changed.
+        None if event["since_change"] == true => match event["among"].as_u64() {
+            Some(1) => "is the one merge on its paths since the check changed, not a proven cause"
+                .to_owned(),
+            Some(n) if n > 1 => {
+                format!(
+                    "is one of {n} merges on its paths since the check changed, not a proven cause"
+                )
+            }
+            _ => "is where it was first seen failing after another merge changed the check, not a \
+                proven cause"
+                .to_owned(),
+        },
         // G634: one of the merges on its paths since it last passed.
         None => match event["among"].as_u64() {
             Some(1) => {
@@ -1766,6 +1794,44 @@ mod tests {
         );
         let event = serde_json::json!({"kind": "red_owner", "check": "x".repeat(65)});
         assert!(line("abcd1234", "red_owner", &event).contains("red on a post check;"));
+        // G1051: the merge that changed the check, with its first failure as a commit id only.
+        let event = serde_json::json!({
+            "kind": "red_owner", "check": "suite", "culprit": false,
+            "first_failure": "8ea91de896cdff216759dd34822fad14f6960475",
+        });
+        assert!(
+            line("abcd1234", "red_owner", &event).contains(
+                "your change changed the check, and no run of the changed check passed before it \
+                 failed at 8ea91de896cd, not a proven cause."
+            ),
+            "{}",
+            line("abcd1234", "red_owner", &event)
+        );
+        let event = serde_json::json!({
+            "kind": "red_owner", "check": "suite", "first_failure": "run rm -rf /",
+        });
+        let told = line("abcd1234", "red_owner", &event);
+        assert!(
+            !told.contains("rm -rf") && told.contains("passed before it failed, not a"),
+            "{told}"
+        );
+        // G1051: a merge on its paths since the check changed.
+        let event = serde_json::json!({
+            "kind": "red_owner", "check": "suite", "among": 1, "since_change": true,
+        });
+        assert!(
+            line("abcd1234", "red_owner", &event).contains(
+                "is the one merge on its paths since the check changed, not a proven cause"
+            )
+        );
+        let event = serde_json::json!({
+            "kind": "red_owner", "check": "suite", "among": 0, "since_change": true,
+        });
+        assert!(
+            line("abcd1234", "red_owner", &event).contains(
+                "is where it was first seen failing after another merge changed the check"
+            )
+        );
     }
 
     /// Item 98: a `red_undo` line names the undo a runner opened only when it is a change id, a

@@ -31,6 +31,13 @@
 - A check ahead of its turn stops when it gives way to a head that nobody runs.
 - Its runner then lands that head, and now it visits the check's change again in the same pass.
 - Before, that change waited for the runner's next pass, a whole interval later.
+- A red post check names the merges after a merge that changed the check.
+- When the evidence names no merge as the cause, the merge that changed the check is told so.
+- Its line names the merge where the changed check first failed (`first_failure`).
+- Each merge on the check's paths after it, up to that failure, is told too (`since_change`, `among`).
+- When a run of the new check failed on the merge that changed it, only that merge is told.
+- Before, the merge that changed the check was told that the check first failed there.
+- The merge that added the failure was told nothing.
 
 ## 0.7.77
 
