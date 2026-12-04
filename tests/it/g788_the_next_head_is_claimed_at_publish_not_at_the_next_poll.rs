@@ -51,8 +51,20 @@ fn runner(held: &Held, name: &str, environment: &str) -> PathBuf {
     clone
 }
 
+/// A looping runner, stopped when it goes out of scope: a case that fails before its end does not
+/// leave the runner and its held check on the machine (one held a release job's build lock 15
+/// minutes, until its check timed out).
+struct Looping(std::process::Child);
+
+impl Drop for Looping {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// A looping runner in `clone`, its journal (stderr) gathered line by line.
-fn looping(held: &Held, clone: &Path) -> (std::process::Child, Arc<Mutex<Vec<String>>>) {
+fn looping(held: &Held, clone: &Path) -> (Looping, Arc<Mutex<Vec<String>>>) {
     looping_with(held, clone, &[])
 }
 
@@ -61,7 +73,7 @@ fn looping_with(
     held: &Held,
     clone: &Path,
     env: &[(&str, &str)],
-) -> (std::process::Child, Arc<Mutex<Vec<String>>>) {
+) -> (Looping, Arc<Mutex<Vec<String>>>) {
     let mut child = held
         .test_box
         .bay_process(clone)
@@ -79,7 +91,7 @@ fn looping_with(
             gathered.lock().unwrap().push(line);
         }
     });
-    (child, journal)
+    (Looping(child), journal)
 }
 
 /// Waits up to `limit` for `done`.
@@ -178,7 +190,7 @@ fn a_runner_waiting_between_passes_claims_the_next_head_at_publish() {
 
     // GIVEN the runner that serves the next change made its pass (it found the head another
     // runner's to check) and waits a quarter of an hour for the next
-    let (mut child, journal) = looping(&held, &other);
+    let (child, journal) = looping(&held, &other);
     let visited =
         until(Duration::from_secs(180), || {
             journal.lock().unwrap().iter().any(|line| {
@@ -198,8 +210,7 @@ fn a_runner_waiting_between_passes_claims_the_next_head_at_publish() {
             .trunk_change_ids(&held.remote)
             .contains(&second)
     });
-    let _ = child.kill();
-    let _ = child.wait();
+    drop(child);
     assert!(merged, "{:?}", journal.lock().unwrap());
 }
 
@@ -212,7 +223,7 @@ fn a_runner_busy_in_its_pass_claims_the_next_head_between_operations() {
     // GIVEN the runner that serves the next change checks it ahead of its turn, held
     held.hold_run(2);
     held.hold_run(3);
-    let (mut child, journal) = looping(&held, &other);
+    let (child, journal) = looping(&held, &other);
     held.wait_held_run(2);
 
     // WHEN another runner publishes the head meanwhile, and that check ends
@@ -227,8 +238,7 @@ fn a_runner_busy_in_its_pass_claims_the_next_head_between_operations() {
         let ids = held.test_box.trunk_change_ids(&held.remote);
         ids.contains(&second) && ids.contains(&third)
     });
-    let _ = child.kill();
-    let _ = child.wait();
+    drop(child);
     assert!(merged, "{:?}", journal.lock().unwrap());
 }
 
@@ -238,12 +248,13 @@ fn a_check_ahead_that_gave_way_to_the_head_runs_again_once_its_runner_lands_that
         line_with_held_head("[runner]\nlease_s = 60\nheartbeat_s = 1\nahead = 4\n");
     let third = held.queue("third", "lib");
 
-    // GIVEN the runner that serves the changes behind the head checks the last ahead of its
-    // turn, held, and asks the line for its head each second
-    held.hold_run(2);
+    // GIVEN the runner that serves the changes behind the head checked the next ahead of its
+    // turn (run 2), checks the last ahead of its turn, held (run 3), and asks the line for its
+    // head each second. A check never gives way to its own change as the head, so the held
+    // check is the last change's.
     held.hold_run(3);
-    let (mut child, journal) = looping_with(&held, &other, &[("BAY_TEST_HEAD_PROBE_S", "1")]);
-    held.wait_held_run(2);
+    let (child, journal) = looping_with(&held, &other, &[("BAY_TEST_HEAD_PROBE_S", "1")]);
+    held.wait_held_run(3);
 
     // WHEN another runner publishes the head, and the held check gives way to the new head,
     // which nobody runs
@@ -256,7 +267,6 @@ fn a_check_ahead_that_gave_way_to_the_head_runs_again_once_its_runner_lands_that
             .any(|line| line.contains(&format!("gives way to {second}")))
     });
     assert!(gave_way, "{:?}", journal.lock().unwrap());
-    held.go_run(2);
 
     // THEN the runner lands that head, and in the same pass runs the change that gave way to
     // it, now the head, never after its quarter-hour wait
@@ -266,8 +276,7 @@ fn a_check_ahead_that_gave_way_to_the_head_runs_again_once_its_runner_lands_that
         let ids = held.test_box.trunk_change_ids(&held.remote);
         ids.contains(&second) && ids.contains(&third)
     });
-    let _ = child.kill();
-    let _ = child.wait();
+    drop(child);
     assert!(merged, "{:?}", journal.lock().unwrap());
 }
 
