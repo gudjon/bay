@@ -272,6 +272,14 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
             .unwrap_or(30),
     );
     let slow = test_slow_push(git, dir, &input);
+    // G1055 (BACKLOG 485; a relay, 2026-12-04: a box asked why the origin refused 3 of its pushes,
+    // and the origin had sent the hosted remote's answer to the pusher only): the line of a
+    // refused push also keeps the first line of the refusal and the refs the push sent.
+    let refs: Vec<String> = input
+        .lines()
+        .filter_map(|line| line.split(' ').nth(2))
+        .map(str::to_owned)
+        .collect();
     let started = std::time::Instant::now();
     let (done, judged) = std::sync::mpsc::channel();
     let at = dir.to_path_buf();
@@ -312,12 +320,12 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
     };
     let (code, decision, said, parts) = match judged.recv_timeout(bound) {
         Ok((Ok(()), judge, forward)) => (0, "accepted", None, parts(Some(judge), forward)),
-        Ok((Err(why), judge, forward)) => (
-            1,
-            "refused",
-            Some(format!("bay: {why}")),
-            parts(Some(judge), forward),
-        ),
+        Ok((Err(why), judge, forward)) => {
+            let mut parts = parts(Some(judge), forward);
+            parts["said"] = serde_json::json!(said_line(&why));
+            parts["refs"] = serde_json::json!(refs);
+            (1, "refused", Some(format!("bay: {why}")), parts)
+        }
         Err(_) => (
             1,
             "timeout",
@@ -340,6 +348,19 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
     };
     crate::spent::record_parts(dir, "host pre-receive", decision, started, &output, parts);
     code
+}
+
+/// G1055: how many characters of a refusal's first line the line of a refused push keeps.
+const SAID_CHARS: usize = 500;
+
+/// The first line of `why`, cut to [`SAID_CHARS`] characters.
+fn said_line(why: &str) -> String {
+    why.lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(SAID_CHARS)
+        .collect()
 }
 
 /// Fault injection for G35: with `BAY_TEST_HOOK_SLOW_PUSHES=<n>`, the first `n` pushes that
@@ -406,5 +427,19 @@ pub fn hook(event: &str, args: &[String]) -> u8 {
             );
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SAID_CHARS, said_line};
+
+    /// G1055: the line of a refused push keeps the refusal's first line, cut to its bound.
+    #[test]
+    fn a_refused_push_keeps_the_first_line_of_its_refusal_within_its_bound() {
+        assert_eq!(said_line("refused: GH013\nsecond line"), "refused: GH013");
+        let long = "\u{e9}".repeat(SAID_CHARS + 9);
+        assert_eq!(said_line(&long).chars().count(), SAID_CHARS);
+        assert_eq!(said_line(""), "");
     }
 }

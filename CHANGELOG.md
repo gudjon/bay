@@ -15,6 +15,9 @@
 - Each run of a terminal record names its `units` and `units_reused`.
 - `bay status` names them for the landings of the window under `detail.flow.units` (`total`, `reused`).
 - Before, each run ran every unit again, also when nothing that the unit reads had changed.
+- A push that an origin refuses keeps two more fields in its line in the origin's `bay/spent`.
+- `parts.said` is the first line of the refusal, and `parts.refs` names the refs that the push sent.
+- Before, only the pusher saw the refusal, so a later read on the origin could not name its cause.
 
 ## 0.7.78
 

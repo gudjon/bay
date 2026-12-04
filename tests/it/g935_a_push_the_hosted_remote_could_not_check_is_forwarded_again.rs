@@ -14,6 +14,8 @@
 //!   is refused).
 //! - `src/origin.rs` `Pushed::unchecked`: drop the GH009 test of what the hosted remote said
 //!   (the second case's hook is called three times).
+//! - `src/host.rs` `pre_receive_bounded`: drop `said` or `refs` from a refused push's parts
+//!   (G1055: the second case's line in the origin names no refusal or no ref).
 
 // Each case runs shell scripts (the check adapter and a hook), so these run on Unix only.
 #![cfg(unix)]
@@ -124,4 +126,22 @@ fn a_push_a_hosted_remote_rule_refuses_is_forwarded_once() {
         Some(trunk.clone())
     );
     assert_eq!(value(&test_box, &origin, "refs/heads/main"), Some(trunk));
+    // G1055: the origin's line for the push keeps the refusal's words and the ref the push sent.
+    let recorded = crate::g738_a_command_records_where_its_time_went::lines(&origin);
+    let refused = recorded
+        .iter()
+        .rfind(|line| line["command"] == "host pre-receive" && line["decision"] == "refused")
+        .unwrap_or_else(|| panic!("{recorded:#?}"));
+    assert!(
+        refused["parts"]["said"]
+            .as_str()
+            .is_some_and(|said| said.contains("GH013")),
+        "{refused}"
+    );
+    assert_eq!(
+        refused["parts"]["refs"],
+        serde_json::json!(["refs/heads/main"]),
+        "{refused}"
+    );
+    assert!(refused["parts"]["forward_ms"].is_u64(), "{refused}");
 }
