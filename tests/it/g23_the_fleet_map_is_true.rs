@@ -419,6 +419,19 @@ fn now_rfc3339() -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+/// The first whole second after now. A row's `at` has whole seconds, so with `since` now, a row
+/// written earlier in this second (a session start's) would read as written from now on.
+fn next_second() -> String {
+    let first = now_rfc3339();
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let next = now_rfc3339();
+        if next != first {
+            return next;
+        }
+    }
+}
+
 /// The `live.json` the remote holds for `machine`, if any.
 fn remote_summary(test_box: &TestBox, bare: &Path, machine: &str) -> Option<Value> {
     let out = test_box
@@ -439,7 +452,7 @@ fn remote_summary(test_box: &TestBox, bare: &Path, machine: &str) -> Option<Valu
 /// Fires a post-tool event of each session in its view (the hook starts the live pusher) until
 /// the remote's summary of `machine` holds a row of each written from now on.
 fn heartbeat(test_box: &TestBox, bare: &Path, machine: &str, sessions: &[(&str, &Path)]) {
-    let since = now_rfc3339();
+    let since = next_second();
     let asked = std::time::Instant::now();
     loop {
         for (session, view) in sessions {
