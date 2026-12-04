@@ -1645,7 +1645,9 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
     // an older bay only costs each push a process for each ref.
     match crate::host::drop_update_hook(&git) {
         Ok(true) => {
-            crate::stderr_line!("bay origin: removed the update hook; pre-receive judges the trunk")
+            crate::stderr_line!(
+                "bay origin: removed the update hook; pre-receive judges the trunk"
+            );
         }
         Ok(false) => {}
         Err(why) => crate::stderr_line!("bay origin: the update hook stays: {why}"),

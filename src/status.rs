@@ -3268,17 +3268,9 @@ fn describe(
         let record_state = receipt_state(record, unsynced, op, published);
         let reason = op.outcome.as_deref().and_then(Reason::from_code);
         let lease = lease(repo, record, op, published, read);
-        // BACKLOG 431 (b): while a runner holds it, the step of a red batch's search its check is.
-        let bisect = if lease.is_null() {
-            Value::Null
-        } else {
-            crate::lease::bisect_of(&repo.git, &record.id, op)
-                .and_then(|step| serde_json::to_value(step).ok())
-                .unwrap_or(Value::Null)
-        };
         let mut operation = json!({
+            "bisect": bisect_step(repo, record, op, &lease),
             "lease": lease,
-            "bisect": bisect,
             "owner": op.owner,
             "receipt": record_state,
             "allowed": reason.map(Reason::allowed),
@@ -3345,21 +3337,50 @@ fn describe(
         "post_checks": post_checks(repo, landed, trunk, read),
         "retention_cut": record.retention_cut,
         "terminal": terminal,
-        "receipts": record.receipts.iter().filter(|receipt| {
-            // Synced means on the remote: a receipt whose pending file remains is not, even
-            // when the local chain already holds it.
-            !unsynced.iter().any(|pending| pending.id == receipt.id)
-        }).map(|receipt| json!({
-            "id": receipt.id, "op_id": receipt.op_id, "step": receipt.step, "reason": receipt.reason,
-            "recovery": receipt.recovery, "at": receipt.at, "synced": true,
-            "why": crate::result::unknown_why(Some(&receipt.detail)),
-        })).chain(unsynced.iter().map(|receipt| json!({
-            "id": receipt.id, "op_id": receipt.op_id, "step": receipt.step, "reason": receipt.reason,
-            "recovery": receipt.recovery, "at": receipt.at, "age_s": receipts::age_s(receipt), "synced": false,
-            "why": crate::result::unknown_why(Some(&receipt.detail)),
-        }))).collect::<Vec<_>>(),
+        "receipts": receipts_of(record, unsynced),
     });
     Ok(live_fields(repo, record, landed, read, shared, row))
+}
+
+/// BACKLOG 431 (b): while a runner holds `op` (its `lease` is not null), the step of a red
+/// batch's search that its check is.
+fn bisect_step(
+    repo: &Repo,
+    record: &ChangeRecord,
+    op: &crate::change::Operation,
+    lease: &Value,
+) -> Value {
+    if lease.is_null() {
+        return Value::Null;
+    }
+    crate::lease::bisect_of(&repo.git, &record.id, op)
+        .and_then(|step| serde_json::to_value(step).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// The receipts of change `record`: those on the remote, then `unsynced`.
+fn receipts_of(record: &ChangeRecord, unsynced: &[&Receipt]) -> Vec<Value> {
+    record
+        .receipts
+        .iter()
+        // Synced means on the remote: a receipt whose pending file remains is not, even when the
+        // local chain already holds it.
+        .filter(|receipt| !unsynced.iter().any(|pending| pending.id == receipt.id))
+        .map(|receipt| {
+            json!({
+                "id": receipt.id, "op_id": receipt.op_id, "step": receipt.step, "reason": receipt.reason,
+                "recovery": receipt.recovery, "at": receipt.at, "synced": true,
+                "why": crate::result::unknown_why(Some(&receipt.detail)),
+            })
+        })
+        .chain(unsynced.iter().map(|receipt| {
+            json!({
+                "id": receipt.id, "op_id": receipt.op_id, "step": receipt.step, "reason": receipt.reason,
+                "recovery": receipt.recovery, "at": receipt.at, "age_s": receipts::age_s(receipt), "synced": false,
+                "why": crate::result::unknown_why(Some(&receipt.detail)),
+            })
+        }))
+        .collect()
 }
 
 /// G786: change `record`'s `row` with when it was started and, when it is live and will land
