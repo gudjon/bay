@@ -76,7 +76,8 @@ impl Standing {
 }
 
 /// The reader's clock for talk standings: this machine's, or in a test build shifted by
-/// `BAY_TEST_TALK_CLOCK_SKEW_S` seconds, so G52 reads with a skewed clock.
+/// `BAY_TEST_TALK_CLOCK_SKEW_S` seconds, so G52 reads with a skewed clock. A compaction pass and
+/// the host's hook judge a closed talk's window on it too (G1034).
 #[must_use]
 pub fn reader_now() -> u64 {
     let skew = std::env::var("BAY_TEST_TALK_CLOCK_SKEW_S")
@@ -331,7 +332,8 @@ fn read_row(git: &Git, talk: &Talk, now: u64) -> Result<(Value, Option<Value>), 
         "talk": talk.id,
         "kind": talk.body["kind"],
         "from": talk.from_name(),
-        // G445: whether a key signed the sender, or `from` is a name it claims (`approvals`).
+        // G445: whether a key signed the sender, or `from` is a name it claims (`approvals`);
+        // null for a talk read from its compacted record (G1034).
         "signed": talk.signed(git)?,
         "who": talk.who,
         "owes": owes,

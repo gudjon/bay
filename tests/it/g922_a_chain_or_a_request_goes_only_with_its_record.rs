@@ -14,22 +14,8 @@ use crate::support;
 
 use std::path::{Path, PathBuf};
 
-use support::shards::{index, path};
+use support::shards::{blob, forge, index, path, push, step};
 use support::{TestBox, TestKeys, check_files, passing_result, result_json};
-
-/// The id of the blob holding `content`, written in `repo`.
-fn blob(test_box: &TestBox, repo: &Path, content: &str) -> String {
-    let file = test_box.path().join("forged-blob");
-    std::fs::write(&file, content).unwrap();
-    test_box.git_ok(repo, &["hash-object", "-w", file.to_str().unwrap()])
-}
-
-/// The step log line of `commit`: its committer time and the first line of its message.
-fn step(test_box: &TestBox, repo: &Path, commit: &str) -> String {
-    let time = test_box.git_ok(repo, &["log", "-1", "--format=%ct", commit]);
-    let message = test_box.git_ok(repo, &["log", "-1", "--format=%B", commit]);
-    format!("{time} {}\n", message.lines().next().unwrap_or_default())
-}
 
 /// The record of `name` at `target`, as compaction writes it: each path and its blob.
 fn record(test_box: &TestBox, repo: &Path, name: &str, target: &str) -> Vec<(String, String)> {
@@ -53,91 +39,6 @@ fn record(test_box: &TestBox, repo: &Path, name: &str, target: &str) -> Vec<(Str
             blob(test_box, repo, &step(test_box, repo, target)),
         ),
     ]
-}
-
-/// A runner-signed append of `entries` to the shard index of `name`, on its tip on the host.
-fn forge(
-    test_box: &TestBox,
-    repo: &Path,
-    keys: &TestKeys,
-    name: &str,
-    entries: &[(String, String)],
-) -> String {
-    let shard = index(name);
-    test_box.git_ok(
-        repo,
-        &[
-            "fetch",
-            "-q",
-            "origin",
-            "+refs/bay/landed-index/*:refs/bay/landed-index/*",
-        ],
-    );
-    let tip = test_box.git_ok(repo, &["for-each-ref", "--format=%(objectname)", &shard]);
-    let index_file = test_box.path().join("forged-index");
-    let _ = std::fs::remove_file(&index_file);
-    let with_index = |args: &[&str]| {
-        let out = test_box
-            .git(repo)
-            .env("GIT_INDEX_FILE", &index_file)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{args:?}: {out:?}");
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    };
-    if !tip.is_empty() {
-        with_index(&["read-tree", &tip]);
-    }
-    for (at, blob) in entries {
-        with_index(&[
-            "update-index",
-            "--add",
-            "--cacheinfo",
-            &format!("100644,{blob},{at}"),
-        ]);
-    }
-    let tree = with_index(&["write-tree"]);
-    let signing_key = format!("user.signingkey={}", keys.executor.display());
-    let mut forge = vec![
-        "-c",
-        "gpg.format=ssh",
-        "-c",
-        signing_key.as_str(),
-        "commit-tree",
-        tree.as_str(),
-        "-m",
-        "forged",
-        "-S",
-    ];
-    if !tip.is_empty() {
-        forge.extend(["-p", tip.as_str()]);
-    }
-    let forged = test_box
-        .git(repo)
-        .env("GIT_COMMITTER_NAME", support::EXECUTOR)
-        .env("GIT_COMMITTER_EMAIL", "exec@bay.invalid")
-        .env("GIT_AUTHOR_NAME", support::EXECUTOR)
-        .env("GIT_AUTHOR_EMAIL", "exec@bay.invalid")
-        .args(&forge)
-        .output()
-        .unwrap();
-    assert!(forged.status.success(), "{forged:?}");
-    String::from_utf8(forged.stdout).unwrap().trim().to_owned()
-}
-
-/// An atomic push of `refspecs` from `repo` to origin: whether it was taken, and its stderr.
-fn push(test_box: &TestBox, repo: &Path, refspecs: &[String]) -> (bool, String) {
-    let out = test_box
-        .git(repo)
-        .args(["push", "--atomic", "origin"])
-        .args(refspecs)
-        .output()
-        .unwrap();
-    (
-        out.status.success(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
 }
 
 /// A host whose changes retention cuts at once and whose runners never compact, with a merged
@@ -231,7 +132,7 @@ fn a_chain_or_a_request_goes_only_with_its_record_in_its_shard() {
             refspecs.push(format!("{forged}:{}", index(name)));
         }
         refspecs.push(format!(":{name}"));
-        let (pushed, stderr) = push(&test_box, &repo, &refspecs);
+        let (pushed, stderr) = push(&test_box, &repo, &refspecs, &[]);
         assert!(!pushed, "{name} was deleted, though {why}");
         assert!(stderr.contains(why), "{why}: {stderr}");
     };
@@ -309,6 +210,7 @@ fn a_chain_or_a_request_goes_only_with_its_record_in_its_shard() {
             &test_box,
             &repo,
             &[format!("{forged}:{}", index(name)), format!(":{name}")],
+            &[],
         );
         assert!(pushed, "{name}: {stderr}");
     }

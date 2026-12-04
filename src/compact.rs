@@ -20,7 +20,9 @@
 //! last push, so a push carries more than the names of one landing. Under the default budget, none, every cut change
 //! moves: the refs the remote holds are those of the retention window, and a store drops its copy
 //! of a ref moved elsewhere ([`forget`]). S4: over a budget, the budget is the window: a pass also
-//! cuts the oldest ended changes the remote has no room for ([`to_cut`]).
+//! cuts the oldest ended changes the remote has no room for ([`to_cut`]). G1034: a talk closed for
+//! longer than its window moves too, its record holding its entries as well
+//! ([`crate::talk::compact`]); under no budget only on a pass that also moves a cut change.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -29,7 +31,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::change::{Chain, ChangeRecord, ChangeState, HeldChain, RECORD_FILE, RECORD_IDENTITY};
 use crate::git::Git;
-use crate::names::{CHANGES, INTENT, LANDED, LANDED_INTENT, REQUESTS};
+use crate::names::{CHANGES, INTENT, LANDED, LANDED_INTENT, REQUESTS, TALK};
 use crate::repo::Repo;
 use crate::signing::Signer;
 
@@ -78,8 +80,13 @@ const HOLD: std::time::Duration = std::time::Duration::from_mins(10);
 /// The namespaces whose markers are compacted: an entry is the target the marker names.
 const MARKERS: [&str; 3] = [LANDED, INTENT, LANDED_INTENT];
 /// G921: the namespaces whose refs are compacted with their record, each with the file its
-/// target's tree holds the record in.
-const RECORDS: [(&str, &str); 2] = [(CHANGES, RECORD_FILE), (REQUESTS, "request.json")];
+/// target's tree holds the record in. G1034: a closed talk's record also holds each of its entries
+/// ([`crate::talk::compact`]).
+const RECORDS: [(&str, &str); 3] = [
+    (CHANGES, RECORD_FILE),
+    (REQUESTS, "request.json"),
+    (TALK, crate::talk::TALK_FILE),
+];
 /// The file of a record entry that holds the target of its ref.
 pub const TARGET_FILE: &str = "target";
 /// The file of a record entry that holds its step log ([`logs`]).
@@ -812,6 +819,8 @@ pub struct Pushed {
     pub indexes: Vec<String>,
     pub batch: usize,
     pub took: std::time::Duration,
+    /// G1034: why no talk moved in this push, when a fault kept the talks from being read.
+    pub talks_unread: Option<String>,
 }
 
 /// G995 (BACKLOG 416, a fleet finding, 2026-11-30: a runner drained and disabled the day before
@@ -1148,7 +1157,8 @@ fn settle_held(
 }
 
 /// One executor pass of compaction, `over` the budget: moves the refs of the changes in `chains`
-/// that ended and that retention cut into their shard indexes, at most [`sized`] names in one
+/// that ended and that retention cut, and the talks closed for longer than their window (G1034,
+/// [`crate::talk::compact::movable`]), into their shard indexes, at most [`sized`] names in one
 /// atomic push that appends each shard it moves under a lease on its tip and deletes each moved
 /// ref. BACKLOG 397 (a fleet finding, 2026-11-28: 357 compaction pushes in 3 h on two runners
 /// moved 574 names, 1.6 a push, as one landing's names fall in as many shards and a push moved
@@ -1184,13 +1194,24 @@ pub fn run(
         .iter()
         .filter(|held| held.record.id == held.id && moves(&held.record))
         .collect();
-    if cut.is_empty() {
-        return Ok(None);
-    }
     let remote = &over.remote;
+    let now = crate::live::unix_now();
+    // G1034: the closed talks past their window move with the cut changes. A read of the talks
+    // that fails moves no talk and is reported, and the cut changes move all the same.
+    let (talks, unread) = match crate::talk::compact::movable(
+        repo,
+        remote,
+        crate::talk::standing::reader_now(),
+        state_file(repo, "compaction-talks").as_deref(),
+    ) {
+        Ok(talks) => (talks, None),
+        Err(error) => (Vec::new(), Some(format!("no talk moved: {error}"))),
+    };
+    if cut.is_empty() && talks.is_empty() {
+        return unmoved(unread);
+    }
     let record = state_file(repo, "compaction-push");
     let refusals = state_file(repo, "compaction-refused");
-    let now = crate::live::unix_now();
     let held_out = refusals
         .as_deref()
         .map(|refusals| refused(refusals, now))
@@ -1217,10 +1238,11 @@ pub fn run(
     let hold_over = lifted(&kept, now);
     let own = listed_movable(&cut, remote)
         .iter()
+        .chain(talks.iter().map(|(name, _)| name))
         .filter(|name| !held_out.contains_key(*name) && mine[usize::from(shard(name))])
         .count();
     if !hold_over && own < size {
-        return Ok(None);
+        return unmoved(unread);
     }
     // What the shards already record is read from this repository's copy of them.
     fetch(repo)?;
@@ -1228,10 +1250,11 @@ pub fn run(
     // BACKLOG 366: a name the host could not lock stays where it is, and its shard moves on.
     let movable = candidates(&repo.git, &cut, remote, &stored)?
         .into_iter()
+        .chain(talks)
         .filter(|(name, _)| !held_out.contains_key(name));
     let taken = take(movable, (me, &listed_runners), &mine, (size, hold_over));
     if taken.is_empty() {
-        return Ok(None);
+        return unmoved(unread);
     }
     let began = std::time::Instant::now();
     let fresh = fresh_of(&repo.git, remote, &taken)?;
@@ -1278,7 +1301,13 @@ pub fn run(
             .collect(),
         batch: size,
         took,
+        talks_unread: unread,
     }))
+}
+
+/// A pass that pushed nothing: none, or the fault that kept its talks from being read (G1034).
+fn unmoved(unread: Option<String>) -> Result<Option<Pushed>, String> {
+    unread.map_or(Ok(None), Err)
 }
 
 /// The shards a push takes from the names it may move, `movable`, in its runner's [`order`]
@@ -1498,6 +1527,17 @@ struct Shard<'a> {
 /// files and the blobs of every shard are read and written once for the push.
 fn append(git: &Git, signer: Option<&Signer>, shards: &[Shard<'_>]) -> Result<Vec<String>, String> {
     let entries: Vec<&(String, String)> = shards.iter().flat_map(|shard| shard.entries).collect();
+    // G1034: a talk's record also holds each of its entries, at the path its tip's tree holds it.
+    let talks: Vec<(String, String)> = entries
+        .iter()
+        .filter(|(name, _)| name.starts_with(TALK))
+        .map(|(name, target)| (name.clone(), target.clone()))
+        .collect();
+    let mut talk_entries: HashMap<String, Vec<crate::talk::Entry>> =
+        crate::talk::shapes(git, &talks)?
+            .into_iter()
+            .map(|shape| (shape.name, shape.entries))
+            .collect();
     let records: Vec<String> = entries
         .iter()
         .filter(|(name, _)| record_file(name).is_some())
@@ -1544,6 +1584,9 @@ fn append(git: &Git, signer: Option<&Signer>, shards: &[Shard<'_>]) -> Result<Ve
             let _ = writeln!(info, "100644 blob {blob}\t{at}/{TARGET_FILE}");
             let _ = writeln!(info, "100644 blob {held}\t{at}/{file}");
             let _ = writeln!(info, "100644 blob {step}\t{at}/{LOG_FILE}");
+            for entry in talk_entries.remove(name).unwrap_or_default() {
+                let _ = writeln!(info, "100644 blob {}\t{at}/{}", entry.blob, entry.path);
+            }
         }
         let tree = scratch.tree(git, shard.parent, &info)?;
         commits.push(commit(git, signer, &tree, shard)?);

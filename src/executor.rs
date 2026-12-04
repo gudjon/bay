@@ -2802,12 +2802,16 @@ fn compaction(repo: &Repo, chains: &[HeldChain], over: &crate::compact::Over) ->
                 pushed.batch,
                 pushed.took.as_secs_f64()
             );
+            if let Some(unread) = &pushed.talks_unread {
+                eprintln!("bay runner: compaction: {unread}");
+            }
             Some(json!({
                 "compacted": pushed.names,
                 "already_recorded": pushed.recorded,
                 "indexes": pushed.indexes,
                 "batch": pushed.batch,
                 "push_ms": u64::try_from(pushed.took.as_millis()).unwrap_or(u64::MAX),
+                "talks_unread": pushed.talks_unread,
             }))
         }
         Err(error) => {

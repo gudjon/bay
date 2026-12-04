@@ -9,6 +9,10 @@
 //! human text is the same, a line each. This is data the actor asked for, so it carries the
 //! talk's text; a notice never does (ruling R13).
 //!
+//! A talk compaction moved off its ref (G1034) reads from its shard's record
+//! ([`super::compact::kept`]): `kept` names the shard commit, and `signed` is null, since the
+//! record keeps no commit of the talk.
+//!
 //! [`contract`] is the reader contract of a talk (U5, G454), `bay help --json`'s `talk`.
 
 use std::fmt::Write as _;
@@ -56,13 +60,18 @@ fn show_talk(dir: &Path, id: &str) -> Result<BayResult, Stop> {
     let accept = super::poll::command(&repo, crate::live::unix_now());
     let pattern = format!("{TALK_PREFIX}*/{id}");
     super::send::fetch_matching(&repo, &pattern);
-    let talk = talks_matching(&repo.git, &pattern)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| refused(format!("no talk {id} is here or on the remote")))?;
+    let talk = match talks_matching(&repo.git, &pattern)?.into_iter().next() {
+        Some(talk) => talk,
+        None => super::compact::kept(&repo, id)?.ok_or_else(|| {
+            refused(format!(
+                "no talk {id} is here, on the remote or in the remote's shards"
+            ))
+        })?,
+    };
     let followed = follow(&repo.git, &talk, reader_now())?;
     let mut detail = followed.row;
     detail["ref"] = json!(talk.name);
+    detail["kept"] = json!(talk.kept);
     detail["closed"] = json!(followed.closed);
     detail["body"] = talk.body.clone();
     detail["entries"] = Value::from(entries(&repo.git, &talk)?);
@@ -132,6 +141,9 @@ fn text(detail: &Value) -> String {
     );
     if let Some(state) = detail["closed"].as_str() {
         let _ = write!(out, " ({state})");
+    }
+    if detail["kept"].is_string() {
+        out.push_str(" (compacted)");
     }
     let _ = write!(out, "\n  {}", word(&detail["what"]));
     for entry in detail["entries"].as_array().into_iter().flatten() {

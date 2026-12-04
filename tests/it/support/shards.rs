@@ -1,6 +1,7 @@
 //! Shard indexes in tests (ruling R11, G921, G923): where a compacted name is recorded, the
-//! shards a runner moves next, two runners over a ref budget, and shard commits written
-//! on a host directly, past its hook, as old compactions left them.
+//! shards a runner moves next, two runners over a ref budget, shard commits written
+//! on a host directly, past its hook, as old compactions left them, and runner-signed appends
+//! forged for a host's hook to judge (G922, G1034).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -10,7 +11,7 @@ use serde_json::Value;
 use sha2::Digest as _;
 
 use super::{
-    AGENT, EXECUTOR, PRODUCER, REGISTRAR, TestBox, check_files, key_line, passing_result,
+    AGENT, EXECUTOR, PRODUCER, REGISTRAR, TestBox, TestKeys, check_files, key_line, passing_result,
     result_json,
 };
 
@@ -392,4 +393,110 @@ pub fn write_shards(
         test_box.git_bare(host, &["update-ref", &name, &commit]);
     }
     let _ = std::fs::remove_file(&index);
+}
+
+/// The id of the blob holding `content`, written in `repo`.
+pub fn blob(test_box: &TestBox, repo: &Path, content: &str) -> String {
+    let file = test_box.path().join("forged-blob");
+    std::fs::write(&file, content).unwrap();
+    test_box.git_ok(repo, &["hash-object", "-w", file.to_str().unwrap()])
+}
+
+/// The step log line of `commit`: its committer time and the first line of its message.
+pub fn step(test_box: &TestBox, repo: &Path, commit: &str) -> String {
+    let time = test_box.git_ok(repo, &["log", "-1", "--format=%ct", commit]);
+    let message = test_box.git_ok(repo, &["log", "-1", "--format=%B", commit]);
+    format!("{time} {}\n", message.lines().next().unwrap_or_default())
+}
+
+/// A runner-signed append of `entries` to the shard index of `name`, on its tip on the host.
+pub fn forge(
+    test_box: &TestBox,
+    repo: &Path,
+    keys: &TestKeys,
+    name: &str,
+    entries: &[(String, String)],
+) -> String {
+    let shard = index(name);
+    test_box.git_ok(
+        repo,
+        &[
+            "fetch",
+            "-q",
+            "origin",
+            "+refs/bay/landed-index/*:refs/bay/landed-index/*",
+        ],
+    );
+    let tip = test_box.git_ok(repo, &["for-each-ref", "--format=%(objectname)", &shard]);
+    let index_file = test_box.path().join("forged-index");
+    let _ = std::fs::remove_file(&index_file);
+    let with_index = |args: &[&str]| {
+        let out = test_box
+            .git(repo)
+            .env("GIT_INDEX_FILE", &index_file)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    if !tip.is_empty() {
+        with_index(&["read-tree", &tip]);
+    }
+    for (at, blob) in entries {
+        with_index(&[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{blob},{at}"),
+        ]);
+    }
+    let tree = with_index(&["write-tree"]);
+    let signing_key = format!("user.signingkey={}", keys.executor.display());
+    let mut forge = vec![
+        "-c",
+        "gpg.format=ssh",
+        "-c",
+        signing_key.as_str(),
+        "commit-tree",
+        tree.as_str(),
+        "-m",
+        "forged",
+        "-S",
+    ];
+    if !tip.is_empty() {
+        forge.extend(["-p", tip.as_str()]);
+    }
+    let forged = test_box
+        .git(repo)
+        .env("GIT_COMMITTER_NAME", EXECUTOR)
+        .env("GIT_COMMITTER_EMAIL", "exec@bay.invalid")
+        .env("GIT_AUTHOR_NAME", EXECUTOR)
+        .env("GIT_AUTHOR_EMAIL", "exec@bay.invalid")
+        .args(&forge)
+        .output()
+        .unwrap();
+    assert!(forged.status.success(), "{forged:?}");
+    String::from_utf8(forged.stdout).unwrap().trim().to_owned()
+}
+
+/// An atomic push of `refspecs` from `repo` to origin, with `envs` set for it and so for the
+/// host's hook: whether it was taken, and its stderr.
+pub fn push(
+    test_box: &TestBox,
+    repo: &Path,
+    refspecs: &[String],
+    envs: &[(&str, &str)],
+) -> (bool, String) {
+    let out = test_box
+        .git(repo)
+        .envs(envs.iter().copied())
+        .args(["push", "--atomic", "origin"])
+        .args(refspecs)
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
 }

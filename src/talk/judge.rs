@@ -78,7 +78,7 @@ pub fn judge(
     id: &str,
 ) -> Result<(), String> {
     let Some(new) = new else {
-        return Err("a talk is never deleted".to_owned());
+        return Err("a talk is deleted only by its compaction".to_owned());
     };
     match old {
         None => create(push, new, who, id),

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.77
+
+- `bay status` and `bay status --all` show how far the origin's hosted trunk lags (`detail.origin.main`: `lag_s`, `checked_s`, `stray`, `refusal`).
+- `bay host serve` publishes the lag at `refs/bay/origin/lag` when it changes, or every 300 s.
+- A status that cannot read the lag says why (`detail.origin.unread`).
+- Before, only `bay doctor` on the origin's own machine read the lag.
+- A runner's presence names only the operation whose lease it holds (`holding`).
+- A pass that holds no lease names none, and post work names `post`.
+- Before, each runner named the first operation that waited, so several runners named the same operation.
+- A runner's presence carries `stale_after_s`: the age past which bay judges it stale, by that runner's own settings.
+- A reader outside bay can use it in place of a copy of bay's rule.
+- A batch whose check gives no answer on its machine ends its bisect, and the head runs alone.
+- Another machine then checks the head's own gap.
+- Before, the bisect checked each smaller prefix to the check's time limit and recorded each as a failure.
+- A head's terminal record keeps the checks that no attempt records (`other_checks`, `other_check_s`).
+- These are each round of a batch that did not land, and each lone check that a move of main stopped.
+- `bay status` shows both.
+- Before, the record showed only the check time of the attempts.
+- The rework count reads a move of main under an operation as `main_moved`.
+- A serve pass names where each stray sits (`strays_by`): the runner whose log or presence it is, else its namespace.
+- A runner's compaction pass moves a closed talk into its shard once its last entry is older than its window.
+- The window is the retention window, and never less than 7 days.
+- The record keeps the talk's tip, its `talk.json`, its step log and each of its entries.
+- An open talk stays on the remote.
+- The host takes the delete of a talk's ref only with its whole record in the same push, only for a closed talk, and only past its window.
+- `bay talk --show` reads a talk from its shard when no ref holds it: `kept` names the shard commit, and `signed` is null.
+- Before, no talk left the remote, and every fetch and push listed each one.
+
 ## 0.7.76
 
 - A check's run on the base names in `rerun` each unit that the candidate failed.

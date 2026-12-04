@@ -585,7 +585,8 @@ impl Judge<'_> {
     /// landed or abandoned, and retention cut it; a request once its change's record, as this
     /// push leaves it, says the same. A claim and a landed claim go only when the landed claim's
     /// publication is the landing of a change that held that claim, so the landed claim still
-    /// names it.
+    /// names it. G1034: a talk goes once it is closed and its tip is older than its window
+    /// ([`Judge::talk_ended`]).
     fn compacted_delete(&self, update: &Update) -> Result<(), String> {
         let index = compact::index_ref(&update.name);
         let records = match self.by_name.get(index.as_str()) {
@@ -618,6 +619,9 @@ impl Judge<'_> {
                 .ok_or_else(|| format!("change {id} has no record"))?;
             return cut_ended(id, &record);
         }
+        if update.name.starts_with(crate::names::TALK) {
+            return self.talk_ended(&update.name, &update.old);
+        }
         let (claim, publication) =
             if let Some(claim) = update.name.strip_prefix(crate::names::INTENT) {
                 let publication = self
@@ -631,6 +635,32 @@ impl Judge<'_> {
             };
         let change = self.trailer(&publication, "Change-Id")?;
         self.cut_landing(&change, Some(claim))
+    }
+
+    /// G1034: the talk `name` at `tip` is closed and its tip is older than the talk window
+    /// (`crate::talk::compact::window`) of the config this host reads, so it may be compacted.
+    fn talk_ended(&self, name: &str, tip: &str) -> Result<(), String> {
+        let shape = crate::talk::shapes(self.git, &[(name.to_owned(), tip.to_owned())])?
+            .pop()
+            .ok_or_else(|| format!("{tip} is not a talk"))?;
+        if !shape.closed() {
+            return Err("a talk is compacted only once it is closed".to_owned());
+        }
+        // Spec 05: while main's newest config does not load, the last valid one (`Config::at`).
+        let config = crate::config::Config::load_or_committed(self.git.dir(), self.git)
+            .or_else(|_| crate::config::Config::at(self.git, "HEAD"))?;
+        let window = crate::talk::compact::window(&config);
+        let tips = [tip.to_owned()];
+        let time = crate::talk::compact::tip_times(self.git, &tips)?
+            .remove(tip)
+            .ok_or_else(|| format!("{tip} has no committer time"))?;
+        if time.saturating_add(window) > crate::talk::standing::reader_now() {
+            return Err(format!(
+                "a closed talk is compacted only {} days after its last entry",
+                window / 86_400
+            ));
+        }
+        Ok(())
     }
 
     /// § 10a: change `id` landed and retention cut its chain, so its markers may be compacted.
@@ -672,7 +702,8 @@ impl Judge<'_> {
     /// Each record a shard index update adds: a name of that shard in a compacted namespace,
     /// at its one two-level path (G923), at most [`compact::PUSH_MAX`] of them. A marker's is a
     /// blob of its target; a chain's or a request's is a tree of its target, the record file that
-    /// target holds and its step log ([`compact::logs`]), each as the target has them (G921).
+    /// target holds and its step log ([`compact::logs`]), each as the target has them (G921). A
+    /// talk's also holds each entry its tip holds, at the same path, and only those (G1034).
     fn read_appended(&self, update: &Update) -> Result<Appended, String> {
         let shard = update
             .name
@@ -682,9 +713,10 @@ impl Judge<'_> {
         let mut markers: Vec<(String, String)> = Vec::new();
         let mut kept: BTreeMap<String, (&str, BTreeMap<String, String>)> = BTreeMap::new();
         for (path, blob) in self.index_additions(update)? {
-            let (entry, file) = match path.rsplit_once('/') {
-                Some((entry, file)) if entry.contains('/') => (entry, Some(file)),
-                _ => (path.as_str(), None),
+            // `<hh>/<name>` is an entry; a record's file is below it, a talk's entry two below.
+            let (entry, file) = match path.match_indices('/').nth(1) {
+                Some((at, _)) => (&path[..at], Some(&path[at + 1..])),
+                None => (path.as_str(), None),
             };
             let name = compact::name_of(entry)
                 .filter(|name| compact::path(name) == entry)
@@ -696,7 +728,9 @@ impl Judge<'_> {
             match (compact::record_file(&name), file) {
                 (None, None) => markers.push((name, blob)),
                 (Some(record), Some(file))
-                    if [compact::TARGET_FILE, record, compact::LOG_FILE].contains(&file) =>
+                    if [compact::TARGET_FILE, record, compact::LOG_FILE].contains(&file)
+                        || (name.starts_with(crate::names::TALK)
+                            && crate::talk::entry_name(file).is_some()) =>
                 {
                     kept.entry(name)
                         .or_insert_with(|| (record, BTreeMap::new()))
@@ -716,18 +750,23 @@ impl Judge<'_> {
         let mut blobs: Vec<String> = markers.iter().map(|(_, blob)| blob.clone()).collect();
         let mut held = Vec::new();
         for (name, (file, files)) in &kept {
-            let (Some(target), Some(record), Some(step), 3) = (
+            let entries: BTreeMap<&str, &str> = files
+                .iter()
+                .filter(|(file, _)| crate::talk::entry_name(file).is_some())
+                .map(|(file, blob)| (file.as_str(), blob.as_str()))
+                .collect();
+            let (Some(target), Some(record), Some(step), true) = (
                 files.get(compact::TARGET_FILE),
                 files.get(*file),
                 files.get(compact::LOG_FILE),
-                files.len(),
+                files.len() == 3 + entries.len(),
             ) else {
                 return Err(format!(
-                    "the record of {name} holds its target, its {file} and its log, and only them"
+                    "the record of {name} holds its target, its {file}, its log and a talk's entries, and only them"
                 ));
             };
             blobs.push(target.clone());
-            held.push((name, file, target, record, step));
+            held.push((name, file, target, record, step, entries));
         }
         let targets = compact::read_blobs(self.git, &blobs)?;
         let target_of = |name: &str, blob: &str| {
@@ -742,12 +781,35 @@ impl Judge<'_> {
         let mut wanted = Vec::new();
         let mut steps = Vec::new();
         let mut step_blobs = Vec::new();
-        for (name, file, target, _, step) in &held {
+        let mut talks = Vec::new();
+        for (name, file, target, _, step, entries) in &held {
             let target = target_of(name, target)?;
             wanted.push(format!("{target}:{file}"));
             steps.push(target.clone());
             step_blobs.push((*step).clone());
+            if name.starts_with(crate::names::TALK) {
+                talks.push(((*name).clone(), target.clone(), entries));
+            }
             records.insert((*name).clone(), target);
+        }
+        // G1034: a talk's record holds the entries its tip holds, each at its path, and no other.
+        let tips: Vec<(String, String)> = talks
+            .iter()
+            .map(|(name, target, _)| (name.clone(), target.clone()))
+            .collect();
+        for (shape, (name, target, entries)) in
+            crate::talk::shapes(self.git, &tips)?.iter().zip(&talks)
+        {
+            let holds: BTreeMap<&str, &str> = shape
+                .entries
+                .iter()
+                .map(|entry| (entry.path.as_str(), entry.blob.as_str()))
+                .collect();
+            if holds != **entries {
+                return Err(format!(
+                    "the record of {name} does not hold the entries {target} holds"
+                ));
+            }
         }
         let files = self
             .git
@@ -758,7 +820,7 @@ impl Judge<'_> {
             .git
             .objects(&step_blobs)
             .map_err(|error| message(&error))?;
-        for ((((name, _, _, record, _), file), target), written) in
+        for ((((name, _, _, record, _, _), file), target), written) in
             held.iter().zip(files).zip(&steps).zip(written)
         {
             let log = logs.get(target).map(String::as_bytes);

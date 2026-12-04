@@ -53,6 +53,7 @@
 
 mod accept;
 mod backbrief;
+pub(crate) mod compact;
 mod judge;
 mod lander;
 mod open;
@@ -965,6 +966,9 @@ pub struct Talk {
     pub body: Value,
     pub body_blob: String,
     pub entries: Vec<Entry>,
+    /// G1034: the shard commit whose record this talk was read from, once compaction moved it
+    /// off its ref (`compact::kept`); `None` for a talk read at its ref.
+    pub kept: Option<String>,
 }
 
 impl Talk {
@@ -981,12 +985,16 @@ impl Talk {
 
     /// Whether a key signed this talk's root commit (G445). Under `signing = "all"` accept
     /// verified that key; unsigned, under `approvals`, the sender's name is a claim. Each entry
-    /// is one commit on the one before it, so the root is the tip less one per entry.
+    /// is one commit on the one before it, so the root is the tip less one per entry. `None` for
+    /// a talk read from its compacted record ([`Self::kept`]), which keeps no commit (G1034).
     ///
     /// # Errors
     ///
     /// A root commit that cannot be read.
-    pub fn signed(&self, git: &Git) -> Result<bool, String> {
+    pub fn signed(&self, git: &Git) -> Result<Option<bool>, String> {
+        if self.kept.is_some() {
+            return Ok(None);
+        }
         let root = git
             .run(&[
                 "cat-file",
@@ -994,10 +1002,11 @@ impl Talk {
                 &format!("{}~{}", self.tip, self.entries.len()),
             ])
             .map_err(|error| error.message())?;
-        Ok(root
-            .lines()
-            .take_while(|line| !line.is_empty())
-            .any(|line| line.starts_with("gpgsig")))
+        Ok(Some(
+            root.lines()
+                .take_while(|line| !line.is_empty())
+                .any(|line| line.starts_with("gpgsig")),
+        ))
     }
 
     #[must_use]
@@ -1348,6 +1357,127 @@ pub fn read_created(git: &Git, creates: &[(String, String)]) -> Vec<Talk> {
     })
 }
 
+/// The blob of a talk's body and the tree of its entries (none before its first entry), from its
+/// tip's root tree as [`batch`] read it.
+fn root_of(
+    name: &str,
+    tip: &str,
+    root: Option<&(String, Vec<u8>)>,
+) -> Result<(String, Option<String>), String> {
+    let not_a_talk = |why: &str| format!("{name} is not a talk: {why}");
+    let Some(("tree", data)) = root.map(|(kind, data)| (kind.as_str(), data)) else {
+        return Err(not_a_talk("its tip has no tree"));
+    };
+    let files =
+        tree_entries(data, tip.len() / 2).ok_or_else(|| not_a_talk("its tree does not parse"))?;
+    let (mut body, mut list) = (None, None);
+    for (mode, file, oid) in files {
+        match (mode.as_str(), file.as_str()) {
+            ("100644", TALK_FILE) => body = Some(oid),
+            ("40000", ENTRIES_DIR) => list = Some(oid),
+            _ => return Err(not_a_talk(&format!("it holds {file}"))),
+        }
+    }
+    let body = body.ok_or_else(|| not_a_talk(&format!("it holds no {TALK_FILE}")))?;
+    Ok((body, list))
+}
+
+/// The entries of a talk from its `entries` tree as [`batch`] read it; none when it is missing.
+fn entries_of(
+    name: &str,
+    tip: &str,
+    list: Option<&(String, Vec<u8>)>,
+) -> Result<Vec<Entry>, String> {
+    let data = list.map(|(_, data)| data.as_slice()).unwrap_or_default();
+    let mut entries = Vec::new();
+    for (_, file, blob) in tree_entries(data, tip.len() / 2)
+        .ok_or_else(|| format!("{name}: its {ENTRIES_DIR} tree does not parse"))?
+    {
+        let path = format!("{ENTRIES_DIR}/{file}");
+        let (_, kind) =
+            entry_name(&path).ok_or_else(|| format!("{name} holds {path}, which no talk holds"))?;
+        entries.push(Entry {
+            kind: kind.to_owned(),
+            path,
+            blob,
+        });
+    }
+    Ok(entries)
+}
+
+/// G1034 (BACKLOG 468): a talk as its trees alone hold it, read with no blob, so a store that
+/// fetched its chain with no blobs (a runner) reads it: the blob of its body and its entries.
+#[derive(Clone, Debug)]
+pub struct Shape {
+    pub name: String,
+    pub tip: String,
+    pub body_blob: String,
+    pub entries: Vec<Entry>,
+}
+
+impl Shape {
+    /// Closed as [`Talk::closed`] judges it, from its entries alone: only a discovery talk takes
+    /// an answer (`judge::answer`), so an answer entry is a discovery talk's.
+    #[must_use]
+    pub fn closed(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| matches!(entry.kind.as_str(), "close" | "answer"))
+    }
+}
+
+/// G1034: the [`Shape`] of each talk at these refs and tips, by two `git cat-file --batch` calls
+/// that read trees only, whatever their count.
+///
+/// # Errors
+///
+/// A tip that is not a talk's, or a git fault.
+pub(crate) fn shapes(git: &Git, refs: &[(String, String)]) -> Result<Vec<Shape>, String> {
+    shapes_each(git, refs)?.into_iter().collect()
+}
+
+/// [`shapes`], each talk's on its own: a tip that does not read as a talk is that talk's error.
+///
+/// # Errors
+///
+/// A git fault.
+pub(crate) fn shapes_each(
+    git: &Git,
+    refs: &[(String, String)],
+) -> Result<Vec<Result<Shape, String>>, String> {
+    let roots: Vec<String> = refs
+        .iter()
+        .map(|(_, tip)| format!("{tip}^{{tree}}"))
+        .collect();
+    let mut found = Vec::with_capacity(refs.len());
+    let mut lists = Vec::new();
+    for ((name, tip), root) in refs.iter().zip(batch(git, &roots)?) {
+        let read = root_of(name, tip, root.as_ref());
+        if let Ok((_, Some(list))) = &read {
+            lists.push(list.clone());
+        }
+        found.push(read);
+    }
+    let mut objects = batch(git, &lists)?.into_iter();
+    Ok(refs
+        .iter()
+        .zip(found)
+        .map(|((name, tip), read)| {
+            let (body_blob, list) = read?;
+            let entries = match list {
+                Some(_) => entries_of(name, tip, objects.next().flatten().as_ref())?,
+                None => Vec::new(),
+            };
+            Ok(Shape {
+                name: name.clone(),
+                tip: tip.clone(),
+                body_blob,
+                entries,
+            })
+        })
+        .collect())
+}
+
 /// The talks at these refs and tips, by two `git cat-file --batch` calls whatever their count.
 fn read_all(git: &Git, refs: &[(String, String)]) -> Result<Vec<Talk>, String> {
     let roots: Vec<String> = refs
@@ -1357,31 +1487,16 @@ fn read_all(git: &Git, refs: &[(String, String)]) -> Result<Vec<Talk>, String> {
     let mut shapes = Vec::with_capacity(refs.len());
     let mut wanted = Vec::new();
     for ((name, tip), root) in refs.iter().zip(batch(git, &roots)?) {
-        let not_a_talk = |why: &str| format!("{name} is not a talk: {why}");
-        let hash_len = tip.len() / 2;
-        let Some(("tree", data)) = root.as_ref().map(|(kind, data)| (kind.as_str(), data)) else {
-            return Err(not_a_talk("its tip has no tree"));
-        };
-        let entries =
-            tree_entries(data, hash_len).ok_or_else(|| not_a_talk("its tree does not parse"))?;
-        let (mut body, mut list) = (None, None);
-        for (mode, file, oid) in entries {
-            match (mode.as_str(), file.as_str()) {
-                ("100644", TALK_FILE) => body = Some(oid),
-                ("40000", ENTRIES_DIR) => list = Some(oid),
-                _ => return Err(not_a_talk(&format!("it holds {file}"))),
-            }
-        }
-        let body = body.ok_or_else(|| not_a_talk(&format!("it holds no {TALK_FILE}")))?;
+        let (body, list) = root_of(name, tip, root.as_ref())?;
         wanted.push(body.clone());
         if let Some(list) = &list {
             wanted.push(list.clone());
         }
-        shapes.push((body, list, hash_len));
+        shapes.push((body, list));
     }
     let mut objects = batch(git, &wanted)?.into_iter();
     let mut talks = Vec::with_capacity(refs.len());
-    for ((name, tip), (body_blob, list, hash_len)) in refs.iter().zip(shapes) {
+    for ((name, tip), (body_blob, list)) in refs.iter().zip(shapes) {
         let (who, id) = name
             .strip_prefix(TALK_PREFIX)
             .and_then(|rest| rest.split_once('/'))
@@ -1393,26 +1508,11 @@ fn read_all(git: &Git, refs: &[(String, String)]) -> Result<Vec<Talk>, String> {
             .unwrap_or_default();
         let body = serde_json::from_slice(&text)
             .map_err(|error| format!("{name}: {TALK_FILE} is not JSON: {error}"))?;
-        let mut entries = Vec::new();
-        if list.is_some() {
-            let data = objects
-                .next()
-                .flatten()
-                .map(|(_, data)| data)
-                .unwrap_or_default();
-            for (_, file, blob) in tree_entries(&data, hash_len)
-                .ok_or_else(|| format!("{name}: its {ENTRIES_DIR} tree does not parse"))?
-            {
-                let path = format!("{ENTRIES_DIR}/{file}");
-                let (_, kind) = entry_name(&path)
-                    .ok_or_else(|| format!("{name} holds {path}, which no talk holds"))?;
-                entries.push(Entry {
-                    kind: kind.to_owned(),
-                    path,
-                    blob,
-                });
-            }
-        }
+        let entries = if list.is_some() {
+            entries_of(name, tip, objects.next().flatten().as_ref())?
+        } else {
+            Vec::new()
+        };
         talks.push(Talk {
             name: name.clone(),
             id: id.to_owned(),
@@ -1421,6 +1521,7 @@ fn read_all(git: &Git, refs: &[(String, String)]) -> Result<Vec<Talk>, String> {
             body,
             body_blob,
             entries,
+            kept: None,
         });
     }
     Ok(talks)
