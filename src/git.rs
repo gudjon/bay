@@ -230,6 +230,21 @@ fn origin_down(common: &Path) -> bool {
     }
 }
 
+/// BACKLOG 290: the words of a call its origin (`routed`) never answered, `None` for any other
+/// answer.
+fn unreached_by(routed: bool, output: &Result<Output, GitError>) -> Option<String> {
+    match output {
+        Ok(failed)
+            if routed
+                && !failed.status.success()
+                && never_connected(&String::from_utf8_lossy(&failed.stderr)) =>
+        {
+            Some(String::from_utf8_lossy(&failed.stderr).into_owned())
+        }
+        _ => None,
+    }
+}
+
 /// BACKLOG 290: whether a call's answer says it reached no host ([`HOST_UNREACHED`]), so the
 /// remote took nothing.
 fn never_connected(stderr: &str) -> bool {
@@ -1440,6 +1455,17 @@ impl Git {
         output
     }
 
+    /// G617, G618: a push, landed or not, may have changed what the remote holds, so no sweep
+    /// that began before it ends serves a status read, unless the store holds what it sent.
+    fn note_push(&self, args: &[&str], output: &Result<Output, GitError>) {
+        if args.first() == Some(&"push")
+            && let Some(common) = self.store_dir()
+        {
+            let ok = output.as_ref().is_ok_and(|output| output.status.success());
+            crate::sweep::pushed(&common, crate::live::unix_now(), &args[1..], ok);
+        }
+    }
+
     /// [`Self::output`]'s run. G104b: when a read that names its objects finds one absent from a
     /// partial clone, those objects are fetched by name from the promisor remote and the read
     /// runs once more; a failed fetch leaves the first answer, which says what is missing.
@@ -1495,15 +1521,7 @@ impl Git {
         record_time(args, first);
         // BACKLOG 290: a call its origin never answered goes to the hosted remote while the
         // origin works through it, within what is left of the process's deadline.
-        let unreached = match (&routed, &output) {
-            (Some(_), Ok(failed))
-                if !failed.status.success()
-                    && never_connected(&String::from_utf8_lossy(&failed.stderr)) =>
-            {
-                Some(String::from_utf8_lossy(&failed.stderr).into_owned())
-            }
-            _ => None,
-        };
+        let unreached = unreached_by(routed.is_some(), &output);
         record_tier(args, routed.is_some(), unreached.is_none(), first);
         let past = match (&routed, &unreached) {
             (Some(route), Some(why)) => Some(self.past_origin(route, why)),
@@ -1534,14 +1552,7 @@ impl Git {
         {
             crate::fetch_bound::learn(common, args, asked, ended);
         }
-        // G617, G618: a push, landed or not, may have changed what the remote holds, so no sweep
-        // that began before it ends serves a status read, unless the store holds what it sent.
-        if args.first() == Some(&"push")
-            && let Some(common) = self.store_dir()
-        {
-            let ok = output.as_ref().is_ok_and(|output| output.status.success());
-            crate::sweep::pushed(&common, crate::live::unix_now(), &args[1..], ok);
-        }
+        self.note_push(args, &output);
         let mut output = output?;
         if self.lazy_fetch {
             return Ok(output);

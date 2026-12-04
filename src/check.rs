@@ -2027,23 +2027,10 @@ fn run_once(
             (&mut *hooks.beat, limits.heartbeat),
         )?,
     };
-    // G1037: the listing is part of the tree an adapter reads, so its time is in G906's.
-    let listing = if not_run.is_none() {
-        write_listing(git, entry, candidate, &dir)
-    } else {
-        None
-    };
-    // G906: the time bay spent writing the check's files, apart from the check's own seconds
-    // in its record, so a journal shows what a faster tree could save on each box.
-    if not_run.is_none() {
-        eprintln!(
-            "bay: check {} on {} tree made in {:.1}s ({})",
-            entry.id,
-            short(candidate.commit),
-            making.elapsed().as_secs_f64(),
-            tree_kind(entry, candidate),
-        );
-    }
+    let listing = not_run
+        .is_none()
+        .then(|| tree_made(git, entry, candidate, &dir, making))
+        .flatten();
     // G267: a check that reads history gets it through a repository of its own run, which
     // borrows the store's objects and is removed with the scratch.
     let history = if not_run.is_none() && entry.reads_history() {
@@ -2734,6 +2721,28 @@ fn request(
     request
 }
 
+/// G906: the time bay spent writing the check's files (`making` is when it began), apart from the
+/// check's own seconds in its record, so a journal shows what a faster tree could save on each
+/// box. G1037: the listing is part of the tree an adapter reads, so it is written first and its
+/// time is in that line. The listing's path ([`write_listing`]).
+fn tree_made(
+    git: &Git,
+    entry: &CheckEntry,
+    candidate: &Candidate,
+    dir: &Path,
+    making: Instant,
+) -> Option<PathBuf> {
+    let listing = write_listing(git, entry, candidate, dir);
+    eprintln!(
+        "bay: check {} on {} tree made in {:.1}s ({})",
+        entry.id,
+        short(candidate.commit),
+        making.elapsed().as_secs_f64(),
+        tree_kind(entry, candidate),
+    );
+    listing
+}
+
 /// G1037 (a measurement, 2026-12-03: a check whose tree is the whole repository spent 23-33 s of
 /// each run hashing its 53,000 files to prove them the candidate's, about 10,000 s a day on one
 /// box's runners, where bay made the tree in 1-3 s): the entries the check's tree holds, with
@@ -2747,7 +2756,7 @@ fn write_listing(
     dir: &Path,
 ) -> Option<PathBuf> {
     let kept = entry.materialized(candidate.changed_paths);
-    let deadline = Instant::now() + Duration::from_secs(entry.materialize_timeout_s.0);
+    let (deadline, _) = materialize_deadline(entry.materialize_timeout_s.0, None);
     let listed =
         crate::materialize::listing(git, candidate.commit, kept.as_deref(), deadline).ok()?;
     let path = dir.join("listing");

@@ -43,11 +43,11 @@ fn a_runner_names_only_the_operation_whose_lease_it_holds() {
     });
     let a = held.executor("exec-a", PRODUCER);
     let b = held.executor("exec-b", OTHER_PRODUCER);
-    let head = held.queue("head", "src");
-    let op_id = format!("{head}.1");
+    let change = held.queue("head", "src");
+    let op_id = format!("{change}.1");
     let runner_a = held.spawn(&a);
     held.wait_held();
-    wait_lease_names(&held.remote, &head, std::slice::from_ref(&op_id));
+    wait_lease_names(&held.remote, &change, std::slice::from_ref(&op_id));
 
     // WHEN runner A's check runs past a heartbeat
     // THEN A's presence names the head, whose lease it holds

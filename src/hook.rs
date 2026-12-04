@@ -429,6 +429,10 @@ fn holds_claim(record: &crate::change::ChangeRecord, claim: &str) -> bool {
 /// The records one shard index update adds: compacted name to the target it records.
 type Appended = Rc<HashMap<String, String>>;
 
+/// Each kept record a shard index update adds, by name: its record file's name and each file's
+/// blob by its name ([`Judge::read_appended`]).
+type KeptRecords = BTreeMap<String, (&'static str, BTreeMap<String, String>)>;
+
 /// G921: change `id` of `record` ended, landed or abandoned, and retention cut its chain, so its
 /// chain and its request may move into their shard indexes.
 fn cut_ended(id: &str, record: &crate::change::ChangeRecord) -> Result<(), String> {
@@ -699,19 +703,17 @@ impl Judge<'_> {
         read
     }
 
-    /// Each record a shard index update adds: a name of that shard in a compacted namespace,
-    /// at its one two-level path (G923), at most [`compact::PUSH_MAX`] of them. A marker's is a
-    /// blob of its target; a chain's or a request's is a tree of its target, the record file that
-    /// target holds and its step log ([`compact::logs`]), each as the target has them (G921). A
-    /// talk's also holds each entry its tip holds, at the same path, and only those (G1034).
-    fn read_appended(&self, update: &Update) -> Result<Appended, String> {
-        let shard = update
-            .name
-            .strip_prefix(compact::INDEX_PREFIX)
-            .ok_or("is not a shard index")?;
+    /// The records `update` adds to its shard's index (`shard`): each marker's name and blob,
+    /// and each kept record's file and its files by name. A path that is not a compacted name of
+    /// the shard at its path, or a file its record does not hold, refuses the update.
+    fn additions_of(
+        &self,
+        update: &Update,
+        shard: &str,
+    ) -> Result<(Vec<(String, String)>, KeptRecords), String> {
         let stranger = |path: &str| format!("{path} is not a compacted name of shard {shard}");
         let mut markers: Vec<(String, String)> = Vec::new();
-        let mut kept: BTreeMap<String, (&str, BTreeMap<String, String>)> = BTreeMap::new();
+        let mut kept: KeptRecords = BTreeMap::new();
         for (path, blob) in self.index_additions(update)? {
             // `<hh>/<name>` is an entry; a record's file is below it, a talk's entry two below.
             let (entry, file) = match path.match_indices('/').nth(1) {
@@ -740,6 +742,43 @@ impl Judge<'_> {
                 _ => return Err(stranger(&path)),
             }
         }
+        Ok((markers, kept))
+    }
+
+    /// G1034: a talk's record holds the entries its tip holds, each at its path, and no other.
+    fn talks_hold(&self, talks: &[(String, String, &BTreeMap<&str, &str>)]) -> Result<(), String> {
+        let tips: Vec<(String, String)> = talks
+            .iter()
+            .map(|(name, target, _)| (name.clone(), target.clone()))
+            .collect();
+        for (shape, (name, target, entries)) in
+            crate::talk::shapes(self.git, &tips)?.iter().zip(talks)
+        {
+            let holds: BTreeMap<&str, &str> = shape
+                .entries
+                .iter()
+                .map(|entry| (entry.path.as_str(), entry.blob.as_str()))
+                .collect();
+            if holds != **entries {
+                return Err(format!(
+                    "the record of {name} does not hold the entries {target} holds"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Each record a shard index update adds: a name of that shard in a compacted namespace,
+    /// at its one two-level path (G923), at most [`compact::PUSH_MAX`] of them. A marker's is a
+    /// blob of its target; a chain's or a request's is a tree of its target, the record file that
+    /// target holds and its step log ([`compact::logs`]), each as the target has them (G921). A
+    /// talk's also holds each entry its tip holds, at the same path, and only those (G1034).
+    fn read_appended(&self, update: &Update) -> Result<Appended, String> {
+        let shard = update
+            .name
+            .strip_prefix(compact::INDEX_PREFIX)
+            .ok_or("is not a shard index")?;
+        let (markers, kept) = self.additions_of(update, shard)?;
         if markers.len() + kept.len() > compact::PUSH_MAX {
             return Err(format!(
                 "a shard index takes at most {} records per push",
@@ -792,25 +831,7 @@ impl Judge<'_> {
             }
             records.insert((*name).clone(), target);
         }
-        // G1034: a talk's record holds the entries its tip holds, each at its path, and no other.
-        let tips: Vec<(String, String)> = talks
-            .iter()
-            .map(|(name, target, _)| (name.clone(), target.clone()))
-            .collect();
-        for (shape, (name, target, entries)) in
-            crate::talk::shapes(self.git, &tips)?.iter().zip(&talks)
-        {
-            let holds: BTreeMap<&str, &str> = shape
-                .entries
-                .iter()
-                .map(|entry| (entry.path.as_str(), entry.blob.as_str()))
-                .collect();
-            if holds != **entries {
-                return Err(format!(
-                    "the record of {name} does not hold the entries {target} holds"
-                ));
-            }
-        }
+        self.talks_hold(&talks)?;
         let files = self
             .git
             .object_ids(&wanted)

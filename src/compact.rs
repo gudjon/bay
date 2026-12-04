@@ -464,6 +464,23 @@ fn names_of(id: &str, record: &ChangeRecord) -> Vec<String> {
     names
 }
 
+/// G1034: the closed talks past their window, which move with the cut changes. A read of the
+/// talks that fails moves no talk and says why, and the cut changes move all the same.
+fn movable_talks(
+    repo: &Repo,
+    remote: &HashMap<String, String>,
+) -> (Vec<(String, String)>, Option<String>) {
+    match crate::talk::compact::movable(
+        repo,
+        remote,
+        crate::talk::standing::reader_now(),
+        state_file(repo, "compaction-talks").as_deref(),
+    ) {
+        Ok(talks) => (talks, None),
+        Err(error) => (Vec::new(), Some(format!("no talk moved: {error}"))),
+    }
+}
+
 /// The refs of the changes in `cut` the remote lists that may move now by the listing alone: a
 /// chain only once the remote holds no other ref of its change, and only at the head its record
 /// was read at (a chain that moved on since waits for a pass that reads it again). BACKLOG 397: an
@@ -1196,17 +1213,7 @@ pub fn run(
         .collect();
     let remote = &over.remote;
     let now = crate::live::unix_now();
-    // G1034: the closed talks past their window move with the cut changes. A read of the talks
-    // that fails moves no talk and is reported, and the cut changes move all the same.
-    let (talks, unread) = match crate::talk::compact::movable(
-        repo,
-        remote,
-        crate::talk::standing::reader_now(),
-        state_file(repo, "compaction-talks").as_deref(),
-    ) {
-        Ok(talks) => (talks, None),
-        Err(error) => (Vec::new(), Some(format!("no talk moved: {error}"))),
-    };
+    let (talks, unread) = movable_talks(repo, remote);
     if cut.is_empty() && talks.is_empty() {
         return unmoved(unread);
     }

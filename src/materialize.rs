@@ -708,8 +708,8 @@ fn keep_mark(mark: &Path, commit: &str) {
         return;
     }
     let part = mark.with_extension(format!("{}.part", std::process::id()));
-    let kept =
-        std::fs::write(&part, format!("{commit}\n")).and_then(|()| std::fs::rename(&part, mark));
+    let kept = std::fs::write(&part, format!("{commit}\n"))
+        .and_then(|()| crate::durable::rename(&part, mark));
     if kept.is_err() {
         let _ = std::fs::remove_file(&part);
     }
