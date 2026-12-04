@@ -23,7 +23,7 @@ const POST: &str = "\n[[check]]\nid = \"suite\"\nenvironment = \"local\"\nstage 
 /// Main red on `suite`. While `src/bad.rs` exists, a run asked about that file, or asked to
 /// run `t1` again, fails `t1`; any other run selects `t2` alone, and passes. Main's tip then
 /// lands a file outside the check's paths, so a run on main's own diff selects no failing unit.
-fn red_main() -> (TestBox, PathBuf) {
+pub(crate) fn red_main() -> (TestBox, PathBuf) {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let failing = passing_result(1).replace("\\\"pass\\\"", "\\\"product_failure\\\"");
@@ -65,7 +65,13 @@ fn red_main() -> (TestBox, PathBuf) {
     (test_box, repo)
 }
 
-fn edited(test_box: &TestBox, repo: &Path, intent: &str, dir: &str, file: &str) -> PathBuf {
+pub(crate) fn edited(
+    test_box: &TestBox,
+    repo: &Path,
+    intent: &str,
+    dir: &str,
+    file: &str,
+) -> PathBuf {
     let started = test_box.bay_ok(repo, &["start", intent, "--paths", dir]);
     let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());
     let path = view.join(file);
@@ -75,7 +81,7 @@ fn edited(test_box: &TestBox, repo: &Path, intent: &str, dir: &str, file: &str) 
 }
 
 /// The check main is red on, as `bay status` reads it: null when main is green.
-fn red_of(test_box: &TestBox, repo: &Path) -> serde_json::Value {
+pub(crate) fn red_of(test_box: &TestBox, repo: &Path) -> serde_json::Value {
     test_box.bay_ok(repo, &["status"])["detail"]["red"][0]["check"].clone()
 }
 

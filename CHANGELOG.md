@@ -2,6 +2,9 @@
 
 ## 0.7.78
 
+- A red post check stays red when a change merged on it with a run that passed against its base.
+- Before, the next change on the check's paths was not asked the red's failed units again.
+- Its run then passed on paths that no failed unit read, and the red cleared while the failure stood.
 - A repository can set `[view] refresh_on_conflict = true`. It is off by default.
 - Then the idle wait that tells a session of a `MERGE_CONFLICT` refusal also runs `bay start <change>`.
 - It runs only when the session is idle and the view is the actor's.

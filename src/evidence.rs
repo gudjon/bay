@@ -318,6 +318,20 @@ impl EvidenceRecord {
             .unwrap_or_default()
     }
 
+    /// G677: the record's verdict as an answer on main. A run judged against its base passes
+    /// when each failure was already there ([`EvidenceRecord::baseline_failures`]), so a change
+    /// can merge on a red main. On main those failures still stand, so as an answer there the
+    /// record is a failure. G1045: every reader that judges main by a record reads this, never
+    /// [`EvidenceRecord::verdict`] alone.
+    #[must_use]
+    pub fn verdict_on_main(&self) -> Verdict {
+        if self.baseline_failures().is_empty() {
+            self.verdict
+        } else {
+            Verdict::ProductFailure
+        }
+    }
+
     /// BACKLOG 409: moves the plain passing units (a pass with no reason and no field this
     /// version does not know) into [`PASSED`], all but the slowest [`SLOWEST_KEPT`], when the
     /// record has more than [`COMPACT_ABOVE`] units. Every other unit stays in `units` as it was.

@@ -13720,15 +13720,11 @@ fn answers_of(
     let now = crate::evidence::reader_now();
     // G163: only records from the producers a check lists answer it.
     let records = policy.answering(evidence::counted(git, records, registry)?);
-    // G677: a run judged against its base passes when every failure was already there, which
-    // lets a change merge on a red main; on main, those failures still stand, so as an answer to
-    // the post check it is a failure, and main stays red until a run fails nothing.
+    // G677: main stays red until a run fails nothing (`EvidenceRecord::verdict_on_main`).
     let records: Vec<evidence::EvidenceRecord> = records
         .into_iter()
         .map(|mut record| {
-            if !record.baseline_failures().is_empty() {
-                record.verdict = evidence::Verdict::ProductFailure;
-            }
+            record.verdict = record.verdict_on_main();
             record
         })
         .collect();

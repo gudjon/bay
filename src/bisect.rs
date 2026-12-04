@@ -690,6 +690,13 @@ struct Failing {
 /// the units that failed in `red`'s newest failing record of `id`, read from the records the red
 /// judgement counts at its newest failing landing, and whether that record answered the units
 /// its own run was asked again (G629). Empty when that record names no failing unit.
+///
+/// G1045 (a fleet finding, 2026-12-04: the newest failing landing of a red held one record, the
+/// run before its merge, judged against its base. Its own verdict was a pass, and on main a
+/// failure (G677). The next change on the check's paths was asked none of the red's units. Its
+/// changed-only run passed on paths that no failing unit read, and that pass cleared the red
+/// on main while the failure stood): a record is read by its verdict on main
+/// ([`EvidenceRecord::verdict_on_main`]).
 fn failing(
     git: &Git,
     registry: Option<&Registry>,
@@ -706,7 +713,7 @@ fn failing(
         .filter(|record| {
             record.kind == evidence::KIND_CHECK
                 && record.check == *id
-                && record.verdict == Verdict::ProductFailure
+                && record.verdict_on_main() == Verdict::ProductFailure
         })
         .max_by(|one, other| one.at.cmp(&other.at))
     else {
