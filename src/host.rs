@@ -274,34 +274,72 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
     let slow = test_slow_push(git, dir, &input);
     let started = std::time::Instant::now();
     let (done, judged) = std::sync::mpsc::channel();
-    let dir = dir.to_path_buf();
+    let at = dir.to_path_buf();
     std::thread::spawn(move || {
         if slow {
             std::thread::sleep(bound + std::time::Duration::from_secs(1));
         }
-        let git = Git::new(&dir);
+        let git = Git::new(&at);
+        let judging = std::time::Instant::now();
+        let judged =
+            judge_trunk(&git, &input).and_then(|()| crate::hook::pre_receive(&git, &input));
+        let judge = judging.elapsed();
         // 0.7.0: an origin sends a push its checks pass to its hosted remote before it takes it.
-        let judged = judge_trunk(&git, &input)
-            .and_then(|()| crate::hook::pre_receive(&git, &input))
-            .and_then(|()| {
-                crate::origin::forward(&git, &dir, &input, bound.saturating_sub(started.elapsed()))
-            });
-        let _ = done.send(judged);
+        let (judged, forward) = match judged {
+            Ok(()) => {
+                let forwarding = std::time::Instant::now();
+                let forwarded = crate::origin::forward(
+                    &git,
+                    &at,
+                    &input,
+                    bound.saturating_sub(started.elapsed()),
+                );
+                (forwarded, Some(forwarding.elapsed()))
+            }
+            Err(why) => (Err(why), None),
+        };
+        let _ = done.send((judged, judge, forward));
     });
-    match judged.recv_timeout(bound) {
-        Ok(Ok(())) => 0,
-        Ok(Err(why)) => {
-            eprintln!("bay: {why}");
-            1
-        }
-        Err(_) => {
-            eprintln!(
+    // G1042 (BACKLOG 445; a reading, 2026-12-04: through an origin in `through` mode a seat's push
+    // of two ref families took about 10 s and one of one family about 5 s, and nothing said
+    // whether the origin's judgement or its forward to the hosted remote took the time): the push
+    // leaves one line in the host's own `bay/spent`, with each part's time.
+    let parts = |judge: Option<std::time::Duration>, forward: Option<std::time::Duration>| {
+        serde_json::json!({
+            "judge_ms": judge.map(|spent| spent.as_millis()),
+            "forward_ms": forward.map(|spent| spent.as_millis()),
+        })
+    };
+    let (code, decision, said, parts) = match judged.recv_timeout(bound) {
+        Ok((Ok(()), judge, forward)) => (0, "accepted", None, parts(Some(judge), forward)),
+        Ok((Err(why), judge, forward)) => (
+            1,
+            "refused",
+            Some(format!("bay: {why}")),
+            parts(Some(judge), forward),
+        ),
+        Err(_) => (
+            1,
+            "timeout",
+            Some(format!(
                 "bay: HOOK_TIMEOUT: the hook on main exceeded its {}s bound",
                 bound.as_secs()
-            );
-            1
-        }
+            )),
+            parts(None, None),
+        ),
+    };
+    if let Some(said) = &said {
+        eprintln!("{said}");
     }
+    let output = crate::spent::Output {
+        how: "hook",
+        stdout: 0,
+        stderr: said.as_ref().map_or(0, |said| said.len() + 1),
+        stderr_terminal: false,
+        stale_s: None,
+    };
+    crate::spent::record_parts(dir, "host pre-receive", decision, started, &output, parts);
+    code
 }
 
 /// Fault injection for G35: with `BAY_TEST_HOOK_SLOW_PUSHES=<n>`, the first `n` pushes that

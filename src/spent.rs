@@ -61,6 +61,27 @@ pub fn stale_of(detail: &serde_json::Value) -> Option<u64> {
 /// Records that `command` run in `dir` ended with `decision` and wrote `output`, `began`
 /// being when it began.
 pub fn record(dir: &Path, command: &str, decision: &str, began: Instant, output: &Output) {
+    record_parts(
+        dir,
+        command,
+        decision,
+        began,
+        output,
+        serde_json::Value::Null,
+    );
+}
+
+/// [`record`], and, when `parts` is not null, the line carries it as `parts`: what the command's
+/// own steps took, as it names them. G1042 (BACKLOG 445): a host's `pre-receive` names its own
+/// judgement (`judge_ms`) and its forward to the hosted remote (`forward_ms`).
+pub fn record_parts(
+    dir: &Path,
+    command: &str,
+    decision: &str,
+    began: Instant,
+    output: &Output,
+    parts: serde_json::Value,
+) {
     if off() {
         return;
     }
@@ -94,7 +115,7 @@ pub fn record(dir: &Path, command: &str, decision: &str, began: Instant, output:
         .map(|(tier, spent, count)| json!([tier, spent.as_millis(), count]))
         .collect();
     let now = crate::clock::now_rfc3339();
-    let line = json!({
+    let mut line = json!({
         "at": now,
         "command": command,
         "decision": decision,
@@ -114,6 +135,9 @@ pub fn record(dir: &Path, command: &str, decision: &str, began: Instant, output:
             "stderr_terminal": output.stderr_terminal,
         },
     });
+    if !parts.is_null() {
+        line["parts"] = parts;
+    }
     let day = now.get(..10).unwrap_or("unknown");
     let file = folder.join(format!("{day}.jsonl"));
     let fresh = !file.exists();
@@ -132,10 +156,15 @@ pub fn record(dir: &Path, command: &str, decision: &str, began: Instant, output:
     }
 }
 
-/// The common directory of the store `dir` is in, found with no Git: the nearest `.git`
-/// directory, or the `commondir` a linked worktree's `.git` file leads to.
+/// The common directory of the store `dir` is in, found with no Git: `dir` itself when it is a
+/// repository's own directory, else the nearest `.git` directory, or the `commondir` a linked
+/// worktree's `.git` file leads to. G1042: a host's hook runs in its bare repository (its
+/// `GIT_DIR`), which is its own common directory.
 fn common_of(dir: &Path) -> Option<std::path::PathBuf> {
     let dir = dir.canonicalize().ok()?;
+    if dir.join("HEAD").is_file() && dir.join("objects").is_dir() {
+        return Some(dir);
+    }
     let root = dir.ancestors().find(|root| root.join(".git").exists())?;
     let git = root.join(".git");
     if git.is_dir() {

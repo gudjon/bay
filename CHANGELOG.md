@@ -9,6 +9,10 @@
 - The refresh stops before the view moves when a write reached the view after its checkpoint.
 - It stops too when the session started a turn. The line then says why.
 - Before, the agent read the refusal and ran `bay start` itself in its next turn.
+- An origin's `pre-receive` writes one line in the origin's own `bay/spent` for each push it judges.
+- The line names the time of the judgement (`parts.judge_ms`) and of the forward to the hosted remote (`parts.forward_ms`).
+- It names the forward's push by the refs it sent (`network_by_refs`).
+- Before, nothing told the origin's judgement from its forward.
 
 ## 0.7.77
 

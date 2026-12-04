@@ -14,13 +14,19 @@
 //! line also names that time by the tier each call went to (`network_by_tier`): `origin` when its
 //! store's bay origin served it, `direct` when it went to the store's own remote, and
 //! `origin-down` when it was sent to an origin that never answered (G894's test reads that one).
+//! G1042 (BACKLOG 445; a reading, 2026-12-04: a push through an origin in `through` mode took
+//! about 10 s, and nothing said whether the origin's judgement or its forward took the time): a
+//! push an origin judges leaves one line in the origin's own `bay/spent`, whose `parts` name its
+//! judgement (`judge_ms`) and its forward to the hosted remote (`forward_ms`).
 //!
 //! Guard to mutate: in `src/main.rs`, drop the call of `spent` before the result is rendered, and
 //! no line is written. Mutate `stale_s` to `None` in `spent`, and the `stale_s` test fails. Drop
 //! the `fetch_age_s` arm of `stale_of` in `src/spent.rs`, and the fleet map test fails. Drop the
 //! `PROCESS_FAMILIES` count in `record_time` (`src/git.rs`), and the first test fails. Make
 //! `tier_of` (`src/git.rs`) name every call `direct`, and the origin test fails; name every call
-//! `origin`, and the first test fails.
+//! `origin`, and the first test fails. Drop the call of `record_parts` in `pre_receive_bounded`
+//! (`src/host.rs`), or the bare-repository arm of `common_of` (`src/spent.rs`), and the origin's
+//! judgement test fails.
 
 use crate::support;
 
@@ -142,6 +148,48 @@ fn a_line_counts_the_calls_its_origin_served() {
     assert_eq!(start_line["command"], "start", "{start_line}");
     assert!(tier(start_line, "origin") > 0, "{start_line}");
     assert_eq!(tier(start_line, "origin-down"), 0, "{start_line}");
+}
+
+/// G1042: a push an origin judges records, in the origin, its judgement and its forward apart.
+#[cfg(unix)]
+#[test]
+fn a_push_an_origin_judges_records_its_judgement_and_its_forward_in_the_origin() {
+    let test_box = TestBox::new();
+    // GIVEN a store whose origin sends each push it takes to its hosted remote first
+    let (_, origin, repo) =
+        crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::fleet(&test_box);
+    let before = lines(&origin).len();
+
+    // WHEN a start pushes its change through the origin
+    test_box.bay_ok(&repo, &["start", "CARD-1", "--paths", "src/"]);
+
+    // THEN the origin's own store holds a line for the push it took, with the time of each part
+    let recorded = lines(&origin);
+    let judged: Vec<&Value> = recorded
+        .iter()
+        .skip(before)
+        .filter(|line| line["command"] == "host pre-receive")
+        .collect();
+    assert!(!judged.is_empty(), "{recorded:#?}");
+    for line in &judged {
+        assert_eq!(line["decision"], "accepted", "{line}");
+        assert!(line["parts"]["judge_ms"].is_u64(), "{line}");
+        assert!(line["parts"]["forward_ms"].is_u64(), "{line}");
+        assert_eq!(line["shown"]["as"], "hook", "{line}");
+    }
+    // AND the forward of the change is named by the refs it pushed
+    let forwarded = judged.iter().any(|line| {
+        line["network_by_refs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|call| {
+                call[0]
+                    .as_str()
+                    .is_some_and(|named| named.starts_with("push ") && named.contains("changes"))
+            })
+    });
+    assert!(forwarded, "{judged:#?}");
 }
 
 #[test]
