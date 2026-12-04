@@ -259,6 +259,9 @@ fn checks(
                         // S5: the CPU its processes used, and whether it was carried, not run.
                         "cpu_s": record.cpu_s,
                         "carried": crate::throughput::carried(&record),
+                        // S5: how many units it holds, and how many it reused, not ran.
+                        "units": record.unit_count(),
+                        "units_reused": record.units_reused(),
                     })
                 })
                 .collect();

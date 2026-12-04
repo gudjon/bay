@@ -178,6 +178,7 @@ pub fn flow(repo: &Repo, trunk: &str) -> Result<Value, String> {
         "check_time_s": check_time(&published),
         "cpu_s": cpu_per_landing(&published),
         "carried": carried_runs(&published),
+        "units": reused_units(&published),
         "recent": lately(&published, now),
         "environments": environments(repo, trunk, &chains, &published, now),
         "oldest_live": oldest_live,
@@ -553,6 +554,28 @@ fn carried_runs(published: &[Value]) -> Value {
     }
     let carried = runs.iter().filter(|run| run["carried"] == true).count();
     json!({"runs": runs.len(), "carried": carried})
+}
+
+/// S5 (plan row S5, the tier "test units"): `units` of [`flow`], `{total, reused}`: of the
+/// check records at the last attempt of each landing (`runs[]`) that say how many units they
+/// hold, how many units there are and how many of them were reused from an earlier record
+/// rather than run (`reuse = "units"`, [`crate::evidence::REUSED`]). Null when there are none.
+fn reused_units(published: &[Value]) -> Value {
+    let runs: Vec<&Value> = published
+        .iter()
+        .filter_map(|record| record["checks"].as_array()?.last()?["runs"].as_array())
+        .flatten()
+        .filter(|run| run["units"].is_u64())
+        .collect();
+    if runs.is_empty() {
+        return Value::Null;
+    }
+    let total: u64 = runs.iter().filter_map(|run| run["units"].as_u64()).sum();
+    let reused: u64 = runs
+        .iter()
+        .filter_map(|run| run["units_reused"].as_u64())
+        .sum();
+    json!({"total": total, "reused": reused})
 }
 
 /// `{p50, p90, <count>}` of `values` in seconds, sorted here, `count` naming how many they

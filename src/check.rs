@@ -419,6 +419,10 @@ pub struct Limits {
     /// N-3: what a check with `baseline = "base"` is judged against. `None` judges every check
     /// whole-green, as a run with no base to compare with does (the conformance kit, bisection).
     pub baseline: Option<Baseline>,
+    /// S5 (BACKLOG 447): the counted records a check with `reuse = "units"` is offered groups
+    /// of units from ([`reuse::offer`]): those on the candidate's base tree, and for a post run
+    /// on main's tip those on the tip it last ran on. Empty for a run nothing is offered to.
+    pub reusable: Vec<EvidenceRecord>,
     /// N-17: how many of the candidate's checks run at once (`[runner] parallel_checks`):
     /// 1 runs them one after another, as every run but a candidate's does.
     pub parallel: usize,
@@ -1202,6 +1206,12 @@ struct CheckResult {
     plan: Plan,
     #[serde(default)]
     checks: Vec<ResultUnit>,
+    /// S5: the key of each group of units the adapter ran or reused ([`reuse`]).
+    #[serde(default)]
+    unit_keys: Option<std::collections::BTreeMap<String, String>>,
+    /// S5: the offered groups the adapter did not run, because their key is the offered one.
+    #[serde(default)]
+    reused: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1252,6 +1262,9 @@ struct Judged {
     observed: Option<serde_json::Value>,
     /// G540: the units of the request's `rerun` the result names in `plan.gone`.
     gone: Vec<String>,
+    /// S5: the record's fields of a check with `reuse = "units"`: the result's keys and what it
+    /// reused ([`reuse::judged`]).
+    reuse: Vec<(String, serde_json::Value)>,
 }
 
 /// N-3: the judgement of a failed result past its failing units: its other units, its plan
@@ -1273,6 +1286,7 @@ impl Judged {
             excused: None,
             observed: None,
             gone: Vec::new(),
+            reuse: Vec::new(),
         }
     }
 }
@@ -2042,6 +2056,7 @@ fn run_once(
         None
     };
     let kept = paths_tree(git, entry, candidate, &dir);
+    let offer = reuse::offer(entry, policy, candidate, &limits.reusable);
     let linked = entry.footprint != crate::policy::FootprintMode::Observed;
     let place = Place {
         tree: &tree_dir,
@@ -2057,6 +2072,7 @@ fn run_once(
         listing: listing.as_deref().map(|listing| (listing, linked)),
         stop: &stop,
         tools: limits.sandbox.tools.as_deref(),
+        offer: offer.as_ref(),
     };
     // Items 1 and 2: a check whose footprint is observed has its tree armed before it runs.
     let armed = (not_run.is_none() && entry.footprint == crate::policy::FootprintMode::Observed)
@@ -2156,6 +2172,7 @@ fn evidence(
     if !judged.gone.is_empty() {
         unknown.insert(GONE.to_owned(), json!(judged.gone));
     }
+    unknown.extend(judged.reuse);
     let mut record = EvidenceRecord {
         schema: EVIDENCE_SCHEMA.to_owned(),
         id: run_id(producer, candidate.id, index, run),
@@ -2627,6 +2644,8 @@ struct Place<'a> {
     stop: &'a dyn Fn() -> bool,
     /// The developer tools on macOS ([`Sandbox::tools`]).
     tools: Option<&'a Path>,
+    /// S5: the groups of units a check with `reuse = "units"` may reuse ([`reuse::offer`]).
+    offer: Option<&'a reuse::Offer>,
 }
 
 /// The `bay.check.request/1` bay sends for `entry` on `candidate` (`INTERFACES` § 3). Fields
@@ -2664,6 +2683,11 @@ struct Place<'a> {
 ///   `plan.gone`, never dropping one silently. A result that reports a requested unit neither
 ///   among its `checks` nor in `plan.gone` is `unknown`, whatever its other units say: a run that
 ///   did not answer the failed units never clears the red.
+/// - `reusable` (S5): only for a check with `reuse = "units"`, when the newest record of the
+///   check on the base keys groups of units whose every unit passed: `{"record", "keys":
+///   {<prefix>: <key>}}`. An adapter does not run a group whose key is still the offered one,
+///   and names it in its result's `reused`; bay copies the group's units from that record
+///   ([`reuse::judged`]). Never on a retry, and never a group that holds a unit of `rerun`.
 /// - `retry`: only on a rerun after a `product_failure` that named its failed units (0.6.6,
 ///   `retry_on_failure`): the rerun's number, 1 for the first, with `rerun` the units the run
 ///   before failed. The tree is the one that failed, so an adapter may run `rerun` alone; one
@@ -2699,6 +2723,10 @@ fn request(
     }
     if candidate.retry > 0 {
         request["retry"] = json!(candidate.retry);
+    }
+    // S5: the groups of units the run may reuse, with the key of each.
+    if let Some(offer) = place.offer {
+        request["reusable"] = offer.request();
     }
     // N-18: the tree holds only `changed_paths` (and the entry's `paths`), so an adapter knows
     // that a file absent from it may still be in the candidate.
@@ -3028,7 +3056,7 @@ fn answer(
     if reached_out {
         return outside();
     }
-    judge(&result, entry, candidate)
+    judge(&result, entry, candidate, place.offer)
 }
 
 /// Runs the adapter with `request` on stdin within `timeout`, shows the exchange to
@@ -3179,7 +3207,12 @@ fn overlong_reason(result: &CheckResult) -> Option<Judged> {
     ))
 }
 
-fn judge(result: &CheckResult, entry: &CheckEntry, candidate: &Candidate) -> Judged {
+fn judge(
+    result: &CheckResult,
+    entry: &CheckEntry,
+    candidate: &Candidate,
+    offer: Option<&reuse::Offer>,
+) -> Judged {
     if result.schema != "bay.check.result/1" {
         return Judged::without_units(Verdict::Unknown, Some(format!("schema {}", result.schema)));
     }
@@ -3192,7 +3225,18 @@ fn judge(result: &CheckResult, entry: &CheckEntry, candidate: &Candidate) -> Jud
     if let Some(too_long) = overlong_reason(result) {
         return too_long;
     }
-    let units = recorded_units(result);
+    let mut units = recorded_units(result);
+    // S5: each reused group's units, copied from the offered record, count as the run's.
+    let reused = match reuse::judged(
+        entry,
+        offer,
+        (result.unit_keys.as_ref(), &result.reused),
+        &units,
+    ) {
+        Ok(reused) => reused,
+        Err(why) => return Judged::without_units(Verdict::Unknown, Some(why)),
+    };
+    units.extend(reused.units);
     let failed = units
         .iter()
         .any(|unit| unit.verdict == Verdict::ProductFailure);
@@ -3204,6 +3248,7 @@ fn judge(result: &CheckResult, entry: &CheckEntry, candidate: &Candidate) -> Jud
         .cloned()
         .collect();
     let mut judged = judge_units(result, entry, units, (&required, candidate.retry > 0));
+    judged.reuse = reused.fields.into_iter().collect();
     // G1026: a unit of `may_lack` the result leaves out is gone from this tree as well, so the
     // record answers it for the next candidate that fails it.
     judged.gone = candidate
@@ -3264,6 +3309,7 @@ fn judge_units(
         excused: None,
         observed: None,
         gone: Vec::new(),
+        reuse: Vec::new(),
     };
     let (minimum, floor) = if retry {
         (
@@ -3358,6 +3404,7 @@ fn judge_units(
         excused: None,
         observed: None,
         gone: Vec::new(),
+        reuse: Vec::new(),
     }
 }
 
@@ -3911,6 +3958,7 @@ printf '{"schema":"bay.check.result/1","exercised":{"commit":"%s","tree":"%s"},"
                 hidden: Vec::new(),
                 sandbox,
                 baseline: None,
+                reusable: Vec::new(),
                 parallel: 1,
                 halt: None,
             };
@@ -4020,4 +4068,5 @@ printf '{"schema":"bay.check.result/1","exercised":{"commit":"%s","tree":"%s"},"
 mod materializing;
 
 pub mod observe;
+mod reuse;
 pub mod sandbox;

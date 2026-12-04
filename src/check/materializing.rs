@@ -143,6 +143,7 @@ fn run_with(
         hidden: Vec::new(),
         sandbox: Sandbox::judge("none", Ok(true)),
         baseline: None,
+        reusable: Vec::new(),
         parallel: 1,
         halt: None,
     };

@@ -144,6 +144,18 @@ pub struct Unit {
 /// before.
 pub const BASELINE: &str = "baseline";
 
+/// S5 (BACKLOG 447): the record field of a check with `reuse = "units"` that holds the key its
+/// adapter gave each group of units it ran or reused: `{<prefix>: <64 lower-case hex>}`. A group
+/// is every unit whose id starts with its prefix. Kept in [`EvidenceRecord::unknown`], so it is
+/// signed as written and a record without it reads as before.
+pub const UNIT_KEYS: &str = "unit_keys";
+
+/// S5: the record field that names what a run of a check with `reuse = "units"` did not run:
+/// `{"record": <the offered record's id>, "groups": <n>, "units": <n>}`, the groups it reused
+/// and their units, copied from that record. Kept in [`EvidenceRecord::unknown`]; absent when
+/// the run reused nothing.
+pub const REUSED: &str = "reused";
+
 /// The longest unit `reason` an adapter may send, in bytes of UTF-8 (G240). A longer one makes
 /// the run `infra_failure`; bay never cuts it.
 pub const REASON_MAX_BYTES: usize = 2048;
@@ -394,6 +406,45 @@ impl EvidenceRecord {
             .into_iter()
             .flatten()
             .filter_map(|(prefix, rests)| rests.as_array().map(|rests| (prefix.as_str(), rests)))
+    }
+
+    /// Every unit of the record with its verdict: those in `units`, then the passing units
+    /// kept in [`PASSED`] (BACKLOG 409), each id made again from its prefix and its rest. S5
+    /// reads the groups a record offers from it (`crate::check`).
+    #[must_use]
+    pub fn unit_verdicts(&self) -> Vec<(String, Verdict)> {
+        let mut all: Vec<(String, Verdict)> = self
+            .units
+            .iter()
+            .map(|unit| (unit.id.clone(), unit.verdict))
+            .collect();
+        for (prefix, rests) in self.passed_groups() {
+            all.extend(
+                rests
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(|rest| (format!("{prefix}{rest}"), Verdict::Pass)),
+            );
+        }
+        all
+    }
+
+    /// S5: how many of the record's units its run reused, not ran ([`REUSED`]); 0 when it
+    /// reused none.
+    #[must_use]
+    pub fn units_reused(&self) -> u64 {
+        self.unknown
+            .get(REUSED)
+            .and_then(|reused| reused.get("units"))
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+    }
+
+    /// S5: the key of each group of units the record holds ([`UNIT_KEYS`]). `None` on a record
+    /// without it, and on one whose field is not an object of strings.
+    #[must_use]
+    pub fn unit_keys(&self) -> Option<std::collections::BTreeMap<String, String>> {
+        serde_json::from_value(self.unknown.get(UNIT_KEYS)?.clone()).ok()
     }
 
     /// Whether unit `id` ran in this record: in `units`, whatever its verdict, or among the

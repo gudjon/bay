@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.79
+
+- A check with `reuse = "units"` does not run again the groups of units that passed on the base.
+- Its result keys each group of units (`unit_keys`): a prefix of unit ids, with a 64-hex key.
+- The key covers everything that the units of the group read.
+- The next run's request names `reusable`: the record on the base, and its group keys.
+- It offers only each group whose every unit passed there.
+- The run names in `reused` each group whose key did not change.
+- bay copies the units of that group from the record.
+- Those units count toward `expected_minimum`.
+- A group in `reused` that bay did not offer with that key makes the run `unknown`.
+- A retry is offered no group, and no group that holds a unit of `rerun` is offered.
+- Each run of a terminal record names its `units` and `units_reused`.
+- `bay status` names them for the landings of the window under `detail.flow.units` (`total`, `reused`).
+- Before, each run ran every unit again, also when nothing that the unit reads had changed.
+
 ## 0.7.78
 
 - A red post check stays red when a change merged on it with a run that passed against its base.

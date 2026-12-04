@@ -2041,6 +2041,27 @@ fn run_at(
         }
         evidence::append(git, &writer.name, record)
     };
+    // S5 (BACKLOG 447): a post run on main's tip is offered groups of units from the newest
+    // record of a check with `reuse = "units"` on the landing's first parent or on the tip it
+    // last ran on (`since`); a bisect step and a warm run judge their commit whole.
+    let reusable = if field == "post" && only.checks.iter().any(|entry| entry.reuse.is_some()) {
+        let mut trees = vec![base_tree.clone()];
+        if let Some(since) = since {
+            let since_tree = tree_of(git, since)?;
+            if !trees.contains(&since_tree) {
+                trees.push(since_tree);
+            }
+        }
+        let names: Vec<&str> = trees.iter().map(String::as_str).collect();
+        let registry = Registry::current(git)?;
+        let read: Vec<evidence::EvidenceRecord> = evidence::records_for_many(git, &names)?
+            .into_iter()
+            .flatten()
+            .collect();
+        evidence::counted(git, read, registry.as_ref())?
+    } else {
+        Vec::new()
+    };
     let started = std::time::Instant::now();
     let ran = check::run_all(
         git,
@@ -2074,6 +2095,7 @@ fn run_at(
             sandbox: check::Sandbox::here().of_box(git),
             // Bisection asks whether each commit fails, whole: no base excuses a failure.
             baseline: None,
+            reusable,
             parallel: 1,
             halt: None,
         },

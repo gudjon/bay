@@ -1050,6 +1050,7 @@ fn run_check(
         sandbox: sandbox.clone(),
         // The conformance kit judges one exchange whole: it has no base to compare with.
         baseline: None,
+        reusable: Vec::new(),
         parallel: 1,
         halt: None,
     };

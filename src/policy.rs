@@ -627,6 +627,23 @@ pub struct CheckEntry {
     /// definition digest, and the default is left out of the canonical entry (the G26 vector).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waivable: bool,
+    /// S5 (BACKLOG 447): whether a run may reuse groups of units that passed on an earlier tree.
+    /// `"units"`: the adapter sends a key for each group of units (`unit_keys`), and bay offers
+    /// the next run each group whose every unit passed in the newest record of this check on the
+    /// base, with its key. A group the adapter reports in `reused` is not run: its units are
+    /// copied from that record. The adapter vouches that a key covers everything its units read.
+    /// Judged at the base; `"units"` enters the definition digest, and absent is left out of the
+    /// canonical entry (the G26 vector). Its one value is `"units"`; any other is `POLICY_INVALID`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reuse: Option<Reuse>,
+}
+
+/// A check's `reuse` (S5): what a run may take from an earlier record of the check.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Reuse {
+    /// Groups of units whose key the adapter gave, passed in the base's record.
+    Units,
 }
 
 /// A check's `baseline` (N-3): what a failing unit is compared with.
@@ -2533,6 +2550,7 @@ fn validate_kind(entry: &CheckEntry) -> Result<(), String> {
         ("retry_on_failure", entry.retry_on_failure > 0),
         ("allow_flaky", entry.allow_flaky),
         ("baseline", entry.baseline.is_some()),
+        ("reuse", entry.reuse.is_some()),
     ];
     if let Some((key, _)) = stated.iter().find(|(_, set)| *set) {
         return Err(format!(
@@ -2993,6 +3011,30 @@ mod tests {
         assert!(super::validate_kind(&set).is_ok());
         let approval: CheckEntry = toml::from_str(
             "id = \"a\"\nenvironment = \"people\"\nkind = \"approval\"\nwhen_paths = [\"**\"]\nwaivable = true\n",
+        )
+        .unwrap();
+        assert!(super::validate_kind(&approval).is_err());
+    }
+
+    /// S5: `reuse = "units"` enters the definition digest; absent, it is left out of the
+    /// canonical entry, so a policy without it keeps its digest (the G26 vector). Its one value
+    /// is `"units"`; on an approval check it is invalid.
+    #[test]
+    fn reuse_enters_the_digest_only_when_set() {
+        let text = "id = \"tests\"\nenvironment = \"local\"\ncommand = \"scripts/bay-check\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\n";
+        let plain: CheckEntry = toml::from_str(text).unwrap();
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("reuse").is_none(), "{json}");
+        let set: CheckEntry = toml::from_str(&format!("{text}reuse = \"units\"\n")).unwrap();
+        assert_eq!(serde_json::to_value(&set).unwrap()["reuse"], "units");
+        let ids = BTreeMap::new();
+        assert_ne!(
+            manifest_entry(&plain, &ids).unwrap().definition_digest,
+            manifest_entry(&set, &ids).unwrap().definition_digest
+        );
+        assert!(toml::from_str::<CheckEntry>(&format!("{text}reuse = \"all\"\n")).is_err());
+        let approval: CheckEntry = toml::from_str(
+            "id = \"a\"\nenvironment = \"people\"\nkind = \"approval\"\nwhen_paths = [\"**\"]\nreuse = \"units\"\n",
         )
         .unwrap();
         assert!(super::validate_kind(&approval).is_err());

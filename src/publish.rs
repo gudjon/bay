@@ -10185,6 +10185,7 @@ fn run_policy(
     };
     ctx.step.set("check");
     let baseline = baseline_of(ctx, policy, trunk, &base_tree)?;
+    let reusable = reusable_of(ctx, policy, &base_tree, baseline.as_ref())?;
     // G796: main's move stops the checks of a candidate that can land: never a lane change's,
     // which never lands, nor a check ahead of its turn, which judges a predicted base. G861: a
     // check ahead of its turn stops when it gives way to a head nobody runs ([`HeadWatch`]).
@@ -10263,6 +10264,7 @@ fn run_policy(
                 hidden: hidden_paths(ctx),
                 sandbox: check::Sandbox::here().of_box(git),
                 baseline: baseline.clone(),
+                reusable: reusable.clone(),
                 parallel: ctx.repo.parallel_checks(),
                 halt: halt.clone(),
             },
@@ -10400,6 +10402,29 @@ fn baseline_of(
         commit: trunk.to_owned(),
         records: base_records(ctx, policy, base_tree)?,
     }))
+}
+
+/// S5 (BACKLOG 447): the counted records on the base's tree `base_tree` that a check of
+/// `policy` with `reuse = "units"` is offered groups of units from (`check::Limits::reusable`):
+/// the baseline's records when a check has one, else read as [`baseline_of`] reads them. Empty,
+/// and nothing read, when no check of `policy` reuses.
+///
+/// # Errors
+///
+/// A git fault, an unreadable note, or a class file that cannot be written.
+fn reusable_of(
+    ctx: &Ctx,
+    policy: &policy::Policy,
+    base_tree: &str,
+    baseline: Option<&check::Baseline>,
+) -> Result<Vec<evidence::EvidenceRecord>, String> {
+    if !policy.checks.iter().any(|entry| entry.reuse.is_some()) {
+        return Ok(Vec::new());
+    }
+    match baseline {
+        Some(baseline) => Ok(baseline.records.clone()),
+        None => base_records(ctx, policy, base_tree),
+    }
 }
 
 /// The records on the base's tree `base_tree` that `policy`'s checks count, with the

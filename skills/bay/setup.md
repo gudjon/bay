@@ -198,6 +198,14 @@ would meet before opening it: `bay start <intent> --paths <paths> --dry-run`.
    to a new bay binary only once they end. While it is red, its request names `rerun`: the units that
    failed last. The check's command runs them too, and lists in `plan.gone` each one it no longer has;
    a run that answers neither is `unknown`, not green.
+   A check whose tests fall in groups can say `reuse = "units"`. Its result then keys each group in
+   `unit_keys`: a prefix of unit ids, and a 64-hex key of what the group reads. The next run's request
+   names `reusable`: the record on the base, and the key of each group whose every unit passed there.
+   The command runs only the groups whose key changed, and names the others in `reused`; bay copies
+   their units from that record, and they count toward `expected_minimum`. A group in `reused` that
+   bay did not offer with that key makes the run `unknown`. A retry, and a group that holds a unit of
+   `rerun`, are offered nothing. `bay status` names under `detail.flow.units` how many units ran and
+   how many were reused.
    With `[policy] evidence_reuse = "exact-inputs"`, `footprint = "observed"` on a `[[check]]` lets bay record what each run
    read and listed; a later candidate whose bytes there are the same reuses the result, with no read set declared.
    With `[runner] warm = true`, the runner also runs such checks once on main's newest tip, so a change runs only the
