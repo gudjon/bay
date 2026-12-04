@@ -345,9 +345,12 @@ fn the_host_takes_a_new_talk_only_in_its_one_shape() {
     let name = talk_ref("agent-b", &id);
     let root = case.host_tip(&name).unwrap();
 
-    // Nothing deletes a talk.
+    // Nothing deletes a talk but its compaction once it is closed and past its window (G1034).
     let stderr = case.refused(&case.a, &format!(":{name}"));
-    assert!(stderr.contains("a talk is never deleted"), "{stderr}");
+    assert!(
+        stderr.contains("is never deleted, except by its compaction"),
+        "{stderr}"
+    );
     assert_eq!(case.host_tip(&name).as_deref(), Some(root.as_str()));
 
     let (code, dry) = send(&case, "Tag the next release", &follow_up, &["--dry-run"]);
