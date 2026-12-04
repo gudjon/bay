@@ -800,8 +800,13 @@ impl Judge<'_> {
                 files.get(compact::LOG_FILE),
                 files.len() == 3 + entries.len(),
             ) else {
+                let rest = if name.starts_with(crate::names::TALK) {
+                    ", its log and its entries"
+                } else {
+                    " and its log"
+                };
                 return Err(format!(
-                    "the record of {name} holds its target, its {file}, its log and a talk's entries, and only them"
+                    "the record of {name} holds its target, its {file}{rest}, and only them"
                 ));
             };
             blobs.push(target.clone());

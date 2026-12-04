@@ -18,17 +18,24 @@ use serde_json::Value;
 use support::queued::{Check, Held, OTHER_PRODUCER, finished, host};
 use support::{PRODUCER, wait_lease_names};
 
-/// The presence record the remote holds for runner `name`.
-fn presence(held: &Held, name: &str) -> Value {
+/// The presence record the remote holds for runner `name`, `None` before the runner wrote one.
+fn presence(held: &Held, name: &str) -> Option<Value> {
     let commit = held.test_box.git_bare(
         &held.remote,
-        &["rev-parse", &format!("refs/bay/executor/{name}")],
+        &[
+            "for-each-ref",
+            "--format=%(objectname)",
+            &format!("refs/bay/executor/{name}"),
+        ],
     );
+    if commit.is_empty() {
+        return None;
+    }
     let text = held.test_box.git_bare(
         &held.remote,
         &["cat-file", "blob", &format!("{commit}:presence.json")],
     );
-    serde_json::from_str(&text).unwrap()
+    Some(serde_json::from_str(&text).unwrap())
 }
 
 #[test]
@@ -53,13 +60,17 @@ fn a_runner_names_only_the_operation_whose_lease_it_holds() {
     // THEN A's presence names the head, whose lease it holds
     let start = Instant::now();
     loop {
+        // A's presence may come only with its first heartbeat after it took the lease.
         let record = presence(&held, "exec-a");
-        if record["holding"] == op_id.as_str() {
+        if record
+            .as_ref()
+            .is_some_and(|record| record["holding"] == op_id.as_str())
+        {
             break;
         }
         assert!(
             start.elapsed() < Duration::from_secs(60),
-            "runner A never named the head it holds: {record}"
+            "runner A never named the head it holds: {record:?}"
         );
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -69,7 +80,7 @@ fn a_runner_names_only_the_operation_whose_lease_it_holds() {
 
     // THEN B's presence names no operation: B holds no lease (post work, if a heartbeat passed
     // in it, is named `post`)
-    let record = presence(&held, "exec-b");
+    let record = presence(&held, "exec-b").expect("runner B's pass writes its presence");
     assert!(
         record["holding"].is_null() || record["holding"] == "post",
         "runner B named an operation it does not hold: {record} {pass}"
