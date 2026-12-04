@@ -19,11 +19,15 @@
 - A runner, and an origin that serves, start each line they write to a log file with its UTC time.
 - A log file is a file that the process's stderr goes to, as a service's log is.
 - Through a terminal or a pipe, the lines do not change.
-- Before, no line in a runner's log had a time, so a reader could not tell a live check from a stall.
-- When a batch fails and the head searches it, `bay status` of the head names the step of the search (`operation.bisect`).
-- It names the size of the batch (`of`), the prefix that the check covers (`prefix`), the steps done (`done`) and the most checks left (`left`).
+- Before, no line in a runner's log had a time.
+- So a reader could not tell a live check from a stall.
+- When a batch fails, the head searches it.
+- Then `bay status` of the head names the step of the search (`operation.bisect`).
+- It names the size of the batch (`of`) and the prefix that the check covers (`prefix`).
+- It names the steps done (`done`) and the most checks left (`left`).
 - The sentence of the change says the same. A `taken` row of `bay queue` names the step too.
-- Before, a read showed only that the head was being checked, so a search of an hour looked like a check that stopped.
+- Before, a read showed only that the head was being checked.
+- So a search of an hour looked like a check that stopped.
 
 ## 0.7.77
 
