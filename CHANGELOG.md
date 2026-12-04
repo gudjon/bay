@@ -27,6 +27,9 @@
 - The host takes the delete of a talk's ref only with its whole record in the same push, only for a closed talk, and only past its window.
 - `bay talk --show` reads a talk from its shard when no ref holds it: `kept` names the shard commit, and `signed` is null.
 - Before, no talk left the remote, and every fetch and push listed each one.
+- An idle runner pass ends a change as landed when its record is still live, its newest operation was refused `CHANGE_ALREADY_MERGED`, and main holds its publication.
+- The operation of the revision that landed, if the change has one, is published, and retention can then cut the change.
+- Before, such a change stayed `ready`: no runner visits a blocked operation, so nothing ended it.
 
 ## 0.7.76
 

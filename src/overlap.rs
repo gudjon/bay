@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use serde_json::{Value, json};
 
-use crate::change::{Chain, ChangeState, HeldChain};
+use crate::change::{Chain, ChangeRecord, ChangeState, HeldChain};
 use crate::repo::Repo;
 
 /// The live changes other than `id` this repository holds whose declared paths overlap
@@ -94,14 +94,15 @@ pub fn counts_live<S: std::hash::BuildHasher>(
     held: &HeldChain,
     landed: &HashMap<String, String, S>,
 ) -> bool {
-    !held.record.ended() && !landed.contains_key(&held.id) && !refused_as_merged(held)
+    !held.record.ended() && !landed.contains_key(&held.id) && !refused_as_merged(&held.record)
 }
 
 /// G701 (a fleet finding, 2026-11-12: `bay status` named a change merged 15 days before as the
 /// oldest live one): a change whose newest operation was refused `CHANGE_ALREADY_MERGED` is on
-/// main, though its chain never recorded the landing; it is not live.
-fn refused_as_merged(held: &HeldChain) -> bool {
-    held.record
+/// main, though its chain never recorded the landing; it is not live. BACKLOG 469: a runner's
+/// idle pass ends such a change as landed ([`crate::publish::end_merged`]).
+pub(crate) fn refused_as_merged(record: &ChangeRecord) -> bool {
+    record
         .operations
         .last()
         .and_then(|op| op.outcome.as_deref())

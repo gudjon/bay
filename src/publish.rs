@@ -12658,30 +12658,7 @@ fn scanned(ctx: &mut Ctx, trunk: &str, revision: &str) -> Result<Option<BayResul
         )?;
         ctx.push_chain();
     }
-    // G790 (a fleet finding, 2026-11-19): another revision of the change is on trunk, so the
-    // change has ended, but its record stayed `ready`. Every reader counted it live, and each
-    // later visit refused it again and wrote one more receipt (133 on one change in three
-    // weeks). The record ends as landed, with the revision that did land published.
-    if ctx.record.state.is_live() {
-        ctx.record.state = ChangeState::Landed;
-        if let Some(op_id) = ctx
-            .record
-            .operations
-            .iter()
-            .find(|op| op.revision == publication.revision)
-            .map(|op| op.op_id.clone())
-        {
-            let op = ctx.op_mut(&op_id);
-            op.state = OpState::Published;
-            op.outcome = None;
-        }
-        ctx.save(
-            revision,
-            Some(&publication.commit),
-            &format!("landed {}: an earlier revision is on main", ctx.id),
-        )?;
-        ctx.push_chain();
-    }
+    end_landed(ctx, revision, publication)?;
     Ok(Some(
         BayResult::blocked(Reason::ChangeAlreadyLanded)
             .with_change(ctx.id.clone())
@@ -12689,6 +12666,78 @@ fn scanned(ctx: &mut Ctx, trunk: &str, revision: &str) -> Result<Option<BayResul
                 json!({"landed": publication.commit, "landed_revision": publication.revision}),
             ),
     ))
+}
+
+/// G790 (a fleet finding, 2026-11-19): another revision of the change is on trunk, so the
+/// change has ended, but its record stayed `ready`. Every reader counted it live, and each later
+/// visit refused it again and wrote one more receipt (133 on one change in three weeks). The
+/// record ends as landed, with the revision that did land published, linking `draft`. A record
+/// that has ended is left as it is. The answer: whether the remote took the record.
+fn end_landed(ctx: &mut Ctx, draft: &str, publication: &Found) -> Result<bool, String> {
+    if !ctx.record.state.is_live() {
+        return Ok(true);
+    }
+    ctx.record.state = ChangeState::Landed;
+    if let Some(op_id) = ctx
+        .record
+        .operations
+        .iter()
+        .find(|op| op.revision == publication.revision)
+        .map(|op| op.op_id.clone())
+    {
+        let op = ctx.op_mut(&op_id);
+        op.state = OpState::Published;
+        op.outcome = None;
+    }
+    ctx.save(
+        draft,
+        Some(&publication.commit),
+        &format!("landed {}: an earlier revision is on main", ctx.id),
+    )?;
+    Ok(ctx.push_chain())
+}
+
+/// BACKLOG 469 (a fleet finding, 2026-12-04: two changes stayed `ready` for five weeks, the
+/// newest operation of each refused `CHANGE_ALREADY_MERGED` by a runner older than G790, so no
+/// visit ended them, and retention and compaction never took their refs): a live change whose
+/// newest operation was refused as already merged ends as landed once a scan of main finds its
+/// publication, as G790 ends one at its visit ([`end_landed`]). The record is signed by an
+/// executor key, as a retention cut is. The answer names the publication; `None`: the change is
+/// not such a change at the remote, or main holds no publication of it.
+///
+/// # Errors
+///
+/// Main cannot be scanned, or the record cannot be signed, saved or pushed.
+pub fn end_merged(repo: &Repo, id: &str) -> Result<Option<String>, String> {
+    let step = Step::new("landed");
+    let mut ctx = Ctx::load(repo, &step, id)?;
+    if ctx.refetch().is_err()
+        || !ctx.record.state.is_live()
+        || !crate::overlap::refused_as_merged(&ctx.record)
+    {
+        return Ok(None);
+    }
+    let Ok(trunk) = ctx.fetch_trunk()? else {
+        return Ok(None);
+    };
+    let Some(publication) = scan(&repo.git, &ctx.record.base_first, &trunk, id)?
+        .publications
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    let Some(draft) = ctx.record.operations.last().map(|op| op.revision.clone()) else {
+        return Ok(None);
+    };
+    repo.fetch_registry();
+    ctx.registry = Registry::current(&repo.git)?;
+    let executor = ctx.executor_signer()?;
+    ctx.chain.sign_with(executor);
+    if !end_landed(&mut ctx, &draft, &publication)? {
+        return Err(format!("the end of {id} as landed could not be pushed"));
+    }
+    Ok(Some(publication.commit))
 }
 
 /// G931: how long a landing's record stands on its chain, unmarked and with main lacking its

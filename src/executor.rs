@@ -1236,11 +1236,35 @@ fn pass(
             }
         }
     }
+    // BACKLOG 469: an idle pass ends as landed a live change main already holds, which no visit
+    // ends, at most [`ENDS_A_PASS`] of them.
+    let merged = records
+        .iter()
+        .filter(|record| idle && !record.ended() && crate::overlap::refused_as_merged(record))
+        .take(ENDS_A_PASS);
+    for record in merged {
+        if began.elapsed() >= bound {
+            break;
+        }
+        match publish::end_merged(repo, &record.id) {
+            Ok(Some(publication)) => {
+                ran.push(json!({"change": record.id, "ended_landed": publication}));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                ran.push(json!({"change": record.id, "ended_landed": null, "error": error}));
+            }
+        }
+    }
     advanced.extend(advance(repo));
     ran.append(&mut arrivals.rows);
     notes.append(&mut arrivals.notes);
     Ok(ran)
 }
+
+/// BACKLOG 469: how many changes on main whose records stayed live one idle pass ends as landed
+/// ([`publish::end_merged`]): each costs a scan of main since its base.
+const ENDS_A_PASS: usize = 4;
 
 /// Puts `rows`, a visit's ([`run_op`]), in the pass's `ran`, each noted in `parked`; the members
 /// of a batch it landed are `taken`, never visited again in the pass (G789).
