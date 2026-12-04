@@ -15,7 +15,7 @@ use crate::support;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use support::queued::{Check, Held, OTHER_PRODUCER, finished, host};
+use support::queued::{Check, Held, OTHER_PRODUCER, Trust, finished, host_under};
 use support::{PRODUCER, wait_lease_names};
 
 /// The presence record the remote holds for runner `name`, `None` before the runner wrote one.
@@ -40,16 +40,25 @@ fn presence(held: &Held, name: &str) -> Option<Value> {
 
 #[test]
 fn a_runner_names_only_the_operation_whose_lease_it_holds() {
-    // GIVEN a head whose check runner A holds, a heartbeat of one second, and runner B
-    let held = host(&Check {
-        config: "[runner]\nlease_s = 30\nheartbeat_s = 1\n",
-        policy: None,
-        seed: &[("src/a.rs", "fn a() {}\n")],
-        hold_first: true,
-        fails: "false",
-    });
+    // GIVEN a head whose check runner A holds, a heartbeat of one second, and runner B, each
+    // runner under a name of its own, so each writes its own presence. The host is unsigned: a
+    // signed one takes a runner's records under the one name its registry enrolls.
+    let held = host_under(
+        &Check {
+            config: "[runner]\nlease_s = 30\nheartbeat_s = 1\n",
+            policy: None,
+            seed: &[("src/a.rs", "fn a() {}\n")],
+            hold_first: true,
+            fails: "false",
+        },
+        Trust::Unsigned,
+    );
     let a = held.executor("exec-a", PRODUCER);
     let b = held.executor("exec-b", OTHER_PRODUCER);
+    for (clone, name) in [(&a, "exec-a"), (&b, "exec-b")] {
+        held.test_box
+            .git_ok(clone, &["config", "bay.runnerName", name]);
+    }
     let change = held.queue("head", "src");
     let op_id = format!("{change}.1");
     let runner_a = held.spawn(&a);
