@@ -1137,12 +1137,14 @@ impl Judge<'_> {
         // The operation is not cancelled, and the change is of no lane.
         // G292: the change's candidates, whose approvals may hold for this one.
         let mut earlier = Vec::new();
+        let mut actor = None;
         if let Some(head) = self.after(&format!("{}{change}", crate::names::CHANGES))? {
             let record = Chain::new(self.git)
                 .record_at(&head)
                 .map_err(|error| error.message())?;
             never_a_lane(&record, commit)?;
             earlier = crate::throughput::candidates_of(&record);
+            actor = Some(record.actor.name.clone());
             if record
                 .operations
                 .iter()
@@ -1161,6 +1163,10 @@ impl Judge<'_> {
             return Err(format!(
                 "{commit} is a policy repair, which never merges in a batch"
             ));
+        }
+        // S9 part B: a policy repair is signed by a registry key, which may change the rules.
+        if !request.repair {
+            self.writable(commit, &change, actor.as_deref())?;
         }
         // § 10a, G33: evidence counts only under the current registry. Evidence that passes
         // under the version C names but not under the current one rests on a producer key the
@@ -1185,6 +1191,40 @@ impl Judge<'_> {
             "REGISTRY_CHANGED: {commit} was signed under registry {registry_id}, and {revoked} not valid in the current registry {}; a runner with a valid key re-signs it",
             self.registry.commit
         ))
+    }
+
+    /// S9 part B: the actor of `change`, whose Agent key signed its chain (`chain`), may change
+    /// every path `commit` changes against its first parent, by the `[[access]]` rules of the
+    /// policy at that parent. A batch never holds a member that changes a covered path, and each
+    /// member's parent holds the batch base's policy, since no batch runs past a policy change.
+    fn writable(&self, commit: &str, change: &str, actor: Option<&str>) -> Result<(), String> {
+        let parent = format!("{commit}^1");
+        // An invalid policy at the parent is refused where the push is judged (`evidence_passes`).
+        let judged = match policy::load_at(self.git, &parent) {
+            Ok(Some(judged)) => judged,
+            Ok(None) | Err(policy::LoadError::Invalid(_)) => return Ok(()),
+            Err(policy::LoadError::Git(error)) => return Err(error),
+        };
+        if judged.access.is_empty() {
+            return Ok(());
+        }
+        let Some(actor) = actor else {
+            return Err(format!(
+                "PATH_NOT_WRITABLE: {commit} merges change {change}, which has no chain here to name its actor, and {} at its parent has [[access]] rules",
+                policy::POLICY_PATH
+            ));
+        };
+        let changed = crate::check::changed_paths(self.git, &parent, commit)?;
+        match judged.unwritable(actor, &changed) {
+            None => Ok(()),
+            Some(found) => Err(format!(
+                "PATH_NOT_WRITABLE: {commit} changes {}, which [[access]] {} of {} at its parent lets only {} change; change {change} is {actor}'s",
+                found.path,
+                found.rule,
+                policy::POLICY_PATH,
+                found.writers.join(", ")
+            )),
+        }
     }
 
     /// [`Judge::evidence_passes`] as `judged` says (`crate::throughput`): a batch member before

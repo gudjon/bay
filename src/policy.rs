@@ -72,6 +72,9 @@ struct PolicyFile {
     /// The `[talk]` table (owner ruling 2026-10-25, the talk uplift).
     #[serde(default)]
     talk: TalkPolicy,
+    /// S9 part B: the `[[access]]` rules, who may change which paths.
+    #[serde(default)]
+    access: Vec<AccessRule>,
 }
 
 /// The `[talk]` table (owner ruling 2026-10-25): talk is off unless the policy on main says
@@ -242,6 +245,55 @@ pub enum Signing {
     /// Landings, requests, chains and every other record run as with no registry: unsigned, and
     /// they count unsigned. For a small team with no executor host.
     Approvals,
+}
+
+/// S9 part B: one `[[access]]` rule. Only a name in `writers` changes a path `paths` covers
+/// (globs read as `when_paths` reads them, a `!` excluding). A path no rule covers is open, and
+/// a path several rules cover takes a writer of each. Valid only with `[policy] signing = "all"`:
+/// with a key registry an Agent key signs each change's chain, so the host hook knows who wrote
+/// it. With no registry the runner and `bay start` judge the actor the change names, which stops
+/// a mistake but not a lie. Like a profile, it is in no digest: it says who may write, not what a
+/// check computes.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccessRule {
+    pub paths: Vec<String>,
+    pub writers: Vec<String>,
+}
+
+/// S9 part B: a path an actor may not change, and the first rule that covers it without naming
+/// that actor: what the `PATH_NOT_WRITABLE` refusal names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unwritable {
+    pub path: String,
+    /// The rule's place in the policy's `[[access]]` list, from 1.
+    pub rule: usize,
+    pub globs: Vec<String>,
+    pub writers: Vec<String>,
+}
+
+impl Unwritable {
+    fn new(path: &str, (rule, entry): (usize, &AccessRule)) -> Self {
+        Self {
+            path: path.to_owned(),
+            rule,
+            globs: entry.paths.clone(),
+            writers: entry.writers.clone(),
+        }
+    }
+
+    /// The refusal's detail: the path, the rule (its place and its globs), its writers and the
+    /// actor it refused.
+    #[must_use]
+    pub fn detail(&self, actor: &str) -> Value {
+        json!({
+            "path": self.path,
+            "rule": {"index": self.rule, "paths": self.globs},
+            "writers": self.writers,
+            "actor": actor,
+            "policy": POLICY_PATH,
+        })
+    }
 }
 
 impl Signing {
@@ -1289,6 +1341,37 @@ impl Policy {
         })
     }
 
+    /// S9 part B: the first path of `changed` that `actor` may not change under the `[[access]]`
+    /// rules, with the first rule that covers it and does not name `actor`. `None` with no rule.
+    #[must_use]
+    pub fn unwritable(&self, actor: &str, changed: &[String]) -> Option<Unwritable> {
+        unwritable_by(&self.access, actor, changed)
+    }
+
+    /// S9 part B: [`Policy::unwritable`] for the paths a start declares, before any file is
+    /// written: a declared file a rule covers, or a declared path a rule covers whole, as a file
+    /// and as every path under it, no exclusion of the rule reaching under it. A path a rule
+    /// covers in part is not refused here: the runner judges the files the change holds. The
+    /// whole tree (no declared path) is never refused here either.
+    #[must_use]
+    pub fn unwritable_declared(
+        &self,
+        actor: &str,
+        declared: &[DeclaredPath],
+    ) -> Option<Unwritable> {
+        declared_unwritable_by(&self.access, actor, declared)
+    }
+
+    /// S9 part B: whether an `[[access]]` rule covers a path of `changed`, whoever changed it.
+    #[must_use]
+    pub fn access_covers(&self, changed: &[String]) -> bool {
+        changed.iter().any(|path| {
+            self.access
+                .iter()
+                .any(|rule| globs_match(&rule.paths, path))
+        })
+    }
+
     /// Whether `changed` holds this policy's file or one of its adapter paths: a change that
     /// is judged twice, and that every check after it is judged by another policy than this
     /// one (§ 7; `crate::throughput` predicts nothing past it).
@@ -1715,6 +1798,8 @@ pub struct Policy {
     /// comments, set by [`Policy::judging`]; empty as loaded, so every change is logic. Only a
     /// `logic_only` approval check reads it.
     pub comments_only: BTreeSet<String>,
+    /// S9 part B: the `[[access]]` rules, in their order.
+    pub access: Vec<AccessRule>,
 }
 
 /// Why a policy could not be loaded.
@@ -2102,6 +2187,7 @@ fn read_at(git: &Git, commit: &str, ran_git: &mut bool) -> Result<Option<Policy>
         limits: file.limits,
         talk: file.talk,
         comments_only: BTreeSet::new(),
+        access: file.access,
     }))
 }
 
@@ -2295,6 +2381,7 @@ fn validate_shape(file: &PolicyFile) -> Result<(), String> {
         );
     }
     file.assets.validate()?;
+    validate_access(file)?;
     // Owner ruling 2026-10-25 (BACKLOG 62): only a person lifts a hold. A change to the policy
     // is judged by the policy at its base, so with an approval check over the policy file, a
     // change that removes or narrows a hold merges only with an approver's signed yes.
@@ -2578,6 +2665,85 @@ fn validate_footprint(entry: &CheckEntry) -> Result<(), String> {
 /// once, after its `!` when it is an exclusion (G500). A list that could match nothing is a
 /// typo, never silent, and so is one that starts with an exclusion: an exclusion drops only
 /// what a glob before it takes, so a list of exclusions alone matches no path.
+/// Whether `glob` is a relative path glob, without `.`, `..` or empty parts, a leading `!` and a
+/// trailing `/` aside: the shape `when_paths` and `[[access]] paths` take.
+fn is_path_glob(glob: &str) -> bool {
+    let pattern = glob.strip_prefix('!').unwrap_or(glob);
+    let name = pattern.strip_suffix('/').unwrap_or(pattern);
+    covers(name, name) && !glob.contains('\\')
+}
+
+/// S9 part B: the `[[access]]` rules. Each names path globs, read as `when_paths` reads them
+/// (an include first, each once), and at least one writer, each once. They bind only with
+/// `[policy] signing = "all"`: under `"approvals"` a writer is a name the change states, which no
+/// key proves, so the policy is invalid and names the form a key proves, an approval check. And a
+/// policy with a rule covers its own file by a rule or an approval check, as `[assets] hold`
+/// does: otherwise any change could remove the rules.
+fn validate_access(file: &PolicyFile) -> Result<(), String> {
+    if file.access.is_empty() {
+        return Ok(());
+    }
+    if file.policy.signing == Signing::Approvals {
+        return Err(
+            "[[access]] needs [policy] signing = \"all\": under \"approvals\" a writer is a name the change states, which no key proves. For a person's signed yes on those paths, add an approval [[check]] with when_paths = the paths and producers = the names".to_owned(),
+        );
+    }
+    for (index, rule) in file.access.iter().enumerate() {
+        let which = index + 1;
+        if rule.paths.first().is_none_or(|glob| glob.starts_with('!')) {
+            return Err(format!(
+                "[[access]] {which} names no path glob first; name the paths it covers, then any '!' exclusion"
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for glob in &rule.paths {
+            if !is_path_glob(glob) {
+                return Err(format!(
+                    "[[access]] {which} names the glob {glob:?}; paths takes relative path globs, without '.', '..' or empty parts"
+                ));
+            }
+            if !seen.insert(glob.as_str()) {
+                return Err(format!("[[access]] {which} names {glob} twice in paths"));
+            }
+        }
+        if rule.writers.is_empty() {
+            return Err(format!(
+                "[[access]] {which} names no writer, so nobody could change its paths again; name at least one"
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for writer in &rule.writers {
+            if writer.is_empty() || writer.trim() != writer {
+                return Err(format!(
+                    "[[access]] {which} names the writer {writer:?}; a writer is an actor's name, without spaces around it"
+                ));
+            }
+            if !seen.insert(writer.as_str()) {
+                return Err(format!(
+                    "[[access]] {which} names {writer} twice in writers"
+                ));
+            }
+        }
+    }
+    let held = file
+        .access
+        .iter()
+        .any(|rule| globs_match(&rule.paths, POLICY_PATH))
+        || file.check.iter().any(|entry| {
+            entry.is_approval()
+                && entry
+                    .when_paths
+                    .as_ref()
+                    .is_some_and(|globs| globs_match(globs, POLICY_PATH))
+        });
+    if !held {
+        return Err(format!(
+            "[[access]] needs {POLICY_PATH} covered by an [[access]] rule or an approval [[check]]'s when_paths: otherwise any change could remove the rules"
+        ));
+    }
+    Ok(())
+}
+
 fn validate_when_paths(entry: &CheckEntry) -> Result<(), String> {
     let Some(globs) = &entry.when_paths else {
         return Ok(());
@@ -2596,9 +2762,7 @@ fn validate_when_paths(entry: &CheckEntry) -> Result<(), String> {
     }
     let mut seen = std::collections::HashSet::new();
     for glob in globs {
-        let pattern = glob.strip_prefix('!').unwrap_or(glob);
-        let name = pattern.strip_suffix('/').unwrap_or(pattern);
-        if !covers(name, name) || glob.contains('\\') {
+        if !is_path_glob(glob) {
             return Err(format!(
                 "check {} names the glob {glob:?} in when_paths; when_paths takes relative path globs, without '.', '..' or empty parts",
                 entry.id
@@ -2771,6 +2935,63 @@ impl DeclaredPath {
 
 /// G641: the name an example file takes where a glob leaves the name open.
 const EXAMPLE_NAME: &str = "example";
+
+/// S9 part B: [`Policy::unwritable`] under the rules `access`.
+fn unwritable_by(access: &[AccessRule], actor: &str, changed: &[String]) -> Option<Unwritable> {
+    changed.iter().find_map(|path| {
+        refusing(access, actor, |globs| globs_match(globs, path))
+            .map(|rule| Unwritable::new(path, rule))
+    })
+}
+
+/// S9 part B: [`Policy::unwritable_declared`] under the rules `access`.
+fn declared_unwritable_by(
+    access: &[AccessRule],
+    actor: &str,
+    declared: &[DeclaredPath],
+) -> Option<Unwritable> {
+    declared.iter().find_map(|declared| {
+        let top = declared.path.trim_end_matches('/');
+        if top.is_empty() {
+            return None;
+        }
+        refusing(access, actor, |globs| covers_whole(globs, declared))
+            .map(|rule| Unwritable::new(top, rule))
+    })
+}
+
+/// The first rule of `access`, with its place from 1, that `covers` and that does not name
+/// `actor` among its writers.
+fn refusing<'a>(
+    access: &'a [AccessRule],
+    actor: &str,
+    covers: impl Fn(&[String]) -> bool,
+) -> Option<(usize, &'a AccessRule)> {
+    access
+        .iter()
+        .enumerate()
+        .find(|(_, rule)| covers(&rule.paths) && !rule.writers.iter().any(|name| name == actor))
+        .map(|(index, rule)| (index + 1, rule))
+}
+
+/// S9 part B: whether the glob list `globs` covers `declared` whole. A file on main: the list
+/// matches it. Any other path: the list matches a path under it, and no `!` exclusion of the
+/// list can drop a path at or under it; a path not ending in `/` may also become a file, so the
+/// list matches it as a file too.
+fn covers_whole(globs: &[String], declared: &DeclaredPath) -> bool {
+    let top = declared.path.trim_end_matches('/');
+    if declared.is_file {
+        return globs_match(globs, top);
+    }
+    let parts: Vec<&str> = top.split('/').collect();
+    let excluded_under = globs
+        .iter()
+        .filter_map(|glob| glob.strip_prefix('!'))
+        .any(|excluded| !glob_examples(excluded, &parts).is_empty());
+    (declared.path.ends_with('/') || globs_match(globs, top))
+        && globs_match(globs, &format!("{top}/{EXAMPLE_NAME}"))
+        && !excluded_under
+}
 
 /// G641: example paths `glob` matches at or under the path parts `top`.
 fn glob_examples(glob: &str, top: &[&str]) -> Vec<String> {
@@ -3918,5 +4139,112 @@ mod tests {
         assert_eq!(named(&["scripts/che*".to_owned()]), Vec::<String>::new());
         let magic = ["lib/".to_owned(), ":(exclude)lib/".to_owned()];
         assert_eq!(named(&magic), [attributes.as_str()]);
+    }
+
+    /// S9 part B: `[[access]]` is valid only under `signing = "all"`, each rule naming a path
+    /// glob first and at least one writer, and with `.bay/policy.toml` covered by a rule or an
+    /// approval check; any other shape is `POLICY_INVALID`.
+    #[test]
+    fn access_rules_need_signing_all_writers_and_the_policy_covered() {
+        let file = |text: &str| -> PolicyFile {
+            toml::from_str(&format!("revision = 1\nunchecked = true\n{text}")).unwrap()
+        };
+        let valid = |text: &str| super::validate_access(&file(text));
+        let held = "[[access]]\npaths = [\".bay/\"]\nwriters = [\"lead\"]\n";
+        let billing = "[[access]]\npaths = [\"billing/\", \"!billing/notes/\"]\nwriters = [\"ana\", \"bo\"]\n";
+        let approval = "[[check]]\nid = \"policy-approval\"\nenvironment = \"people\"\nkind = \"approval\"\nwhen_paths = [\".bay/policy.toml\"]\n";
+        assert!(valid("").is_ok());
+        assert!(valid(held).is_ok());
+        assert!(valid(&format!("{held}{billing}")).is_ok());
+        assert!(valid(&format!("{billing}{approval}")).is_ok());
+        let uncovered = valid(billing).unwrap_err();
+        assert!(uncovered.contains(".bay/policy.toml"), "{uncovered}");
+        let approvals = valid(&format!("[policy]\nsigning = \"approvals\"\n{held}")).unwrap_err();
+        assert!(approvals.contains("approval [[check]]"), "{approvals}");
+        for bad in [
+            "[[access]]\npaths = []\nwriters = [\"lead\"]\n",
+            "[[access]]\npaths = [\"!.bay/\", \".bay/\"]\nwriters = [\"lead\"]\n",
+            "[[access]]\npaths = [\".bay/\", \"../up/\"]\nwriters = [\"lead\"]\n",
+            "[[access]]\npaths = [\".bay/\", \"a//b\"]\nwriters = [\"lead\"]\n",
+            "[[access]]\npaths = [\".bay/\", \"a\\\\b\"]\nwriters = [\"lead\"]\n",
+            "[[access]]\npaths = [\".bay/\", \".bay/\"]\nwriters = [\"lead\"]\n",
+            "[[access]]\npaths = [\".bay/\"]\nwriters = []\n",
+            "[[access]]\npaths = [\".bay/\"]\nwriters = [\"\"]\n",
+            "[[access]]\npaths = [\".bay/\"]\nwriters = [\" lead\"]\n",
+            "[[access]]\npaths = [\".bay/\"]\nwriters = [\"lead\", \"lead\"]\n",
+        ] {
+            assert!(valid(bad).is_err(), "{bad}");
+        }
+        let unknown = format!("revision = 1\nunchecked = true\n{held}readers = [\"all\"]\n");
+        assert!(toml::from_str::<PolicyFile>(&unknown).is_err());
+    }
+
+    /// S9 part B: a changed path a rule covers is unwritable for an actor the rule does not name;
+    /// the first such rule decides, its place counted from 1. At start a declared path is
+    /// refused only when one rule covers all of it.
+    #[test]
+    fn a_covered_path_is_unwritable_for_an_actor_the_rule_does_not_name() {
+        use super::{AccessRule, DeclaredPath, declared_unwritable_by, unwritable_by};
+        let list = |items: &[&str]| -> Vec<String> {
+            items.iter().map(|item| (*item).to_owned()).collect()
+        };
+        let access = vec![
+            AccessRule {
+                paths: list(&[".bay/"]),
+                writers: list(&["lead"]),
+            },
+            AccessRule {
+                paths: list(&["billing/", "!billing/notes/"]),
+                writers: list(&["ana", "bo"]),
+            },
+        ];
+        let changed = list(&["README.md", "billing/rates.toml"]);
+        assert_eq!(unwritable_by(&access, "ana", &changed), None);
+        let found = unwritable_by(&access, "lead", &changed).unwrap();
+        assert_eq!(found.path, "billing/rates.toml");
+        assert_eq!(found.rule, 2);
+        assert_eq!(found.writers, list(&["ana", "bo"]));
+        let detail = found.detail("lead");
+        assert_eq!(detail["rule"]["index"], 2);
+        assert_eq!(detail["rule"]["paths"][1], "!billing/notes/");
+        assert_eq!(detail["actor"], "lead");
+        assert_eq!(detail["policy"], ".bay/policy.toml");
+        let notes = list(&["billing/notes/a.md"]);
+        assert_eq!(unwritable_by(&access, "lead", &notes), None);
+        let rules = list(&[".bay/policy.toml"]);
+        assert_eq!(
+            unwritable_by(&access, "ana", &rules).map(|found| found.rule),
+            Some(1)
+        );
+        let declared = |path: &str, is_file: bool| DeclaredPath {
+            path: path.to_owned(),
+            is_file,
+        };
+        let refused = |actor: &str, paths: &[DeclaredPath]| {
+            declared_unwritable_by(&access, actor, paths).map(|found| found.path)
+        };
+        assert_eq!(
+            refused("lead", &[declared("billing/", false)]),
+            None,
+            "notes/ stays open"
+        );
+        assert_eq!(
+            refused("lead", &[declared("billing/rates.toml", true)]).as_deref(),
+            Some("billing/rates.toml")
+        );
+        assert_eq!(
+            refused("lead", &[declared("billing/rates", false)]).as_deref(),
+            Some("billing/rates")
+        );
+        assert_eq!(refused("lead", &[declared("billing", false)]), None);
+        assert_eq!(
+            refused("lead", &[declared("", false), declared("docs/", false)]),
+            None
+        );
+        assert_eq!(
+            refused("ana", &[declared(".bay/", false)]).as_deref(),
+            Some(".bay")
+        );
+        assert_eq!(refused("lead", &[declared(".bay/", false)]), None);
     }
 }

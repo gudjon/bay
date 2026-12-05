@@ -166,6 +166,12 @@ would meet before opening it: `bay start <intent> --paths <paths> --dry-run`.
    bay reads a path so only as a modified regular file in Rust, Python or TOML, at most 64 files
    and 8 MiB; a comment a tool reads (a doc comment, `# type:`, `noqa`) counts as logic. Any other
    path asks a person as before. An approval holds across a merge that changed only comments.
+   To let only some actors change some paths, add an `[[access]]` rule with `paths` (globs, read
+   as `when_paths` reads them) and `writers` (actor names). A start on paths a rule covers whole,
+   by an actor it does not name, is refused `PATH_NOT_WRITABLE`, and the runner and the host
+   refuse such a change too. Rules need `[policy] signing = "all"` and `.bay/policy.toml` covered
+   by a rule or an approval check; under `"approvals"` give an approval check instead. Without a
+   registry the actor is the name a change states, so a rule there guides and does not prove.
    A run check may say `waivable = true` (never an approval check): an enrolled approver may then
    waive it on one candidate with `bay approve <change> --waive <check> --why <text>`. A waiver
    is never a pass; the merge names it in `coverage_gaps`. Without a registry no waiver counts.

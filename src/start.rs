@@ -661,6 +661,11 @@ fn open(repo: &Repo, request: &StartRequest) -> Result<BayResult, String> {
         }
         _ => request,
     };
+    // S9 part B: a declared path the actor may not change is refused before anything is
+    // written. It saves the work; the runner and the host hook are the guard.
+    if let Some(refused) = not_writable(repo, &me, &request.paths, &base)? {
+        return Ok(refused);
+    }
     let hash = intent_hash(&intent, &request.intent_revision);
     // § 4: one intent, one change, by claim. A lost race re-reads the claims.
     for _ in 0..5 {
@@ -774,6 +779,66 @@ fn adopt_limit(
         return Ok(None);
     }
     wip_limit(repo, base, limit, me)
+}
+
+/// S9 part B: `PATH_NOT_WRITABLE` when a path the start declares is one an `[[access]]` rule of
+/// the policy at `base` covers ([`crate::policy::Policy::unwritable_declared`]) and `me` is none
+/// of that rule's writers. No policy, an invalid one or no rule refuses nothing here: the merge
+/// judges the policy.
+fn not_writable(
+    repo: &Repo,
+    me: &Actor,
+    paths: &[String],
+    base: &str,
+) -> Result<Option<BayResult>, String> {
+    let policy = match crate::policy::load_at(&repo.git, base) {
+        Ok(Some(policy)) => policy,
+        Ok(None) | Err(crate::policy::LoadError::Invalid(_)) => return Ok(None),
+        Err(crate::policy::LoadError::Git(error)) => return Err(error),
+    };
+    if policy.access.is_empty() || paths.is_empty() {
+        return Ok(None);
+    }
+    let declared = declared_at(repo, base, paths)?;
+    Ok(policy
+        .unwritable_declared(&me.name, &declared)
+        .map(|found| {
+            BayResult::blocked(Reason::PathNotWritable).with_detail(found.detail(&me.name))
+        }))
+}
+
+/// The declared `paths` as [`crate::policy::DeclaredPath`]s, each a file when `base` holds a
+/// file there, read by one `git ls-tree`. A path ending in `/` is a directory.
+fn declared_at(
+    repo: &Repo,
+    base: &str,
+    paths: &[String],
+) -> Result<Vec<crate::policy::DeclaredPath>, String> {
+    let named: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|path| !path.ends_with('/'))
+        .collect();
+    let mut files = std::collections::HashSet::new();
+    if !named.is_empty() {
+        let mut args = vec!["ls-tree", "-z", "--full-tree", base, "--"];
+        args.extend(&named);
+        let listed = repo.git.run(&args).map_err(|error| error.message())?;
+        for entry in listed.split('\0') {
+            if let Some((meta, path)) = entry.split_once('\t')
+                && meta.split(' ').nth(1) == Some("blob")
+            {
+                files.insert(path.to_owned());
+            }
+        }
+    }
+    Ok(paths
+        .iter()
+        .map(|path| crate::policy::DeclaredPath {
+            path: path.clone(),
+            is_file: files.contains(path.as_str()),
+        })
+        .collect())
 }
 
 /// G264 (N-11): under a policy at the base with `[agent] max_live_changes = N`, the refusal

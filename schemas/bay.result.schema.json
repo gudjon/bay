@@ -100,6 +100,7 @@
         "DISK_LOW",
         "MAIN_HELD",
         "PATHS_UNDECLARED",
+        "PATH_NOT_WRITABLE",
         "BRANCH_DIVERGED",
         "DEPENDENCY_PENDING",
         "DEPENDENCY_ABANDONED",

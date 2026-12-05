@@ -1523,6 +1523,17 @@ pub fn plan_batch(
             }
             continue;
         }
+        // S9 part B: a member that changes a path an `[[access]]` rule covers is passed over and
+        // left for its own turn, where its own candidate build judges its actor; a head that
+        // changes one forms no batch.
+        if policy.access_covers(&changed) {
+            if members.is_empty() {
+                stopped = "access";
+                stopped_at = Some(queued.change.clone());
+                break;
+            }
+            continue;
+        }
         if by_lane {
             let footprint = Footprint::of(policy, &changed);
             let cost = slowest(policy, &changed);

@@ -8846,6 +8846,51 @@ fn too_large(
     ))
 }
 
+/// S9 part B: `PATH_NOT_WRITABLE` at candidate build: the merged `tree` changes a path of `trunk`
+/// that an `[[access]]` rule of the policy at `trunk` covers, and the change's actor is none of
+/// that rule's writers. It is the change's own failure: the operation is blocked, as on a
+/// conflict; no candidate is committed and no check runs. A policy repair is signed by a registry
+/// key, which may change the rules themselves, so it is never judged here.
+fn not_writable(
+    ctx: &mut Ctx,
+    op_id: &str,
+    revision: &str,
+    trunk: &str,
+    tree: &str,
+) -> Result<Option<BayResult>, String> {
+    let repo = ctx.repo;
+    let git = &repo.git;
+    if ctx.repair.is_some() {
+        return Ok(None);
+    }
+    let judged = match policy::load_at(git, trunk) {
+        Ok(Some(judged)) => judged,
+        Ok(None) | Err(policy::LoadError::Invalid(_)) => return Ok(None),
+        Err(policy::LoadError::Git(error)) => return Err(error),
+    };
+    if judged.access.is_empty() {
+        return Ok(None);
+    }
+    let changed = check::changed_paths(git, trunk, tree)?;
+    let actor = ctx.record.actor.name.clone();
+    let Some(found) = judged.unwritable(&actor, &changed) else {
+        return Ok(None);
+    };
+    let condition = condition(git, revision, trunk, None, &ctx.record.observed_versions)?;
+    let op = ctx.op_mut(op_id);
+    op.state = OpState::Blocked;
+    op.outcome = Some(Reason::PathNotWritable.code().to_owned());
+    op.blocked_on = Some(condition);
+    ctx.save(revision, None, "blocked: path not writable")?;
+    ctx.push_chain();
+    Ok(Some(
+        BayResult::blocked(Reason::PathNotWritable)
+            .with_change(ctx.id.clone())
+            .with_op(op_id)
+            .with_detail(found.detail(&actor)),
+    ))
+}
+
 /// `LOCK_NOT_HELD` at candidate build (BACKLOG 57): the merged `tree` changes a path the policy
 /// at `trunk` marks `lockable` (in `.gitattributes`), and no commit of that path's lock names this
 /// change (a save names its change in its lock). Such an edit
@@ -9312,6 +9357,11 @@ fn build_and_check(
         // Owner ruling 2026-10-21: the candidate's change to trunk, over a size limit of the
         // policy at trunk, is refused before it is committed or checked.
         if let Some(refusal) = too_large(ctx, op_id, revision, trunk, &tree)? {
+            return Ok(Err(refusal));
+        }
+        // S9 part B: no path the change edits that its actor may not change, by the policy at
+        // trunk, before it is committed or checked.
+        if let Some(refusal) = not_writable(ctx, op_id, revision, trunk, &tree)? {
             return Ok(Err(refusal));
         }
         // BACKLOG 57: a file that never merges reaches main only from the change that held

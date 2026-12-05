@@ -221,6 +221,10 @@ reasons! {
     // N-5; not yet in INTERFACES § 2: `bay start --from <branch>` names a branch that changes
     // paths `--paths` does not declare. Nothing is created; a start whose paths cover them can.
     PathsUndeclared => "PATHS_UNDECLARED", ["read", "repair"], "after_fix", false;
+    // S9 part B; not yet in INTERFACES § 2: the change edits a path an `[[access]]` rule of the
+    // policy at its base covers, and its actor is none of that rule's writers. `bay start`
+    // refuses a declared path, the runner the change before any check, the host hook a push.
+    PathNotWritable => "PATH_NOT_WRITABLE", ["read", "repair"], "after_fix", false;
     // 0.5.4 (the 0.5.3 acceptance finding): `bay start --from <branch>` names a branch whose copy
     // here holds commits the remote's lacks (a local rebase). Nothing is created; neither is
     // taken silently.
@@ -1011,6 +1015,22 @@ fn named(what: Option<String>) -> String {
     }
 }
 
+/// S9 part B: who may change the path a `PATH_NOT_WRITABLE` detail names, as a sentence says it.
+fn writers(detail: Option<&Value>) -> String {
+    let names: Vec<&str> = detail
+        .and_then(|detail| detail["writers"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    match names.as_slice() {
+        [] => "someone allowed".to_owned(),
+        [one] => (*one).to_owned(),
+        [one, two] => format!("{one} or {two}"),
+        [one, two, rest @ ..] => format!("{one}, {two} or one of {} more", rest.len()),
+    }
+}
+
 /// Who may give an approval the detail says is owed (G245), once each, in order.
 fn approvers(detail: Option<&Value>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
@@ -1279,6 +1299,9 @@ impl Reason {
             Self::PathsUndeclared => {
                 "Run `bay start <intent> --from <branch>` again, with `--paths` covering every path in `detail.uncovered`."
             }
+            Self::PathNotWritable => {
+                "Leave `detail.path` out of the change, or ask one of `detail.writers` to make that edit."
+            }
             Self::BranchDiverged => {
                 "Run `bay start` again with `--from <commit>`: `detail.local` takes this repository's branch, `detail.remote` the remote's. Or push yours first."
             }
@@ -1314,6 +1337,7 @@ impl Reason {
             | Self::ApprovalPending
             | Self::TrunkHeld
             | Self::PathsUndeclared
+            | Self::PathNotWritable
             | Self::BranchDiverged
             | Self::ChangeTooLarge
             | Self::ViewNotYours
@@ -1629,6 +1653,12 @@ impl Reason {
             Self::PathsUndeclared => format!(
                 "Nothing was added: the work touches files it did not list{}. Start again, listing them.",
                 paths()
+            ),
+            // S9 part B: the file, and who may change it.
+            Self::PathNotWritable => format!(
+                "Nothing was added: it edits a file you may not change{}. Ask {} to make that edit, or leave it out.",
+                named(text_at(detail, &["/path"]).map(str::to_owned)),
+                writers(detail)
             ),
             Self::BranchDiverged => format!(
                 "Nothing was started: your copy{} here and the one online differ. Say which one you mean, or send yours first.",
@@ -3215,7 +3245,7 @@ mod tests {
             );
             assert!(!reason.retry_when().is_empty(), "{code} has no retry_when");
         }
-        assert_eq!(Reason::ALL.len(), 67);
+        assert_eq!(Reason::ALL.len(), 68);
     }
 
     #[test]
@@ -3595,6 +3625,27 @@ mod tests {
             only_passing.as_deref(),
             Some(": test: summary: 3 of 4"),
             "{only_passing:?}"
+        );
+    }
+
+    /// S9 part B: `PATH_NOT_WRITABLE` names the path and who may change it.
+    #[test]
+    fn a_path_not_writable_names_the_path_and_its_writers() {
+        let said = |writers: serde_json::Value| {
+            Reason::PathNotWritable.say(Some(
+                &json!({"path": "billing/rates.toml", "writers": writers}),
+            ))
+        };
+        let two = said(json!(["ana", "bo"]));
+        assert!(two.contains("billing/rates.toml"), "{two}");
+        assert!(two.contains("Ask ana or bo to make that edit"), "{two}");
+        assert!(said(json!(["ana"])).contains("Ask ana to"));
+        let four = said(json!(["ana", "bo", "cy", "di"]));
+        assert!(four.contains("Ask ana, bo or one of 2 more to"), "{four}");
+        assert!(
+            Reason::PathNotWritable
+                .say(None)
+                .contains("Ask someone allowed to")
         );
     }
 }

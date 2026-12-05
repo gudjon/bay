@@ -26,6 +26,15 @@
 - A `not_required` row and an approval row name the comment-only paths under `comments_only`.
 - An approval holds across a merge that changed only comments in the paths it covers.
 - Before, each comment change to a covered path asked a person for a yes again.
+- A policy can name `[[access]]` rules: each lists `paths` globs and the `writers` who may change them.
+- A start whose declared paths a rule covers whole, by an actor it does not name, is refused.
+- The refusal is `PATH_NOT_WRITABLE`. Its detail names the path, the rule, its writers and the actor.
+- The runner blocks such a change when its merged tree changes a covered path, and nothing merges.
+- The host refuses a runner-signed merge of such a change, by the rules at its parent.
+- A batch never takes a change that touches a covered path.
+- A policy repair, signed by a registry key, is not held to the rules.
+- Rules need `[policy] signing = "all"`, and `.bay/policy.toml` covered by a rule or an approval check.
+- Before, any actor could change any path, and only an approval check asked a person.
 
 ## 0.7.78
 
