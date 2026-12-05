@@ -1317,6 +1317,9 @@ pub fn run(
     }))
 }
 
+/// The names a pass moves, each with its tip, and each name it leaves out with why (G1063).
+type ToMove = (Vec<(String, String)>, Vec<String>);
+
 /// G1063: the names of `taken` to move, all but those `left_out` holds (a name whose record this
 /// store could not write stays a ref), and each name left out with why.
 ///
@@ -1326,7 +1329,7 @@ pub fn run(
 fn to_move(
     taken: &[(String, Vec<(String, String)>)],
     left_out: &BTreeMap<String, String>,
-) -> Result<(Vec<(String, String)>, Vec<String>), String> {
+) -> Result<ToMove, String> {
     let moved: Vec<(String, String)> = taken
         .iter()
         .flat_map(|(_, moved)| moved.iter().cloned())
