@@ -637,16 +637,9 @@ fn open(repo: &Repo, request: &StartRequest) -> Result<BayResult, String> {
     // G268: the outside branch is resolved, judged against the declared paths and merged onto
     // the base before any claim is written, so a refusal creates nothing. G279: so are the
     // checkout's edits a save takes in.
-    let taken_in = match (&request.from, &request.saved) {
-        (None, None) => None,
-        (Some(reference), _) => match take_in(repo, reference, &base, &request.paths)? {
-            Ok(taken_in) => Some(taken_in),
-            Err(refusal) => return Ok(refusal),
-        },
-        (None, Some(saved)) => match take_saved(repo, saved, &base)? {
-            Ok(taken_in) => Some(taken_in),
-            Err(refusal) => return Ok(refusal),
-        },
+    let taken_in = match takes_in(repo, request, &base)? {
+        Ok(taken_in) => taken_in,
+        Err(refusal) => return Ok(refusal),
     };
     // G268: an outside branch with no `--paths` declares the paths it changes, never the whole
     // tree, so its claim holds only what it touches.
@@ -1402,6 +1395,20 @@ struct TakenIn {
     /// The paths the outside branch changes since its merge base with trunk: what a start
     /// with `--from` and no `--paths` declares (G268).
     changed: Vec<String>,
+}
+
+/// What a start takes in: the outside branch `--from` names ([`take_in`]), the edits a save
+/// carries ([`take_saved`]), or `None` for neither. The inner `Err` is the refusal.
+fn takes_in(
+    repo: &Repo,
+    request: &StartRequest,
+    base: &str,
+) -> Result<Result<Option<TakenIn>, BayResult>, String> {
+    Ok(match (&request.from, &request.saved) {
+        (None, None) => Ok(None),
+        (Some(reference), _) => take_in(repo, reference, base, &request.paths)?.map(Some),
+        (None, Some(saved)) => take_saved(repo, saved, base)?.map(Some),
+    })
 }
 
 /// Takes in the branch made outside bay that `reference` names (G268): the commit the remote's

@@ -930,6 +930,32 @@ fn executor_run(dir: &std::path::Path, json: bool, once: bool, interval_s: u64) 
 }
 
 /// `bay approve` or `bay reject`: the approval its arguments ask for.
+/// A command whose answer is its own exit code, never a bay result: the sweep's child, and a
+/// virtual tree's command (125 when the view failed).
+fn own_exit(dir: &std::path::Path, command: Command) -> ExitCode {
+    match command {
+        Command::Sweep { change } => {
+            bay::status::sweep_child(dir, change.as_deref());
+            ExitCode::SUCCESS
+        }
+        Command::VirtualTree {
+            rev,
+            mount,
+            read_set,
+            inside,
+            command,
+        } => {
+            let code = if inside {
+                bay::check::virtual_tree::serve(dir, &rev, &mount, &read_set, &command)
+            } else {
+                bay::check::virtual_tree::run(dir, &rev, &mount, &read_set, &command)
+            };
+            ExitCode::from(code)
+        }
+        _ => unreachable!("own_exit takes a sweep or a virtual tree command"),
+    }
+}
+
 fn approve_change(dir: &std::path::Path, command: Command) -> BayResult {
     let (change, reject, waive, why) = match command {
         Command::Approve { change, waive, why } => (change, false, waive, why),
@@ -1184,24 +1210,8 @@ fn main() -> ExitCode {
             action: RunnerAction::Drain { cancel, hold },
         } => bay::executor::drain(&cli.dir, cancel, hold),
         Command::Live { action } => live(&cli.dir, action),
-        Command::Sweep { change } => {
-            bay::status::sweep_child(&cli.dir, change.as_deref());
-            return ExitCode::SUCCESS;
-        }
-        Command::VirtualTree {
-            rev,
-            mount,
-            read_set,
-            inside,
-            command,
-        } => {
-            // The command's own exit code, not a bay result: 125 when the view failed.
-            let code = if inside {
-                bay::check::virtual_tree::serve(&cli.dir, &rev, &mount, &read_set, &command)
-            } else {
-                bay::check::virtual_tree::run(&cli.dir, &rev, &mount, &read_set, &command)
-            };
-            return ExitCode::from(code);
+        command @ (Command::Sweep { .. } | Command::VirtualTree { .. }) => {
+            return own_exit(&cli.dir, command);
         }
         command @ Command::Status { .. } => status(&cli.dir, command),
         Command::Queue { deadline } => queue(&cli.dir, deadline),

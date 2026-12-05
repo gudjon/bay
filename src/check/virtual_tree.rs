@@ -463,9 +463,12 @@ fn ino_of(index: usize) -> u64 {
     u64::try_from(index).map_or(u64::MAX, |index| index + 1)
 }
 
-/// The entries of a binary tree object, `(mode, name, oid)`, with object ids `raw` bytes long;
-/// `None` when it is malformed.
-fn parse_tree(mut bytes: &[u8], raw: usize) -> Option<Vec<(Vec<u8>, Vec<u8>, String)>> {
+/// One entry of a binary tree object: `(mode, name, oid)`.
+type TreeEntry = (Vec<u8>, Vec<u8>, String);
+
+/// The entries of a binary tree object, with object ids `raw` bytes long; `None` when it is
+/// malformed.
+fn parse_tree(mut bytes: &[u8], raw: usize) -> Option<Vec<TreeEntry>> {
     let mut entries = Vec::new();
     while !bytes.is_empty() {
         let space = bytes.iter().position(|&byte| byte == b' ')?;

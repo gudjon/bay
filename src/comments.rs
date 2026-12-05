@@ -156,12 +156,15 @@ pub fn comment_only(
     Ok((only, logic))
 }
 
-/// The covered paths of a `diff-tree -r -z` raw answer that may be comment-only, each with its
-/// old and new blob ids, and whether a covered path is logic by its record alone.
+/// A covered path that may be comment-only, with its old and new blob ids.
+type Candidate = (String, String, String);
+
+/// The covered paths of a `diff-tree -r -z` raw answer that may be comment-only, and whether a
+/// covered path is logic by its record alone.
 fn covered_candidates(
     out: &[u8],
     covers: &dyn Fn(&str) -> bool,
-) -> Result<(Vec<(String, String, String)>, bool), String> {
+) -> Result<(Vec<Candidate>, bool), String> {
     let mut candidates = Vec::new();
     let mut logic = false;
     let mut fields = out.split(|&byte| byte == 0);
