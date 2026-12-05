@@ -56,11 +56,13 @@ use crate::signing::Keys;
 
 mod drain;
 mod post;
+mod roll;
 
 pub use drain::drain;
 
 use drain::Drain;
 use post::Post;
+use roll::Roll;
 
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -69,6 +71,8 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
     if let Some(refusal) = git.as_deref().and_then(below_floor) {
         return refusal;
     }
+    // G1062: the runner's time goes to its store's timing lines, once an hour and as it returns.
+    let mut roll = Roll::of(dir);
     // G67: the presence this executor publishes each pass, at most once per heartbeat.
     let mut beat = crate::presence::Beat::new(
         git.map(|line| crate::version::Version::parse(&line).to_string()),
@@ -160,6 +164,7 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
         // landing.
         crate::log::push(&repo, &Keys::load(&repo.git).executor_name);
         retries = !once;
+        roll.pass(ran.len());
         // Between passes, never inside an operation: the re-exec point. G589: a drain asked of
         // this runner comes first: it stops there once its post pieces end, and its service
         // starts the installed binary, a new one too.

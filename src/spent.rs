@@ -9,7 +9,8 @@
 //! (`network_by_refs`: `fetch queue+queue-done`), so a line says which reads and writes of the
 //! remote its time went to. BACKLOG 447: and that time by the tier each call went to
 //! (`network_by_tier`: `origin`, `origin-down` or `direct`), so a store's lines say what share of
-//! its calls the LAN tier served. One `write` of one line, so commands that end together never mix their lines. A day's file is removed after [`KEPT_DAYS`] days. Best
+//! its calls the LAN tier served. G1062 (BACKLOG 491): a looping runner, which does not end,
+//! writes its line once an hour and as it returns (`crate::executor`'s `Roll`). One `write` of one line, so commands that end together never mix their lines. A day's file is removed after [`KEPT_DAYS`] days. Best
 //! effort: a store that cannot be written records nothing, and nothing ever reads it to decide.
 
 use std::io::Write as _;

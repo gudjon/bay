@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.80
+
+- A looping runner writes one line an hour to its store's `bay/spent`, with `command` `runner`.
+- The line holds the runner's Git and network time since its last line, by refs and tier.
+- Its `parts` name the passes, the rows that they ran, and `until`: `hour`.
+- A runner writes one more line as it returns, with `until` `end`. `bay runner run --once` writes that line too.
+- Before, a runner wrote no line, so its network time could not be read from its store.
+
 ## 0.7.79
 
 - A check with `reuse = "units"` does not run again the groups of units that passed on the base.

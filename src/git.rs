@@ -2789,6 +2789,28 @@ pub fn process_tiers() -> Vec<(&'static str, std::time::Duration, u32)> {
         .collect()
 }
 
+/// G1062: starts this process's counts again ([`process_times`], [`process_families`],
+/// [`process_tiers`], [`process_retries`]), so the next line a looping runner writes counts only
+/// its own time. A call that ends while the counts start again may be counted in neither line.
+pub fn restart_process_counts() {
+    PROCESS_TIMES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    PROCESS_FAMILIES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    PROCESS_TIERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    RETRIED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+}
+
 /// BACKLOG 447: the tier of a Git call of `args` that `routed` sent to its store's origin or not,
 /// and that `reached` that origin or not; `None` for a call that does not ask a remote.
 fn tier_of(args: &[&str], routed: bool, reached: bool) -> Option<&'static str> {
