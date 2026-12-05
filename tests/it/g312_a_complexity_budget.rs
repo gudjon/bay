@@ -125,7 +125,10 @@ const FLAGS: usize = 106;
 /// - 0.7.73, one reason (`UPSTREAM_BEHIND`, G1003): an origin that no longer waits on its hosted
 ///   remote for main can leave it behind, or find another writer's commit there; doctor is red
 ///   and names which.
-const REASONS: usize = 67;
+/// - 0.7.79, one reason (`PATH_NOT_WRITABLE`, G1058): any actor could change any path, and a
+///   path that only some may change asked a person through an approval check, after its checks
+///   ran; now a policy's `[[access]]` rule refuses that edit first, and names who may make it.
+const REASONS: usize = 68;
 const WORDS: usize = 7;
 
 /// The commands of the contract that are not hidden, nor under a hidden command.
