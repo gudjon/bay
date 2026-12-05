@@ -35,6 +35,9 @@
 - A policy repair, signed by a registry key, is not held to the rules.
 - Rules need `[policy] signing = "all"`, and `.bay/policy.toml` covered by a rule or an approval check.
 - Before, any actor could change any path, and only an approval check asked a person.
+- A runner does not undo the culprit of a red whose newest failure changed the check.
+- It waits until a run of the new check on that merge fails as well.
+- Before, the old check's verdict alone could undo a change that the new check passes.
 
 ## 0.7.78
 

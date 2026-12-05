@@ -11,6 +11,10 @@
 //!
 //! - its session was told it broke the check (its `red_owner` event) at least `undo_after_s`
 //!   ago;
+//! - G1060 (a fleet finding, 2026-12-05: a change added a test, the next one added the test's row
+//!   to the check's adapter, and that merge's post run judged it with the old adapter): when the
+//!   red's newest failure changed the check, a run of the new check on it failed as well. Until
+//!   that run, the old check alone judged it, and the new one may pass (BACKLOG 402);
 //! - no change in line answers the red (its `Fixes:`, `Reverts:` or `Supersedes:` names it,
 //!   [`Red::answered_by`]): one with an operation that waits for a runner, submitted or
 //!   queued; and no undo of it is claimed;
@@ -305,9 +309,10 @@ enum Undone {
 
 /// The change `red`'s evidence pins as the one that broke it, when its own runs answered only
 /// `product_failure` and no fix landed for the red: never one a flaky or unknown run leaves, nor
-/// a landing that names no change.
+/// a landing that names no change, nor one of a red whose newest failure changed the check before
+/// a run of the new check on it failed (G1060).
 fn pinned(red: &Red) -> Option<&str> {
-    if red.fix.is_some() {
+    if red.fix.is_some() || (red.changed_check && !red.new_check_failed) {
         return None;
     }
     let culprit = red.culprit()?;
@@ -578,6 +583,18 @@ mod tests {
         let twice = [("l2", "pass"), ("l3", PRODUCT_FAILURE), ("l3", "pass")];
         assert_eq!(pinned(&red(&twice, false)), None);
         assert_eq!(pinned(&red(&[("l2", "pass")], false)), None);
+    }
+
+    /// G1060: a red whose newest failure changed the check is due only once a run of the new
+    /// check on it failed as well; before that, its own post run judged it with the old check.
+    #[test]
+    fn a_red_whose_newest_failure_changed_the_check_waits_for_the_new_check() {
+        let failed = [("l2", "pass"), ("l3", PRODUCT_FAILURE)];
+        let mut changed = red(&failed, false);
+        changed.changed_check = true;
+        assert_eq!(pinned(&changed), None);
+        changed.new_check_failed = true;
+        assert_eq!(pinned(&changed), Some("cl3"));
     }
 
     /// Item 98: one decision per culprit, whatever runner sees it; another culprit or check is
