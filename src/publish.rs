@@ -2121,6 +2121,7 @@ fn review_full_at_submit(
         .run(&["merge-base", trunk, revision])
         .unwrap_or_else(|_| trunk.to_owned());
     let changed = check::changed_paths(git, &from, revision)?;
+    let policy = policy.judging(git, (&from, revision), &changed)?;
     let needs_approval = policy
         .checks
         .iter()
@@ -10163,6 +10164,10 @@ fn run_policy(
     // G146: what is required of the candidate follows its own diff against the base, never the
     // paths the change declared: a write outside those is recorded, not refused.
     let changed = check::changed_paths(git, trunk, commit)?;
+    // S9: a `logic_only` approval check is judged on the paths whose change is more than
+    // comments, here as in the host hook and in `bay status`.
+    let judged = policy.judging(git, (trunk, commit), &changed)?;
+    let policy: &policy::Policy = &judged;
     // § 7: a required pair runs only on a box that declares its environment. A pair the box
     // does not serve, with no evidence yet, runs nothing here: it waits for a worker.
     // G859: a failure that a record reused or carried in place of a run already answers (G713)
@@ -10590,12 +10595,17 @@ fn approval_rows(
                 "state": state,
                 "approvers": approvers,
                 // G280: the changed paths this check's `when_paths` cover, what is approved.
-                "paths": entry.woken_paths(changed),
+                "paths": policy.woken_paths(entry, changed),
                 "record": format!(
                     "bay evidence record --kind approval --check {} --verdict pass --commit {commit}",
                     entry.id
                 ),
             });
+            // S9: the covered paths whose change touches only comments, which ask no one.
+            let comments_only = policy.comments_only_of(entry, changed);
+            if !comments_only.is_empty() {
+                row["comments_only"] = json!(comments_only);
+            }
             // G292: an earlier approval that no longer holds, and the gated paths that changed.
             let set_aside = carried.set_aside_of(&entry.id, &entry.environment);
             if !set_aside.is_empty() {
@@ -10645,6 +10655,7 @@ pub fn pending_approval(
         return Ok(None);
     };
     let changed = check::changed_paths(git, base, commit)?;
+    let policy = policy.judging(git, (base, commit), &changed)?;
     let mut records = evidence::counted(git, evidence::records_for(git, tree)?, registry)?;
     let carried = throughput::carried_approvals(
         git,
@@ -13510,6 +13521,7 @@ fn not_required(ctx: &Ctx, op_id: &str) -> Result<Vec<policy::NotRequired>, Stri
     for at in [&attempt.base, &attempt.commit] {
         match policy::load_at(git, at) {
             Ok(Some(policy)) => {
+                let policy = policy.judging(git, (&attempt.base, &attempt.commit), &changed)?;
                 let (by, not_by) = policy.required(&changed);
                 required.extend(by);
                 for entry in not_by {

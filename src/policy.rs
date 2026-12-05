@@ -5,7 +5,8 @@
 //! definition digest covers the canonical `[[check]]` entry and the Git object id, at the
 //! base, of every path in its `adapter` list.
 
-use std::collections::{BTreeMap, HashMap};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -585,6 +586,15 @@ pub struct CheckEntry {
     /// digest only when set, and absent is left out of the canonical entry (the G26 vector).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carry: Option<bool>,
+    /// S9: whether an approval check skips a changed path whose change touches only comments
+    /// and spaces ([`crate::comments::same_logic`]): such a path does not wake it
+    /// ([`Policy::judging`]), and such a change does not set its approval aside (G292,
+    /// `crate::throughput::carried_approvals`). Every other change wakes it. Only an approval
+    /// check names it: a check bay runs can read comments (a linter, a doc test). Judged at the
+    /// base; it enters the definition digest only when set, and absent is left out of the
+    /// canonical entry (the G26 vector).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logic_only: Option<bool>,
     /// How many times the executor runs the check again on the identical tree after a
     /// `product_failure`, at most [`MAX_RETRY_ON_FAILURE`]; 0, the default, runs it once. Only a
     /// `product_failure` is run again: an `unknown` or `infra_failure` is no answer and never
@@ -867,6 +877,13 @@ impl CheckEntry {
         self.is_approval() && self.carry != Some(false)
     }
 
+    /// S9: whether this is an approval check that a comment-only change does not wake: one that
+    /// says `logic_only = true`.
+    #[must_use]
+    pub fn is_logic_only(&self) -> bool {
+        self.is_approval() && self.logic_only == Some(true)
+    }
+
     /// NEW-10: what a check with `footprint = true` reads, its verdict's whole input besides
     /// its definition: its `paths` (the only part of the tree its materialization holds) when it
     /// has them, else its `when_paths`. `None` for a check without `footprint = true`. G292: an
@@ -895,6 +912,10 @@ pub struct NotRequired {
     pub check: String,
     pub environment: String,
     pub reason: String,
+    /// S9: the paths a `logic_only` approval check covers that changed only comments, so a
+    /// person can see what did not ask them; left out when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub comments_only: Vec<String>,
 }
 
 /// The `materialize_timeout_s` of a `[[check]]` entry that states none.
@@ -1111,11 +1132,98 @@ impl Policy {
         let policy_change = changed
             .iter()
             .any(|file| paths.iter().any(|path| covers(path, file)));
-        (!policy_change && !entry.wakes(changed)).then(|| NotRequired {
-            check: entry.id.clone(),
-            environment: entry.environment.clone(),
-            reason: unwoken_reason(entry.when_paths.as_deref().unwrap_or_default(), changed),
+        // S9: a path whose change touches only comments does not wake a `logic_only` check.
+        let logic = self.logic_changes(entry, changed);
+        (!policy_change && !entry.wakes(&logic)).then(|| {
+            let comments_only = self.comments_only_of(entry, changed);
+            let mut reason =
+                unwoken_reason(entry.when_paths.as_deref().unwrap_or_default(), &logic);
+            if !comments_only.is_empty() {
+                reason.push_str("; logic_only: the paths it covers change only comments");
+            }
+            NotRequired {
+                check: entry.id.clone(),
+                environment: entry.environment.clone(),
+                reason,
+                comments_only,
+            }
         })
+    }
+
+    /// S9: this policy as it judges candidate `commit` on `base`, whose diff against it changes
+    /// `changed`. Its `comments_only` holds each changed path that a `logic_only` approval check
+    /// covers and whose change touches only comments ([`crate::comments::comment_only`]), so
+    /// that path does not wake that check. Borrowed, and nothing read, when no such check covers
+    /// a changed path.
+    ///
+    /// # Errors
+    ///
+    /// A git fault.
+    pub fn judging(
+        &self,
+        git: &Git,
+        (base, commit): (&str, &str),
+        changed: &[String],
+    ) -> Result<Cow<'_, Self>, String> {
+        let lists: Vec<&[String]> = self
+            .checks
+            .iter()
+            .filter(|entry| entry.is_logic_only())
+            .filter_map(|entry| entry.when_paths.as_deref())
+            .collect();
+        let covered: BTreeSet<&str> = changed
+            .iter()
+            .map(String::as_str)
+            .filter(|path| lists.iter().any(|globs| globs_match(globs, path)))
+            .collect();
+        if covered.is_empty() {
+            return Ok(Cow::Borrowed(self));
+        }
+        let (comments_only, _) =
+            crate::comments::comment_only(git, (base, commit), &|path| covered.contains(path))?;
+        if comments_only.is_empty() {
+            return Ok(Cow::Borrowed(self));
+        }
+        let mut judged = self.clone();
+        judged.comments_only = comments_only;
+        Ok(Cow::Owned(judged))
+    }
+
+    /// S9: the paths of `changed` that can wake check `entry`: all of them, but for a
+    /// `logic_only` approval check only those whose change is more than comments.
+    fn logic_changes<'a>(&self, entry: &CheckEntry, changed: &'a [String]) -> Cow<'a, [String]> {
+        if !entry.is_logic_only() || self.comments_only.is_empty() {
+            return Cow::Borrowed(changed);
+        }
+        Cow::Owned(
+            changed
+                .iter()
+                .filter(|path| !self.comments_only.contains(*path))
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// S9: the paths of `changed` that `logic_only` approval check `entry` covers and whose
+    /// change touches only comments: what did not ask a person. Empty for any other check.
+    #[must_use]
+    pub fn comments_only_of(&self, entry: &CheckEntry, changed: &[String]) -> Vec<String> {
+        if !entry.is_logic_only() {
+            return Vec::new();
+        }
+        entry
+            .woken_paths(changed)
+            .into_iter()
+            .filter(|path| self.comments_only.contains(path))
+            .collect()
+    }
+
+    /// The paths of `changed` that check `entry` covers and that wake it: what a person approves
+    /// (G280). S9: a path whose change touches only comments is not one for a `logic_only`
+    /// check.
+    #[must_use]
+    pub fn woken_paths(&self, entry: &CheckEntry, changed: &[String]) -> Vec<String> {
+        entry.woken_paths(&self.logic_changes(entry, changed))
     }
 
     /// G641: for a change declaring `declared`, each pre-merge check a file there can wake, as
@@ -1603,6 +1711,10 @@ pub struct Policy {
     pub limits: crate::limits::Limits,
     /// `[talk]` (owner ruling 2026-10-25): read and named, with no effect before 0.6.0.
     pub talk: TalkPolicy,
+    /// S9: the changed paths of the candidate this policy judges whose change touches only
+    /// comments, set by [`Policy::judging`]; empty as loaded, so every change is logic. Only a
+    /// `logic_only` approval check reads it.
+    pub comments_only: BTreeSet<String>,
 }
 
 /// Why a policy could not be loaded.
@@ -1989,6 +2101,7 @@ fn read_at(git: &Git, commit: &str, ran_git: &mut bool) -> Result<Option<Policy>
         reuse_unsigned: file.policy.reuse_unsigned,
         limits: file.limits,
         talk: file.talk,
+        comments_only: BTreeSet::new(),
     }))
 }
 
@@ -2513,6 +2626,14 @@ fn validate_kind(entry: &CheckEntry) -> Result<(), String> {
         if entry.carry.is_some() {
             return Err(format!(
                 "check {} names carry, which only an approval check names; a check bay runs carries its record with footprint = true",
+                entry.id
+            ));
+        }
+        // S9: a check bay runs can read comments (a linter, a doc test), so a comment-only
+        // change skips only a person's approval.
+        if entry.logic_only.is_some() {
+            return Err(format!(
+                "check {} names logic_only, which only an approval check names; a check bay runs can read comments (a linter, a doc test)",
                 entry.id
             ));
         }
@@ -3388,6 +3509,39 @@ mod tests {
             "id = \"tests\"\nenvironment = \"local\"\ncommand = \"x\"\nadapter = [\"x\"]\nexpected_minimum = 1\ncarry = true\n",
         )
         .unwrap();
+        assert!(super::validate_kind(&run).is_err());
+    }
+
+    /// S9: `logic_only` enters the definition digest only when set and only an approval check
+    /// names it; a run check that names it is invalid.
+    #[test]
+    fn a_logic_only_enters_the_digest_only_when_set() {
+        let approval = "id = \"billing-approval\"\nenvironment = \"people\"\nkind = \"approval\"\nwhen_paths = [\"billing/\"]\n";
+        let ids = BTreeMap::new();
+        let entry =
+            |extra: &str| -> CheckEntry { toml::from_str(&format!("{approval}{extra}")).unwrap() };
+        let digest_of = |extra: &str| {
+            manifest_entry(&entry(extra), &ids)
+                .unwrap()
+                .definition_digest
+        };
+        assert!(
+            serde_json::to_value(entry(""))
+                .unwrap()
+                .get("logic_only")
+                .is_none()
+        );
+        assert_ne!(digest_of(""), digest_of("logic_only = true\n"));
+        assert_ne!(digest_of(""), digest_of("logic_only = false\n"));
+        assert!(!entry("").is_logic_only());
+        assert!(!entry("logic_only = false\n").is_logic_only());
+        assert!(entry("logic_only = true\n").is_logic_only());
+        assert!(super::validate_kind(&entry("logic_only = true\n")).is_ok());
+        let run: CheckEntry = toml::from_str(
+            "id = \"tests\"\nenvironment = \"local\"\ncommand = \"x\"\nadapter = [\"x\"]\nexpected_minimum = 1\nlogic_only = true\n",
+        )
+        .unwrap();
+        assert!(!run.is_logic_only());
         assert!(super::validate_kind(&run).is_err());
     }
 

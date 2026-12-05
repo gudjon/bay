@@ -161,6 +161,11 @@ would meet before opening it: `bay start <intent> --paths <paths> --dry-run`.
    get a `[[check]]` with `kind = "approval"` and `when_paths`, and no command; each approver is
    enrolled with `bay enrol approver <name> <key.pub>` and approves with `bay approve <change>`.
    It records a signed approval record of the exact candidate.
+   An approval check may say `logic_only = true` (never a run check): a path it covers whose
+   change touches only comments then asks no yes, and the result names it under `comments_only`.
+   bay reads a path so only as a modified regular file in Rust, Python or TOML, at most 64 files
+   and 8 MiB; a comment a tool reads (a doc comment, `# type:`, `noqa`) counts as logic. Any other
+   path asks a person as before. An approval holds across a merge that changed only comments.
    A run check may say `waivable = true` (never an approval check): an enrolled approver may then
    waive it on one candidate with `bay approve <change> --waive <check> --why <text>`. A waiver
    is never a pass; the merge names it in `coverage_gaps`. Without a registry no waiver counts.

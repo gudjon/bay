@@ -1278,6 +1278,9 @@ impl Judge<'_> {
         }
         // G146: the checks the commit's own diff against its parent requires, as land judged.
         let changed = crate::check::changed_paths(self.git, &parent, commit)?;
+        // S9: a `logic_only` approval check is judged on the paths whose change is more than
+        // comments, as the runner judged it.
+        let policy = policy.judging(self.git, (&parent, commit), &changed)?;
         let (required, _) = policy.required(&changed);
         // The executor's rule: a flaky check whose entry says `allow_flaky` is no gap.
         let gaps = policy.gaps(&records, &waivers, &required, (commit, &base_tree));

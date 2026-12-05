@@ -13,7 +13,10 @@
 //! the end, and a comment a tool reads (rustdoc, a Python directive, a shebang, a coding line). v1
 //! models Rust, Python and TOML.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
+
+use crate::git::Git;
 
 /// The languages the lexer models.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +71,139 @@ pub fn same_logic(path: &str, old: &[u8], new: &[u8]) -> bool {
         (Some(old), Some(new)) => old == new,
         _ => false,
     }
+}
+
+/// The most covered files [`comment_only`] reads; each file past it reads as logic.
+pub const MAX_FILES: usize = 64;
+
+/// The most blob bytes, both sides of every file, [`comment_only`] reads; each file past it
+/// reads as logic.
+pub const MAX_BYTES: u64 = 8 << 20;
+
+/// S9: of the changes from `from` to `to` (two commits or two trees), the paths `covers` names
+/// that changed only in comments no tool reads, and whether a path `covers` names changed in
+/// logic. A path counts only as a modified regular file with one mode on both sides, in a
+/// language the lexer models, within [`MAX_FILES`] and [`MAX_BYTES`]. An add, a delete, a mode
+/// or type change, a symlink, a gitlink, a blob that cannot be read and a path that is not UTF-8
+/// (which `covers` cannot judge) read as logic. One `diff-tree`, one `cat-file --batch-check`
+/// and one `cat-file --batch`.
+///
+/// # Errors
+///
+/// A git fault, or a `diff-tree` answer this cannot read.
+pub fn comment_only(
+    git: &Git,
+    (from, to): (&str, &str),
+    covers: &dyn Fn(&str) -> bool,
+) -> Result<(BTreeSet<String>, bool), String> {
+    let out = git
+        .run_bytes(
+            &["diff-tree", "-r", "-z", "--no-renames", from, to],
+            &[],
+            None,
+        )
+        .map_err(|error| error.message())?;
+    let (candidates, mut logic) = covered_candidates(&out, covers)?;
+    if candidates.is_empty() {
+        return Ok((BTreeSet::new(), logic));
+    }
+    let mut input = String::new();
+    for (_, old, new) in &candidates {
+        input.push_str(old);
+        input.push('\n');
+        input.push_str(new);
+        input.push('\n');
+    }
+    let sizes = git
+        .run_with(
+            &["cat-file", "--batch-check=%(objectsize)"],
+            &[],
+            Some(input.as_bytes()),
+        )
+        .map_err(|error| error.message())?;
+    let sizes: Vec<Option<u64>> = sizes.lines().map(|line| line.parse().ok()).collect();
+    let mut read = Vec::new();
+    let mut total: u64 = 0;
+    for (at, candidate) in candidates.into_iter().enumerate() {
+        let size = sizes
+            .get(2 * at)
+            .copied()
+            .flatten()
+            .zip(sizes.get(2 * at + 1).copied().flatten())
+            .map(|(old, new)| old + new);
+        match size {
+            Some(size) if total + size <= MAX_BYTES => {
+                total += size;
+                read.push(candidate);
+            }
+            _ => logic = true,
+        }
+    }
+    let names: Vec<String> = read
+        .iter()
+        .flat_map(|(_, old, new)| [old.clone(), new.clone()])
+        .collect();
+    let blobs = git.objects(&names).map_err(|error| error.message())?;
+    let mut only = BTreeSet::new();
+    for (at, (path, _, _)) in read.into_iter().enumerate() {
+        match (blobs.get(2 * at), blobs.get(2 * at + 1)) {
+            (Some(Some(old)), Some(Some(new))) if same_logic(&path, old, new) => {
+                only.insert(path);
+            }
+            _ => logic = true,
+        }
+    }
+    Ok((only, logic))
+}
+
+/// The covered paths of a `diff-tree -r -z` raw answer that may be comment-only, each with its
+/// old and new blob ids, and whether a covered path is logic by its record alone.
+fn covered_candidates(
+    out: &[u8],
+    covers: &dyn Fn(&str) -> bool,
+) -> Result<(Vec<(String, String, String)>, bool), String> {
+    let mut candidates = Vec::new();
+    let mut logic = false;
+    let mut fields = out.split(|&byte| byte == 0);
+    while let Some(meta) = fields.next() {
+        if meta.is_empty() {
+            continue;
+        }
+        let path = fields
+            .next()
+            .ok_or_else(|| "diff-tree gave a record with no path".to_owned())?;
+        let Ok(path) = std::str::from_utf8(path) else {
+            logic = true;
+            continue;
+        };
+        if !covers(path) {
+            continue;
+        }
+        match raw_blobs(meta) {
+            Some((old, new)) if Lang::of(path).is_some() && candidates.len() < MAX_FILES => {
+                candidates.push((path.to_owned(), old, new));
+            }
+            _ => logic = true,
+        }
+    }
+    Ok((candidates, logic))
+}
+
+/// The old and new blob ids of one raw `diff-tree` record (`:<mode> <mode> <id> <id> <status>`)
+/// when it is a modified regular file with one mode on both sides; else `None`.
+fn raw_blobs(meta: &[u8]) -> Option<(String, String)> {
+    let meta = std::str::from_utf8(meta).ok()?.strip_prefix(':')?;
+    let mut words = meta.split(' ');
+    let (old_mode, new_mode, old, new, status) = (
+        words.next()?,
+        words.next()?,
+        words.next()?,
+        words.next()?,
+        words.next()?,
+    );
+    let regular = matches!(old_mode, "100644" | "100755");
+    (words.next().is_none() && status == "M" && regular && old_mode == new_mode)
+        .then(|| (old.to_owned(), new.to_owned()))
 }
 
 /// The comment-blind form of `bytes`, or `None` when the lexer cannot read them to their end.
@@ -501,7 +637,7 @@ impl Line {
 
 #[cfg(test)]
 mod tests {
-    use super::{Lang, Part, blind, parts, same_logic};
+    use super::{Lang, Part, blind, parts, raw_blobs, same_logic};
 
     /// (old, new, whether the logic is the same) for one file of each language.
     type Cases = [(&'static str, &'static str, bool)];
@@ -661,6 +797,33 @@ mod tests {
         assert!(!same_logic("a.rs", b"a\0", b"a\0"));
         assert_eq!(Lang::of("a/b.pyi"), Some(Lang::Python));
         assert_eq!(Lang::of("dir.rs/a.toml"), Some(Lang::Toml));
+    }
+
+    /// S9: only a modified regular file with one mode on both sides may be comment-only.
+    #[test]
+    fn a_raw_record_names_blobs_only_for_a_modified_regular_file() {
+        let (a, b) = (
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        );
+        let record = |old: &str, new: &str, status: &str| format!(":{old} {new} {a} {b} {status}");
+        let ids = Some((a.to_owned(), b.to_owned()));
+        assert_eq!(raw_blobs(record("100644", "100644", "M").as_bytes()), ids);
+        assert_eq!(raw_blobs(record("100755", "100755", "M").as_bytes()), ids);
+        assert_eq!(raw_blobs(record("100644", "100755", "M").as_bytes()), None);
+        assert_eq!(raw_blobs(record("120000", "120000", "M").as_bytes()), None);
+        assert_eq!(raw_blobs(record("160000", "160000", "M").as_bytes()), None);
+        assert_eq!(raw_blobs(record("100644", "120000", "T").as_bytes()), None);
+        assert_eq!(raw_blobs(record("000000", "100644", "A").as_bytes()), None);
+        assert_eq!(raw_blobs(record("100644", "000000", "D").as_bytes()), None);
+        assert_eq!(
+            raw_blobs(format!("100644 100644 {a} {b} M").as_bytes()),
+            None
+        );
+        assert_eq!(
+            raw_blobs(format!(":100644 100644 {a} {b} M x").as_bytes()),
+            None
+        );
     }
 
     #[test]

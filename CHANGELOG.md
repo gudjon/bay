@@ -18,6 +18,14 @@
 - A push that an origin refuses keeps two more fields in its line in the origin's `bay/spent`.
 - `parts.said` is the first line of the refusal, and `parts.refs` names the refs that the push sent.
 - Before, only the pusher saw the refusal, so a later read on the origin could not name its cause.
+- An approval check can say `logic_only = true`. A run check that says it is invalid.
+- Such a check asks no yes for a covered path whose change touches only comments.
+- bay reads a path so only as a modified regular file in Rust, Python or TOML.
+- It reads at most 64 such files and 8 MiB. Each other covered path asks a person as before.
+- A comment that a tool reads, as a doc comment or `# noqa`, counts as logic.
+- A `not_required` row and an approval row name the comment-only paths under `comments_only`.
+- An approval holds across a merge that changed only comments in the paths it covers.
+- Before, each comment change to a covered path asked a person for a yes again.
 
 ## 0.7.78
 

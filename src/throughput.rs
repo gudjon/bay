@@ -1105,7 +1105,9 @@ impl CarriedApprovals {
 /// earlier candidate of the same change (`earlier`, as its chain names them), whose stamp is
 /// this candidate's: the check's `when_paths` content, byte for byte, in the candidate's `tree`
 /// and in its `base_tree` ([`stamp`], [`same_stamp`]). That is the footprint rule of NEW-10,
-/// applied to a person's yes without any `[runner]` setting.
+/// applied to a person's yes without any `[runner]` setting. For a `logic_only` check (S9) a
+/// stamp that differs over the same read set still carries when each covered file changed only
+/// in comments no tool reads since the record, in the tree and in the base's ([`same_logic_since`]).
 ///
 /// A rejection never carries forward, and it outweighs every pass: a rejection of an earlier
 /// candidate with the same stamp (or with none, which bay cannot compare) carries nothing for
@@ -1169,7 +1171,10 @@ pub fn carried_approvals(
         let mut rejected = false;
         for record in approvals.iter().filter(|record| record.check == id) {
             let held = record.unknown.get(FOOTPRINT);
-            let same = same_stamp(record, &stamp);
+            let same = same_stamp(record, &stamp)
+                || (entry.is_logic_only()
+                    && held.is_some_and(|held| held["paths"] == stamp["paths"])
+                    && same_logic_since(git, entry, record, tree, base_tree));
             match record.verdict {
                 Verdict::ProductFailure if same || held.is_none() => rejected = true,
                 Verdict::Pass if same => passes.push(record.clone()),
@@ -1352,6 +1357,33 @@ fn gated_changes(
         }
     }
     paths.into_iter().collect()
+}
+
+/// S9: for a `logic_only` approval check, whether the files `entry` covers changed only in
+/// comments no tool reads since `record`: from its candidate's tree to `tree`, and from its
+/// base's tree to `base_tree` ([`crate::comments::comment_only`]). A git fault reads as a logic
+/// change, so it carries nothing.
+fn same_logic_since(
+    git: &Git,
+    entry: &CheckEntry,
+    record: &EvidenceRecord,
+    tree: &str,
+    base_tree: &str,
+) -> bool {
+    let globs = entry.when_paths.clone().unwrap_or_default();
+    let covers = |path: &str| crate::policy::globs_match(&globs, path);
+    [
+        (record.subject.tree.as_str(), tree),
+        (record.subject.base_tree.as_str(), base_tree),
+    ]
+    .into_iter()
+    .filter(|(from, to)| from != to)
+    .all(|pair| {
+        matches!(
+            crate::comments::comment_only(git, pair, &covers),
+            Ok((_, false))
+        )
+    })
 }
 
 /// `[runner] batch` (`crate::config`): a batch has at least `min` members (and always two)
