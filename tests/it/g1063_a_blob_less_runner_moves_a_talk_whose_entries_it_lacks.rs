@@ -4,16 +4,19 @@
 //! talk's tip with its commits and trees and no blob (G1034), and the talk's record in its shard
 //! names the blob of each of its entries, which no read had fetched. A compaction now asks for
 //! those blobs in one `cat-file --batch-check` before it writes a tree, so the store fetches the
-//! ones it lacks in one fetch by id. A name whose record the store still cannot write (here, a
-//! talk whose entry the host no longer holds) stays a ref on the remote, and the rest of the push
-//! moves.
+//! ones it lacks in one fetch by id. That fetch fails whole when the host lacks one of them, so
+//! the store asks again in halves until each blob the host lacks is the only one its ask lacked. A
+//! name whose record the store still cannot write (here, a talk whose entry the host no longer
+//! holds) stays a ref on the remote, and the rest of the push moves.
 //!
 //! Guards to mutate (each makes a case here fail):
-//! - `src/compact.rs` `unwritable`: the `object_ids` ask of the entry blobs dropped (the pass
+//! - `src/compact.rs` `absent_blobs`: the `object_ids` ask of the entry blobs dropped (the pass
 //!   fails at `write-tree`, and no name moves).
+//! - `src/compact.rs` `absent_of`: the halves dropped, each blob a failed fetch lacked counted as
+//!   absent (the talk whose entries the host holds stays, and the pass names the talk's ack).
 //! - `src/compact.rs` `append`: `kept` answering true (the tree names a blob the store lacks).
-//! - `src/compact.rs` `run`: the left-out filter of `moved` dropped (the push deletes a talk whose
-//!   record it does not append, the host refuses it, and no name moves).
+//! - `src/compact.rs` `to_move`: the left-out filter of `moved` dropped (the push deletes a talk
+//!   whose record it does not append, the host refuses it, and no name moves).
 
 #![cfg(unix)]
 
@@ -144,6 +147,8 @@ fn a_talk_whose_entry_no_remote_holds_stays_and_the_rest_of_the_push_moves() {
     let tip = case
         .host_tip(&closed_ref)
         .expect("the closed talk is on the host");
+    let whole = answered(&case, "Pick the log format", "log-format");
+    let whole_ref = talk_ref("agent-b", &whole);
     // The host loses the blob of the talk's answer: a loose object, as a push this small leaves it.
     let (file, blob) = entry_blobs(&case, &tip)
         .into_iter()
@@ -161,6 +166,10 @@ fn a_talk_whose_entry_no_remote_holds_stays_and_the_rest_of_the_push_moves() {
     // THEN the chain moved into its shard, and the talk is still on the host at its tip
     assert!(case.host_tip(&index(&chain)).is_some(), "{results:#?}");
     assert_eq!(case.host_tip(&closed_ref).as_deref(), Some(tip.as_str()));
+    // AND the talk whose entries the host holds moved with the chain, though the one fetch of all
+    // the entries failed
+    assert_eq!(case.host_tip(&whole_ref), None, "{results:#?}");
+    assert!(case.host_tip(&index(&whole_ref)).is_some(), "{results:#?}");
     // AND the pass that moved the chain names the talk it left, with the entry it lacks
     let said = results.last().map(Value::to_string).unwrap_or_default();
     assert!(said.contains("left_out"), "{said}");

@@ -1282,24 +1282,7 @@ pub fn run(
         .zip(&written.commits)
         .filter_map(|((index, parent, _), commit)| Some((*index, *parent, commit.as_deref()?)))
         .collect();
-    // G1063: a name whose record this store could not write stays a ref, and the rest moves.
-    let moved: Vec<(String, String)> = taken
-        .iter()
-        .flat_map(|(_, moved)| moved.iter().cloned())
-        .filter(|(name, _)| !written.left_out.contains_key(name))
-        .collect();
-    let left_out: Vec<String> = written
-        .left_out
-        .iter()
-        .map(|(name, why)| format!("{name}: {why}"))
-        .collect();
-    if moved.is_empty() {
-        return Err(format!(
-            "no name moved: this store could not write the record of any of the {} it took ({})",
-            left_out.len(),
-            left_out.first().map_or("", String::as_str)
-        ));
-    }
+    let (moved, left_out) = to_move(&taken, &written.left_out)?;
     let args = push_args(repo.remote(), &appended, &moved);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let pushed = repo.git.run(&args);
@@ -1332,6 +1315,35 @@ pub fn run(
         talks_unread: unread,
         left_out,
     }))
+}
+
+/// G1063: the names of `taken` to move, all but those `left_out` holds (a name whose record this
+/// store could not write stays a ref), and each name left out with why.
+///
+/// # Errors
+///
+/// No name is left to move.
+fn to_move(
+    taken: &[(String, Vec<(String, String)>)],
+    left_out: &BTreeMap<String, String>,
+) -> Result<(Vec<(String, String)>, Vec<String>), String> {
+    let moved: Vec<(String, String)> = taken
+        .iter()
+        .flat_map(|(_, moved)| moved.iter().cloned())
+        .filter(|(name, _)| !left_out.contains_key(name))
+        .collect();
+    let said: Vec<String> = left_out
+        .iter()
+        .map(|(name, why)| format!("{name}: {why}"))
+        .collect();
+    if moved.is_empty() {
+        return Err(format!(
+            "no name moved: this store could not write the record of any of the {} it took ({})",
+            said.len(),
+            said.first().map_or("", String::as_str)
+        ));
+    }
+    Ok((moved, said))
 }
 
 /// A pass that pushed nothing: none, or the fault that kept its talks from being read (G1034).
@@ -1645,10 +1657,10 @@ fn append(git: &Git, signer: Option<&Signer>, shards: &[Shard<'_>]) -> Result<Ap
 /// runner stores of one machine failed at `write-tree`, `could not fetch <blob> from promisor
 /// remote`, about 250 an hour, so neither moved a ref): the names of `entries` whose record this
 /// store cannot write, each with why. A blob-less store fetches a talk's tip with no blob (G1034),
-/// and a talk's record names the blob of each of its entries, so one `cat-file --batch-check` asks
-/// for them all: the store fetches those it lacks in one fetch by id (G104b). A name whose record
-/// file (`held`, by name) or entry blob is still absent after that stays a ref on the remote, and
-/// the push moves the rest: before, one such name failed the whole push.
+/// and a talk's record names the blob of each of its entries, so the store asks for them all
+/// ([`absent_blobs`]). A name whose record file (`held`, by name) or entry blob is still absent
+/// after that stays a ref on the remote, and the push moves the rest: before, one such name failed
+/// the whole push.
 ///
 /// # Errors
 ///
@@ -1677,13 +1689,7 @@ fn unwritable(
         .collect::<BTreeSet<String>>()
         .into_iter()
         .collect();
-    let answers = git.object_ids(&blobs).map_err(|error| error.message())?;
-    let absent: HashSet<&str> = blobs
-        .iter()
-        .zip(answers)
-        .filter(|(_, answer)| answer.is_none())
-        .map(|(blob, _)| blob.as_str())
-        .collect();
+    let absent = absent_blobs(git, blobs)?;
     for (name, listed) in talk_entries {
         if let Some(entry) = listed
             .iter()
@@ -1698,6 +1704,114 @@ fn unwritable(
         }
     }
     Ok(left)
+}
+
+/// G1063: at most how many asks [`absent_of`] spends on one pass's blobs. A set it has not asked by
+/// then counts as absent, so its names stay refs until a later pass.
+const ASKS: usize = 32;
+
+/// G1063: how long a store counts a blob its promisor remote did not give as absent without
+/// asking for it again. The remote takes the blob back from any store that pushes it.
+const UNGIVEN_FOR: std::time::Duration = std::time::Duration::from_hours(1);
+
+/// G1063: the blobs each store's promisor remote did not give, by the store's directory.
+static UNGIVEN: std::sync::LazyLock<std::sync::Mutex<HashMap<std::path::PathBuf, Ungiven>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+/// G1063: the blobs one store's promisor remote did not give, each with when it was asked.
+#[derive(Debug, Default)]
+struct Ungiven(HashMap<String, std::time::Instant>);
+
+impl Ungiven {
+    /// The blobs of `blobs` the remote did not give less than [`UNGIVEN_FOR`] before `now`. It
+    /// forgets the older ones.
+    fn known(&mut self, blobs: &[String], now: std::time::Instant) -> BTreeSet<String> {
+        self.0
+            .retain(|_, at| now.saturating_duration_since(*at) < UNGIVEN_FOR);
+        blobs
+            .iter()
+            .filter(|blob| self.0.contains_key(*blob))
+            .cloned()
+            .collect()
+    }
+
+    /// Notes that the remote did not give `blobs` at `now`.
+    fn note(&mut self, blobs: BTreeSet<String>, now: std::time::Instant) {
+        self.0.extend(blobs.into_iter().map(|blob| (blob, now)));
+    }
+}
+
+/// G1063: the blobs of `blobs` this store lacks after it asks its promisor remote for them
+/// ([`absent_of`]). A blob the remote did not give less than [`UNGIVEN_FOR`] ago counts as absent
+/// and is not asked again: a lost blob stays lost, and a runner passes many times an hour.
+fn absent_blobs(git: &Git, blobs: Vec<String>) -> Result<BTreeSet<String>, String> {
+    let key = std::fs::canonicalize(git.dir()).unwrap_or_else(|_| git.dir().to_path_buf());
+    let now = std::time::Instant::now();
+    let known = UNGIVEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(key.clone())
+        .or_default()
+        .known(&blobs, now);
+    let asked: Vec<String> = blobs
+        .into_iter()
+        .filter(|blob| !known.contains(blob))
+        .collect();
+    let (mut absent, alone) = absent_of(asked, |set| {
+        git.object_ids(set).map_err(|error| error.message())
+    })?;
+    UNGIVEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(key)
+        .or_default()
+        .note(alone, now);
+    absent.extend(known);
+    Ok(absent)
+}
+
+/// G1063: the blobs of `blobs` the store lacks after `ask`, and those of them that were the only
+/// blob their ask lacked. `ask` is one `cat-file --batch-check`: the store fetches the absent
+/// blobs by id in one fetch (G104b). That fetch fails whole when the remote lacks any one of them,
+/// and then every blob it asked for reads absent. So a set with two or more absent blobs is asked
+/// again in halves, until each absent blob is the only one its ask lacked. After [`ASKS`] asks, a
+/// set not yet asked counts as absent.
+///
+/// # Errors
+///
+/// The error of `ask`.
+fn absent_of(
+    blobs: Vec<String>,
+    mut ask: impl FnMut(&[String]) -> Result<Vec<Option<String>>, String>,
+) -> Result<(BTreeSet<String>, BTreeSet<String>), String> {
+    let (mut absent, mut alone) = (BTreeSet::new(), BTreeSet::new());
+    let mut sets = vec![blobs];
+    let mut asks = 0;
+    while let Some(set) = sets.pop() {
+        if set.is_empty() {
+            continue;
+        }
+        if asks == ASKS {
+            absent.extend(set);
+            continue;
+        }
+        asks += 1;
+        let answers = ask(&set)?;
+        let mut lacked: Vec<String> = set
+            .into_iter()
+            .zip(answers)
+            .filter_map(|(blob, answer)| answer.is_none().then_some(blob))
+            .collect();
+        if lacked.len() < 2 {
+            alone.extend(lacked.iter().cloned());
+            absent.extend(lacked);
+        } else {
+            let high = lacked.split_off(lacked.len() / 2);
+            sets.push(high);
+            sets.push(lacked);
+        }
+    }
+    Ok((absent, alone))
 }
 
 /// The shard commit of `tree` on the parent of `shard`, recording `names` of its entries, signed
@@ -1751,9 +1865,10 @@ mod tests {
     use std::collections::{BTreeSet, HashMap};
 
     use super::{
-        FIRST, HOLD, KEPT, Over, PUSH_MAX, PUSH_MIN, REFUSED_STANDS, TARGET, Timed, batch,
-        compactable, cost, counted, index_ref, keep, lifted, name_of, order, owned, path, pushes,
-        record_file, refuse, refused, runners, shard, sized, target_of, to_cut, unlockable,
+        ASKS, FIRST, HOLD, KEPT, Over, PUSH_MAX, PUSH_MIN, REFUSED_STANDS, TARGET, Timed,
+        UNGIVEN_FOR, Ungiven, absent_of, batch, compactable, cost, counted, index_ref, keep,
+        lifted, name_of, order, owned, path, pushes, record_file, refuse, refused, runners, shard,
+        sized, target_of, to_cut, unlockable,
     };
     use crate::change::HeldChain;
     use crate::names::{CHANGES, LANDED, REQUESTS};
@@ -2234,5 +2349,58 @@ mod tests {
             to_cut(&over(0), &chains, &within, &none, owed_none).is_empty(),
             "no budget"
         );
+    }
+
+    /// G1063: a fetch the remote fails whole reads every blob it asked for absent, so a set with
+    /// two or more absent blobs is asked again in halves, until each lost blob is the only one its
+    /// ask lacked; after `ASKS` asks, a set not yet asked counts as absent.
+    #[test]
+    fn a_set_whose_fetch_fails_whole_is_asked_again_in_halves() {
+        let blobs: Vec<String> = (0..40_u32).map(|n| format!("{n:040x}")).collect();
+        let lost = BTreeSet::from([blobs[3].clone(), blobs[29].clone()]);
+        let mut held = BTreeSet::new();
+        let mut asks = 0;
+        let (absent, alone) = absent_of(blobs.clone(), |set| {
+            asks += 1;
+            if !set.iter().any(|blob| lost.contains(blob)) {
+                held.extend(set.iter().cloned());
+            }
+            Ok(set
+                .iter()
+                .map(|blob| held.contains(blob).then(|| blob.clone()))
+                .collect())
+        })
+        .unwrap();
+        assert_eq!(absent, lost);
+        assert_eq!(alone, lost);
+        assert!(asks < ASKS, "{asks} asks");
+
+        let mut asks = 0;
+        let (absent, alone) = absent_of(blobs.clone(), |set| {
+            asks += 1;
+            Ok(vec![None; set.len()])
+        })
+        .unwrap();
+        assert_eq!(asks, ASKS);
+        assert_eq!(absent.len(), blobs.len());
+        assert!(!alone.is_empty() && alone.len() < blobs.len(), "{alone:?}");
+    }
+
+    /// G1063: a blob the remote did not give counts as absent, unasked, for `UNGIVEN_FOR`.
+    #[test]
+    fn a_blob_the_remote_did_not_give_is_not_asked_again_within_the_hour() {
+        let mut ungiven = Ungiven::default();
+        let now = std::time::Instant::now();
+        let (lost, other) = ("a".repeat(40), "b".repeat(40));
+        ungiven.note(BTreeSet::from([lost.clone()]), now);
+        let blobs = [lost.clone(), other];
+        assert_eq!(
+            ungiven.known(
+                &blobs,
+                now + UNGIVEN_FOR.saturating_sub(Duration::from_secs(1))
+            ),
+            BTreeSet::from([lost])
+        );
+        assert!(ungiven.known(&blobs, now + UNGIVEN_FOR).is_empty());
     }
 }
