@@ -19,7 +19,9 @@
 //! `expires` (its ack's commit time is later) closes as `expired`: the ack keeps arrival a fact,
 //! and no backbrief is owed (G52, ruling T3). Then every
 //! chain this machine moved is pushed. A push the host refuses (another session acked first)
-//! takes the host's chain instead; one the remote cannot take now stays for the next accept.
+//! takes the host's chain instead; one the remote cannot take now stays for the next accept. A
+//! chain the remote lacks that its shard records was compacted by a runner: it goes from here,
+//! and is never pushed back (G1064).
 //!
 //! The same pass fetches the talks this actor sent, so the sender sees acks after its own fetch.
 //!
@@ -162,8 +164,8 @@ impl Outcome {
     }
 }
 
-/// The remote's tips under `prefix`, and its registry's tip, in one listing; `None` when the
-/// remote did not answer.
+/// The remote's tips under `prefix` and its shard indexes (G1064), and its registry's tip, in
+/// one listing; `None` when the remote did not answer.
 fn remote_tips(repo: &Repo, prefix: &str) -> Option<(BTreeMap<String, String>, Option<String>)> {
     let listed = repo
         .git
@@ -171,6 +173,7 @@ fn remote_tips(repo: &Repo, prefix: &str) -> Option<(BTreeMap<String, String>, O
             "ls-remote",
             repo.remote(),
             &format!("{prefix}*"),
+            &format!("{}*", crate::compact::INDEX_PREFIX),
             REGISTRY_REF,
         ])
         .ok()?;
@@ -706,7 +709,8 @@ fn answering_landing(repo: &Repo, change: &str, trunk: &str) -> Result<Option<An
     Ok(None)
 }
 
-/// Pushes every chain under `prefix` whose local tip is not the remote's. Whether all went.
+/// Pushes every chain under `prefix` whose local tip is not the remote's, but a talk a runner
+/// compacted ([`compacted_talks`]). Whether all went.
 fn push_moved(
     repo: &Repo,
     prefix: &str,
@@ -716,11 +720,16 @@ fn push_moved(
         .git
         .run(&["for-each-ref", "--format=%(refname) %(objectname)", prefix])
         .map_err(|error| error.message())?;
-    let moved: Vec<&str> = listed
+    let moved: Vec<(&str, &str)> = listed
         .lines()
         .filter_map(|line| line.split_once(' '))
         .filter(|(name, tip)| remote.get(*name).is_none_or(|held| held != tip))
+        .collect();
+    let compacted = compacted_talks(repo, &moved, remote);
+    let moved: Vec<&str> = moved
+        .into_iter()
         .map(|(name, _)| name)
+        .filter(|name| !compacted.contains(*name))
         .collect();
     if moved.is_empty() {
         return Ok(true);
@@ -740,6 +749,29 @@ fn push_moved(
     }
 }
 
+/// G1064 (BACKLOG 493, a fleet finding, 2026-12-05: talk refs a runner had compacted came back to
+/// the host, about 1,300 a day): the names of `moved` (a talk here and its tip) the remote lacks
+/// that the remote's shard records, among `remote`'s indexes, forgotten here after one fetch of
+/// those shards. A runner compacted each, and a push put it back on a host with no bay hook to
+/// refuse it, where the next compaction moved it again. While the shards cannot be read, each
+/// name the remote lacks counts, so none is pushed: the next accept asks again.
+fn compacted_talks(
+    repo: &Repo,
+    moved: &[(&str, &str)],
+    remote: &BTreeMap<String, String>,
+) -> std::collections::HashSet<String> {
+    let lacking: Vec<(String, String)> = moved
+        .iter()
+        .filter(|(name, _)| {
+            !remote.contains_key(*name)
+                && remote.contains_key(crate::compact::index_ref(name).as_str())
+        })
+        .map(|(name, tip)| ((*name).to_owned(), (*tip).to_owned()))
+        .collect();
+    crate::compact::forget_compacted(repo, &lacking)
+        .unwrap_or_else(|_| lacking.into_iter().map(|(name, _)| name).collect())
+}
+
 /// The most sent talks one accept fetches: the newest open ones.
 const SENT_FETCH_MAX: usize = 64;
 
@@ -748,6 +780,9 @@ const SENT_FETCH_MAX: usize = 64;
 /// [`SENT_FETCH_MAX`], so it sees their acks and answers. A chain takes no entry after its
 /// close, so there is nothing more to fetch; the list stays flat however many talks the actor has
 /// sent. An answered discovery talk is still fetched: a later answer may supersede its answer.
+/// G1064: each sent talk is asked by a pattern of its name, which matches nothing once a runner
+/// compacted the talk. A name the remote lacks fails the whole fetch, this actor's own talks with
+/// it: no talk to this actor arrived while a talk it sent was compacted before its close came here.
 fn fetch_talks(repo: &Repo, own: &str, me: &str) -> Result<(), String> {
     let mut sent = talks_where(&repo.git, TALK_PREFIX, |talk| {
         !talk.name.starts_with(own) && talk.from_name() == me && !talk.has("close")
@@ -757,7 +792,7 @@ fn fetch_talks(repo: &Repo, own: &str, me: &str) -> Result<(), String> {
     refspecs.extend(
         sent.iter()
             .take(SENT_FETCH_MAX)
-            .map(|talk| format!("{0}:{0}", talk.name)),
+            .map(|talk| format!("{0}*:{0}*", talk.name)),
     );
     let mut args = vec!["fetch", "-q", "--no-tags", repo.remote()];
     args.extend(refspecs.iter().map(String::as_str));

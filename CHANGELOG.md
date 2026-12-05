@@ -7,6 +7,12 @@
 - A name whose record the store cannot write stays a ref on the remote, and the push moves the other names.
 - The runner names each such name in `left_out`, with the reason. Before, one such name failed the whole push.
 - A read that fetches absent objects by id spends no `rev-parse` on a name that is a full object id.
+- That one fetch fails whole when the remote lacks one of the blobs, so the store asks again in halves, at most 32 asks a pass.
+- For an hour, a store does not ask again for a blob that its remote did not give.
+- A talk accept does not push back a talk that a runner compacted, and the store deletes its copy of that talk.
+- Before, a store that held such a talk pushed it to a host with no bay hook, and the next compaction moved it again.
+- An accept asks for each talk that its actor sent by a pattern of the talk's name.
+- Before, one sent talk that a runner had compacted failed the whole fetch, so no talk to the actor arrived.
 
 ## 0.7.80
 
