@@ -19,6 +19,11 @@ use super::{
 /// The second producer the registry enrolls, under the test keys' rogue key.
 pub const OTHER_PRODUCER: &str = "ci-2";
 
+/// The timeout of the host's check `tests`: longer than any case, under a release job's load too.
+/// A held run then ends when its test lets it go, never on the check's timeout mid-case (G1059:
+/// a case that ran past a 120 s timeout lost its held head mid-pass).
+pub const CHECK_TIMEOUT_S: u32 = 1800;
+
 /// What the host's check does.
 pub struct Check<'a> {
     /// `.bay/config.toml`.
@@ -80,18 +85,21 @@ pub fn host_under(check: &Check, trust: Trust) -> Held {
     let runs = test_box.path().join("runs");
     let waiting = test_box.path().join("held");
     let go = test_box.path().join("go");
+    // A held run waits until the test lets it go, the test's box is gone (a case that failed
+    // before its end) or the test's process is gone: never on a time bound (G1059).
     let first = if check.hold_first {
         format!(
-            "if [ \"$n\" -eq 1 ]; then : > '{}'; until [ -e '{}' ] || ! kill -0 $PPID 2>/dev/null; do sleep 0.05; done; fi",
+            "if [ \"$n\" -eq 1 ]; then : > '{}'; until [ -e '{}' ] || [ ! -d '{dir}' ] || ! kill -0 $PPID 2>/dev/null; do sleep 0.05; done; fi",
             waiting.display(),
-            go.display()
+            go.display(),
+            dir = test_box.path().display()
         )
     } else {
         ":".to_owned()
     };
     // Any run the test marks (`Held::hold_run`) waits too, until the test lets it go.
     let waits = format!(
-        "{first}; if [ -e '{dir}/hold-'\"$n\" ]; then : > '{dir}/held-'\"$n\"; until [ -e '{dir}/go-'\"$n\" ] || ! kill -0 $PPID 2>/dev/null; do sleep 0.05; done; fi",
+        "{first}; if [ -e '{dir}/hold-'\"$n\" ]; then : > '{dir}/held-'\"$n\"; until [ -e '{dir}/go-'\"$n\" ] || [ ! -d '{dir}' ] || ! kill -0 $PPID 2>/dev/null; do sleep 0.05; done; fi",
         dir = test_box.path().display()
     );
     // The test side of the check (G62): it logs the run, may hold it, and answers its number.
@@ -106,7 +114,7 @@ pub fn host_under(check: &Check, trust: Trust) -> Held {
         "n=$({relayed})\nif {fails}; then {failure}; exit 0; fi",
         fails = check.fails
     );
-    let mut files = check_files(&before, &passing_result(1), 1, 120);
+    let mut files = check_files(&before, &passing_result(1), 1, CHECK_TIMEOUT_S);
     if let Some(policy) = check.policy {
         files.retain(|(path, _)| path != ".bay/policy.toml");
         files.push((".bay/policy.toml".to_owned(), policy.to_owned()));

@@ -23,6 +23,11 @@ use std::time::Duration;
 /// runs the here-document as the test, outside the sandbox, with `$req`, `$commit`, `$tree`
 /// and the args as `$1`…; it prints the shell's stdout and returns its status. Nothing goes to
 /// the check's stderr: bay reads that for a path outside the sandbox.
+///
+/// The check waits for its answer as long as its test takes to serve it: a held run waits until
+/// its test lets it go (G1059). The wait ends early only when the request is gone (its test
+/// removed its box), and after 180000 polls (30 minutes or more); the check's own `timeout_s`
+/// ends a check whose test is gone before that.
 pub const FUNCTION: &str = r#"bay_relay() {
   _r="$HOME/.bay-relay"; mkdir -p "$_r" 2>/dev/null; _n=0
   until mkdir "$_r/$$.$_n" 2>/dev/null; do _n=$((_n + 1)); done
@@ -34,7 +39,8 @@ pub const FUNCTION: &str = r#"bay_relay() {
   mv "$_q" "$_d/q" 2>/dev/null
   _i=0
   until [ -e "$_d/r" ]; do
-    sleep 0.01; _i=$((_i + 1)); [ "$_i" -lt 12000 ] || return 125
+    [ -d "$_d" ] || return 125
+    sleep 0.01; _i=$((_i + 1)); [ "$_i" -lt 180000 ] || return 125
   done
   cat "$_d/r/out"; return "$(cat "$_d/r/status")"
 }
