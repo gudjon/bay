@@ -425,7 +425,13 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
             continue;
         }
         // G439: not run when nothing in the range it is asked about wakes it.
-        let (since, failing) = asked(git, registry.as_ref(), red_of(entry), last, (&tip, &id))?;
+        let (since, failing) = asked(
+            git,
+            registry.as_ref(),
+            red_of(entry),
+            (last, &landings),
+            (&tip, &id),
+        )?;
         if red_of(entry).is_none()
             && policy
                 .unwoken(entry, &check::changed_paths(git, &since, &tip)?)
@@ -472,12 +478,12 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
 /// service): a red check whose newest failing run was asked its failed units again and answered
 /// each one is asked what changed since that run's landing. That run already tested the range
 /// before it; this one runs the failed units ([`post_request`]) and what the landings after it
-/// wake.
+/// wake. Not after a run there that found every asked unit gone and ran none ([`all_gone`]).
 fn asked(
     git: &Git,
     registry: Option<&Registry>,
     red: Option<&Red>,
-    last: Option<&LastRun>,
+    (last, line): (Option<&LastRun>, &[Landing]),
     (tip, id): (&str, &CheckId),
 ) -> Result<(String, Failing), String> {
     let failing = match red {
@@ -486,7 +492,9 @@ fn asked(
     };
     let since = match red {
         Some(red) => match (&red.suspect, failing.answered_rerun) {
-            (Some(suspect), true) => suspect.newest_failed.landing.clone(),
+            (Some(suspect), true) if !all_gone(line, &suspect.newest_failed.landing, id) => {
+                suspect.newest_failed.landing.clone()
+            }
             (suspect, _) => suspect
                 .as_ref()
                 .and_then(|suspect| suspect.passed.as_ref())
@@ -572,7 +580,13 @@ pub fn named(repo: &Repo, check: &str, tip: Option<&str>) -> Result<Piece, Strin
         .iter()
         .find(|red| red.check == entry.id && red.environment == entry.environment);
     let id = CheckId::new(&entry.id, &entry.environment);
-    let (since, failing) = asked(git, registry.as_ref(), red, None, (&tip, &id))?;
+    let (since, failing) = asked(
+        git,
+        registry.as_ref(),
+        red,
+        (None, &main_line(git, &tip)),
+        (&tip, &id),
+    )?;
     let (post, rerun) = post_request(failing.units, &tip);
     Ok(Piece {
         environment: entry.environment.clone(),
@@ -673,6 +687,33 @@ fn post_request(rerun: Vec<String>, tip: &str) -> (Value, Vec<String>) {
         body["rerun"] = json!(rerun);
     }
     (body, rerun)
+}
+
+/// G1061 (a fleet finding, 2026-12-05: a check's unit existed only while it failed. After its
+/// fix landed, each post run was asked that unit again and what changed since the failure; the
+/// adapter named the unit gone and ran nothing, so each run was `unknown`, and the red stood on
+/// every tip whose landings changed none of the check's paths): whether a run of `id` on a
+/// landing of `line` newer than `newest_failed` was asked units again, named each one gone, and
+/// ran no unit. The range since the failure then decided nothing, so the next run is asked what
+/// changed since the red's last pass (G495). Zero units is never a pass.
+fn all_gone(line: &[Landing], newest_failed: &str, id: &CheckId) -> bool {
+    line.iter()
+        .take_while(|(commit, _)| commit != newest_failed)
+        .flat_map(|(_, records)| records)
+        .any(|record| {
+            let asked = strings(
+                record
+                    .unknown
+                    .get("post")
+                    .and_then(|post| post.get("rerun")),
+            );
+            let gone = strings(record.unknown.get(check::GONE));
+            record.kind == evidence::KIND_CHECK
+                && record.check == *id
+                && record.unit_count() == 0
+                && !asked.is_empty()
+                && asked.iter().all(|unit| gone.contains(unit))
+        })
 }
 
 /// What a red check's newest failing record says about its next run ([`failing`]).
@@ -2342,6 +2383,54 @@ mod tests {
         } else {
             b
         }
+    }
+
+    /// G1061: a run newer than the newest failure that was asked units again, named each one
+    /// gone and ran none is seen; one that kept or ran a unit, was asked nothing, ran another
+    /// check, or ran on the failing landing itself is not.
+    #[test]
+    fn a_run_that_found_every_asked_unit_gone_and_ran_none_is_seen() {
+        let id = CheckId::new("suite", "lab");
+        let run = |check: &str, units: Value, rerun: &[&str], gone: &[&str]| -> EvidenceRecord {
+            serde_json::from_value(json!({
+                "schema": evidence::EVIDENCE_SCHEMA, "id": "ci/1", "kind": "check",
+                "subject": {"tree": "t", "commit": "c", "base_tree": "b"},
+                "check": {"id": check, "environment": "lab"},
+                "policy_revision": 1, "manifest_digest": "m",
+                "producer": {"name": "ci", "version": "1"},
+                "verdict": "unknown", "at": "now", "units": units,
+                "post": {"rerun": rerun}, "gone": gone,
+            }))
+            .unwrap()
+        };
+        let after = |record: EvidenceRecord| {
+            vec![
+                ("new".to_owned(), vec![record]),
+                ("failed".to_owned(), Vec::new()),
+            ]
+        };
+        let ran = json!([{"id": "u3", "verdict": "pass"}]);
+        assert!(all_gone(
+            &after(run("suite", json!([]), &["u1"], &["u1"])),
+            "failed",
+            &id
+        ));
+        for kept in [
+            run("suite", json!([]), &["u1", "u2"], &["u1"]),
+            run("suite", ran, &["u1"], &["u1"]),
+            run("suite", json!([]), &[], &[]),
+            run("other", json!([]), &["u1"], &["u1"]),
+        ] {
+            assert!(!all_gone(&after(kept), "failed", &id));
+        }
+        let on_the_failure = vec![
+            ("new".to_owned(), Vec::new()),
+            (
+                "failed".to_owned(),
+                vec![run("suite", json!([]), &["u1"], &["u1"])],
+            ),
+        ];
+        assert!(!all_gone(&on_the_failure, "failed", &id));
     }
 
     #[test]

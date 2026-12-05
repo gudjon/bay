@@ -8,10 +8,16 @@
 //! culprit's paths stayed in the range of every later tip, so each run picked the culprit's whole
 //! selection again, though the failing run before it had already tested that range.
 //!
+//! G1061 (a fleet finding, 2026-12-05): a fix deleted the failing units. The next run was asked
+//! them again and what changed since the newest failing run, found each one gone and ran none, so
+//! it was `unknown`; every later run was asked the same, and the red stood on every tip that
+//! changed none of the check's paths. After such a run, the next one is asked since the pass.
+//!
 //! Guards to mutate: in `src/bisect.rs` `tips`, the red case of `since` (since the newest pass
 //! always: the third run tests t2 again); `failing`'s `answered_rerun` (true whenever the run was
 //! asked units again: after the half run, the range is the half run's landing and t2 is not
-//! tested again).
+//! tested again); `asked`'s `all_gone` guard (dropped: the run after the all-gone run is
+//! `unknown` again and the red stands).
 
 #![cfg(unix)]
 
@@ -259,5 +265,58 @@ fn a_failing_run_that_left_a_failed_unit_unanswered_keeps_the_range_since_the_pa
         unit_ids(&whole),
         ["t1", "t2", "t3"],
         "a run that left a unit unanswered narrows nothing: {whole}"
+    );
+}
+
+#[test]
+fn a_run_that_found_every_asked_unit_gone_widens_the_next_range_to_the_pass() {
+    let suite = Suite::new();
+    suite.land("one", &["src"], &|view| {
+        std::fs::write(view.join("src/one.rs"), "x\n").unwrap();
+    });
+    let first = suite.run();
+    assert_eq!(suite.red()[0]["check"], "suite", "suite is red: {first}");
+
+    // `two` lands off suite's paths: every unit runs, t1 and t3 fail, and the run answers both.
+    suite.land("two", &["conf"], &|view| {
+        std::fs::write(view.join("conf/two"), "x\n").unwrap();
+    });
+    let second = suite.run();
+    assert_eq!(second["post"]["rerun"], json!(["t1", "t3"]), "{second}");
+    assert_eq!(second["verdict"], "product_failure", "{second}");
+
+    // The fix deletes both failing units. Its run is asked since `two` (G629): nothing there
+    // wakes a unit, t1 and t3 are gone, and it runs none, so it is `unknown` and the red stands.
+    suite.land("fix", &["units"], &|view| {
+        std::fs::remove_file(view.join("units/t1")).unwrap();
+        std::fs::remove_file(view.join("units/t3")).unwrap();
+    });
+    let gone = suite.run();
+    assert_eq!(gone["post"]["rerun"], json!(["t1", "t3"]), "{gone}");
+    assert_eq!(gone["gone"], json!(["t1", "t3"]), "{gone}");
+    assert_eq!(gone["units"].as_array().map_or(0, Vec::len), 0, "{gone}");
+    assert_eq!(gone["verdict"], "unknown", "{gone}");
+    assert_eq!(
+        suite.red()[0]["check"],
+        "suite",
+        "zero units is never a pass"
+    );
+
+    // `four` lands off suite's paths. The run since `two` found every asked unit gone, so this
+    // one is asked since suite's pass: `one`'s src/ wakes t2, which passes, and main is green.
+    suite.land("four", &["conf"], &|view| {
+        std::fs::write(view.join("conf/four"), "x\n").unwrap();
+    });
+    let fourth = suite.run();
+    assert_eq!(
+        unit_ids(&fourth),
+        ["t2"],
+        "the range reaches the pass again: {fourth}"
+    );
+    assert_eq!(fourth["verdict"], "pass", "{fourth}");
+    assert_eq!(
+        suite.red(),
+        json!([]),
+        "the red clears on a tip off its paths"
     );
 }

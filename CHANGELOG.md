@@ -38,6 +38,9 @@
 - A runner does not undo the culprit of a red whose newest failure changed the check.
 - It waits until a run of the new check on that merge fails as well.
 - Before, the old check's verdict alone could undo a change that the new check passes.
+- A red check's post run that was asked units again, found each gone and ran none, widens the next range.
+- The next post run is asked what changed since the red's last pass, not since its newest failure.
+- Before, each later run was `unknown` and the red stood on every tip that changed none of its paths.
 
 ## 0.7.78
 
