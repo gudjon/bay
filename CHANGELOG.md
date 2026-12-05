@@ -2,15 +2,18 @@
 
 ## 0.7.81
 
-- A runner's compaction fetches the blobs of the talk entries that its store does not hold, in one fetch by id, before it writes the shard trees.
+- A runner's compaction first fetches, by id in one fetch, the talk blobs that its store does not hold.
 - Before, a blob-less store failed each compaction pass at `write-tree`, so it moved no ref.
-- A name whose record the store cannot write stays a ref on the remote, and the push moves the other names.
+- A name whose record the store cannot write stays a ref, and the push moves the other names.
 - The runner names each such name in `left_out`, with the reason. Before, one such name failed the whole push.
 - A read that fetches absent objects by id spends no `rev-parse` on a name that is a full object id.
-- That one fetch fails whole when the remote lacks one of the blobs, so the store asks again in halves, at most 32 asks a pass.
+- When the remote lacks one blob, that fetch fails whole, so the store asks again in halves.
+- It asks at most 32 times a pass.
 - For an hour, a store does not ask again for a blob that its remote did not give.
-- A talk accept does not push back a talk that a runner compacted, and the store deletes its copy of that talk.
-- Before, a store that held such a talk pushed it to a host with no bay hook, and the next compaction moved it again.
+- A talk accept does not push back a talk that a runner compacted.
+- The store deletes its copy of that talk.
+- Before, a store pushed such a talk back to a host with no bay hook.
+- The next compaction then moved it again.
 - An accept asks for each talk that its actor sent by a pattern of the talk's name.
 - Before, one sent talk that a runner had compacted failed the whole fetch, so no talk to the actor arrived.
 
