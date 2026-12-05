@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.81
+
+- A runner's compaction fetches the blobs of the talk entries that its store does not hold, in one fetch by id, before it writes the shard trees.
+- Before, a blob-less store failed each compaction pass at `write-tree`, so it moved no ref.
+- A name whose record the store cannot write stays a ref on the remote, and the push moves the other names.
+- The runner names each such name in `left_out`, with the reason. Before, one such name failed the whole push.
+- A read that fetches absent objects by id spends no `rev-parse` on a name that is a full object id.
+
 ## 0.7.80
 
 - A looping runner writes one line an hour to its store's `bay/spent`, with `command` `runner`.

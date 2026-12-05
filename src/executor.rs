@@ -2851,6 +2851,13 @@ fn compaction(repo: &Repo, chains: &[HeldChain], over: &crate::compact::Over) ->
             if let Some(unread) = &pushed.talks_unread {
                 crate::stderr_line!("bay runner: compaction: {unread}");
             }
+            // G1063: a name whose record this store could not write stays a ref on the remote.
+            if let Some(first) = pushed.left_out.first() {
+                crate::stderr_line!(
+                    "bay runner: compaction left {} names on the remote, first {first}",
+                    pushed.left_out.len()
+                );
+            }
             Some(json!({
                 "compacted": pushed.names,
                 "already_recorded": pushed.recorded,
@@ -2858,6 +2865,7 @@ fn compaction(repo: &Repo, chains: &[HeldChain], over: &crate::compact::Over) ->
                 "batch": pushed.batch,
                 "push_ms": u64::try_from(pushed.took.as_millis()).unwrap_or(u64::MAX),
                 "talks_unread": pushed.talks_unread,
+                "left_out": pushed.left_out,
             }))
         }
         Err(error) => {

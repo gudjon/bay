@@ -838,6 +838,9 @@ pub struct Pushed {
     pub took: std::time::Duration,
     /// G1034: why no talk moved in this push, when a fault kept the talks from being read.
     pub talks_unread: Option<String>,
+    /// G1063: each name the push left on the remote, as `<name>: <why>`, because this store could
+    /// not write its record.
+    pub left_out: Vec<String>,
 }
 
 /// G995 (BACKLOG 416, a fleet finding, 2026-11-30: a runner drained and disabled the day before
@@ -1273,16 +1276,30 @@ pub fn run(
             entries,
         })
         .collect();
-    let commits = append(&repo.git, signer, &appends)?;
+    let written = append(&repo.git, signer, &appends)?;
     let appended: Vec<Appended<'_>> = fresh
         .iter()
-        .zip(&commits)
-        .map(|((index, parent, _), commit)| (*index, *parent, commit.as_str()))
+        .zip(&written.commits)
+        .filter_map(|((index, parent, _), commit)| Some((*index, *parent, commit.as_deref()?)))
         .collect();
+    // G1063: a name whose record this store could not write stays a ref, and the rest moves.
     let moved: Vec<(String, String)> = taken
         .iter()
         .flat_map(|(_, moved)| moved.iter().cloned())
+        .filter(|(name, _)| !written.left_out.contains_key(name))
         .collect();
+    let left_out: Vec<String> = written
+        .left_out
+        .iter()
+        .map(|(name, why)| format!("{name}: {why}"))
+        .collect();
+    if moved.is_empty() {
+        return Err(format!(
+            "no name moved: this store could not write the record of any of the {} it took ({})",
+            left_out.len(),
+            left_out.first().map_or("", String::as_str)
+        ));
+    }
     let args = push_args(repo.remote(), &appended, &moved);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let pushed = repo.git.run(&args);
@@ -1298,7 +1315,11 @@ pub fn run(
     }
     pushed.map_err(|error| refused_push(&error.message(), &moved, took, refusals.as_deref()))?;
     settle_local(&repo.git, &appended, &moved);
-    let new: usize = fresh.iter().map(|(_, _, entries)| entries.len()).sum();
+    let new: usize = fresh
+        .iter()
+        .map(|(_, _, entries)| entries.len())
+        .sum::<usize>()
+        - left_out.len();
     Ok(Some(Pushed {
         recorded: moved.len() - new,
         names: moved.into_iter().map(|(name, _)| name).collect(),
@@ -1309,6 +1330,7 @@ pub fn run(
         batch: size,
         took,
         talks_unread: unread,
+        left_out,
     }))
 }
 
@@ -1527,12 +1549,20 @@ struct Shard<'a> {
     entries: &'a [(String, String)],
 }
 
+/// What [`append`] wrote: for each shard, in order, its commit, or `None` when every name of the
+/// shard was left out; and each name it left out (G1063), with why.
+struct Appendix {
+    commits: Vec<Option<String>>,
+    left_out: BTreeMap<String, String>,
+}
+
 /// A shard commit for each of `shards`, in order, on its parent, whose tree is the parent's plus
 /// the shard's entries at their [`path`]s: a marker's target as a blob, a chain's or a request's
 /// record as a tree of its target, its record file and its step log (G921). Written through an
 /// index of its own (G923); signed when a signer is given. BACKLOG 397: the step logs, the record
-/// files and the blobs of every shard are read and written once for the push.
-fn append(git: &Git, signer: Option<&Signer>, shards: &[Shard<'_>]) -> Result<Vec<String>, String> {
+/// files and the blobs of every shard are read and written once for the push. G1063: a name whose
+/// record this store cannot write ([`unwritable`]) is left out, and its shard takes the rest.
+fn append(git: &Git, signer: Option<&Signer>, shards: &[Shard<'_>]) -> Result<Appendix, String> {
     let entries: Vec<&(String, String)> = shards.iter().flat_map(|shard| shard.entries).collect();
     // G1034: a talk's record also holds each of its entries, at the path its tip's tree holds it.
     let talks: Vec<(String, String)> = entries
@@ -1545,22 +1575,27 @@ fn append(git: &Git, signer: Option<&Signer>, shards: &[Shard<'_>]) -> Result<Ve
             .into_iter()
             .map(|shape| (shape.name, shape.entries))
             .collect();
+    let (named, files): (Vec<&str>, Vec<String>) = entries
+        .iter()
+        .filter_map(|(name, target)| {
+            Some((name.as_str(), format!("{target}:{}", record_file(name)?)))
+        })
+        .unzip();
+    let held: HashMap<&str, String> = named
+        .into_iter()
+        .zip(git.object_ids(&files).map_err(|error| error.message())?)
+        .filter_map(|(name, held)| Some((name, held?)))
+        .collect();
+    let left_out = unwritable(git, &entries, &held, &talk_entries)?;
+    let kept = |name: &String| !left_out.contains_key(name);
     let records: Vec<String> = entries
         .iter()
-        .filter(|(name, _)| record_file(name).is_some())
+        .filter(|(name, _)| kept(name) && record_file(name).is_some())
         .map(|(_, target)| target.clone())
         .collect();
     let steps = logs(git, &records)?;
-    let files: Vec<String> = entries
-        .iter()
-        .filter_map(|(name, target)| Some(format!("{target}:{}", record_file(name)?)))
-        .collect();
-    let mut files = git
-        .object_ids(&files)
-        .map_err(|error| error.message())?
-        .into_iter();
     let mut contents = Vec::new();
-    for (name, target) in &entries {
+    for (name, target) in entries.iter().filter(|(name, _)| kept(name)) {
         contents.push(format!("{target}\n"));
         if record_file(name).is_some() {
             contents.push(
@@ -1576,7 +1611,9 @@ fn append(git: &Git, signer: Option<&Signer>, shards: &[Shard<'_>]) -> Result<Ve
     let mut commits = Vec::new();
     for shard in shards {
         let mut info = String::new();
-        for (name, target) in shard.entries {
+        let mut written = 0;
+        for (name, target) in shard.entries.iter().filter(|(name, _)| kept(name)) {
+            written += 1;
             let at = path(name);
             let blob = blobs.next().unwrap_or_default();
             let Some(file) = record_file(name) else {
@@ -1584,9 +1621,8 @@ fn append(git: &Git, signer: Option<&Signer>, shards: &[Shard<'_>]) -> Result<Ve
                 continue;
             };
             let step = blobs.next().unwrap_or_default();
-            let held = files
-                .next()
-                .flatten()
+            let held = held
+                .get(name.as_str())
                 .ok_or_else(|| format!("{target} of {name} holds no {file}"))?;
             let _ = writeln!(info, "100644 blob {blob}\t{at}/{TARGET_FILE}");
             let _ = writeln!(info, "100644 blob {held}\t{at}/{file}");
@@ -1595,18 +1631,83 @@ fn append(git: &Git, signer: Option<&Signer>, shards: &[Shard<'_>]) -> Result<Ve
                 let _ = writeln!(info, "100644 blob {}\t{at}/{}", entry.blob, entry.path);
             }
         }
+        if written == 0 {
+            commits.push(None);
+            continue;
+        }
         let tree = scratch.tree(git, shard.parent, &info)?;
-        commits.push(commit(git, signer, &tree, shard)?);
+        commits.push(Some(commit(git, signer, &tree, shard, written)?));
     }
-    Ok(commits)
+    Ok(Appendix { commits, left_out })
 }
 
-/// The shard commit of `tree` on the parent of `shard`, signed when a signer is given.
+/// G1063 (BACKLOG 492, a fleet finding, 2026-12-05: from 06:07Z every compaction pass of the two
+/// runner stores of one machine failed at `write-tree`, `could not fetch <blob> from promisor
+/// remote`, about 250 an hour, so neither moved a ref): the names of `entries` whose record this
+/// store cannot write, each with why. A blob-less store fetches a talk's tip with no blob (G1034),
+/// and a talk's record names the blob of each of its entries, so one `cat-file --batch-check` asks
+/// for them all: the store fetches those it lacks in one fetch by id (G104b). A name whose record
+/// file (`held`, by name) or entry blob is still absent after that stays a ref on the remote, and
+/// the push moves the rest: before, one such name failed the whole push.
+///
+/// # Errors
+///
+/// A git fault.
+fn unwritable(
+    git: &Git,
+    entries: &[&(String, String)],
+    held: &HashMap<&str, String>,
+    talk_entries: &HashMap<String, Vec<crate::talk::Entry>>,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut left = BTreeMap::new();
+    for (name, target) in entries {
+        if let Some(file) = record_file(name)
+            && !held.contains_key(name.as_str())
+        {
+            left.insert(
+                name.clone(),
+                format!("{target} holds no {file} this store has or could fetch"),
+            );
+        }
+    }
+    let blobs: Vec<String> = talk_entries
+        .values()
+        .flatten()
+        .map(|entry| entry.blob.clone())
+        .collect::<BTreeSet<String>>()
+        .into_iter()
+        .collect();
+    let answers = git.object_ids(&blobs).map_err(|error| error.message())?;
+    let absent: HashSet<&str> = blobs
+        .iter()
+        .zip(answers)
+        .filter(|(_, answer)| answer.is_none())
+        .map(|(blob, _)| blob.as_str())
+        .collect();
+    for (name, listed) in talk_entries {
+        if let Some(entry) = listed
+            .iter()
+            .find(|entry| absent.contains(entry.blob.as_str()))
+        {
+            left.entry(name.clone()).or_insert_with(|| {
+                format!(
+                    "its entry {} ({}) is not in this store and its promisor remote did not give it",
+                    entry.path, entry.blob
+                )
+            });
+        }
+    }
+    Ok(left)
+}
+
+/// The shard commit of `tree` on the parent of `shard`, recording `names` of its entries, signed
+/// when a signer is given.
 fn commit(
     git: &Git,
     signer: Option<&Signer>,
     tree: &str,
     shard: &Shard<'_>,
+    names: usize,
 ) -> Result<String, String> {
     let mut args: Vec<String> = signer.map(Signer::config_args).unwrap_or_default();
     args.extend(["commit-tree".to_owned(), tree.to_owned()]);
@@ -1623,7 +1724,7 @@ fn commit(
     );
     args.extend([
         "-m".to_owned(),
-        format!("compact {} names into {}", shard.entries.len(), shard.index),
+        format!("compact {names} names into {}", shard.index),
     ]);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let identity: Vec<(String, String)> = signer.map_or_else(

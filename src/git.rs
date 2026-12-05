@@ -1728,14 +1728,19 @@ impl Git {
     /// names of one rev are resolved by one `ls-tree` a chunk. G1018 (a fleet finding,
     /// 2026-12-02: a runner's pass took about 130 s, and 80 s of it went to 12,039 `rev-parse`
     /// processes, one for each ref of the changes its compaction moved that the store does not
-    /// hold): full ref names are resolved by one `for-each-ref` a chunk ([`Git::refs_at`]). A
-    /// listing that fails resolves its names one at a time, as any other name is.
+    /// hold): full ref names are resolved by one `for-each-ref` a chunk ([`Git::refs_at`]). G1063:
+    /// a full object id is its own object id, so no process is spent on it (a compaction asks for
+    /// the entries of thousands of talks by id). A listing that fails resolves its names one at a
+    /// time, as any other name is.
     fn resolve_names<'a>(&self, names: &'a [String]) -> Vec<(&'a str, String)> {
         let mut by_rev: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         let mut refs: Vec<&str> = Vec::new();
         let mut alone: Vec<String> = Vec::new();
+        let mut found: BTreeMap<String, String> = BTreeMap::new();
         for name in names {
-            if let Some((rev, path)) = tree_path(name) {
+            if crate::compact::is_object_id(name) {
+                found.insert(name.clone(), name.clone());
+            } else if let Some((rev, path)) = tree_path(name) {
                 by_rev.entry(rev).or_default().push(path);
             } else if plain_ref(name) {
                 refs.push(name);
@@ -1743,7 +1748,6 @@ impl Git {
                 alone.push(name.clone());
             }
         }
-        let mut found: BTreeMap<String, String> = BTreeMap::new();
         for chunk in name_chunks(&refs) {
             match self.refs_at(chunk) {
                 Some(listed) => found.extend(listed),

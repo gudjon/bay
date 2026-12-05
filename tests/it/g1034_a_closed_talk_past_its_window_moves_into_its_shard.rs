@@ -26,16 +26,16 @@ use support::{result_json, unchecked_files};
 
 /// The test build's talk clock skew: a pass or a hook with it set to [`past_the_window`] reads a
 /// talk closed now as closed eight days ago.
-const SKEW: &str = "BAY_TEST_TALK_CLOCK_SKEW_S";
+pub(crate) const SKEW: &str = "BAY_TEST_TALK_CLOCK_SKEW_S";
 
 /// A week and an hour, in seconds.
-fn past_the_window() -> String {
+pub(crate) fn past_the_window() -> String {
     (bay::talk::replies::RECENT_S + 3600).to_string()
 }
 
 /// The talk host, with trunk under an unchecked policy whose retention cuts a change at once, so
 /// a talk's window is a week.
-fn host() -> TalkCase {
+pub(crate) fn host() -> TalkCase {
     hosted_talk_seeded(|test_box, a| {
         let mut files = unchecked_files();
         files.push((
@@ -67,7 +67,7 @@ fn sent(case: &TalkCase, what: &str, decision: &str) -> String {
 }
 
 /// [`sent`], then acked and answered by `agent-b`, so closed: its id.
-fn answered(case: &TalkCase, what: &str, decision: &str) -> String {
+pub(crate) fn answered(case: &TalkCase, what: &str, decision: &str) -> String {
     let id = sent(case, what, decision);
     let (code, status) = case.status("agent-b");
     assert_eq!(code, 0, "{status}");
@@ -77,7 +77,7 @@ fn answered(case: &TalkCase, what: &str, decision: &str) -> String {
 }
 
 /// A change `agent` lands, so retention cuts its chain and a runner pass compacts.
-fn land(case: &TalkCase, file: &str) -> String {
+pub(crate) fn land(case: &TalkCase, file: &str) -> String {
     let (id, view) = case.test_box.start_and_edit(&case.a);
     std::fs::write(view.join("src").join(file), "fn landed() {}\n").unwrap();
     let (code, landed) = result_json(case.test_box.bay(&view).args(["merge", "--wait"]));
