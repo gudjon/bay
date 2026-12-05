@@ -33,7 +33,7 @@ impl Drop for Reaped {
 }
 
 /// Whether `done` holds within `limit`.
-fn within(limit: Duration, done: impl Fn() -> bool) -> bool {
+fn within(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     let start = Instant::now();
     while !done() {
         if start.elapsed() >= limit {
