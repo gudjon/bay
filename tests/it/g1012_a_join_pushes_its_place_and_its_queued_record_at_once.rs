@@ -19,10 +19,13 @@ use serde_json::Value;
 use support::queued::{Check, Held, host, ran_for};
 use support::{PRODUCER, result_json, write_executable};
 
-/// A heartbeat longer than any case, under a release job's load too: the head's runner places no
-/// arrival on its beat (S1), so the second runner's pass is the one that places the change. The
-/// lease is longer than a beat, so the head's lease never ends between its beats (G1059).
-const CONFIG: &str = "[runner]\nlease_s = 3600\nheartbeat_s = 1800\n";
+/// The head's runner places no arrival before its first beat (S1), and the second runner's pass
+/// joins the change well before that, so that pass is the one that places it. The pass, a
+/// `runner run --once`, then watches the held head until its holder's next beat (`lease_expired`
+/// in `publish.rs`), so a case lasts about one beat: the beat stays at 120 s, and the lease holds
+/// more than three. The host's check outlasts any case (`CHECK_TIMEOUT_S`), so the held head
+/// never ends mid-case (G1059). A beat of 1800 s held each case for 30 minutes.
+const CONFIG: &str = "[runner]\nlease_s = 450\nheartbeat_s = 120\n";
 
 /// The pushes a pass traced in `trace`, each as its arguments joined.
 fn pushes(trace: &Path) -> Vec<String> {
