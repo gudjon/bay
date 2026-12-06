@@ -577,7 +577,7 @@ mod tests {
     fn an_answer_reads_as_git_would_say_it() {
         let taken = answered(0, &[]);
         assert!(taken.status.success());
-        assert!(taken.stderr.is_empty());
+        assert_eq!(taken.stderr, [] as [u8; 0]);
         let refused = answered(1, &["error: failed".to_owned()]);
         assert_eq!(refused.status.code(), Some(1));
         assert_eq!(refused.stderr, b"error: failed\n");
