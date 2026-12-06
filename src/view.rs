@@ -836,15 +836,27 @@ fn release_held(repo: &Repo, id: &str, ended: &Ended) -> Result<bool, GitError> 
 /// days after its end, 2.7 GB of a shared store: its first checkout was cut off before Git wrote
 /// its index, G636's case, so cleanup read each of its files as deleted and again as untracked,
 /// and its save, which copies the view's index, failed each day): gives the view at `path`, when
-/// it has no index, the index of its `HEAD`, so cleanup reads its files as they are. No file of
-/// the view is written. A view with an index, or one Git cannot read, is left as it is.
+/// it has no index, the index of its `HEAD`, so cleanup reads its files as they are. A file the
+/// view lacks is no work (G636: a view made only in part lacks many, and a sparse view lacks each
+/// file outside its paths), so it is marked skip-worktree, as a sparse checkout marks it, and is
+/// never read or saved as a deletion. No file of the view is written. A view with an index, or
+/// one Git cannot read, is left as it is.
 fn indexed(path: &Path) {
     let git = Git::new(path);
     let Ok(index) = git.run(&["rev-parse", "--git-path", "index"]) else {
         return;
     };
-    if !path.join(index.trim()).exists() {
-        let _ = git.run(&["read-tree", "HEAD"]);
+    if path.join(index.trim()).exists() || git.run(&["read-tree", "HEAD"]).is_err() {
+        return;
+    }
+    if let Ok(absent) = git.run_bytes(&["ls-files", "--deleted", "-z"], &[], None)
+        && !absent.is_empty()
+    {
+        let _ = git.run_bytes(
+            &["update-index", "-z", "--skip-worktree", "--stdin"],
+            &[],
+            Some(&absent),
+        );
     }
 }
 

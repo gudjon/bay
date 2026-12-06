@@ -2,10 +2,12 @@
 //! days after its end, 2.7 GB of a shared store). Its first checkout was cut off before Git wrote
 //! its index (G636's case), so cleanup read each file of the view as deleted and again as
 //! untracked: the view held "something newer", and its save, which copies the view's index,
-//! failed each day. Cleanup now gives such a view the index of its `HEAD` first: a view whose
-//! files are its commit's goes, and one with work of its own has that work saved, then goes.
+//! failed each day. Cleanup now gives such a view the index of its `HEAD` first, each file the
+//! view lacks marked skip-worktree as a sparse checkout marks it: a view whose files are its
+//! commit's goes, and one with work of its own has that work saved, then goes.
 //!
-//! Guard to mutate: `src/view.rs` `indexed`: return at once, and both views stay.
+//! Guards to mutate: `src/view.rs` `indexed`: return at once, and both views stay; drop the
+//! skip-worktree marking, and the files the first view lacks are saved as its deletions.
 
 use std::path::{Path, PathBuf};
 
@@ -20,7 +22,11 @@ fn seeded(test_box: &TestBox) -> PathBuf {
         ".bay/config.toml".to_owned(),
         "[retention]\nwindow_s = 0\n".to_owned(),
     ));
-    test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
+    test_box.seed_with_check(
+        &repo,
+        &[("src/a.rs", "fn a() {}\n"), ("docs/b.md", "b\n")],
+        &files,
+    );
     repo
 }
 
@@ -31,6 +37,7 @@ fn cut_off(test_box: &TestBox, repo: &Path) -> (String, PathBuf) {
     let started = test_box.bay_ok(repo, &["start", "CARD-1", "--paths", "src/"]);
     let id = started["change"].as_str().unwrap().to_owned();
     let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());
+    assert!(!view.join("docs/b.md").exists(), "the view is not sparse");
     test_box.bay_ok(repo, &["abandon", &id, "--why", "not needed"]);
     let index = test_box.git_ok(&view, &["rev-parse", "--git-path", "index"]);
     let index = view.join(index.trim());
@@ -92,4 +99,7 @@ fn an_ended_view_with_no_index_has_its_work_saved_then_goes() {
     assert_eq!(edited.trim(), "fn a() { edited }");
     let new = test_box.git_ok(&repo, &["show", &format!("{saved}:src/new.rs")]);
     assert_eq!(new.trim(), "fn new() {}");
+    // AND a file outside the view's paths, which the view lacks, is no deletion of its
+    let lacked = test_box.git_ok(&repo, &["show", &format!("{saved}:docs/b.md")]);
+    assert_eq!(lacked.trim(), "b");
 }
