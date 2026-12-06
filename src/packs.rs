@@ -160,9 +160,10 @@ fn claim(common: &Path, name: &str) -> bool {
     true
 }
 
-/// Starts `git <args>` detached, at the lowest priority ([`low`]), with no input or output.
+/// Starts `git <args>` detached, at the lowest priority ([`low`]), with no input or output, as
+/// a process this one never waits for ([`orphaned`]).
 fn start(args: &[&str]) {
-    let mut cmd = low(args, ionice());
+    let mut cmd = orphaned(low(args, ionice()));
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -170,6 +171,23 @@ fn start(args: &[&str]) {
     if let Ok(child) = cmd.spawn() {
         crate::platform::reap(child);
     }
+}
+
+/// G1080 (BACKLOG 511, a fleet finding, 2026-12-06: a runner held one `git` zombie for ten
+/// days): on Unix, `cmd` behind a shell that starts it in the background and exits at once;
+/// elsewhere `cmd` itself. A runner moves to a new binary in place, under the same pid
+/// (`executor::reexec`), and the new binary never waits for the old one's children, so a
+/// compaction that ended after such a move stayed a zombie for the runner's whole life. Behind
+/// the shell it is never this process's child: init, or the session's subreaper, waits for it.
+fn orphaned(cmd: Command) -> Command {
+    if !cfg!(unix) {
+        return cmd;
+    }
+    let mut sh = Command::new("sh");
+    sh.args(["-c", "\"$@\" &", "sh"])
+        .arg(cmd.get_program())
+        .args(cmd.get_args());
+    sh
 }
 
 /// BACKLOG 440 (a fleet finding, 2026-12-02: a geometric repack at nice 10 took 161 % CPU for
@@ -218,5 +236,30 @@ mod tests {
         } else {
             assert_eq!(argv(true), ["git", "repack", "-d"]);
         }
+    }
+
+    /// G1080 (BACKLOG 511): a compaction is never this process's child, so no move to a new
+    /// binary in place leaves it a zombie.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_compaction_is_never_a_child_of_the_process_that_starts_it() {
+        let out = std::env::temp_dir().join(format!("bay-g1080-{}", std::process::id()));
+        let _ = std::fs::remove_file(&out);
+        // The command's parent, read once the shell that started it has ended: the fourth
+        // field of its stat line.
+        let mut inner = std::process::Command::new("sh");
+        inner.args([
+            "-c",
+            "sleep 1; cut -d ' ' -f 4 /proc/$$/stat > \"$0.tmp\" && mv \"$0.tmp\" \"$0\"",
+            out.to_str().unwrap(),
+        ]);
+        assert!(super::orphaned(inner).status().unwrap().success());
+        let started = std::time::Instant::now();
+        while !out.exists() && started.elapsed() < std::time::Duration::from_secs(20) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let parent = std::fs::read_to_string(&out).unwrap();
+        let _ = std::fs::remove_file(&out);
+        assert_ne!(parent.trim(), std::process::id().to_string(), "{parent}");
     }
 }
