@@ -69,14 +69,18 @@ fn submitted(test_box: &TestBox, repo: &Path, name: &str) -> (String, PathBuf, S
     (id, view, op_id)
 }
 
-/// The refs `host` holds under `prefix`.
-fn listed(test_box: &TestBox, host: &Path, prefix: &str) -> Vec<String> {
-    let listed = test_box.git_bare(host, &["for-each-ref", "--format=%(refname)", prefix]);
-    listed.lines().map(str::to_owned).collect()
+/// The host's record of change `id`.
+fn host_record(test_box: &TestBox, host: &Path, id: &str) -> serde_json::Value {
+    let text = test_box.git_bare(
+        host,
+        &["show", &format!("refs/bay/changes/{id}:change.json")],
+    );
+    serde_json::from_str(&text).unwrap()
 }
 
-/// Change `id`'s operation `op_id` joined as an executor joins it, and landed by runner passes
-/// in `runner`, dated now.
+/// Change `id`'s operation `op_id` joined as an executor joins it, and runner passes in `runner`,
+/// dated now, until the host's record of `id` says it landed. The next pass is the first that
+/// may cut its chain; the landed marker can come a pass later, after that cut.
 fn landed(
     test_box: &TestBox,
     (host, repo, runner): (&Path, &Path, &Path),
@@ -89,17 +93,18 @@ fn landed(
     };
     let opened = bay::repo::Repo::open(repo).unwrap();
     bay::queue::join(&opened, Some(&signer), op_id, id).unwrap();
-    let marker = format!("refs/bay/landed/{id}");
     for _ in 0..10 {
-        if listed(test_box, host, &marker).contains(&marker) {
-            return;
-        }
         let ran = test_box.bay_ok(runner, &["runner", "run", "--once"]);
         for entry in ran["detail"]["ran"].as_array().into_iter().flatten() {
             assert!(entry.get("error").is_none(), "{ran}");
         }
+        let record = host_record(test_box, host, id);
+        if record["state"] == "landed" {
+            assert_eq!(record["retention_cut"], false, "{record}");
+            return;
+        }
     }
-    panic!("{id} never landed");
+    panic!("{id} never landed: {}", host_record(test_box, host, id));
 }
 
 /// One runner pass in `runner` with every commit it writes dated a month on, which must cut the
