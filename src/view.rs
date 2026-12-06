@@ -360,7 +360,7 @@ pub fn release_ended(
     window: std::time::Duration,
     ended: &dyn Fn(&str) -> Option<Ended>,
 ) -> Vec<String> {
-    let now = unix_now();
+    let now = release_clock();
     let mut released: Vec<String> = all(repo)
         .into_iter()
         .filter(|id| {
@@ -372,6 +372,19 @@ pub fn release_ended(
         .collect();
     released.extend(release_set_aside(repo, now, ended));
     released
+}
+
+/// The clock [`release_ended`] reads: this machine's, or in a test build shifted by
+/// `BAY_TEST_VIEW_CLOCK_SKEW_S` seconds, so a case reads a view a day after its change ended
+/// (G1075).
+#[must_use]
+pub fn release_clock() -> u64 {
+    let skew = std::env::var("BAY_TEST_VIEW_CLOCK_SKEW_S")
+        .ok()
+        .filter(|_| crate::version::TEST_HOOKS)
+        .and_then(|text| text.parse::<i64>().ok())
+        .unwrap_or(0);
+    unix_now().saturating_add_signed(skew)
 }
 
 /// G795: how long a folder in the views directory with no journal waits before a start removes

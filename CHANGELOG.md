@@ -10,6 +10,8 @@
 - One pass closes at most 50 talks of the runner's own shards; a refused close waits a day.
 - The host takes a lapsed close from any agent or runner key, only past the lapse, naming its state alone.
 - `talk_lapse_s = 0` closes no talk as lapsed.
+- A runner's idle pass frees its own clone's views of changes that ended a day ago, at most hourly.
+- A start still frees them at once; a view holding newer work stays, as a start keeps it.
 
 ## 0.7.85
 

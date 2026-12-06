@@ -1231,6 +1231,11 @@ fn pass(
         budget_cut =
             crate::compact::to_cut(over, &chains, &closed.within, &closed.due, || owed(repo));
     }
+    // G1075 (BACKLOG 507): an idle pass frees this clone's views of changes that ended a day
+    // ago, where no start may come to free them.
+    if idle {
+        ran.extend(free_views(repo));
+    }
     ran.extend(recovered.take());
     // BACKLOG 280: a box at or above a check-start load limit starts no post piece.
     let plans = !leaving(watch) && !box_busy(shared);
@@ -2898,6 +2903,41 @@ fn lapse(repo: &Repo, keys: &Keys, over: &crate::compact::Over) -> Option<Value>
             Some(json!({"lapsed": null, "error": error}))
         }
     }
+}
+
+/// G1075: how long after its change ended a runner's idle pass frees a view, so it never takes
+/// one from an agent that just landed; a start frees it at once.
+const FREE_VIEWS_AFTER: Duration = Duration::from_secs(24 * 3600);
+/// G1075: the least time between two frees of one clone's views by its runner's idle passes.
+const FREE_VIEWS_EVERY_S: u64 = 3600;
+/// The state file that holds when this clone's runner last freed views.
+const VIEWS_FREED_FILE: &str = "views-freed";
+
+/// G1075 (BACKLOG 507; seen 2026-12-06: a runner's store kept the view of a change that ended
+/// seven weeks before, and Git migrates no store that has a work tree): this clone's views of
+/// changes that ended [`FREE_VIEWS_AFTER`] or more ago, and the day-old folders no view owns,
+/// freed as a start frees them (`crate::start::release_views`), at most once per
+/// [`FREE_VIEWS_EVERY_S`] on the views' clock. `None` when none went.
+fn free_views(repo: &Repo) -> Option<Value> {
+    let marker = crate::compact::state_file(repo, VIEWS_FREED_FILE)?;
+    let now = crate::view::release_clock();
+    let last = std::fs::read_to_string(&marker)
+        .ok()
+        .and_then(|text| text.trim().parse::<u64>().ok());
+    if last.is_some_and(|last| now < last.saturating_add(FREE_VIEWS_EVERY_S)) {
+        return None;
+    }
+    std::fs::create_dir_all(marker.parent()?).ok()?;
+    std::fs::write(&marker, now.to_string()).ok()?;
+    let released = crate::start::release_views(repo, &repo.work_root, FREE_VIEWS_AFTER);
+    if released.is_empty() {
+        return None;
+    }
+    crate::stderr_line!(
+        "bay runner: freed {} views of ended changes",
+        released.len()
+    );
+    Some(json!({"views_freed": released}))
 }
 
 /// 0.6.3: tells the change that owns each red post check of trunk, once (`crate::red_owner`),

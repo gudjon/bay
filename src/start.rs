@@ -372,16 +372,23 @@ fn reclaim(repo: &Repo, dir: &Path) -> Vec<String> {
     crate::materialize::prune_kept(&repo.common_dir);
     // G813: the session records and state folders no write touched for the retention window.
     crate::session::prune_records(repo);
-    let mut released = release_ended(repo, dir);
+    release_views(repo, dir, std::time::Duration::ZERO)
+}
+
+/// G97, G795: the views of changes that ended `window` or more ago ([`release_ended`]) and the
+/// day-old folders no view owns, freed. A start frees them at once; a runner's idle pass, where
+/// no start may come, a day on (G1075, `crate::executor`). Returns the views released.
+pub(crate) fn release_views(repo: &Repo, dir: &Path, window: std::time::Duration) -> Vec<String> {
+    let mut released = release_ended(repo, dir, window);
     released.extend(view::sweep_orphans(repo));
     released
 }
 
-/// G97: before a new change, release this machine's views of ended changes past the retention
-/// window, keeping any that holds newer work than the revision its change ended with. The view
+/// G97: before a new change, release this machine's views of changes that ended `window` or more
+/// ago, keeping any that holds newer work than the revision its change ended with. The view
 /// `dir` stands in, and the view of a live session on this machine (its latest work record line
 /// is fresh and not ended), are in use and kept.
-fn release_ended(repo: &Repo, dir: &Path) -> Vec<String> {
+fn release_ended(repo: &Repo, dir: &Path, window: std::time::Duration) -> Vec<String> {
     let chain = Chain::new(&repo.git);
     let in_use = views_in_use(repo, dir);
     // Owner ruling 2026-10-26: a view of an ended change that holds nothing newer is released at
@@ -393,7 +400,7 @@ fn release_ended(repo: &Repo, dir: &Path) -> Vec<String> {
     // listing names every chain's head, and a view kept as holding something newer at that head,
     // with nothing in it moved, is passed over before anything of it is read.
     let heads = chain.heads();
-    view::release_ended(repo, std::time::Duration::ZERO, &|id| {
+    view::release_ended(repo, window, &|id| {
         if heads
             .get(id)
             .is_some_and(|head| view::kept_holding_newer(repo, id, head))
