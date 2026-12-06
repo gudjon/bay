@@ -637,6 +637,10 @@ pub struct Sandbox {
     /// (`git`, `make`, `cc`, …) start ([`developer_tools`]): readable in the sandbox, and its
     /// `bin` ahead of `/usr/bin` on a check's `PATH` ([`check_path`]).
     pub tools: Option<PathBuf>,
+    /// S7 step 2 (G1065): the checks this box also runs on a view of the candidate after each
+    /// real run, to measure the view ([`view_shadow::KEY`]). A box fact, as `read` is; the
+    /// shadow decides nothing. Empty until [`Sandbox::of_box`] reads it.
+    pub view_shadow: Vec<String>,
 }
 
 impl Sandbox {
@@ -675,13 +679,15 @@ impl Sandbox {
             read: tools.iter().cloned().collect(),
             cpus: None,
             tools,
+            view_shadow: Vec::new(),
         }
     }
 
     /// The sandbox with the box's settings for checks, as `git` reads them: its read paths
-    /// (`bay.checkReadPath`, G285) and its CPU list (`bay.checkCpus`, G955). A read path that is
-    /// not absolute once a leading `~/` is expanded refuses every check, naming it; so does a CPU
-    /// list this machine cannot pin a check to ([`pinnable`]).
+    /// (`bay.checkReadPath`, G285), its CPU list (`bay.checkCpus`, G955) and the checks it
+    /// shadows on a view (`bay.viewShadow`, G1065). A read path that is not absolute once a
+    /// leading `~/` is expanded refuses every check, naming it; so does a CPU list this machine
+    /// cannot pin a check to ([`pinnable`]). A shadow list it cannot read shadows no check.
     #[must_use]
     pub fn of_box(mut self, git: &Git) -> Self {
         match read_paths(git) {
@@ -696,6 +702,7 @@ impl Sandbox {
                 self.refusal.get_or_insert(why);
             }
         }
+        self.view_shadow = view_shadow::of_box(git);
         self
     }
 }
@@ -2073,6 +2080,7 @@ fn run_once(
         stop: &stop,
         tools: limits.sandbox.tools.as_deref(),
         offer: offer.as_ref(),
+        view: None,
     };
     // Items 1 and 2: a check whose footprint is observed has its tree armed before it runs.
     let armed = (not_run.is_none() && entry.footprint == crate::policy::FootprintMode::Observed)
@@ -2081,6 +2089,7 @@ fn run_once(
     let remaining = budget.map(|budget| budget.saturating_sub(started.elapsed()));
     let ran = Instant::now();
     let cpu_from = not_run.is_none().then(crate::run::child_cpu).flatten();
+    let ran_here = not_run.is_none();
     let mut judged = match not_run {
         Some(judged) => judged,
         None => saying_still(
@@ -2098,6 +2107,7 @@ fn run_once(
             },
         ),
     };
+    let seconds = ran.elapsed().as_secs_f64();
     let cpu_s = cpu_from
         .zip(crate::run::child_cpu())
         .map(|(from, to)| ((to - from) * 1000.0).round() / 1000.0);
@@ -2113,6 +2123,22 @@ fn run_once(
             &listed,
         )
         .ok();
+    }
+    // S7 step 2 (G1065): a run the box shadows runs again on a view of the candidate, on a
+    // thread beside the next check; the shadow writes one line and decides nothing.
+    if ran_here
+        && judged.unavailable.is_none()
+        && !stop()
+        && view_shadow::applies(entry, limits, candidate, offer.is_some())
+    {
+        view_shadow::start(
+            git,
+            (policy, limits),
+            candidate,
+            (index, entry),
+            (work_dir, about),
+            (&judged, seconds),
+        );
     }
     make_writable(&dir);
     let _ = std::fs::remove_dir_all(&dir);
@@ -2646,6 +2672,9 @@ struct Place<'a> {
     tools: Option<&'a Path>,
     /// S5: the groups of units a check with `reuse = "units"` may reuse ([`reuse::offer`]).
     offer: Option<&'a reuse::Offer>,
+    /// S7 step 2 (G1065): the view the check's command runs in, which bay serves around the
+    /// sandbox ([`view_shadow::View`]); none on a real run.
+    view: Option<&'a view_shadow::View>,
 }
 
 /// The `bay.check.request/1` bay sends for `entry` on `candidate` (`INTERFACES` § 3). Fields
@@ -2658,7 +2687,8 @@ struct Place<'a> {
 /// - `candidate.listing` (G1037): `{"path", "kept_mtime_s"?}`, the file in the run's scratch
 ///   that lists the candidate's entries the check's tree holds, as `git ls-tree -r -l -z` gives
 ///   them (`crate::materialize::listing`), and, when the tree's files are linked from the store,
-///   the modification time of a kept file (`crate::materialize::kept_mtime_s`). A file of the
+///   the modification time of a kept file (`crate::materialize::kept_mtime_s`); in a view
+///   (G1065), the time of every file, its commit's. A file of the
 ///   tree at that time, with no write bit, of its listed size and executable exactly when its
 ///   entry is, holds its listed blob's bytes, so an adapter takes its id from the listing; it
 ///   hashes any other file. Absent when bay could not write the listing: an adapter then hashes
@@ -2738,7 +2768,11 @@ fn request(
     }
     if let Some((listing, linked)) = place.listing {
         let mut named = json!({"path": listing.display().to_string()});
-        if let Some(kept) = crate::materialize::kept_mtime_s().filter(|_| linked) {
+        let kept = match place.view {
+            Some(view) => Some(view.time),
+            None => crate::materialize::kept_mtime_s().filter(|_| linked),
+        };
+        if let Some(kept) = kept {
             named["kept_mtime_s"] = json!(kept);
         }
         request["candidate"]["listing"] = named;
@@ -2862,6 +2896,11 @@ fn run_one(
     ) {
         Ok(cmd) => cmd,
         Err(why) => return Judged::without_units(Verdict::InfraFailure, Some(why)),
+    };
+    // G1065: a shadow's command runs in its view, which bay serves around the sandbox.
+    let cmd = match place.view {
+        Some(view) => view.wrap(&cmd),
+        None => cmd,
     };
     // G955: the box's CPUs, for the check and every process it starts.
     let mut cmd = pinned(cmd, place.cpus);
@@ -4070,4 +4109,5 @@ mod materializing;
 pub mod observe;
 mod reuse;
 pub mod sandbox;
+pub mod view_shadow;
 pub mod virtual_tree;

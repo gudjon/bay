@@ -8,6 +8,11 @@
 //! whether a file exists depends on its absence; the access times of a written tree
 //! ([`super::observe`]) cannot show that, nor a lookup that reads no bytes.
 //!
+//! A file of the view has no write bit (`0444`, `0555` when executable) and the commit's time, as
+//! a kept file of a made tree has none, so an adapter trusts the listing's ids for it. The set
+//! also says how long the view took to be ready for the command (`ready_ms`): S7 step 2 measures
+//! a view against a made tree ([`super::view_shadow`]).
+//!
 //! bay needs no FUSE library and no unsafe code. It runs itself again in a new user and mount
 //! namespace (`unshare -Urm`), where it is root: there it opens `/dev/fuse` and gives the file
 //! to `mount` as its stdin (`fd=0`). The kernel refuses a device opened outside the namespace,
@@ -173,8 +178,18 @@ fn enter(
 #[must_use]
 pub fn serve(repo: &Path, rev: &str, dir: &Path, read_set: &Path, command: &[String]) -> u8 {
     let seen = Arc::new(Mutex::new(Seen::default()));
+    let began = std::time::Instant::now();
     let exit = match start(repo, rev, dir, &seen) {
-        Ok(()) => run_command(command),
+        Ok(()) => {
+            let ready = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+            note(&seen, |seen| seen.ready_ms = Some(ready));
+            // A directory a mount covers is still the one a process started in: a command
+            // started in the mount point is moved into the view (G1065).
+            if std::env::current_dir().is_ok_and(|cwd| cwd == dir) {
+                let _ = std::env::set_current_dir(dir);
+            }
+            run_command(command)
+        }
         Err(why) => {
             note(&seen, |seen| seen.fail(why));
             None
@@ -199,6 +214,7 @@ fn write_record(path: &Path, exit: Option<i32>, seen: &Seen) -> bool {
         "absent": seen.absent,
         "listed": seen.listed,
         "read": seen.read,
+        "ready_ms": seen.ready_ms,
     });
     std::fs::write(path, format!("{record}\n")).is_ok()
 }
@@ -295,6 +311,9 @@ struct Seen {
     read: BTreeSet<String>,
     /// The first fault of the view.
     fault: Option<String>,
+    /// How long the view took to be ready for the command, in milliseconds: its tree
+    /// resolved, its store opened and its mount made (G1065).
+    ready_ms: Option<u64>,
 }
 
 impl Seen {
@@ -424,12 +443,13 @@ impl Kind {
         }
     }
 
+    /// A file has no write bit, as a kept file of a made tree has none (G1065).
     fn mode(self) -> u32 {
         match self {
             Self::Dir | Self::Gitlink => S_IFDIR | 0o755,
-            Self::Exec => S_IFREG | 0o755,
+            Self::Exec => S_IFREG | 0o555,
             Self::Link => S_IFLNK | 0o777,
-            Self::File => S_IFREG | 0o644,
+            Self::File => S_IFREG | 0o444,
         }
     }
 

@@ -924,6 +924,8 @@ fn executor_run(dir: &std::path::Path, json: bool, once: bool, interval_s: u64) 
     let result = bay::executor::run(dir, once, std::time::Duration::from_secs(interval_s));
     bay::coord::after_command();
     let code = render(&result, json);
+    // G1065: a view shadow ends before the executor moves to a new binary or returns.
+    bay::check::view_shadow::wait();
     // Returns only when the executor does not move, or cannot.
     bay::executor::reexec(&result);
     code
@@ -1244,7 +1246,10 @@ fn main() -> ExitCode {
     // A command that fetched trunk leaves the coordination cache the `tool.before` hook reads
     // (`DESIGN` § 11); a hook never writes it.
     bay::coord::after_command();
-    finish(&cli.dir, &result, cli.json)
+    let code = finish(&cli.dir, &result, cli.json);
+    // S7 step 2 (G1065): a view shadow still running writes its line before the process ends.
+    bay::check::view_shadow::wait();
+    code
 }
 
 /// G738: records where the command's time went, then renders its result.
