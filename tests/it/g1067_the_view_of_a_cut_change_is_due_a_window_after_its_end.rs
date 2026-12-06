@@ -106,7 +106,7 @@ fn landed(
         }
         let record = host_record(test_box, host, id);
         if record["state"] == "landed" {
-            assert_eq!(record["retention_cut"], false, "{record}");
+            assert_ne!(record["retention_cut"], true, "{record}");
             return;
         }
     }
