@@ -6,7 +6,7 @@
 - A runner's background compaction no longer stays a zombie after the runner moves to a new binary.
 - Cleanup frees an ended change's view whose first checkout stopped before Git wrote its index.
 - The files such a view lacks are never read or saved as its deletions.
-- Cleanup saves a sparse view's edit outside its paths, so the view of an ended change goes.
+- Cleanup saves a sparse view's edit or new file outside its paths, so the view of an ended change goes.
 
 ## 0.7.87
 

@@ -2,15 +2,18 @@
 //! views of 15 merged changes, each clean at an older draft bay itself wrote, so each read as
 //! holding newer work and stayed). A view of an ended change whose `HEAD` is a commit bay wrote,
 //! with nothing else in it (no edit, no untracked file, no ignored file), goes at the next start,
-//! and its `HEAD` stays in the store under `refs/bay/view-kept/<change>`. The same view with an
-//! untracked file stays, and a commit an agent made keeps its view (G97).
+//! and its `HEAD` stays in the store under `refs/bay/view-kept/<change>`. The same view with a
+//! file of its own is not freed for bay's commit alone: the file is saved on top of that commit
+//! first (G784), outside the view's sparse paths too (G1082). A commit an agent made keeps its
+//! view (G97).
 //!
 //! A view an earlier bay judged as holding newer work, and cached so, is judged again: the
 //! cached verdict's name changed with G769.
 //!
 //! Guards to mutate: in `src/view.rs` `release`, drop the `committed_only` branch, and the view
 //! stays; in `holds_newer_at`, name the verdict `view-release-2` again, and the view an earlier
-//! bay judged stays.
+//! bay judged stays; in `save_tree`, stage without `--sparse`, and the view with a file of its
+//! own stays, its file unsaved.
 
 #![cfg(unix)]
 
@@ -71,7 +74,8 @@ fn a_view_holding_only_bays_own_commit_goes_and_its_commit_stays() {
     let test_box = TestBox::new();
     let repo = seeded(&test_box);
     let (freed, freed_view, freed_head) = merged_at_bays_commit(&test_box, &repo, "freed");
-    let (kept, kept_view, _) = merged_at_bays_commit(&test_box, &repo, "kept");
+    let (kept, kept_view, kept_head) = merged_at_bays_commit(&test_box, &repo, "kept");
+    // AND the same view with a file of its own, at the top: outside its sparse paths
     std::fs::write(kept_view.join("notes.txt"), "mine\n").unwrap();
 
     // WHEN the next change starts, which releases views of ended changes
@@ -84,10 +88,20 @@ fn a_view_holding_only_bays_own_commit_goes_and_its_commit_stays() {
         &["rev-parse", &format!("refs/bay/view-kept/{freed}")],
     );
     assert_eq!(pinned.trim(), freed_head);
-    // AND the view with an untracked file stays
+    // AND the view with a file of its own is not freed for bay's commit alone: its file is
+    // saved on top of that commit, and then the view goes
+    let saved = format!("refs/bay/view-kept/{kept}");
+    let notes = test_box.git_ok(&repo, &["show", &format!("{saved}:notes.txt")]);
+    assert_eq!(
+        notes.trim(),
+        "mine",
+        "the file of the view of {kept} was not saved"
+    );
+    let parent = test_box.git_ok(&repo, &["rev-parse", &format!("{saved}^1")]);
+    assert_eq!(parent.trim(), kept_head);
     assert!(
-        kept_view.exists(),
-        "the view of {kept} with a file of its own was removed"
+        !kept_view.exists(),
+        "the view of {kept} stayed after its file was saved"
     );
 }
 
