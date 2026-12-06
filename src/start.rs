@@ -1402,7 +1402,8 @@ fn remote_has(repo: &Repo, name: &str) -> Result<bool, String> {
 
 /// The claims on `hash` the shard indexes record, beyond `claims` (§ 10a): generations run
 /// from 1 without a gap, so each missing one is looked up until one is recorded nowhere. A
-/// claim was compacted only with its landed claim, whose publication names the change.
+/// claim was compacted only with its landed claim, whose publication names the change; a claim
+/// whose landed claim the remote lost unrecorded is read here ([`unrecorded_merge`]).
 fn compacted_claims(
     repo: &Repo,
     hash: &str,
@@ -1424,19 +1425,49 @@ fn compacted_claims(
         let landed = match crate::compact::recorded(&repo.git, &claim.landed_ref())? {
             Some(landed) => Some(landed),
             None => crate::compact::remote_marker(repo, &claim.landed_ref())?,
-        }
-        .ok_or_else(|| {
-            format!(
-                "{} is compacted without its merged claim",
-                claim.intent_ref()
-            )
-        })?;
-        claims.insert(
-            generation,
-            merged_change(repo, &landed, &claim.landed_ref())?,
-        );
+        };
+        let change = match landed {
+            Some(landed) => merged_change(repo, &landed, &claim.landed_ref())?,
+            None => unrecorded_merge(repo, &claim)?,
+        };
+        claims.insert(generation, change);
     }
     Ok(())
+}
+
+/// G1068 (a fleet finding, 2026-12-06: on one remote 34 claims were recorded in their shards
+/// while their landed claims were neither on the remote nor in a shard, so each start of their
+/// intents was refused): the change of the compacted claim `claim` whose landed claim the
+/// remote lost, as this store holds it. Its own copy of the landed claim first: a landed claim
+/// is created once and never moved, so the copy is the one the remote held. Else the commit the
+/// claim records, a commit of the claiming change's chain, read as a claim on the remote is
+/// read ([`remote_claims`]).
+///
+/// # Errors
+///
+/// This store holds neither, or a git fault.
+fn unrecorded_merge(repo: &Repo, claim: &IntentClaim) -> Result<String, String> {
+    let landed_ref = claim.landed_ref();
+    if let Some(landed) = repo
+        .git
+        .ref_target(&landed_ref)
+        .map_err(|error| error.message())?
+    {
+        return merged_change(repo, &landed, &landed_ref);
+    }
+    let intent_ref = claim.intent_ref();
+    if let Some(claimed) = crate::compact::recorded(&repo.git, &intent_ref)?
+        && repo.git.exists(&format!("{claimed}^{{commit}}"))
+    {
+        return Chain::new(&repo.git)
+            .record_at(&claimed)
+            .map(|record| record.id)
+            .map_err(|error| error.message());
+    }
+    Err(format!(
+        "{intent_ref} is compacted, and its landed claim {landed_ref} is in no shard, not on \
+         the remote and not in this store"
+    ))
 }
 
 /// The change the merge `landed`, which the merged claim `marker` names, carries in its

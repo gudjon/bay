@@ -2386,7 +2386,8 @@ impl Judge<'_> {
     /// its chain's current record ended it without a landing (abandoned, superseded or no
     /// effect, G272). A compacted claim was compacted only with its landed claim
     /// (`compacted_delete`), so its landed claim's publication names the change, which carries
-    /// its landed marker (§ 10a).
+    /// its landed marker (§ 10a); one whose landed claim this host lost is read from the commit
+    /// it records ([`Judge::claimant_landed`]).
     fn generation_closed(&self, hash: &str, generation: u64) -> Result<bool, String> {
         let claim = format!("{}{hash}/{generation}", crate::names::INTENT);
         if let Some(previous) = self.after(&claim)? {
@@ -2409,15 +2410,15 @@ impl Judge<'_> {
             };
             return Ok(ended_unlanded(current.state));
         }
-        if self.recorded(&claim)?.is_none() {
+        let Some(claimed) = self.recorded(&claim)? else {
             return Err("the previous generation has no claim".to_owned());
-        }
+        };
         let Some(publication) = self.marker(&format!(
             "{}{hash}/{generation}",
             crate::names::LANDED_INTENT
         ))?
         else {
-            return Ok(false);
+            return self.claimant_landed(&claimed);
         };
         let change = self.trailer(&publication, "Change-Id")?;
         if crate::names::bay_ref(&format!("{}{change}", crate::names::LANDED)).is_err() {
@@ -2425,6 +2426,22 @@ impl Judge<'_> {
         }
         Ok(self
             .marker(&format!("{}{change}", crate::names::LANDED))?
+            .is_some())
+    }
+
+    /// G1068 (a fleet finding, 2026-12-06: 34 claims were recorded in their shards while their
+    /// landed claims were neither here nor in a shard): whether the change whose chain commit
+    /// `claimed` is, the commit a compacted claim records, landed, as a claim this host holds is
+    /// read. Not when this host lacks the commit.
+    fn claimant_landed(&self, claimed: &str) -> Result<bool, String> {
+        if !self.git.exists(&format!("{claimed}^{{commit}}")) {
+            return Ok(false);
+        }
+        let record = Chain::new(self.git)
+            .record_at(claimed)
+            .map_err(|error| error.message())?;
+        Ok(self
+            .marker(&format!("{}{}", crate::names::LANDED, record.id))?
             .is_some())
     }
 
