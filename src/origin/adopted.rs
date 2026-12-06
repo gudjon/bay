@@ -1,0 +1,236 @@
+//! G1079 (BACKLOG 505 item 6): the sweep of a tailing origin. A client older than the relay
+//! ([`super::relayed`]) reads no `[origin]`: it writes bay's refs to the hosted remote alone. In
+//! `tail` and `mirror` mode the tail sends the origin's refs and reads the hosted remote only
+//! when it refuses one, so it never saw a ref that only the hosted remote moved: a change such a
+//! client started reached no runner. Every [`super::SWEEP_KEY`] seconds the tail lists the hosted
+//! remote, and each tailed ref whose hosted value is not the one the tail last saw there, while
+//! the origin still holds that one, is another writer's write:
+//!
+//! - a create, or a fast-forward of a name that is no claim ([`CLAIMS`]): the origin takes it,
+//!   by compare-and-swap on its own value, and the tail state takes it in the same step, so
+//!   neither side loses a write;
+//! - any other write (a move that is no fast-forward, a move of a claim, a delete) is a STRAY:
+//!   the origin keeps the hosted value at [`names::ORIGIN_STRAY`]`<oid>` ([`quarantine`]), the
+//!   tail state takes it, and the tail sends the origin's value over it in the same pass.
+//!
+//! A ref the origin moved too is the tail's to send, and a refusal there is a stray
+//! ([`super::Tail::send_refs`]). As a sweep in `through` mode does, the origin takes the
+//! hosted value as the hosted remote holds it: its hook judged no write that never reached it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use super::{Tailed, fetch_by_id, listing, quarantine, rejected, say_stray, tailed};
+use crate::git::Git;
+use crate::names;
+use crate::result::GIT_CALL_TIMEOUT;
+
+/// Names written once and never moved, as the origin's hook judges them: a place in line, a
+/// claim, a marker. Of two writers that each wrote one, one holds it, so another writer's move
+/// of one is never taken, not even as a fast-forward.
+const CLAIMS: [&str; 6] = [
+    names::QUEUE,
+    names::QUEUE_DONE,
+    names::INTENT,
+    names::LANDED_INTENT,
+    names::LANDED,
+    names::ARCHIVE_HEADS,
+];
+
+/// What the sweep makes of a tailed ref only the hosted remote moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Found {
+    /// A create: the origin takes it.
+    Created,
+    /// A move from the value the origin holds: the origin takes it when it is a fast-forward.
+    Moved,
+    /// A move of a claim, or a delete: a stray.
+    Stray,
+}
+
+/// What the sweep makes of `name`, which the origin holds at `origin`, the tail last saw the
+/// hosted remote hold at `seen`, and the hosted remote holds at `hosted`: `None` when the
+/// hosted remote did not move it, or the origin moved it too.
+fn found(
+    name: &str,
+    origin: Option<&String>,
+    seen: Option<&String>,
+    hosted: Option<&String>,
+) -> Option<Found> {
+    if hosted == seen || origin != seen {
+        return None;
+    }
+    Some(match (seen, hosted) {
+        (None, _) => Found::Created,
+        (Some(_), Some(_)) if !CLAIMS.iter().any(|claim| name.starts_with(claim)) => Found::Moved,
+        _ => Found::Stray,
+    })
+}
+
+/// Sweeps the hosted remote at `url` (module docs). The origin takes each create and
+/// fast-forward only the hosted remote holds, and `origin` and `state` take it too; each other
+/// write is kept apart, and `state` takes its hosted value, so the tail sends the origin's value
+/// over it.
+///
+/// # Errors
+///
+/// The hosted remote did not answer or send what it holds, or the origin did not take it. What
+/// the origin took before is in `origin` and `state` all the same.
+pub(super) fn sweep(
+    git: &Git,
+    url: &str,
+    origin: &mut BTreeMap<String, String>,
+    state: &mut BTreeMap<String, String>,
+    tailed_now: &mut Tailed,
+) -> Result<(), String> {
+    let hosted: BTreeMap<String, String> = listing(git, url, false)?
+        .into_iter()
+        .filter(|(name, _)| tailed(name))
+        .collect();
+    let names: BTreeSet<String> = hosted
+        .keys()
+        .chain(state.keys())
+        .filter(|name| tailed(name))
+        .cloned()
+        .collect();
+    let mut taking = Vec::new();
+    let mut strays = Vec::new();
+    for name in names {
+        match found(
+            &name,
+            origin.get(&name),
+            state.get(&name),
+            hosted.get(&name),
+        ) {
+            None => {}
+            Some(Found::Stray) => strays.push(name),
+            Some(Found::Created | Found::Moved) => taking.push(name),
+        }
+    }
+    if !taking.is_empty() {
+        let ids: BTreeSet<&str> = taking
+            .iter()
+            .filter_map(|name| hosted.get(name))
+            .map(String::as_str)
+            .collect();
+        fetch_by_id(git, url, &ids)?;
+        strays.extend(take(git, &hosted, taking, origin, state, tailed_now)?);
+    }
+    if strays.is_empty() {
+        return Ok(());
+    }
+    let kept: BTreeSet<&str> = strays
+        .iter()
+        .filter_map(|name| hosted.get(name))
+        .map(String::as_str)
+        .collect();
+    quarantine(git, url, &kept)?;
+    for name in strays {
+        let there = hosted.get(&name);
+        say_stray(&name, there, origin.get(&name));
+        tailed_now.strays += 1;
+        match there {
+            Some(oid) => state.insert(name, oid.clone()),
+            None => state.remove(&name),
+        };
+    }
+    tailed_now.quarantined += kept.len();
+    Ok(())
+}
+
+/// Takes into the origin each of `taking` that is a create or a fast-forward to its value in
+/// `hosted`, by compare-and-swap on the value `state` holds, which the origin holds too; returns
+/// the rest, which are strays. A ref a write on the origin moved first is left to the next pass.
+fn take(
+    git: &Git,
+    hosted: &BTreeMap<String, String>,
+    taking: Vec<String>,
+    origin: &mut BTreeMap<String, String>,
+    state: &mut BTreeMap<String, String>,
+    tailed_now: &mut Tailed,
+) -> Result<Vec<String>, String> {
+    let mut input = String::new();
+    let mut sent = Vec::new();
+    let mut strays = Vec::new();
+    for name in taking {
+        let new = &hosted[&name];
+        match state.get(&name) {
+            None => {
+                let _ = writeln!(input, "create {name} {new}");
+            }
+            // An answer other than yes, a value that is no commit among them, is no fast-forward.
+            Some(old) if git.is_ancestor(old, new).unwrap_or(false) => {
+                let _ = writeln!(input, "update {name} {new} {old}");
+            }
+            Some(_) => {
+                strays.push(name);
+                continue;
+            }
+        }
+        sent.push(name);
+    }
+    if sent.is_empty() {
+        return Ok(strays);
+    }
+    let out = git
+        .run_bytes_for(
+            &["update-ref", "--stdin", "--batch-updates"],
+            &[],
+            Some(input.as_bytes()),
+            GIT_CALL_TIMEOUT,
+        )
+        .map_err(|error| error.message())?;
+    let left = rejected(&out);
+    for name in sent.into_iter().filter(|name| !left.contains(name)) {
+        let new = hosted[&name].clone();
+        origin.insert(name.clone(), new.clone());
+        state.insert(name, new);
+        tailed_now.adopted += 1;
+    }
+    Ok(strays)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Found, found};
+
+    fn some(oid: &str) -> Option<String> {
+        Some(oid.to_owned())
+    }
+
+    #[test]
+    fn a_write_only_the_hosted_remote_holds_is_taken_when_it_loses_nothing() {
+        let (a, b) = (some("a"), some("b"));
+        let chain = "refs/bay/changes/x";
+        // Created there: taken.
+        assert_eq!(found(chain, None, None, b.as_ref()), Some(Found::Created));
+        // Moved there from what the origin holds: taken when a fast-forward.
+        assert_eq!(
+            found(chain, a.as_ref(), a.as_ref(), b.as_ref()),
+            Some(Found::Moved)
+        );
+        // A claim moved there, or any ref deleted there: a stray.
+        let place = "refs/bay/queue/7";
+        assert_eq!(
+            found(place, a.as_ref(), a.as_ref(), b.as_ref()),
+            Some(Found::Stray)
+        );
+        assert_eq!(
+            found(chain, a.as_ref(), a.as_ref(), None),
+            Some(Found::Stray)
+        );
+        // A create of a claim the origin does not hold is taken.
+        assert_eq!(found(place, None, None, b.as_ref()), Some(Found::Created));
+    }
+
+    #[test]
+    fn a_ref_the_hosted_remote_did_not_move_or_the_origin_moved_too_is_the_tails() {
+        let (a, b, c) = (some("a"), some("b"), some("c"));
+        let chain = "refs/bay/changes/x";
+        assert_eq!(found(chain, b.as_ref(), a.as_ref(), a.as_ref()), None);
+        assert_eq!(found(chain, b.as_ref(), a.as_ref(), c.as_ref()), None);
+        assert_eq!(found(chain, b.as_ref(), None, c.as_ref()), None);
+        assert_eq!(found(chain, None, a.as_ref(), None), None);
+        assert_eq!(found(chain, a.as_ref(), a.as_ref(), a.as_ref()), None);
+    }
+}

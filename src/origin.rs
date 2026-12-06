@@ -20,7 +20,9 @@
 //!   other refs, main among them, so a landing is still a compare-and-swap on the hosted
 //!   remote's main. `bay host serve` sends bay's refs to the hosted remote after the origin
 //!   takes them, except the refs that say what is live on a machine now, and mirrors the hosted
-//!   remote's branches into the origin.
+//!   remote's branches into the origin. G1079: each sweep it also takes into the origin a create
+//!   or a fast-forward of bay's refs that another writer made on the hosted remote alone, and
+//!   keeps any other such write apart ([`adopted`]).
 //!
 //! - `mirror` (G1003): the origin is the authority for its trunk too, so no landing waits on the
 //!   hosted remote. The hook sends only the refs that are neither bay's nor the trunk. `bay host
@@ -54,6 +56,7 @@
 //! origin applies it to itself as it takes any push, and answers it on the hosted remote once the
 //! hosted remote holds what it wrote ([`relayed`]).
 
+mod adopted;
 mod relayed;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -73,8 +76,9 @@ pub const UPSTREAM_KEY: &str = "bay.upstream";
 pub const MODE_KEY: &str = "bay.upstreamMode";
 /// How often `bay host serve` reads the hosted remote's branches, in seconds (default 5).
 pub const POLL_KEY: &str = "bay.pollS";
-/// How often `bay host serve` in `through` mode reads every ref it mirrors from the hosted
-/// remote, in seconds (default 60). Each read lists every ref the hosted remote holds.
+/// How often `bay host serve` reads every ref it mirrors from the hosted remote, in seconds
+/// (default 60): in `through` mode to take its values, in `tail` and `mirror` mode (G1079) to
+/// take what only another writer moved there. Each read lists every ref the hosted remote holds.
 pub const SWEEP_KEY: &str = "bay.sweepS";
 /// The configured hook that ends the in-flight mark of a forward the origin took.
 pub const ORIGIN_HOOK: &str = "bay-origin";
@@ -858,36 +862,11 @@ fn mirror(
     // ref and lists none. A fetch of names sends a prefix per name and matches each name against
     // every ref the remote sends back, so its cost grows with the square of the refs taken: a
     // first sweep of tens of thousands of refs matched names for its whole run and took no pack.
-    let taking = changes.iter().filter(|(_, new, _)| new.is_some()).count();
     let wanted: BTreeSet<&str> = changes
         .iter()
         .filter_map(|(_, new, _)| new.map(String::as_str))
         .collect();
-    if !wanted.is_empty() {
-        let bound = if taking > LARGE_FETCH {
-            LARGE_FETCH_TIMEOUT
-        } else {
-            GIT_NETWORK_TIMEOUT
-        };
-        let input = wanted.iter().fold(String::new(), |mut input, oid| {
-            input.push_str(oid);
-            input.push('\n');
-            input
-        });
-        git.run_bytes_for(
-            &[
-                "fetch",
-                "--stdin",
-                "--no-tags",
-                "--no-write-fetch-head",
-                url,
-            ],
-            &[],
-            Some(input.as_bytes()),
-            bound,
-        )
-        .map_err(|error| error.message())?;
-    }
+    fetch_by_id(git, url, &wanted)?;
     let mut input = String::new();
     for (name, new, old) in &changes {
         match (new, old) {
@@ -913,11 +892,7 @@ fn mirror(
             GIT_CALL_TIMEOUT,
         )
         .map_err(|error| error.message())?;
-    let refused: HashSet<String> = String::from_utf8_lossy(&out)
-        .lines()
-        .filter_map(|line| line.strip_prefix("rejected "))
-        .filter_map(|rest| rest.split(' ').next().map(str::to_owned))
-        .collect();
+    let refused = rejected(&out);
     for (name, new, _) in &changes {
         if refused.contains(*name) {
             mirrored.left += 1;
@@ -934,6 +909,52 @@ fn mirror(
         }
     }
     Ok(mirrored)
+}
+
+/// Fetches from the hosted remote at `url` each object of `ids` by its id, as [`mirror`] does and
+/// says why. A fetch of more than [`LARGE_FETCH`] objects is given [`LARGE_FETCH_TIMEOUT`].
+///
+/// # Errors
+///
+/// The hosted remote did not send them.
+fn fetch_by_id(git: &Git, url: &str, ids: &BTreeSet<&str>) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let bound = if ids.len() > LARGE_FETCH {
+        LARGE_FETCH_TIMEOUT
+    } else {
+        GIT_NETWORK_TIMEOUT
+    };
+    let input = ids.iter().fold(String::new(), |mut input, oid| {
+        input.push_str(oid);
+        input.push('\n');
+        input
+    });
+    git.run_bytes_for(
+        &[
+            "fetch",
+            "--stdin",
+            "--no-tags",
+            "--no-write-fetch-head",
+            url,
+        ],
+        &[],
+        Some(input.as_bytes()),
+        bound,
+    )
+    .map_err(|error| error.message())?;
+    Ok(())
+}
+
+/// The refs that an `update-ref --stdin --batch-updates` whose output is `out` refused: a write
+/// moved each of them first.
+fn rejected(out: &[u8]) -> HashSet<String> {
+    String::from_utf8_lossy(out)
+        .lines()
+        .filter_map(|line| line.strip_prefix("rejected "))
+        .filter_map(|rest| rest.split(' ').next().map(str::to_owned))
+        .collect()
 }
 
 /// What the origin last saw the hosted remote hold of each tailed ref; `None` before a tail.
@@ -972,24 +993,8 @@ fn quarantine(git: &Git, url: &str, values: &BTreeSet<&str>) -> Result<(), Strin
     if values.is_empty() {
         return Ok(());
     }
-    let wanted = values.iter().fold(String::new(), |mut input, oid| {
-        input.push_str(oid);
-        input.push('\n');
-        input
-    });
-    git.run_bytes_for(
-        &[
-            "fetch",
-            "--stdin",
-            "--no-tags",
-            "--no-write-fetch-head",
-            url,
-        ],
-        &[],
-        Some(wanted.as_bytes()),
-        GIT_NETWORK_TIMEOUT,
-    )
-    .map_err(|error| format!("cannot fetch a stray to keep it: {}", error.message()))?;
+    fetch_by_id(git, url, values)
+        .map_err(|why| format!("cannot fetch a stray to keep it: {why}"))?;
     let mut input = String::new();
     for oid in values {
         let _ = writeln!(input, "update {}{oid} {oid}", names::ORIGIN_STRAY);
@@ -1002,6 +1007,20 @@ fn quarantine(git: &Git, url: &str, values: &BTreeSet<&str>) -> Result<(), Strin
     )
     .map_err(|error| format!("cannot keep a stray: {}", error.message()))?;
     Ok(())
+}
+
+/// Says that another writer moved `name` on the hosted remote to `there` while the origin holds
+/// `origin`, and what becomes of each value.
+fn say_stray(name: &str, there: Option<&String>, origin: Option<&String>) {
+    crate::stderr_line!(
+        "bay origin: STRAY {name}: the hosted remote holds {}, the origin {}; {}the origin's value goes next",
+        there.map_or("nothing", String::as_str),
+        origin.map_or("nothing", String::as_str),
+        there.map_or_else(String::new, |oid| format!(
+            "it is kept at {}{oid}, and ",
+            names::ORIGIN_STRAY
+        )),
+    );
 }
 
 /// What a tail pass did.
@@ -1017,6 +1036,9 @@ struct Tailed {
     quarantined: usize,
     /// Refs the hosted remote refused for another reason, left for [`REFUSED_BACKOFF`].
     refused: usize,
+    /// G1079: refs another writer created or moved forward on the hosted remote alone, which the
+    /// origin took in a sweep ([`adopted`]).
+    adopted: usize,
     /// Refs whose value the hosted remote does not yet hold.
     pending: usize,
     /// G1003: in `mirror` mode, how long the hosted trunk has lagged the origin's, in seconds
@@ -1149,13 +1171,16 @@ impl Tail {
     /// Sends the hosted remote each tailed ref whose value it does not hold, by compare-and-swap
     /// on the value the origin last saw it hold. In `mirror` mode `trunk` names the trunk, sent
     /// first ([`Tail::send_trunk`]). A pass whose table list is the one the last quiet pass saw
-    /// has nothing to send, unless a ref left after a refusal is due again.
+    /// has nothing to send, unless a ref left after a refusal is due again. G1079: a pass that
+    /// `sweep`s first takes what only another writer moved on the hosted remote
+    /// ([`adopted::sweep`]), whatever the table list.
     fn pass(
         &mut self,
         git: &Git,
         dir: &Path,
         url: &str,
         trunk: Option<&str>,
+        sweep: bool,
     ) -> Result<Tailed, String> {
         if trunk.is_none() {
             self.clear_lag(git);
@@ -1165,7 +1190,7 @@ impl Tail {
         let kept = read_state(&path);
         let now = Instant::now();
         let waited = self.refused.values().any(|due| *due <= now);
-        if kept.is_some() && tables.is_some() && tables == self.seen && !waited {
+        if !sweep && kept.is_some() && tables.is_some() && tables == self.seen && !waited {
             if trunk.is_some() {
                 self.keep_lag(dir, None);
                 self.publish_lag(git);
@@ -1185,15 +1210,22 @@ impl Tail {
         state.retain(|name, _| sends(name));
         let mut scope: Vec<&str> = OWNED.to_vec();
         scope.extend(trunk);
-        let origin: BTreeMap<String, String> = held(git, &scope)?
+        let mut origin: BTreeMap<String, String> = held(git, &scope)?
             .into_iter()
             .filter(|(name, _)| sends(name))
             .collect();
         self.refused.retain(|_, due| now < *due);
-        let mut due = differences(&origin, &state, &self.refused);
         let mut tailed = Tailed::default();
-        let mut sent = Ok(());
-        if let Some(at) = trunk.and_then(|trunk| due.iter().position(|u| u.name == trunk)) {
+        // G1079: the sweep goes first, so the origin's value goes over a stray it finds this pass.
+        let mut sent = if sweep {
+            adopted::sweep(git, url, &mut origin, &mut state, &mut tailed)
+        } else {
+            Ok(())
+        };
+        let mut due = differences(&origin, &state, &self.refused);
+        if sent.is_ok()
+            && let Some(at) = trunk.and_then(|trunk| due.iter().position(|u| u.name == trunk))
+        {
             let update = due.remove(at);
             sent = self.send_trunk(git, url, &update, &mut state, &mut tailed, now);
         }
@@ -1272,15 +1304,7 @@ impl Tail {
         for name in moved {
             let there = hosted.get(&name);
             if there != origin.get(&name) {
-                crate::stderr_line!(
-                    "bay origin: STRAY {name}: the hosted remote holds {}, the origin {}; {}the origin's value goes next",
-                    there.map_or("nothing", String::as_str),
-                    origin.get(&name).map_or("nothing", String::as_str),
-                    there.map_or_else(String::new, |oid| format!(
-                        "it is kept at {}{oid}, and ",
-                        names::ORIGIN_STRAY
-                    )),
-                );
+                say_stray(&name, there, origin.get(&name));
                 tailed.strays += 1;
             }
             match there {
@@ -1699,7 +1723,7 @@ impl Pass {
                 .is_none_or(|m| m.taken + m.deleted + m.left == 0)
             && self
                 .tailed
-                .is_none_or(|t| t.sent + t.strays + t.refused == 0)
+                .is_none_or(|t| t.sent + t.strays + t.refused + t.adopted == 0)
     }
 
     fn detail(&self, path: &Path, upstream: &Upstream) -> Value {
@@ -1723,6 +1747,7 @@ impl Pass {
                 "strays": t.strays,
                 "quarantined": t.quarantined,
                 "refused": t.refused,
+                "adopted": t.adopted,
                 "pending": t.pending,
                 "trunk_lag_s": t.trunk_lag_s,
             })),
@@ -1958,10 +1983,15 @@ fn serve_round(
         }
     }
     // A tail that failed leaves the relay its answers: one goes only once the origin's state
-    // holds what its request wrote ([`relayed::answer`]).
+    // holds what its request wrote ([`relayed::answer`]). G1079: a tail sweeps as often as a
+    // serve that works through sweeps.
+    let sweep = mode != Mode::Through && elapsed(due.swept, seconds(git, SWEEP_KEY, 60));
+    if sweep {
+        due.swept = Some(now);
+    }
     let tailed = (mode != Mode::Through).then(|| {
         let mirrored = (mode == Mode::Mirror).then_some(trunk.as_str());
-        tail.pass(git, path, &upstream.url, mirrored)
+        tail.pass(git, path, &upstream.url, mirrored, sweep)
     });
     if let Some(mut applied) = relaying {
         if let Err(why) = relayed::answer(git, path, &upstream.url, mode, &trunk, &mut applied) {
