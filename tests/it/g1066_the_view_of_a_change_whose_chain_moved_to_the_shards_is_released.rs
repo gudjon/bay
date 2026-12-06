@@ -12,7 +12,9 @@
 //! Guards to mutate: in `src/start.rs`, `ended_view` answering `None` for a chain it does not
 //! find (every view stays); `ended_view` answering `None` when the drafts of a moved chain
 //! cannot be read (the first test's views stay); `moved_end` reading the marker's commit instead
-//! of its `Revision-Id` (the first test's landed view stays); `moved_end` taking the shard's tip
+//! of its `Revision-Id` (the fifth test's view stays: its `HEAD` is its author's commit, which
+//! only the draft's tree and message match; a view at bay's own draft goes by G769 all the same);
+//! `moved_end` taking the shard's tip
 //! as a landed change's end (the third test's view stays), or as an abandoned change's end (the
 //! fourth test's view stays); in `src/compact.rs`, `kept_chain` answering `None` (every view
 //! stays).
@@ -331,4 +333,31 @@ fn a_moved_abandoned_views_work_is_saved_and_freed_once_due_however_new_its_shar
     let kept = saved(&test_box, &repo, &gone);
     let file = format!("src/{gone}.rs");
     assert!(kept.iter().any(|path| *path == file), "{kept:?}");
+}
+
+/// Agents commit in their views before they submit (G97), so a landed view's `HEAD` is its
+/// author's commit, which no draft names: only its tree and message match the draft that landed,
+/// the `Revision-Id` of the commit the landed marker names. Judged against that commit instead,
+/// whose message bay wrote, the view would hold something newer and stay.
+#[test]
+fn a_moved_landed_view_its_author_committed_in_goes_at_once() {
+    let test_box = TestBox::new();
+    let (host, repo, runner, keys) = host(&test_box, "[retention]\nref_budget = 1\n");
+    let at = (host.as_path(), repo.as_path(), runner.as_path());
+    // GIVEN a landed change whose author committed in its view before submitting
+    let (done, view) = started(&test_box, &repo, "OWN-1");
+    test_box.git_ok(&view, &["add", "--all", "--sparse"]);
+    test_box.git_ok(&view, &["commit", "-q", "-m", "the author's own commit"]);
+    landed(&test_box, at, &keys, (done.as_str(), view.as_path()));
+    // AND its chain moved into the shards, and the store lacks the head the shard names
+    moved(&test_box, at, &[done.as_str()]);
+    let (head, present) = kept_head(&test_box, &repo, &done);
+    assert!(!present, "the store holds {head}");
+    assert_eq!(on_disk(&view), (true, true));
+
+    // WHEN the next change starts
+    let next = test_box.bay_ok(&repo, &["start", "OWN-NEXT", "--paths", "src/"]);
+
+    // THEN the view, whose files and message are the draft that landed, goes at once
+    assert_eq!(on_disk(&view), (false, false), "{next}");
 }
