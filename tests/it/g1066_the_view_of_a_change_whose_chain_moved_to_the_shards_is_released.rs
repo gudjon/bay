@@ -332,7 +332,7 @@ fn a_moved_abandoned_views_work_is_saved_and_freed_once_due_however_new_its_shar
     assert_eq!(on_disk(&view), (false, false), "{next}");
     let kept = saved(&test_box, &repo, &gone);
     let file = format!("src/{gone}.rs");
-    assert!(kept.iter().any(|path| *path == file), "{kept:?}");
+    assert!(kept.contains(&file), "{kept:?}");
 }
 
 /// Agents commit in their views before they submit (G97), so a landed view's `HEAD` is its
