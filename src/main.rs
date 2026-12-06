@@ -1246,10 +1246,7 @@ fn main() -> ExitCode {
     // A command that fetched trunk leaves the coordination cache the `tool.before` hook reads
     // (`DESIGN` § 11); a hook never writes it.
     bay::coord::after_command();
-    let code = finish(&cli.dir, &result, cli.json);
-    // S7 step 2 (G1065): a view shadow still running writes its line before the process ends.
-    bay::check::view_shadow::wait();
-    code
+    finish(&cli.dir, &result, cli.json)
 }
 
 /// G738: records where the command's time went, then renders its result.
@@ -1263,7 +1260,10 @@ fn finish(dir: &std::path::Path, result: &BayResult, json: bool) -> ExitCode {
     );
     // G873: an agent's session that left an operation queued hears its outcome at its idle wait.
     bay::awaiting::note(dir, result);
-    shown.write()
+    let code = shown.write();
+    // S7 step 2 (G1065): a view shadow still running writes its line before the process ends.
+    bay::check::view_shadow::wait();
+    code
 }
 
 /// `bay help [COMMAND]`: with no command, every command, subcommand and flag on one page

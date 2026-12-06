@@ -2111,26 +2111,10 @@ fn run_once(
     let cpu_s = cpu_from
         .zip(crate::run::child_cpu())
         .map(|(from, to)| ((to - from) * 1000.0).round() / 1000.0);
-    // What it read and listed, stamped, unless the run gave no verdict to reuse.
-    if let Some(armed) = armed
-        && judged.unavailable.is_none()
-        && let Some((read, listed)) = observe::collect(&tree_dir, armed)
-    {
-        judged.observed = crate::throughput::observed_stamp(
-            git,
-            (candidate.tree, candidate.base_tree),
-            &read,
-            &listed,
-        )
-        .ok();
-    }
+    stamp_observed(git, candidate, &tree_dir, armed, &mut judged);
     // S7 step 2 (G1065): a run the box shadows runs again on a view of the candidate, on a
     // thread beside the next check; the shadow writes one line and decides nothing.
-    if ran_here
-        && judged.unavailable.is_none()
-        && !stop()
-        && view_shadow::applies(entry, limits, candidate, offer.is_some())
-    {
+    if ran_here && !stop() && view_shadow::applies(entry, limits, candidate, offer.is_some()) {
         view_shadow::start(
             git,
             (policy, limits),
@@ -2143,6 +2127,29 @@ fn run_once(
     make_writable(&dir);
     let _ = std::fs::remove_dir_all(&dir);
     Ok((judged, AdapterRun { at: ran, cpu_s }))
+}
+
+/// Items 1 and 2: stamps on `judged` what a check whose tree was `armed` read and listed,
+/// unless the run gave no verdict to reuse.
+fn stamp_observed(
+    git: &Git,
+    candidate: &Candidate,
+    tree_dir: &Path,
+    armed: Option<observe::Armed>,
+    judged: &mut Judged,
+) {
+    if let Some(armed) = armed
+        && judged.unavailable.is_none()
+        && let Some((read, listed)) = observe::collect(tree_dir, armed)
+    {
+        judged.observed = crate::throughput::observed_stamp(
+            git,
+            (candidate.tree, candidate.base_tree),
+            &read,
+            &listed,
+        )
+        .ok();
+    }
 }
 
 /// When a check's adapter started, and the CPU seconds its processes used (S5), measured on the

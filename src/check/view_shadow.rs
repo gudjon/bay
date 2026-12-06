@@ -20,6 +20,7 @@
 //! and the same units, the view ready in under 1 s.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, PoisonError};
@@ -75,7 +76,7 @@ pub(super) fn applies(
 ) -> bool {
     cfg!(target_os = "linux")
         && limits.sandbox.kind == "bwrap"
-        && limits.sandbox.view_shadow.iter().any(|id| *id == entry.id)
+        && limits.sandbox.view_shadow.contains(&entry.id)
         && entry.materialized(candidate.changed_paths).is_none()
         && !entry.reads_history()
         && entry.footprint != crate::policy::FootprintMode::Observed
@@ -85,7 +86,8 @@ pub(super) fn applies(
 }
 
 /// Starts the shadow of the run of `entry`, the `index`th check, on `candidate`, judged
-/// `judged` in `seconds`, on a thread of its own; unless one still runs, which a line says. Its
+/// `judged` in `seconds`, on a thread of its own; unless one still runs, which a line says, or
+/// the run gave no verdict to compare (`unavailable`), which is not shadowed. Its
 /// scratch is beside `work_dir`, never in it: the real run's caller removes `work_dir` once its
 /// checks end, and a name with no operation in it is one only age removes
 /// (`crate::executor::sweep_check_scratch`).
@@ -97,6 +99,9 @@ pub(super) fn start(
     (work_dir, about): (&Path, &serde_json::Map<String, Value>),
     (judged, seconds): (&Judged, f64),
 ) {
+    if judged.unavailable.is_some() {
+        return;
+    }
     let shown = head(entry, candidate.commit);
     let Some(root) = work_dir.parent() else {
         crate::stderr_line!("{shown} not run: the check scratch has no parent");
@@ -300,15 +305,16 @@ impl Viewed {
                 let ready = set["ready_ms"]
                     .as_u64()
                     .map_or_else(|| "?".to_owned(), |ms| ms.to_string());
-                line.push_str(&format!(
+                let _ = write!(
+                    line,
                     "ready {ready} ms; read {} listed {} absent {} present {}",
                     count("read"),
                     count("listed"),
                     count("absent"),
                     count("present"),
-                ));
+                );
                 if let Some(fault) = set["fault"].as_str() {
-                    line.push_str(&format!("; fault {}", one_line(fault)));
+                    let _ = write!(line, "; fault {}", one_line(fault));
                 }
             }
             None => line.push_str("no read set"),
@@ -316,7 +322,7 @@ impl Viewed {
         if self.run.verdict != Verdict::Pass
             && let Some(why) = &self.run.why
         {
-            line.push_str(&format!("; why {}", one_line(why)));
+            let _ = write!(line, "; why {}", one_line(why));
         }
         line
     }
@@ -513,7 +519,7 @@ mod tests {
         // WHEN it is read
         // THEN each id is named, trimmed, and the empty item is not
         assert_eq!(ids(" records , tests,,lint "), ["records", "tests", "lint"]);
-        assert!(ids("").is_empty());
+        assert_eq!(ids(""), Vec::<String>::new());
     }
 
     #[test]
