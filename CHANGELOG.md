@@ -5,6 +5,9 @@
 - A view of a change whose chain was retention cut is due one retention window after the change ended.
 - Before, it was due one window after the cut, which comes one window after the end.
 - A view that a `bay start` of 0.7.82 kept is judged again at the next `bay start`.
+- A start no longer fails on a compacted claim whose landed claim the remote lost.
+- `bay start` reads that claim's change from its own store: the landed claim, else the claim's commit.
+- The hook reads that generation as closed from the claim's commit, so the next generation can be claimed.
 
 ## 0.7.82
 
