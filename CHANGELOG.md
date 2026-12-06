@@ -12,6 +12,10 @@
 - `talk_lapse_s = 0` closes no talk as lapsed.
 - A runner's idle pass frees its own clone's views of changes that ended a day ago, at most hourly.
 - A start still frees them at once; a view holding newer work stays, as a start keeps it.
+- A start without `--adopt` leaves another actor's change to that actor when the change's view on this machine holds work its chain does not record.
+- It does so at once, whatever the chain's quiet, and names `bay start <change> --adopt`.
+- The bay skill names a commit's author in the command's environment, never `git config user.*` in a view.
+- It amends the `checkpoint` commit that a start makes when it brings newer main into a view that held edits.
 
 ## 0.7.85
 

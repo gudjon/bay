@@ -2907,7 +2907,7 @@ fn lapse(repo: &Repo, keys: &Keys, over: &crate::compact::Over) -> Option<Value>
 
 /// G1075: how long after its change ended a runner's idle pass frees a view, so it never takes
 /// one from an agent that just landed; a start frees it at once.
-const FREE_VIEWS_AFTER: Duration = Duration::from_secs(24 * 3600);
+const FREE_VIEWS_AFTER: Duration = Duration::from_hours(24);
 /// G1075: the least time between two frees of one clone's views by its runner's idle passes.
 const FREE_VIEWS_EVERY_S: u64 = 3600;
 /// The state file that holds when this clone's runner last freed views.

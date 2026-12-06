@@ -106,11 +106,11 @@ fn a_runner_closes_a_quiet_talk_as_lapsed_and_a_later_pass_moves_it() {
     assert_eq!(case.host_tip(&owed_ref), owed_tip);
 
     // WHEN a cut chain moves fifteen days and an hour on
+    // (the loop ends at the pass that closes it: on this clock the next pass moves it)
     let skew = past_the_lapse();
-    let second = format!("refs/bay/changes/{}", land(&case, "second.rs"));
+    land(&case, "second.rs");
     let passes = passes_until(&case, &executor, Some(&skew), |case| {
         case.host_tip(&quiet_ref).as_deref() != Some(opened.as_str())
-            && case.host_tip(&second).is_none()
     });
 
     // THEN the runner closed the quiet talk as lapsed, and not the talk owed in 20 days
