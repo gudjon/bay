@@ -1075,10 +1075,21 @@ impl<'a> Chain<'a> {
     ///
     /// [`ChainError::NotFound`] or a git fault.
     pub fn drafts(&self, id: &str) -> Result<Vec<String>, ChainError> {
+        let head = self.head(id)?.ok_or(ChainError::NotFound)?;
+        self.drafts_from(&head)
+    }
+
+    /// Every draft the chain whose head is `head` links, newest first: G1066, the head a shard
+    /// names for a chain that moved there.
+    ///
+    /// # Errors
+    ///
+    /// A git fault, such as a state commit this store does not hold.
+    pub fn drafts_from(&self, head: &str) -> Result<Vec<String>, ChainError> {
         // One state at a time, never `rev-list --first-parent` of the head: past the chain's
         // first state that walk runs on through the trunk's whole history (0.5.6 read some
         // 17,000 commits per chain that way, and `bay status` took minutes).
-        let mut state = self.head(id)?.ok_or(ChainError::NotFound)?;
+        let mut state = head.to_owned();
         let mut drafts = Vec::new();
         loop {
             let parents = self.parents(&state)?;

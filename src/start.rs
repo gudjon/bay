@@ -10,8 +10,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::change::{
-    Actor, Chain, ChangeRecord, ChangeState, Intent, IntentClaim, RECORD_SCHEMA, StartedFrom,
-    actor_source, change_ref, commit_on, current_actor, freeze_draft, intent_hash,
+    Actor, Chain, ChainError, ChangeRecord, ChangeState, Intent, IntentClaim, RECORD_SCHEMA,
+    StartedFrom, actor_source, change_ref, commit_on, current_actor, freeze_draft, intent_hash,
 };
 use crate::git::{Git, GitError};
 use crate::ids::{is_change_id, new_change_id};
@@ -433,11 +433,28 @@ fn views_in_use(repo: &Repo, dir: &Path) -> Vec<String> {
 }
 
 /// What cleanup knows of change `id`'s view: `None` while it is in use or has not ended.
+///
+/// G1066 (a fleet finding, 2026-12-06: on one machine, 34 views of ended changes in two stores
+/// outlived every start; each change's chain had moved to the shard index, so reading its chain
+/// found no change and its view was never judged): a chain that moved is read from the shard
+/// that keeps it ([`crate::compact::kept_chain`]), and a view kept as holding something newer at
+/// that head is passed over (G747). A store that no longer holds the head reads the rest from the
+/// record ([`moved_drafts`]); the change ended no later than the shard commit.
 fn ended_view(repo: &Repo, chain: &Chain, in_use: &[String], id: &str) -> Option<view::Ended> {
     if in_use.iter().any(|used| used == id) {
         return None;
     }
-    let (head, record) = chain.read(id).ok()?;
+    let (head, record, shard) = match chain.read(id) {
+        Ok((head, record)) => (head, record, None),
+        Err(ChainError::NotFound) => {
+            let kept = crate::compact::kept_chain(&repo.git, id).ok()??;
+            if view::kept_holding_newer(repo, id, &kept.head) {
+                return None;
+            }
+            (kept.head, kept.record, Some(kept.index))
+        }
+        Err(_) => return None,
+    };
     // NEW-4: a lane change never lands. Once its checks ran (`lane::CHECKED`) its work is done,
     // and its view goes after the lane's shorter window; one of a lane the config no longer
     // declares keeps the retention window.
@@ -460,13 +477,17 @@ fn ended_view(repo: &Repo, chain: &Chain, in_use: &[String], id: &str) -> Option
     if !ended {
         return None;
     }
-    let mut placed = chain.drafts(id).ok()?;
+    let (mut placed, ended_at) = match (chain.drafts_from(&head), shard) {
+        (Ok(drafts), _) => (drafts, head.clone()),
+        (Err(_), Some(index)) => (moved_drafts(&record), index),
+        (Err(_), None) => return None,
+    };
     let revision = crate::status::last_revision(&record, placed.first()?);
     // The change ended with its chain's last state commit; a time that cannot be read is
     // never past the window.
     let at_unix: u64 = repo
         .git
-        .run(&["log", "-1", "--format=%ct", &head])
+        .run(&["log", "-1", "--format=%ct", &ended_at])
         .ok()?
         .trim()
         .parse()
@@ -479,6 +500,22 @@ fn ended_view(repo: &Repo, chain: &Chain, in_use: &[String], id: &str) -> Option
         window: lane_window,
         head,
     })
+}
+
+/// G1066: the drafts bay placed for a change whose chain moved to the shard index and whose head
+/// this store no longer holds, newest first: each operation's revision, else the change's base.
+/// A view at a draft none of them names is judged holding something newer, and kept.
+fn moved_drafts(record: &ChangeRecord) -> Vec<String> {
+    let mut drafts: Vec<String> = record
+        .operations
+        .iter()
+        .rev()
+        .map(|op| op.revision.clone())
+        .collect();
+    if drafts.is_empty() {
+        drafts.push(record.base.clone());
+    }
+    drafts
 }
 
 /// The refusal of a start whose `--lane` the config at trunk does not declare, whose `--fixes`

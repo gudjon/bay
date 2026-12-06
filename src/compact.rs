@@ -290,6 +290,45 @@ pub fn kept(git: &Git, id: &str) -> Result<Option<ChangeRecord>, String> {
     }
 }
 
+/// G1066: change `id`'s chain as this repository's copy of its shard keeps it once it moved
+/// there ([`kept_chain`]).
+pub struct KeptChain {
+    /// The shard commit that keeps it.
+    pub index: String,
+    /// The head the chain had when it moved. The shard names it and holds none of the chain's
+    /// commits, so a store may have pruned it since.
+    pub head: String,
+    /// The record at that head.
+    pub record: ChangeRecord,
+}
+
+/// G1066: change `id`'s chain as this repository's copy of its shard keeps it; `None` when the
+/// shard keeps no chain of that id.
+///
+/// # Errors
+///
+/// A git fault, or a record that does not parse.
+pub fn kept_chain(git: &Git, id: &str) -> Result<Option<KeptChain>, String> {
+    let name = format!("{CHANGES}{id}");
+    let Some(index) = git
+        .ref_target(&index_ref(&name))
+        .map_err(|error| error.message())?
+    else {
+        return Ok(None);
+    };
+    let Some(head) = recorded_at(git, &index, &name)? else {
+        return Ok(None);
+    };
+    let Some(record) = kept_at(git, &index, id)?.filter(|record| record.id == id) else {
+        return Ok(None);
+    };
+    Ok(Some(KeptChain {
+        index,
+        head,
+        record,
+    }))
+}
+
 /// G921: the record of change `id` the remote's shard keeps, once its chain moved there: one
 /// `ls-remote` of the shard and, only when the remote holds it, one fetch of it.
 ///
