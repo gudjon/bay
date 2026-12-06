@@ -1957,15 +1957,20 @@ fn serve_round(
             );
         }
     }
-    if mode != Mode::Through {
+    // A tail that failed leaves the relay its answers: one goes only once the origin's state
+    // holds what its request wrote ([`relayed::answer`]).
+    let tailed = (mode != Mode::Through).then(|| {
         let mirrored = (mode == Mode::Mirror).then_some(trunk.as_str());
-        pass.tailed = Some(tail.pass(git, path, &upstream.url, mirrored)?);
-    }
+        tail.pass(git, path, &upstream.url, mirrored)
+    });
     if let Some(mut applied) = relaying {
         if let Err(why) = relayed::answer(git, path, &upstream.url, mode, &trunk, &mut applied) {
             crate::stderr_line!("bay origin: the relay answered not every request: {why}");
         }
         pass.relay = Some(applied);
+    }
+    if let Some(tailed) = tailed {
+        pass.tailed = Some(tailed?);
     }
     if upstream.mode == Mode::Through && elapsed(due.swept, seconds(git, SWEEP_KEY, 60)) {
         due.swept = Some(now);

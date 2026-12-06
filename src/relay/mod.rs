@@ -104,7 +104,8 @@ impl Request {
                 ));
             };
             if !name.starts_with("refs/")
-                || names::relay_name(&name)
+                || !ref_format(name)
+                || names::relay_name(name)
                 || name.starts_with(names::ORIGIN_MARKS)
             {
                 return Err(format!("{name} is no ref a client writes"));
@@ -272,6 +273,22 @@ fn rev_parse(git: &Git, what: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// Whether git takes `name` as the name of a ref (`git check-ref-format`): a request that names
+/// one it does not take could never be applied, so it is refused.
+fn ref_format(name: &str) -> bool {
+    !name.contains("..")
+        && !name.contains("@{")
+        && !name.contains("//")
+        && !name.ends_with('/')
+        && !name.ends_with('.')
+        && !name
+            .chars()
+            .any(|c| c.is_ascii_control() || " ~^:?*[\\".contains(c))
+        && name
+            .split('/')
+            .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Answer, Request, Write, request_of};
@@ -336,6 +353,12 @@ mod tests {
             ("refs/bay-origin/stray/0123abcd", "0123abcd"),
             ("HEAD", "0123abcd"),
             ("refs/heads/topic", "not-an-id"),
+            // A name git does not take could never be applied.
+            ("refs/heads/a..b", "0123abcd"),
+            ("refs/heads/a b", "0123abcd"),
+            ("refs/heads/topic.lock", "0123abcd"),
+            ("refs/heads/.hidden", "0123abcd"),
+            ("refs/heads/topic/", "0123abcd"),
         ] {
             let request = Request {
                 writes: vec![Write {

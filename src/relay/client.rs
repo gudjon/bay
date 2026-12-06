@@ -4,8 +4,9 @@
 //! The caller reads Git's own shape of an answer: exit 0 when the origin took the writes, exit 1
 //! with each refused ref and the origin's words when it refused them.
 //!
-//! A request whose answer did not come in time stays pending on this disk: the same push, made
-//! again, waits on that request and never makes a second one.
+//! A request whose answer did not come in time, or whose push failed with no refusal of it, stays
+//! pending on this disk: the same push, made again, waits on that request and never makes a
+//! second one.
 
 use std::path::Path;
 use std::process::{ExitStatus, Output};
@@ -94,6 +95,22 @@ pub fn push(git: &Git, args: &[&str], route: &Route, asked: Duration) -> Result<
     let (code, out, err) = git.run_status_for(&sent, left)?;
     // A request that stands already was made by this push before: its answer is waited on.
     if code != 0 && !out.contains("stale info") {
+        // Only the remote's refusal of the request says it is not there. Any other failure (the
+        // network's) may have left it standing: git's own outcome goes back for the caller to
+        // handle as it would the push's, and the request stays pending for the same push.
+        if !refused(&out, &name) {
+            let unknown = format!(
+                "bay relay: UNKNOWN {id}: {remote} did not say whether it took the request {name}; it may stand, and the same push waits on it again"
+            );
+            crate::stderr_line!("{unknown}");
+            let mut stderr = err.into_bytes();
+            stderr.extend_from_slice(format!("{unknown}\n").as_bytes());
+            return Ok(Output {
+                status: exited(u8::try_from(code).unwrap_or(1)),
+                stdout: out.into_bytes(),
+                stderr,
+            });
+        }
         let said = if err.is_empty() { out } else { err };
         let lines = vec![
             format!("bay relay: {remote} took no request {name}: {said}"),
@@ -410,6 +427,13 @@ fn read_answer(
     Answer::read(message)
 }
 
+/// Whether git's porcelain `out` of a push says the remote refused the ref `name`.
+fn refused(out: &str, name: &str) -> bool {
+    let ours = format!(":{name}\t");
+    out.lines()
+        .any(|line| line.starts_with("!\t") && line.contains(&ours))
+}
+
 /// Git's shape of a push's answer: `code`, and `lines` on stderr.
 fn answered(code: u8, lines: &[String]) -> Output {
     let mut stderr = lines.join("\n");
@@ -535,6 +559,18 @@ mod tests {
         drop(file);
         assert_eq!(waiting(dir.path(), &[write("refs/bay/x")]), None);
         assert!(!kept.exists());
+    }
+
+    #[test]
+    fn only_the_remotes_refusal_of_the_request_says_it_is_not_there() {
+        let name = "refs/bay-relay/m/abc";
+        let declined = format!(
+            "To hosted\n!\tabc:{name}\t[remote rejected] (pre-receive hook declined)\nDone\n"
+        );
+        let other = "To hosted\n!\tabc:refs/bay-relay/m/abcd\t[rejected] (fetch first)\nDone\n";
+        assert!(refused(&declined, name));
+        assert!(!refused(other, name));
+        assert!(!refused("", name));
     }
 
     #[test]

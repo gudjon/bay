@@ -1612,7 +1612,18 @@ impl Git {
             crate::fetch_bound::learn(common, args, asked, ended);
         }
         self.note_push(args, &output);
-        let mut output = output?;
+        self.with_absent(args, output?, timeout, || run(routed.as_ref(), timeout))
+    }
+
+    /// Runs a read again by `again` once [`Self::fetch_named`] brought the objects it named
+    /// absent ([`named_absent`]); `output` is the read's first outcome.
+    fn with_absent(
+        &self,
+        args: &[&str],
+        mut output: Output,
+        timeout: std::time::Duration,
+        again: impl FnOnce() -> Result<Output, GitError>,
+    ) -> Result<Output, GitError> {
         if self.lazy_fetch {
             return Ok(output);
         }
@@ -1622,7 +1633,7 @@ impl Git {
         }
         match self.fetch_named(&absent, timeout) {
             None => Ok(output),
-            Some(Ok(())) => run(routed.as_ref(), timeout),
+            Some(Ok(())) => again(),
             // A `--batch` read answers `<name> missing` and exits 0 for a path its tree lacks and
             // for a blob the store lacks alike: one the tree names that no fetch could bring is
             // an error, never read as absent.

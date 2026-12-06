@@ -116,7 +116,9 @@ pub(super) fn apply(git: &Git, dir: &Path, url: &str) -> Result<Relayed, String>
 ///
 /// # Errors
 ///
-/// Git could not write the answer, or the origin took neither the writes nor the refusal.
+/// Git could not write the answer, the origin took neither the writes nor the refusal, or the
+/// push of the writes failed without a refusal (the origin's disk, its time): then no answer is
+/// given, and the next pass applies the request again.
 fn apply_one(git: &Git, dir: &Path, answer: &str, id: &str, message: &str) -> Result<bool, String> {
     let origin = dir.to_string_lossy();
     let request = match Request::read(message) {
@@ -159,21 +161,18 @@ fn apply_one(git: &Git, dir: &Path, answer: &str, id: &str, message: &str) -> Re
     args.extend(specs);
     args.push(format!("{mark}:{answer}"));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let refusal = match send(git, &args, GIT_NETWORK_TIMEOUT) {
-        Ok(pushed) if pushed.rejected.is_empty() => return Ok(true),
-        Ok(pushed) => Answer {
-            taken: false,
-            rejected: pushed
-                .rejected
-                .into_iter()
-                .filter(|(name, _)| name != answer)
-                .collect(),
-            said: pushed.said,
-        },
-        Err(why) => Answer {
-            said: vec![why.trim().chars().take(160).collect()],
-            ..Answer::default()
-        },
+    let pushed = send(git, &args, GIT_NETWORK_TIMEOUT)?;
+    if pushed.rejected.is_empty() {
+        return Ok(true);
+    }
+    let refusal = Answer {
+        taken: false,
+        rejected: pushed
+            .rejected
+            .into_iter()
+            .filter(|(name, _)| name != answer)
+            .collect(),
+        said: pushed.said,
     };
     give(git, &origin, answer, id, &refusal).map(|()| false)
 }
