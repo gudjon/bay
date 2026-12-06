@@ -706,9 +706,10 @@ fn holds_newer_at(path: &Path, head: &str) -> Option<[u8; 32]> {
     let view = path.display().to_string();
     // G769: a verdict cached before a view holding only bay's own commit could go is not read.
     // G784: nor one cached before a view's unsaved work could be saved and the view freed; a
-    // verdict now holds the time until which it stands.
+    // verdict now holds the time until which it stands. G1067: nor one whose time a retention
+    // cut's own time set.
     Some(crate::facts::key(
-        "view-release-4",
+        "view-release-5",
         "holds-newer",
         &[&view, head, &stamp],
         None,

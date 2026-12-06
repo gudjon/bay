@@ -479,13 +479,13 @@ fn ended_view(repo: &Repo, chain: &Chain, in_use: &[String], id: &str) -> Option
         return None;
     }
     let (mut placed, ended_at) = match (chain.drafts_from(&head), shard) {
-        (Ok(drafts), _) => (drafts, head.clone()),
+        (Ok(drafts), _) => (drafts, ended_with(&repo.git, &record, &head)?),
         (Err(_), Some(index)) => moved_end(repo, id, &record, &index)?,
         (Err(_), None) => return None,
     };
     let revision = crate::status::last_revision(&record, placed.first()?);
-    // The change ended with its chain's last state commit; a time that cannot be read is
-    // never past the window.
+    // The change ended with its chain's last state commit, or with what its retention cut
+    // links ([`ended_with`]); a time that cannot be read is never past the window.
     let at_unix: u64 = repo
         .git
         .run(&["log", "-1", "--format=%ct", &ended_at])
@@ -501,6 +501,23 @@ fn ended_view(repo: &Repo, chain: &Chain, in_use: &[String], id: &str) -> Option
         window: lane_window,
         head,
     })
+}
+
+/// G1067 (a fleet finding, 2026-12-06: after 0.7.82, 8 of the 11 views of ended changes left in
+/// one store were of landed changes, each kept until a retention window after its chain's
+/// retention cut): the commit whose time is when change `record` ended, its chain's head `head`
+/// held in this store. A runner cuts a chain a retention window after its change ended, so the
+/// cut's own time is never the end, and a view that holds work was saved and freed two windows
+/// after it. The cut links the landed revision or the latest draft first, then the published
+/// commit or the abandon request (`publish::retain`): that second link is when the change
+/// ended. Any other head ends there, as does a cut that links one commit: the abandon a start
+/// makes of an empty change that lost its intent has no request.
+fn ended_with(git: &Git, record: &ChangeRecord, head: &str) -> Option<String> {
+    if !record.retention_cut {
+        return Some(head.to_owned());
+    }
+    let parents = git.run(&["rev-list", "--parents", "-n", "1", head]).ok()?;
+    Some(parents.split_whitespace().nth(2).unwrap_or(head).to_owned())
 }
 
 /// G1066: what change `id` left, whose chain moved to the shard history at `index` and whose head
