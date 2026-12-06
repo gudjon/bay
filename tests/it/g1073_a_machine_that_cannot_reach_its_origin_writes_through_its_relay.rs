@@ -13,11 +13,15 @@
 #![cfg(unix)]
 
 use std::path::Path;
+use std::process::{Child, Stdio};
 
 use serde_json::{Value, json};
 
 use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::{
     commit_on, fleet, serve_once, value,
+};
+use crate::g894_a_peer_whose_origin_does_not_answer_goes_to_the_hosted_remote_while_the_origin_works_through_it::{
+    ORIGIN, merge, origin_down,
 };
 use crate::support::{TestBox, result_json};
 
@@ -53,9 +57,11 @@ fn request(
 ) -> String {
     let listed: Vec<Value> = writes
         .iter()
-        .map(|(name, old, new)| json!({"name": name, "old": old, "new": new}))
+        .map(|(name, old, new)| json!({"name": name, "old": old, "new": new, "force": false}))
         .collect();
-    let message = json!({"schema": "bay.relay/1", "writes": listed}).to_string();
+    let message =
+        json!({"schema": "bay.relay/1", "writes": listed, "made": format!("{machine} 1")})
+            .to_string();
     let parents: Vec<&str> = writes
         .iter()
         .map(|(_, _, new)| *new)
@@ -285,4 +291,65 @@ fn a_tailing_origin_answers_once_the_hosted_remote_holds_what_the_request_wrote(
     let said = answer(&test_box, &hosted, "laptop-a", &id).unwrap();
     assert_eq!(said["taken"], true, "{said}");
     assert_eq!(requested(&test_box, &hosted, "laptop-a", &id), None);
+}
+
+/// `bay host serve` on an origin until dropped, reading the hosted remote's requests each second.
+struct Serving(Child);
+
+impl Serving {
+    fn start(test_box: &TestBox, origin: &Path) -> Self {
+        test_box.git_bare(origin, &["config", "bay.pollS", "1"]);
+        let child = test_box
+            .bay(test_box.path())
+            .args(["host", "serve", origin.to_str().unwrap()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        Self(child)
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        // The serve is this test's own child, so nothing else ends it.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn a_change_lands_by_the_relay_while_its_origin_does_not_answer() {
+    let test_box = TestBox::new();
+    let (hosted, origin, repo) = fleet(&test_box);
+    origin_down(&test_box, &repo);
+    let serving = Serving::start(&test_box, &origin);
+
+    // The start writes the change's record by the relay, and so does the landing: the origin
+    // takes each write, and its hook sends it to the hosted remote.
+    let (id, view) = test_box.start_and_edit(&repo);
+    let (code, landed, stderr) = merge(&test_box, &view);
+    drop(serving);
+    assert_eq!(code, Some(0), "{landed}\n{stderr}");
+    let commit = landed["detail"]["commit"].as_str().unwrap().to_owned();
+    for bare in [&origin, &hosted] {
+        let trunk = value(&test_box, bare, "refs/heads/main");
+        assert_eq!(
+            trunk.as_deref(),
+            Some(commit.as_str()),
+            "{}",
+            bare.display()
+        );
+        let record = value(&test_box, bare, &format!("refs/bay/changes/{id}"));
+        assert!(record.is_some(), "{}", bare.display());
+    }
+    // The process says once that the origin does not answer and serves the relay, and that its
+    // pushes went by it.
+    let unreached = format!("ORIGIN_UNREACHABLE {ORIGIN}");
+    assert_eq!(stderr.matches(&unreached).count(), 1, "{stderr}");
+    assert!(stderr.contains("serves the relay"), "{stderr}");
+    assert!(stderr.contains("took the push by the relay"), "{stderr}");
+    // Each request was answered, so none waits on this disk.
+    let pending = repo.join(".git/bay/relay-pending");
+    assert_eq!(std::fs::read_dir(pending).map_or(0, Iterator::count), 0);
 }

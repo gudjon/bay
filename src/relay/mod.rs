@@ -19,6 +19,8 @@ use crate::git::Git;
 use crate::hook::is_zero;
 use crate::names;
 
+pub mod client;
+
 /// The config key that turns the relay off on an origin: `false`. Any other value, or none,
 /// leaves it on.
 pub const RELAY_KEY: &str = "bay.relay";
@@ -35,18 +37,23 @@ pub fn on(git: &Git) -> bool {
     !matches!(git.config_get(RELAY_KEY), Ok(Some(value)) if value.trim() == "false")
 }
 
-/// One write a request asks for: `name` from `old` to `new`, each empty for no ref.
+/// One write a request asks for: `name` to `new`, empty to delete it. `old` is the lease the
+/// machine pushed with: `Some` takes the write only while `name` holds that value, empty for no
+/// ref; `None` takes it whatever `name` holds, as a fast-forward unless `force`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Write {
     pub name: String,
-    pub old: String,
+    pub old: Option<String>,
     pub new: String,
+    pub force: bool,
 }
 
-/// The writes a machine asks its origin to make, all or none.
+/// The writes a machine asks its origin to make, all or none. `made` says which machine made
+/// the request and when, `<machine> <unix ns>`, so no two requests share an id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub writes: Vec<Write>,
+    pub made: String,
 }
 
 impl Request {
@@ -56,9 +63,16 @@ impl Request {
         let writes: Vec<Value> = self
             .writes
             .iter()
-            .map(|write| json!({"name": write.name, "old": write.old, "new": write.new}))
+            .map(|write| {
+                json!({
+                    "name": write.name,
+                    "old": write.old,
+                    "new": write.new,
+                    "force": write.force,
+                })
+            })
             .collect();
-        json!({"schema": REQUEST_SCHEMA, "writes": writes}).to_string()
+        json!({"schema": REQUEST_SCHEMA, "writes": writes, "made": self.made}).to_string()
     }
 
     /// The request a commit's `message` holds.
@@ -76,10 +90,18 @@ impl Request {
         let listed = value["writes"].as_array().map_or(&[][..], Vec::as_slice);
         let mut writes = Vec::with_capacity(listed.len());
         for write in listed {
-            let field = |key: &str| write[key].as_str().map(str::to_owned);
-            let (Some(name), Some(old), Some(new)) = (field("name"), field("old"), field("new"))
-            else {
-                return Err("a write lacks its name, old or new".to_owned());
+            let (Some(name), Some(new)) = (write["name"].as_str(), write["new"].as_str()) else {
+                return Err("a write lacks its name or new".to_owned());
+            };
+            let old = match write.get("old") {
+                Some(Value::Null) => None,
+                Some(Value::String(old)) => Some(old.clone()),
+                _ => return Err(format!("the write of {name} lacks its lease")),
+            };
+            let Some(force) = write["force"].as_bool() else {
+                return Err(format!(
+                    "the write of {name} does not say whether it forces"
+                ));
             };
             if !name.starts_with("refs/")
                 || names::relay_name(&name)
@@ -87,18 +109,31 @@ impl Request {
             {
                 return Err(format!("{name} is no ref a client writes"));
             }
-            if ![&old, &new]
+            if !old
                 .iter()
+                .map(String::as_str)
+                .chain([new])
                 .all(|oid| oid.bytes().all(|byte| byte.is_ascii_hexdigit()))
             {
                 return Err(format!("the write of {name} names no object id"));
             }
-            writes.push(Write { name, old, new });
+            writes.push(Write {
+                name: name.to_owned(),
+                old,
+                new: new.to_owned(),
+                force,
+            });
         }
         if writes.is_empty() {
             return Err("the request lists no writes".to_owned());
         }
-        Ok(Self { writes })
+        let Some(made) = value["made"].as_str() else {
+            return Err("the request does not say who made it".to_owned());
+        };
+        Ok(Self {
+            writes,
+            made: made.to_owned(),
+        })
     }
 }
 
@@ -271,15 +306,24 @@ mod tests {
             writes: vec![
                 Write {
                     name: "refs/bay/changes/abcd2345".to_owned(),
-                    old: String::new(),
+                    old: Some(String::new()),
                     new: "0123abcd".to_owned(),
+                    force: false,
                 },
                 Write {
                     name: "refs/heads/topic".to_owned(),
-                    old: "0123abcd".to_owned(),
+                    old: Some("0123abcd".to_owned()),
                     new: String::new(),
+                    force: false,
+                },
+                Write {
+                    name: "refs/heads/main".to_owned(),
+                    old: None,
+                    new: "4567cdef".to_owned(),
+                    force: true,
                 },
             ],
+            made: "laptop-a 1765000000000000000".to_owned(),
         };
         assert_eq!(Request::read(&request.message()), Ok(request));
     }
@@ -296,13 +340,30 @@ mod tests {
             let request = Request {
                 writes: vec![Write {
                     name: name.to_owned(),
-                    old: String::new(),
+                    old: None,
                     new: new.to_owned(),
+                    force: false,
                 }],
+                made: "laptop-a 1".to_owned(),
             };
             assert!(Request::read(&request.message()).is_err(), "{name} {new}");
         }
         assert!(Request::read(r#"{"schema":"bay.relay/1","writes":[]}"#).is_err());
+        // A write says its lease, null for none, and whether it forces.
+        for write in [
+            r#"{"name":"refs/heads/topic","new":"0123abcd","force":false}"#,
+            r#"{"name":"refs/heads/topic","old":"","new":"0123abcd"}"#,
+            r#"{"name":"refs/heads/topic","old":"","new":"0123abcd","force":"yes"}"#,
+            r#"{"name":"refs/heads/topic","old":"not-an-id","new":"0123abcd","force":false}"#,
+        ] {
+            let message =
+                format!(r#"{{"schema":"bay.relay/1","writes":[{write}],"made":"laptop-a 1"}}"#);
+            assert!(Request::read(&message).is_err(), "{write}");
+        }
+        // A request says who made it.
+        let unmade = r#"{"schema":"bay.relay/1","writes":[{"name":"refs/heads/topic","old":null,"new":"0123abcd","force":false}]}"#;
+        assert!(Request::read(unmade).is_err());
+        assert!(Request::read(&unmade.replace("]}", r#"],"made":"laptop-a 1"}"#)).is_ok());
         assert!(Request::read("a person's words").is_err());
     }
 

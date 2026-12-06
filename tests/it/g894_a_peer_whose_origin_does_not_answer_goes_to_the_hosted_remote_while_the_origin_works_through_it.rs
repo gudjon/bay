@@ -22,7 +22,7 @@ use crate::support;
 use support::{TestBox, check_files, passing_result};
 
 /// The origin a peer names: no one answers there.
-const ORIGIN: &str = "ssh://origin.invalid/srv/origin.git";
+pub const ORIGIN: &str = "ssh://origin.invalid/srv/origin.git";
 
 /// The value of `name` in the bare repository `bare`, `None` when it has none.
 fn value(test_box: &TestBox, bare: &Path, name: &str) -> Option<String> {
@@ -48,7 +48,7 @@ fn fleet(test_box: &TestBox) -> (PathBuf, PathBuf) {
 }
 
 /// Names [`ORIGIN`] as the store's origin, reached by an ssh that finds no listener there.
-fn origin_down(test_box: &TestBox, repo: &Path) {
+pub fn origin_down(test_box: &TestBox, repo: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let ssh = test_box.path().join("dead-ssh");
     std::fs::write(
@@ -62,7 +62,7 @@ fn origin_down(test_box: &TestBox, repo: &Path) {
 }
 
 /// `bay merge --wait` in `view`: its exit code, its result and its stderr.
-fn merge(test_box: &TestBox, view: &Path) -> (Option<i32>, serde_json::Value, String) {
+pub fn merge(test_box: &TestBox, view: &Path) -> (Option<i32>, serde_json::Value, String) {
     let out = test_box
         .bay(view)
         .args(["merge", "--wait", "--json"])

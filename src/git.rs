@@ -210,24 +210,69 @@ static ROUTES: std::sync::LazyLock<Mutex<std::collections::HashMap<PathBuf, Opti
 /// remote before the store asks its origin again.
 const ORIGIN_DOWN_FOR: std::time::Duration = std::time::Duration::from_secs(300);
 
-/// BACKLOG 290: the stores whose origin did not answer while it worked through its hosted
-/// remote, by common directory: until when their calls go to the hosted remote.
-static ORIGIN_DOWN: std::sync::LazyLock<Mutex<std::collections::HashMap<PathBuf, Instant>>> =
+/// Where the calls of a store whose origin did not answer go meanwhile ([`Git::past_origin`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Down {
+    /// BACKLOG 290: to the hosted remote, which the origin works through.
+    Hosted,
+    /// G1073: its writes go by the relay the origin serves on its hosted remote
+    /// ([`crate::relay::client`]), and its reads go to the hosted remote.
+    Relay,
+}
+
+/// BACKLOG 290: the stores whose origin did not answer, by common directory: until when their
+/// calls go past it, and where.
+type DownStores = std::collections::HashMap<PathBuf, (Instant, Down)>;
+static ORIGIN_DOWN: std::sync::LazyLock<Mutex<DownStores>> =
     std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
-/// Whether the calls of the store whose common directory is `common` go to its hosted remote
-/// now: its origin did not answer less than [`ORIGIN_DOWN_FOR`] ago ([`Git::past_origin`]).
-fn origin_down(common: &Path) -> bool {
+/// Where the calls of the store whose common directory is `common` go now: `None` to its
+/// origin, else past it, since the origin did not answer less than [`ORIGIN_DOWN_FOR`] ago.
+fn origin_down(common: &Path) -> Option<Down> {
     let key = std::fs::canonicalize(common).unwrap_or_else(|_| common.to_path_buf());
     let mut down = ORIGIN_DOWN.lock().unwrap_or_else(PoisonError::into_inner);
     match down.get(&key) {
-        Some(until) if *until > Instant::now() => true,
+        Some((until, way)) if *until > Instant::now() => Some(*way),
         Some(_) => {
             down.remove(&key);
-            false
+            None
         }
-        None => false,
+        None => None,
     }
+}
+
+/// Sends the calls of the store whose common directory is `common` past its origin, as `way`
+/// says, for [`ORIGIN_DOWN_FOR`]; `None` sends them to the origin again.
+fn set_down(common: &Path, way: Option<Down>) {
+    let key = std::fs::canonicalize(common).unwrap_or_else(|_| common.to_path_buf());
+    let mut down = ORIGIN_DOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    match way {
+        Some(way) => {
+            down.insert(key, (Instant::now() + ORIGIN_DOWN_FOR, way));
+        }
+        None => {
+            down.remove(&key);
+        }
+    }
+}
+
+/// Where a call to a remote goes ([`Git::way_for`]).
+enum Way {
+    /// Where its words say.
+    Direct,
+    /// To the store's origin.
+    Origin(Route),
+    /// G1073: a push, by the relay of the store's origin.
+    Relay(Route),
+}
+
+/// G1073: what the hosted remote says of how the store's origin works ([`Git::markers`]).
+#[derive(Clone, Copy, Debug)]
+struct Markers {
+    /// [`crate::names::ORIGIN_TAILS`]: the origin may hold what the hosted remote lacks.
+    tails: bool,
+    /// [`crate::names::RELAY_SERVED`]: the origin applies relay requests.
+    relay: bool,
 }
 
 /// BACKLOG 290: the words of a call its origin (`routed`) never answered, `None` for any other
@@ -1493,11 +1538,21 @@ impl Git {
         } else {
             asked
         };
-        // 0.7.0: a call the store's origin serves goes there ([`through_origin`]).
-        let mut routed = if talks_to_remote(args) {
-            self.route_for(args)?
+        // 0.7.0: a call the store's origin serves goes there ([`through_origin`]). G1073: a push
+        // goes by the origin's relay while the origin does not answer and serves it.
+        let way = if talks_to_remote(args) {
+            self.way_for(args)?
         } else {
-            None
+            Way::Direct
+        };
+        let mut routed = match way {
+            Way::Direct => None,
+            Way::Origin(route) => Some(route),
+            Way::Relay(route) => {
+                let output = crate::relay::client::push(self, args, &route, asked);
+                self.note_push(args, &output);
+                return output;
+            }
         };
         let run = |routed: Option<&Route>, timeout: std::time::Duration| {
             let mut cmd = self.command();
@@ -1528,9 +1583,13 @@ impl Git {
             _ => None,
         };
         match past {
-            Some(Ok(())) => {
-                routed = None;
-                if let Some(left) = crate::deadline::bounded(asked) {
+            Some(Ok(down)) => {
+                let relayed = routed
+                    .take()
+                    .filter(|_| down == Down::Relay && command_of(args) == Some("push"));
+                if let Some(route) = relayed {
+                    output = crate::relay::client::push(self, args, &route, asked);
+                } else if let Some(left) = crate::deadline::bounded(asked) {
                     let began = std::time::Instant::now();
                     output = run(None, left);
                     record_time(args, began.elapsed());
@@ -1580,99 +1639,144 @@ impl Git {
         }
     }
 
-    /// The route of `git <args>`, a call to a remote: the store's origin when the store has one
-    /// and the origin serves the call ([`through_origin`]). A call no trunk would route (a fetch
-    /// by object id, a clone) never asks for the store's route: finding it reads the store's
-    /// config, which a blob-less clone fetches by id.
+    /// Where `git <args>`, a call to a remote, goes: to the store's origin when the store has
+    /// one and the origin serves the call ([`through_origin`]). A call no trunk would route (a
+    /// fetch by object id, a clone) never asks for the store's route: finding it reads the
+    /// store's config, which a blob-less clone fetches by id.
     ///
     /// # Errors
     ///
     /// The store's origin cannot be found: the call is not made, since a write that went to the
     /// hosted remote instead would bypass the origin.
-    fn route_for(&self, args: &[&str]) -> Result<Option<Route>, GitError> {
+    fn way_for(&self, args: &[&str]) -> Result<Way, GitError> {
         if !through_origin(args, None) {
-            return Ok(None);
+            return Ok(Way::Direct);
         }
         let Some(common) = self.store_dir() else {
-            return Ok(None);
+            return Ok(Way::Direct);
         };
         let route = route_of(&common).map_err(|why| GitError::Failed {
             args: args.join(" "),
             stderr: format!("bay origin: {why}"),
         })?;
-        // BACKLOG 290: the calls of a store whose origin did not answer go to the hosted remote
-        // for a while.
-        if route.is_some() && origin_down(&common) {
-            return Ok(None);
+        let Some(route) = route.filter(|route| through_origin(args, Some(&route.trunk))) else {
+            return Ok(Way::Direct);
+        };
+        // BACKLOG 290: the calls of a store whose origin did not answer go past it for a while.
+        let push = command_of(args) == Some("push");
+        match origin_down(&common) {
+            None => Ok(Way::Origin(route)),
+            Some(Down::Relay) if push => Ok(Way::Relay(route)),
+            // G1073 (BACKLOG 505 R3): a write while the calls go to the hosted remote asks again
+            // how the origin works, since it may serve the relay, or tail, by now.
+            Some(Down::Hosted) if push => match self.markers(&route) {
+                Ok(Markers { relay: true, .. }) => {
+                    set_down(&common, Some(Down::Relay));
+                    Ok(Way::Relay(route))
+                }
+                Ok(Markers { tails: true, .. }) => {
+                    set_down(&common, None);
+                    Ok(Way::Origin(route))
+                }
+                _ => Ok(Way::Direct),
+            },
+            Some(_) => Ok(Way::Direct),
         }
-        Ok(route.filter(|route| through_origin(args, Some(&route.trunk))))
     }
 
-    /// BACKLOG 290: whether a call `route` sent to an origin that never answered (`why`) goes
-    /// to the hosted remote instead. It does while the hosted remote holds no
-    /// [`crate::names::ORIGIN_TAILS`]: an origin that works through its hosted remote takes nothing the
-    /// hosted remote lacks, and it takes what other writers write there. Then this store's calls
-    /// go to the hosted remote for [`ORIGIN_DOWN_FOR`]. An origin that tails may hold what the
-    /// hosted remote lacks, so the call waits for it (ruling R5).
+    /// BACKLOG 290: where a call `route` sent to an origin that never answered (`why`) goes
+    /// instead, as the hosted remote's [`Markers`] say. G1073: while the origin serves the relay,
+    /// this store's writes go by it and its reads go to the hosted remote. Else while the hosted
+    /// remote holds no [`crate::names::ORIGIN_TAILS`] its calls go to the hosted remote: an
+    /// origin that works through its hosted remote takes nothing the hosted remote lacks, and it
+    /// takes what other writers write there. Either holds for [`ORIGIN_DOWN_FOR`]. An origin that
+    /// tails and serves no relay may hold what the hosted remote lacks, so the call waits for it
+    /// (ruling R5).
     ///
     /// # Errors
     ///
     /// What to add to the call's own answer: the origin tails, or the hosted remote did not say.
-    fn past_origin(&self, route: &Route, why: &str) -> Result<(), String> {
+    fn past_origin(&self, route: &Route, why: &str) -> Result<Down, String> {
         let origin = crate::origin::shown(&route.origin);
         let unreachable = format!("\nbay origin: ORIGIN_UNREACHABLE {origin}");
+        let markers = self
+            .markers(route)
+            .map_err(|said| format!("{unreachable}: {said}\n"))?;
+        let down = if markers.relay {
+            Down::Relay
+        } else if markers.tails {
+            return Err(format!(
+                "{unreachable}: the origin tails, so bay waits for it\n"
+            ));
+        } else {
+            Down::Hosted
+        };
+        if let Some(common) = self.store_dir() {
+            set_down(&common, Some(down));
+        }
+        let shown_hosted = route
+            .hosted
+            .first()
+            .map_or_else(String::new, |hosted| crate::origin::shown(hosted));
+        let goes = match down {
+            Down::Hosted => {
+                format!("it works through {shown_hosted}, so this store's calls go there")
+            }
+            Down::Relay => format!(
+                "it serves the relay on {shown_hosted}, so this store's writes go by the relay and its reads go there"
+            ),
+        };
+        let first = why.lines().find(|line| never_connected(line)).unwrap_or("");
+        crate::stderr_line!(
+            "bay origin: ORIGIN_UNREACHABLE {origin}: {}; {goes} for {} s",
+            first.trim(),
+            ORIGIN_DOWN_FOR.as_secs()
+        );
+        Ok(down)
+    }
+
+    /// G1073: reads the [`Markers`] of the store's origin from the first hosted remote of
+    /// `route`, in one call.
+    ///
+    /// # Errors
+    ///
+    /// The store names no hosted remote, no time is left, or the hosted remote did not say.
+    fn markers(&self, route: &Route) -> Result<Markers, String> {
         let Some(hosted) = route.hosted.first() else {
-            return Err(format!("{unreachable}: the store names no hosted remote\n"));
+            return Err("the store names no hosted remote".to_owned());
         };
         let Some(bound) = crate::deadline::bounded(GIT_NETWORK_TIMEOUT) else {
-            return Err(format!(
-                "{unreachable}: no time is left to ask the hosted remote\n"
-            ));
+            return Err("no time is left to ask the hosted remote".to_owned());
         };
-        let shown_hosted = crate::origin::shown(hosted);
+        let (tails, relay) = (crate::names::ORIGIN_TAILS, crate::names::RELAY_SERVED);
         let mut cmd = self.command();
-        cmd.args([
-            "ls-remote",
-            "--refs",
-            hosted.as_str(),
-            crate::names::ORIGIN_TAILS,
-        ]);
+        cmd.args(["ls-remote", "--refs", hosted.as_str(), tails, relay]);
         let display = format!(
-            "ls-remote --refs {shown_hosted} {}",
-            crate::names::ORIGIN_TAILS
+            "ls-remote --refs {} {tails} {relay}",
+            crate::origin::shown(hosted)
         );
         let began = Instant::now();
         let read = run_bounded_for(cmd, &display, None, bound);
         record_time(&["ls-remote"], began.elapsed());
         record_tier(&["ls-remote"], false, true, began.elapsed());
+        let unsaid = "the hosted remote did not say whether the origin tails";
         match read {
-            Ok(read) if read.status.success() && read.stdout.trim_ascii().is_empty() => {
-                if let Some(common) = self.store_dir() {
-                    let key = std::fs::canonicalize(&common).unwrap_or_else(|_| common.clone());
-                    ORIGIN_DOWN
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(key, Instant::now() + ORIGIN_DOWN_FOR);
-                }
-                let first = why.lines().find(|line| never_connected(line)).unwrap_or("");
-                crate::stderr_line!(
-                    "bay origin: ORIGIN_UNREACHABLE {origin}: {}; it works through {shown_hosted}, so this store's calls go there for {} s",
-                    first.trim(),
-                    ORIGIN_DOWN_FOR.as_secs()
-                );
-                Ok(())
+            Ok(read) if read.status.success() => {
+                let out = String::from_utf8_lossy(&read.stdout);
+                let held = |name: &str| {
+                    out.lines()
+                        .any(|line| line.split('\t').nth(1) == Some(name))
+                };
+                Ok(Markers {
+                    tails: held(tails),
+                    relay: held(relay),
+                })
             }
-            Ok(read) if read.status.success() => Err(format!(
-                "{unreachable}: the origin tails, so bay waits for it\n"
-            )),
             Ok(read) => Err(format!(
-                "{unreachable}: the hosted remote did not say whether the origin tails: {}\n",
+                "{unsaid}: {}",
                 String::from_utf8_lossy(&read.stderr).trim()
             )),
-            Err(error) => Err(format!(
-                "{unreachable}: the hosted remote did not say whether the origin tails: {}\n",
-                error.message()
-            )),
+            Err(error) => Err(format!("{unsaid}: {}", error.message())),
         }
     }
 
@@ -1916,7 +2020,7 @@ impl Git {
     /// else from the files Git keeps there and never a spawn: the `.git` of the nearest work tree
     /// up from its directory (a linked work tree's names its directory), and that directory's
     /// `commondir` when it has one.
-    fn store_dir(&self) -> Option<PathBuf> {
+    pub(crate) fn store_dir(&self) -> Option<PathBuf> {
         // G969: an answer another thread is still asking for is not waited for.
         let answer = COMMON_DIRS
             .lock()

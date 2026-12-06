@@ -1471,6 +1471,21 @@ fn enter_tail(git: &Git, dir: &Path, url: &str) -> Result<(), String> {
 ///
 /// Git could not write the tree or the commit.
 fn mark_commit(git: &Git, parents: &[&str], message: &str) -> Result<String, String> {
+    empty_commit(git, parents, message, ("bay origin", "origin@bay.invalid"))
+}
+
+/// G1073: a commit of the empty tree with `parents` and `message`, by `who` (name, email): an
+/// origin's mark, or a machine's relay request ([`crate::relay::client`]).
+///
+/// # Errors
+///
+/// Git could not write the tree or the commit.
+pub(crate) fn empty_commit(
+    git: &Git,
+    parents: &[&str],
+    message: &str,
+    who: (&str, &str),
+) -> Result<String, String> {
     let tree = git
         .run_with(&["mktree"], &[], Some("".as_bytes()))
         .map_err(|error| error.message())?;
@@ -1479,11 +1494,12 @@ fn mark_commit(git: &Git, parents: &[&str], message: &str) -> Result<String, Str
         args.extend(["-p", parent]);
     }
     args.extend(["--no-gpg-sign", "-m", message]);
+    let (name, email) = who;
     let envs = [
-        ("GIT_AUTHOR_NAME", "bay origin"),
-        ("GIT_AUTHOR_EMAIL", "origin@bay.invalid"),
-        ("GIT_COMMITTER_NAME", "bay origin"),
-        ("GIT_COMMITTER_EMAIL", "origin@bay.invalid"),
+        ("GIT_AUTHOR_NAME", name),
+        ("GIT_AUTHOR_EMAIL", email),
+        ("GIT_COMMITTER_NAME", name),
+        ("GIT_COMMITTER_EMAIL", email),
     ];
     git.run_with(&args, &envs, None)
         .map(|commit| commit.trim().to_owned())

@@ -10,7 +10,9 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{Mode, TAIL_STATE, Update, held, mark_commit, push, read_state, seconds, tailed};
+use super::{
+    Mode, TAIL_STATE, Update, absent, held, mark_commit, push, read_state, seconds, send, tailed,
+};
 use crate::git::Git;
 use crate::names;
 use crate::relay::{Answer, KEEP_KEY, Request};
@@ -131,21 +133,33 @@ fn apply_one(git: &Git, dir: &Path, answer: &str, id: &str, message: &str) -> Re
         taken: true,
         ..Answer::default()
     };
-    let mut writes: Vec<Update> = request
-        .writes
-        .into_iter()
-        .map(|write| Update {
-            name: write.name,
-            old: write.old,
-            new: write.new,
-        })
-        .collect();
-    writes.push(Update {
-        name: answer.to_owned(),
-        old: String::new(),
-        new: mark_commit(git, &[id], &taken.message())?,
-    });
-    let refusal = match push(git, &origin, &writes, true, GIT_NETWORK_TIMEOUT) {
+    let mark = mark_commit(git, &[id], &taken.message())?;
+    let mut args: Vec<String> = vec![
+        "push".to_owned(),
+        "--porcelain".to_owned(),
+        "--atomic".to_owned(),
+    ];
+    let mut specs = Vec::with_capacity(request.writes.len() + 1);
+    // Each write goes as the machine pushed it: under its lease, else forced or a fast-forward.
+    for write in &request.writes {
+        if let Some(old) = &write.old {
+            let expect = if absent(old) { "" } else { old };
+            args.push(format!("--force-with-lease={}:{expect}", write.name));
+        }
+        specs.push(if absent(&write.new) {
+            format!(":{}", write.name)
+        } else if write.force && write.old.is_none() {
+            format!("+{}:{}", write.new, write.name)
+        } else {
+            format!("{}:{}", write.new, write.name)
+        });
+    }
+    args.push(format!("--force-with-lease={answer}:"));
+    args.push(origin.to_string());
+    args.extend(specs);
+    args.push(format!("{mark}:{answer}"));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let refusal = match send(git, &args, GIT_NETWORK_TIMEOUT) {
         Ok(pushed) if pushed.rejected.is_empty() => return Ok(true),
         Ok(pushed) => Answer {
             taken: false,
