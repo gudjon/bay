@@ -109,11 +109,12 @@ fn a_first_sweep_fetches_every_value_it_takes_by_object_id() {
         }
     }
 
-    // No call named a ref to the hosted remote: a fetch by name sends a prefix for each one.
+    // No call named a ref to the hosted remote: a fetch by name sends a prefix for each one. The
+    // relay's read of its own names (G1073) is no sweep.
     let packets = std::fs::read_to_string(&trace).unwrap();
     let named: Vec<&str> = packets
         .lines()
-        .filter(|line| line.contains("ref-prefix"))
+        .filter(|line| line.contains("ref-prefix") && !line.contains("refs/bay-relay"))
         .collect();
     assert!(
         named.is_empty(),

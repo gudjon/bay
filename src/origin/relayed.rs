@@ -1,0 +1,414 @@
+//! G1073 (BACKLOG 505 R5): the serve's relay pass. The origin reads the requests a machine that
+//! cannot reach it wrote to the hosted remote ([`crate::relay`]), applies each one to itself as
+//! one atomic push of its writes and its answer, so the origin's own hook judges and forwards
+//! them as it judges any push, and sends the answer to the hosted remote once the hosted remote
+//! holds what the request wrote. A request is applied once: the origin holds its answer from the
+//! push that applied it, and a request whose answer it holds is never applied again.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::{Mode, TAIL_STATE, Update, held, mark_commit, push, read_state, seconds, tailed};
+use crate::git::Git;
+use crate::names;
+use crate::relay::{Answer, KEEP_KEY, Request};
+use crate::result::GIT_NETWORK_TIMEOUT;
+
+/// How long an origin keeps an answer whose request is gone, unless [`KEEP_KEY`] says: a week.
+const KEEP_S: u64 = 604_800;
+
+/// What one relay pass did.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Relayed {
+    /// Requests the hosted remote held.
+    requests: usize,
+    /// Requests whose writes the origin took.
+    taken: usize,
+    /// Requests the origin refused, each answered with why.
+    refused: usize,
+    /// Requests the origin had answered before: never applied again.
+    replayed: usize,
+    /// Answers sent to the hosted remote.
+    answered: usize,
+    /// Requests removed from the hosted remote: answered, or no request of the relay.
+    deleted: usize,
+    /// Answers removed past [`KEEP_KEY`] once their request was gone.
+    expired: usize,
+}
+
+impl Relayed {
+    pub(super) fn quiet(self) -> bool {
+        self.requests + self.answered + self.deleted + self.expired == 0
+    }
+
+    pub(super) fn detail(self) -> Value {
+        json!({
+            "requests": self.requests,
+            "taken": self.taken,
+            "refused": self.refused,
+            "replayed": self.replayed,
+            "answered": self.answered,
+            "deleted": self.deleted,
+            "expired": self.expired,
+        })
+    }
+}
+
+/// Reads the requests and answers the hosted remote at `url` holds into the origin at `dir`,
+/// then applies each request the origin has not answered. A request that fails for a reason of
+/// its own is said on stderr and leaves the others to go.
+///
+/// # Errors
+///
+/// The hosted remote could not be read, or the origin's refs could not.
+pub(super) fn apply(git: &Git, dir: &Path, url: &str) -> Result<Relayed, String> {
+    fetch(git, url)?;
+    let requests = held(git, &[names::RELAY])?;
+    let answers = held(git, &[names::RELAY_DONE])?;
+    let mut relayed = Relayed {
+        requests: requests.len(),
+        ..Relayed::default()
+    };
+    let mut malformed = Vec::new();
+    for (name, value) in &requests {
+        let answer = answer_name(name);
+        let message = match crate::relay::request_of(&answer) {
+            Some((_, id)) if id == value.as_str() => commit_message(git, id)?,
+            _ => None,
+        };
+        let Some(message) = message else {
+            malformed.push(Update {
+                name: name.clone(),
+                old: value.clone(),
+                new: String::new(),
+            });
+            continue;
+        };
+        if answers.contains_key(&answer) {
+            relayed.replayed += 1;
+            continue;
+        }
+        match apply_one(git, dir, &answer, value, &message) {
+            Ok(true) => relayed.taken += 1,
+            Ok(false) => relayed.refused += 1,
+            Err(why) => crate::stderr_line!("bay origin: the relay did not apply {name}: {why}"),
+        }
+    }
+    // A name that is no request, or a request that is no commit, can be given no answer.
+    if !malformed.is_empty() {
+        match push(git, url, &malformed, false, GIT_NETWORK_TIMEOUT) {
+            Ok(pushed) => relayed.deleted += pushed.taken.len(),
+            Err(why) => {
+                crate::stderr_line!("bay origin: the relay kept no request it cannot answer: {why}")
+            }
+        }
+    }
+    Ok(relayed)
+}
+
+/// Applies the request `id` with `message` to the origin at `dir`: its writes and the answer
+/// `answer` that it took them, all or none. `true` when the origin took them; `false` when it
+/// refused them, and then the answer says why.
+///
+/// # Errors
+///
+/// Git could not write the answer, or the origin took neither the writes nor the refusal.
+fn apply_one(git: &Git, dir: &Path, answer: &str, id: &str, message: &str) -> Result<bool, String> {
+    let origin = dir.to_string_lossy();
+    let request = match Request::read(message) {
+        Ok(request) => request,
+        Err(why) => {
+            let refusal = Answer {
+                said: vec![why],
+                ..Answer::default()
+            };
+            return give(git, &origin, answer, id, &refusal).map(|()| false);
+        }
+    };
+    let taken = Answer {
+        taken: true,
+        ..Answer::default()
+    };
+    let mut writes: Vec<Update> = request
+        .writes
+        .into_iter()
+        .map(|write| Update {
+            name: write.name,
+            old: write.old,
+            new: write.new,
+        })
+        .collect();
+    writes.push(Update {
+        name: answer.to_owned(),
+        old: String::new(),
+        new: mark_commit(git, &[id], &taken.message())?,
+    });
+    let refusal = match push(git, &origin, &writes, true, GIT_NETWORK_TIMEOUT) {
+        Ok(pushed) if pushed.rejected.is_empty() => return Ok(true),
+        Ok(pushed) => Answer {
+            taken: false,
+            rejected: pushed
+                .rejected
+                .into_iter()
+                .filter(|(name, _)| name != answer)
+                .collect(),
+            said: pushed.said,
+        },
+        Err(why) => Answer {
+            said: vec![why.trim().chars().take(160).collect()],
+            ..Answer::default()
+        },
+    };
+    give(git, &origin, answer, id, &refusal).map(|()| false)
+}
+
+/// Writes `refusal` to the origin at `origin` as the answer `answer` to the request `id`,
+/// unless an answer stands there already.
+fn give(git: &Git, origin: &str, answer: &str, id: &str, refusal: &Answer) -> Result<(), String> {
+    let update = Update {
+        name: answer.to_owned(),
+        old: String::new(),
+        new: mark_commit(git, &[id], &refusal.message())?,
+    };
+    let pushed = push(git, origin, &[update], false, GIT_NETWORK_TIMEOUT)?;
+    // A create of a name the origin holds is refused as stale: an answer stands.
+    if pushed
+        .rejected
+        .iter()
+        .all(|(_, why)| why.contains("stale info"))
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "the origin did not take the answer {answer}: {}",
+        pushed.refusals()
+    ))
+}
+
+/// Sends the hosted remote at `url` each answer the origin at `dir` holds that it lacks, once
+/// it holds what the request wrote; then removes from it each request it holds the answer of,
+/// and from both each answer older than [`KEEP_KEY`] whose request is gone. `mode` is the
+/// origin's mode and `trunk` its trunk.
+///
+/// # Errors
+///
+/// The origin's refs could not be read, or the hosted remote did not answer.
+pub(super) fn answer(
+    git: &Git,
+    dir: &Path,
+    url: &str,
+    mode: Mode,
+    trunk: &str,
+    relayed: &mut Relayed,
+) -> Result<(), String> {
+    let answers = dated(git)?;
+    let mut hosted: BTreeMap<String, String> = held(git, &[names::RELAY_SEEN])?
+        .into_iter()
+        .filter_map(|(name, value)| {
+            let rest = name.strip_prefix(names::RELAY_SEEN)?;
+            Some((format!("{}{rest}", names::RELAY_DONE), value))
+        })
+        .collect();
+    let state = read_state(&dir.join(TAIL_STATE));
+    let mut sends = Vec::new();
+    for (name, (value, _)) in &answers {
+        if hosted.get(name) != Some(value) && ready(git, value, mode, trunk, state.as_ref())? {
+            sends.push(Update {
+                name: name.clone(),
+                old: hosted.get(name).cloned().unwrap_or_default(),
+                new: value.clone(),
+            });
+        }
+    }
+    if !sends.is_empty() {
+        let pushed = push(git, url, &sends, false, GIT_NETWORK_TIMEOUT)?;
+        for send in sends
+            .iter()
+            .filter(|send| pushed.taken.contains(&send.name))
+        {
+            hosted.insert(send.name.clone(), send.new.clone());
+            relayed.answered += 1;
+        }
+        if !pushed.rejected.is_empty() {
+            crate::stderr_line!(
+                "bay origin: the hosted remote did not take every answer: {}",
+                pushed.refusals()
+            );
+        }
+    }
+    let requests = held(git, &[names::RELAY])?;
+    let mut deletes: Vec<Update> = requests
+        .iter()
+        .filter(|(name, _)| hosted.contains_key(&answer_name(name)))
+        .map(|(name, value)| Update {
+            name: name.clone(),
+            old: value.clone(),
+            new: String::new(),
+        })
+        .collect();
+    let keep = seconds(git, KEEP_KEY, KEEP_S).as_secs();
+    let now = super::unix_now();
+    let expiring: Vec<(&String, &String)> = answers
+        .iter()
+        .filter(|(name, (_, at))| {
+            at.saturating_add(keep) < now && !requests.contains_key(&request_name(name))
+        })
+        .map(|(name, (value, _))| (name, value))
+        .collect();
+    deletes.extend(expiring.iter().filter_map(|(name, _)| {
+        hosted.get(*name).map(|value| Update {
+            name: (*name).clone(),
+            old: value.clone(),
+            new: String::new(),
+        })
+    }));
+    let mut taken = Vec::new();
+    if !deletes.is_empty() {
+        let pushed = push(git, url, &deletes, false, GIT_NETWORK_TIMEOUT)?;
+        relayed.deleted += pushed
+            .taken
+            .iter()
+            .filter(|name| name.starts_with(names::RELAY))
+            .count();
+        taken = pushed.taken;
+    }
+    // An answer leaves the origin only once the hosted remote holds it no longer.
+    for (name, value) in expiring {
+        if hosted.contains_key(name) && !taken.contains(name) {
+            continue;
+        }
+        git.run(&["update-ref", "-d", name, value])
+            .map_err(|error| error.message())?;
+        relayed.expired += 1;
+    }
+    Ok(())
+}
+
+/// Whether the answer `answer` may go to the hosted remote: a refusal goes at once, as does any
+/// answer of an origin in `through` mode, whose hook sent the writes before it took them; a
+/// taken answer of an origin that tails goes once the tail state `state` says the hosted
+/// remote holds the origin's value of each ref the request wrote that the tail sends.
+fn ready(
+    git: &Git,
+    answer: &str,
+    mode: Mode,
+    trunk: &str,
+    state: Option<&BTreeMap<String, String>>,
+) -> Result<bool, String> {
+    if mode == Mode::Through {
+        return Ok(true);
+    }
+    let taken = commit_message(git, answer)?
+        .and_then(|message| Answer::read(&message).ok())
+        .is_some_and(|read| read.taken);
+    let request = commit_message(git, &format!("{answer}^1"))?
+        .and_then(|message| Request::read(&message).ok());
+    let Some(request) = request.filter(|_| taken) else {
+        return Ok(true);
+    };
+    let Some(state) = state else {
+        return Ok(false);
+    };
+    let sent: Vec<&str> = request
+        .writes
+        .iter()
+        .map(|write| write.name.as_str())
+        .filter(|name| tailed(name) || (mode == Mode::Mirror && *name == trunk))
+        .collect();
+    if sent.is_empty() {
+        return Ok(true);
+    }
+    let origin = held(git, &sent)?;
+    Ok(sent
+        .iter()
+        .all(|name| state.get(*name) == origin.get(*name)))
+}
+
+/// Reads the hosted remote's requests into [`names::RELAY`] and its answers into
+/// [`names::RELAY_SEEN`], each a copy of what it holds now.
+fn fetch(git: &Git, url: &str) -> Result<(), String> {
+    let requests = format!("+{0}*:{0}*", names::RELAY);
+    let answers = format!("+{}*:{}*", names::RELAY_DONE, names::RELAY_SEEN);
+    let (code, out, err) = git
+        .run_status_for(
+            &[
+                "fetch",
+                "--prune",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--quiet",
+                url,
+                &requests,
+                &answers,
+            ],
+            GIT_NETWORK_TIMEOUT,
+        )
+        .map_err(|error| error.message())?;
+    if code != 0 {
+        return Err(format!(
+            "the relay could not read the hosted remote: {}",
+            if err.is_empty() { out } else { err }
+        ));
+    }
+    Ok(())
+}
+
+/// The answers the origin holds, by name: each one's value and the second it was written.
+fn dated(git: &Git) -> Result<BTreeMap<String, (String, u64)>, String> {
+    let out = git
+        .run(&[
+            "for-each-ref",
+            "--format=%(objectname) %(committerdate:unix) %(refname)",
+            names::RELAY_DONE,
+        ])
+        .map_err(|error| error.message())?;
+    Ok(out
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.splitn(3, ' ');
+            let value = words.next()?.to_owned();
+            let at = words.next()?.parse::<u64>().unwrap_or(0);
+            Some((words.next()?.to_owned(), (value, at)))
+        })
+        .collect())
+}
+
+/// The message of the commit `what` names; `None` when it names no commit.
+fn commit_message(git: &Git, what: &str) -> Result<Option<String>, String> {
+    match git.run_status(&["cat-file", "commit", what]) {
+        Ok((0, out, _)) => Ok(Some(
+            out.split_once("\n\n")
+                .map_or("", |(_, message)| message)
+                .to_owned(),
+        )),
+        Ok(_) => Ok(None),
+        Err(error) => Err(error.message()),
+    }
+}
+
+/// The answer to the request `name`.
+fn answer_name(name: &str) -> String {
+    let rest = name.strip_prefix(names::RELAY).unwrap_or(name);
+    format!("{}{rest}", names::RELAY_DONE)
+}
+
+/// The request the answer `name` answers.
+fn request_name(name: &str) -> String {
+    let rest = name.strip_prefix(names::RELAY_DONE).unwrap_or(name);
+    format!("{}{rest}", names::RELAY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{answer_name, request_name};
+
+    #[test]
+    fn a_request_and_its_answer_name_each_other() {
+        let request = "refs/bay-relay/laptop-a/0123abcd";
+        let answer = "refs/bay-relay-done/laptop-a/0123abcd";
+        assert_eq!(answer_name(request), answer);
+        assert_eq!(request_name(answer), request);
+    }
+}

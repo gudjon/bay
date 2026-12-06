@@ -5,22 +5,161 @@
 //! it. A serve says that it applies requests by [`names::RELAY_SERVED`] on its hosted remote,
 //! and only while [`RELAY_KEY`] is not `false`.
 //!
-//! The origin itself takes no push of a relay name or a mark from anyone but its own serve:
-//! [`judge_names`] refuses each one but an answer to a request the origin holds.
+//! A request is a commit of the empty tree whose parents are the new commits it writes, so a
+//! push of it carries their objects, and whose message is a [`Request`]; its id is the commit's
+//! id. An answer is a commit of the empty tree whose first parent is its request and whose message
+//! is an [`Answer`]. The origin itself takes no push of a relay name or a mark from anyone but its
+//! own serve: [`judge_names`] refuses each one but an answer to a request the origin holds.
 
 use std::path::Path;
 
+use serde_json::{Value, json};
+
 use crate::git::Git;
+use crate::hook::is_zero;
 use crate::names;
 
 /// The config key that turns the relay off on an origin: `false`. Any other value, or none,
 /// leaves it on.
 pub const RELAY_KEY: &str = "bay.relay";
+/// The schema of a request's message ([`Request`]).
+pub const REQUEST_SCHEMA: &str = "bay.relay/1";
+/// The schema of an answer's message ([`Answer`]).
+pub const ANSWER_SCHEMA: &str = "bay.relay-answer/1";
+/// The config key for how long, in seconds, an origin keeps an answer: a week unless set.
+pub const KEEP_KEY: &str = "bay.relayKeepS";
 
 /// Whether the serve of the origin at `git` applies relay requests ([`RELAY_KEY`]).
 #[must_use]
 pub fn on(git: &Git) -> bool {
     !matches!(git.config_get(RELAY_KEY), Ok(Some(value)) if value.trim() == "false")
+}
+
+/// One write a request asks for: `name` from `old` to `new`, each empty for no ref.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Write {
+    pub name: String,
+    pub old: String,
+    pub new: String,
+}
+
+/// The writes a machine asks its origin to make, all or none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub writes: Vec<Write>,
+}
+
+impl Request {
+    /// The message of the request's commit.
+    #[must_use]
+    pub fn message(&self) -> String {
+        let writes: Vec<Value> = self
+            .writes
+            .iter()
+            .map(|write| json!({"name": write.name, "old": write.old, "new": write.new}))
+            .collect();
+        json!({"schema": REQUEST_SCHEMA, "writes": writes}).to_string()
+    }
+
+    /// The request a commit's `message` holds.
+    ///
+    /// # Errors
+    ///
+    /// The message is no request, or a write names a ref no client writes: a relay name, an
+    /// origin's mark, or a name outside `refs/`.
+    pub fn read(message: &str) -> Result<Self, String> {
+        let value: Value = serde_json::from_str(message.trim())
+            .map_err(|error| format!("the request is no JSON: {error}"))?;
+        if value["schema"] != REQUEST_SCHEMA {
+            return Err(format!("the request's schema is not {REQUEST_SCHEMA}"));
+        }
+        let listed = value["writes"].as_array().map_or(&[][..], Vec::as_slice);
+        let mut writes = Vec::with_capacity(listed.len());
+        for write in listed {
+            let field = |key: &str| write[key].as_str().map(str::to_owned);
+            let (Some(name), Some(old), Some(new)) = (field("name"), field("old"), field("new"))
+            else {
+                return Err("a write lacks its name, old or new".to_owned());
+            };
+            if !name.starts_with("refs/")
+                || names::relay_name(&name)
+                || name.starts_with(names::ORIGIN_MARKS)
+            {
+                return Err(format!("{name} is no ref a client writes"));
+            }
+            if ![&old, &new]
+                .iter()
+                .all(|oid| oid.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            {
+                return Err(format!("the write of {name} names no object id"));
+            }
+            writes.push(Write { name, old, new });
+        }
+        if writes.is_empty() {
+            return Err("the request lists no writes".to_owned());
+        }
+        Ok(Self { writes })
+    }
+}
+
+/// The origin's answer to a request: whether it took the writes and, when it refused them, each
+/// refused ref with Git's summary and what the origin's hook said, word for word.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answer {
+    pub taken: bool,
+    pub rejected: Vec<(String, String)>,
+    pub said: Vec<String>,
+}
+
+impl Answer {
+    /// The message of the answer's commit.
+    #[must_use]
+    pub fn message(&self) -> String {
+        json!({
+            "schema": ANSWER_SCHEMA,
+            "taken": self.taken,
+            "rejected": self.rejected,
+            "said": self.said,
+        })
+        .to_string()
+    }
+
+    /// The answer a commit's `message` holds.
+    ///
+    /// # Errors
+    ///
+    /// The message is no answer.
+    pub fn read(message: &str) -> Result<Self, String> {
+        let value: Value = serde_json::from_str(message.trim())
+            .map_err(|error| format!("the answer is no JSON: {error}"))?;
+        if value["schema"] != ANSWER_SCHEMA {
+            return Err(format!("the answer's schema is not {ANSWER_SCHEMA}"));
+        }
+        let Some(taken) = value["taken"].as_bool() else {
+            return Err("the answer does not say whether it was taken".to_owned());
+        };
+        let strings = |item: &Value| -> Option<Vec<String>> {
+            item.as_array()?
+                .iter()
+                .map(|line| line.as_str().map(str::to_owned))
+                .collect()
+        };
+        let rejected = value["rejected"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|pair| match strings(pair)?.as_slice() {
+                [name, why] => Some((name.clone(), why.clone())),
+                _ => None,
+            })
+            .collect();
+        let said = strings(&value["said"]).unwrap_or_default();
+        Ok(Self {
+            taken,
+            rejected,
+            said,
+        })
+    }
 }
 
 /// G1073 (BACKLOG 505 R4): judges the relay names and marks in the pre-receive `input` of the
@@ -62,7 +201,7 @@ fn judge_answer(git: &Git, old: &str, new: &str, name: &str) -> Result<(), Strin
     let Some((request, id)) = request_of(name) else {
         return refused("it is no answer of the relay");
     };
-    if !zero(old) || zero(new) {
+    if !is_zero(old) || is_zero(new) {
         return refused("an answer is only created");
     }
     if rev_parse(git, &request)?.as_deref() != Some(id) {
@@ -76,18 +215,14 @@ fn judge_answer(git: &Git, old: &str, new: &str, name: &str) -> Result<(), Strin
 
 /// The request an answer `name` answers, and the request's id: `None` for a name that is no
 /// answer [`names::RELAY_DONE`]`<machine>/<id>`.
-fn request_of(name: &str) -> Option<(String, &str)> {
+#[must_use]
+pub fn request_of(name: &str) -> Option<(String, &str)> {
     let rest = name.strip_prefix(names::RELAY_DONE)?;
     let (machine, id) = rest.rsplit_once('/')?;
     if machine.is_empty() || id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
     Some((format!("{}{rest}", names::RELAY), id))
-}
-
-/// Whether `oid` is the zero id Git names a missing ref by.
-fn zero(oid: &str) -> bool {
-    oid.bytes().all(|byte| byte == b'0')
 }
 
 /// The object `what` names, `None` when it names none.
@@ -104,7 +239,7 @@ fn rev_parse(git: &Git, what: &str) -> Result<Option<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{request_of, zero};
+    use super::{Answer, Request, Write, request_of};
 
     #[test]
     fn an_answer_names_its_request() {
@@ -131,8 +266,61 @@ mod tests {
     }
 
     #[test]
-    fn only_the_zero_id_names_a_missing_ref() {
-        assert!(zero("0000000000000000000000000000000000000000"));
-        assert!(!zero("0000000000000000000000000000000000000001"));
+    fn a_request_reads_back_as_written() {
+        let request = Request {
+            writes: vec![
+                Write {
+                    name: "refs/bay/changes/abcd2345".to_owned(),
+                    old: String::new(),
+                    new: "0123abcd".to_owned(),
+                },
+                Write {
+                    name: "refs/heads/topic".to_owned(),
+                    old: "0123abcd".to_owned(),
+                    new: String::new(),
+                },
+            ],
+        };
+        assert_eq!(Request::read(&request.message()), Ok(request));
+    }
+
+    #[test]
+    fn a_request_that_writes_a_relay_name_a_mark_or_no_id_is_no_request() {
+        for (name, new) in [
+            ("refs/bay-relay-done/laptop-a/0123abcd", "0123abcd"),
+            ("refs/bay-origin/relay", "0123abcd"),
+            ("refs/bay-origin/stray/0123abcd", "0123abcd"),
+            ("HEAD", "0123abcd"),
+            ("refs/heads/topic", "not-an-id"),
+        ] {
+            let request = Request {
+                writes: vec![Write {
+                    name: name.to_owned(),
+                    old: String::new(),
+                    new: new.to_owned(),
+                }],
+            };
+            assert!(Request::read(&request.message()).is_err(), "{name} {new}");
+        }
+        assert!(Request::read(r#"{"schema":"bay.relay/1","writes":[]}"#).is_err());
+        assert!(Request::read("a person's words").is_err());
+    }
+
+    #[test]
+    fn an_answer_reads_back_as_written() {
+        let answer = Answer {
+            taken: false,
+            rejected: vec![(
+                "refs/bay/queue/07".to_owned(),
+                "[rejected] (stale info)".to_owned(),
+            )],
+            said: vec!["bay: the change is not yours".to_owned()],
+        };
+        assert_eq!(Answer::read(&answer.message()), Ok(answer));
+        let taken = Answer {
+            taken: true,
+            ..Answer::default()
+        };
+        assert_eq!(Answer::read(&taken.message()), Ok(taken));
     }
 }

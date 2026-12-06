@@ -48,6 +48,13 @@
 //! Once the origin tails, its tail state keeps it in `tail` mode whatever its config says,
 //! until a person removes the state file: the hosted remote can lag the origin then, and taking
 //! the hosted remote's values would undo writes.
+//!
+//! G1073 (BACKLOG 505): in every mode `bay host serve` also serves the relay ([`crate::relay`]):
+//! a machine that cannot reach the origin writes its push to the hosted remote as a request, the
+//! origin applies it to itself as it takes any push, and answers it on the hosted remote once the
+//! hosted remote holds what it wrote ([`relayed`]).
+
+mod relayed;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -1435,7 +1442,7 @@ fn enter_tail(git: &Git, dir: &Path, url: &str) -> Result<(), String> {
     }
     let hosted = listing(git, url, false)?;
     if !hosted.contains_key(names::ORIGIN_TAILS) {
-        let mark = mark_commit(git, "bay origin tails")?;
+        let mark = mark_commit(git, &[], "bay origin tails")?;
         let update = Update {
             name: names::ORIGIN_TAILS.to_owned(),
             old: String::new(),
@@ -1457,29 +1464,30 @@ fn enter_tail(git: &Git, dir: &Path, url: &str) -> Result<(), String> {
     write_state(&dir.join(TAIL_STATE), &state)
 }
 
-/// A commit of the empty tree by `bay origin` with `message`: the value of a mark on the hosted
-/// remote.
+/// A commit of the empty tree by `bay origin` with `parents` and `message`: the value of a mark
+/// on the hosted remote, or of an answer of the relay.
 ///
 /// # Errors
 ///
 /// Git could not write the tree or the commit.
-fn mark_commit(git: &Git, message: &str) -> Result<String, String> {
+fn mark_commit(git: &Git, parents: &[&str], message: &str) -> Result<String, String> {
     let tree = git
         .run_with(&["mktree"], &[], Some("".as_bytes()))
         .map_err(|error| error.message())?;
+    let mut args = vec!["commit-tree", tree.trim()];
+    for &parent in parents {
+        args.extend(["-p", parent]);
+    }
+    args.extend(["--no-gpg-sign", "-m", message]);
     let envs = [
         ("GIT_AUTHOR_NAME", "bay origin"),
         ("GIT_AUTHOR_EMAIL", "origin@bay.invalid"),
         ("GIT_COMMITTER_NAME", "bay origin"),
         ("GIT_COMMITTER_EMAIL", "origin@bay.invalid"),
     ];
-    git.run_with(
-        &["commit-tree", tree.trim(), "--no-gpg-sign", "-m", message],
-        &envs,
-        None,
-    )
-    .map(|commit| commit.trim().to_owned())
-    .map_err(|error| error.message())
+    git.run_with(&args, &envs, None)
+        .map(|commit| commit.trim().to_owned())
+        .map_err(|error| error.message())
 }
 
 /// G1073 (BACKLOG 505 R3): keeps [`names::RELAY_SERVED`] on the hosted remote at `url` as `relay`
@@ -1513,7 +1521,7 @@ fn relay_mark(git: &Git, url: &str, relay: bool) -> Result<Option<&'static str>,
     let update = Update {
         name: names::RELAY_SERVED.to_owned(),
         old: String::new(),
-        new: mark_commit(git, "bay origin relays")?,
+        new: mark_commit(git, &[], "bay origin relays")?,
     };
     let pushed = push(git, url, &[update], false, GIT_NETWORK_TIMEOUT)?;
     if pushed.rejected.is_empty() {
@@ -1594,12 +1602,15 @@ struct Pass {
     tails_mark: Option<&'static str>,
     /// G1073: `written` or `removed`, when the pass wrote or removed [`names::RELAY_SERVED`].
     relay_mark: Option<&'static str>,
+    /// G1073: what the relay pass did, when one was due.
+    relay: Option<relayed::Relayed>,
 }
 
 impl Pass {
     fn quiet(&self) -> bool {
         self.tails_mark.is_none()
             && self.relay_mark.is_none()
+            && self.relay.is_none_or(relayed::Relayed::quiet)
             && self
                 .mirrored
                 .as_ref()
@@ -1617,6 +1628,7 @@ impl Pass {
             "configured": upstream.configured.name(),
             "tails_mark": self.tails_mark,
             "relay_mark": self.relay_mark,
+            "relay": self.relay.map(relayed::Relayed::detail),
             "mirrored": self.mirrored.as_ref().map(|m| json!({
                 "taken": m.taken,
                 "deleted": m.deleted,
@@ -1748,6 +1760,8 @@ struct Due {
     swept: Option<Instant>,
     /// G1073: whether the relay mark stands on the hosted remote, as the last round left it.
     relay_mark: Option<bool>,
+    /// G1073: when the relay pass last ran.
+    relay: Option<Instant>,
 }
 
 fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
@@ -1838,14 +1852,38 @@ fn serve_round(
         upstream.mode = Mode::Mirror;
     }
     let mode = upstream.mode;
-    if mode != Mode::Through {
-        let mirrored = (mode == Mode::Mirror).then_some(trunk.as_str());
-        pass.tailed = Some(tail.pass(git, path, &upstream.url, mirrored)?);
-    }
     let now = Instant::now();
     let elapsed = |at: Option<Instant>, every: Duration| {
         once || at.is_none_or(|at| now.duration_since(at) >= every)
     };
+    // G1073 (BACKLOG 505 R5): the relay's requests go before the tail, so it sends what they
+    // wrote, and their answers after it. A relay that fails leaves the mirror its turn.
+    let mut relaying = None;
+    if relay && elapsed(due.relay, seconds(git, POLL_KEY, 5)) {
+        due.relay = Some(now);
+        match relayed::apply(git, path, &upstream.url) {
+            Ok(applied) => relaying = Some(applied),
+            Err(why) => crate::stderr_line!("bay origin: {why}"),
+        }
+        // A test build stops here as a serve killed between the apply and the answers would.
+        if crate::version::TEST_HOOKS
+            && std::env::var("BAY_TEST_RELAY_STOP").is_ok_and(|at| at == "applied")
+        {
+            return Err(
+                "the round stopped after the relay applied (BAY_TEST_RELAY_STOP)".to_owned(),
+            );
+        }
+    }
+    if mode != Mode::Through {
+        let mirrored = (mode == Mode::Mirror).then_some(trunk.as_str());
+        pass.tailed = Some(tail.pass(git, path, &upstream.url, mirrored)?);
+    }
+    if let Some(mut applied) = relaying {
+        if let Err(why) = relayed::answer(git, path, &upstream.url, mode, &trunk, &mut applied) {
+            crate::stderr_line!("bay origin: the relay answered not every request: {why}");
+        }
+        pass.relay = Some(applied);
+    }
     if upstream.mode == Mode::Through && elapsed(due.swept, seconds(git, SWEEP_KEY, 60)) {
         due.swept = Some(now);
         due.polled = Some(now);
