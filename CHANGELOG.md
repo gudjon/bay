@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.86
+
+- `bay runner run --once --check <id>` is refused when the shell lacks a variable the check declares in `env`.
+- The refusal names each such variable. The check does not run, and no record is written.
+- Before, the check ran without the variable and wrote an infrastructure failure for main's tip.
+
 ## 0.7.85
 
 - `bay save <intent> --commit <commit>` lands the edits one commit makes on its parent, with no view.

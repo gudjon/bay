@@ -519,7 +519,8 @@ fn asked(
 /// # Errors
 ///
 /// Why it cannot run: `tip` is not on main's first-parent line, the policy there names no such
-/// post check, this runner serves none of its environments, or this runner runs it now.
+/// post check, this runner serves none of its environments, this shell does not set a variable
+/// the check declares in `env` (G1071), or this runner runs it now.
 pub fn named(repo: &Repo, check: &str, tip: Option<&str>) -> Result<Piece, String> {
     let git = &repo.git;
     let main = repo.fetch_trunk().map_err(|error| error.message())?;
@@ -560,6 +561,22 @@ pub fn named(repo: &Repo, check: &str, tip: Option<&str>) -> Result<Piece, Strin
             declared.join(", ")
         ));
     };
+    // G1071 (BACKLOG 501, a fleet finding, 2026-12-06: a named run from a seat's shell, which
+    // lacks the variables the runner's service sets, ran the check without them and wrote an
+    // infrastructure failure for the tip): a variable the check declares in `env` that this
+    // process does not set refuses the run before it reads anything, so no record is written.
+    let unset: Vec<&str> = entry
+        .env
+        .iter()
+        .filter(|name| std::env::var_os(name).is_none())
+        .map(String::as_str)
+        .collect();
+    if !unset.is_empty() {
+        return Err(format!(
+            "this shell does not set {}, which the policy declares in env for {check}: run it in the runner's environment, which sets them",
+            unset.join(", ")
+        ));
+    }
     let keys = Keys::load(git);
     // G981: a run beside this runner's own run of the check would share its scratch.
     let me = crate::presence::members(git, repo.config.lease());
