@@ -383,8 +383,9 @@ struct EnrolArgs {
 struct WaitArgs {
     /// Return the merge's outcome, instead of returning at once. The merge runs here when this
     /// checkout serves every environment its checks need; else a live runner that serves them all
-    /// takes it, and the wait reads its outcome. With SECONDS: watch it that long, then return
-    /// while the run goes on
+    /// takes it, and the wait reads its outcome. A change behind another in line returns `queued`
+    /// with its place at once. With SECONDS: watch it that long, in line too, then return while
+    /// the run goes on
     #[arg(long, value_name = "SECONDS", num_args = 0..=1, require_equals = true)]
     wait: Option<Option<u64>>,
     /// Run next, alone, right behind the change merging now. bay decides at submit: granted, WHY
