@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.83
+
+- A view of a change whose chain was retention cut is due one retention window after the change ended.
+- Before, it was due one window after the cut, which comes one window after the end.
+- A view that a `bay start` of 0.7.82 kept is judged again at the next `bay start`.
+
 ## 0.7.82
 
 - `git config --global bay.viewShadow <check ids>` names checks that run again on a read-only view of the candidate.
