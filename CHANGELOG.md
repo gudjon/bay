@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.82
+
+- `git config --global bay.viewShadow <check ids>` names checks that run again on a read-only view of the candidate.
+- `bay virtual-tree` serves the view from the store; the second run follows each real run, one at a time.
+- The shadow run decides nothing.
+- One log line compares the two runs: verdicts, units, times, the view's ready time and its read set.
+- A file in the view has no write bit and the commit's time, so an adapter trusts its listing.
+- The read set names `ready_ms`, the time the view took to answer.
+- A command started in the mount point runs in the view.
+
 ## 0.7.81
 
 - A runner's compaction first fetches, by id in one fetch, the talk blobs that its store does not hold.
