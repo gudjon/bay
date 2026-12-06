@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.88
+
+- Tail mode: the origin takes in a create or fast-forward another writer made on the hosted remote alone.
+- A runner's background compaction no longer stays a zombie after the runner moves to a new binary.
+- Cleanup frees an ended change's view whose first checkout stopped before Git wrote its index.
+- The files such a view lacks are never read or saved as its deletions.
+- Cleanup saves a sparse view's edit outside its paths, so the view of an ended change goes.
+
 ## 0.7.87
 
 - A machine whose origin does not answer pushes bay's refs as a relay request on the hosted remote.
