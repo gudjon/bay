@@ -194,13 +194,9 @@ fn take(
 mod tests {
     use super::{Found, found};
 
-    fn some(oid: &str) -> Option<String> {
-        Some(oid.to_owned())
-    }
-
     #[test]
     fn a_write_only_the_hosted_remote_holds_is_taken_when_it_loses_nothing() {
-        let (a, b) = (some("a"), some("b"));
+        let (a, b) = (Some("a".to_owned()), Some("b".to_owned()));
         let chain = "refs/bay/changes/x";
         // Created there: taken.
         assert_eq!(found(chain, None, None, b.as_ref()), Some(Found::Created));
@@ -225,7 +221,11 @@ mod tests {
 
     #[test]
     fn a_ref_the_hosted_remote_did_not_move_or_the_origin_moved_too_is_the_tails() {
-        let (a, b, c) = (some("a"), some("b"), some("c"));
+        let (a, b, c) = (
+            Some("a".to_owned()),
+            Some("b".to_owned()),
+            Some("c".to_owned()),
+        );
         let chain = "refs/bay/changes/x";
         assert_eq!(found(chain, b.as_ref(), a.as_ref(), a.as_ref()), None);
         assert_eq!(found(chain, b.as_ref(), a.as_ref(), c.as_ref()), None);
