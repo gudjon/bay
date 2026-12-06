@@ -75,6 +75,10 @@ When you run commands from a script (a code mode), do the whole change in one sc
 
 1. `bay --json start <intent> --paths <paths>`: read `change` and `detail.view` from stdout.
 2. Edit the files under the view, then `git -C <view> add -- <paths>` and `git -C <view> commit -q -m <message>`.
+   Name the author in that command's environment (`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`,
+   `GIT_COMMITTER_EMAIL`), never with `git config user.*`: a view shares its checkout's config. When a start
+   brought newer main into a view that held edits, they are in a commit named `checkpoint` and `git commit`
+   finds nothing: give it your message with `git -C <view> commit --amend -q -m <message>`.
 3. `bay --json merge <change>`: it returns at once.
 4. Start `bay --json merge <change> --wait=3600` as a background task, and end the script: its result wakes you.
 
