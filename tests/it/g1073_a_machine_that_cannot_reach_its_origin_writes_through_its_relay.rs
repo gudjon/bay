@@ -300,8 +300,9 @@ impl Serving {
     fn start(test_box: &TestBox, origin: &Path) -> Self {
         test_box.git_bare(origin, &["config", "bay.pollS", "1"]);
         let child = test_box
-            .bay(test_box.path())
+            .bay_process(test_box.path())
             .args(["host", "serve", origin.to_str().unwrap()])
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()

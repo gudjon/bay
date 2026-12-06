@@ -17,7 +17,7 @@ use crate::git::{Git, GitError, Route};
 use crate::names;
 
 /// How long a pending request is kept for the same push to wait on: a day.
-const PENDING_FOR: Duration = Duration::from_secs(86_400);
+const PENDING_FOR: Duration = Duration::from_hours(24);
 /// The first wait between two reads of the answer; each wait doubles, up to [`LONGEST_WAIT`].
 const FIRST_WAIT: Duration = Duration::from_millis(250);
 /// The longest wait between two reads of the answer.
@@ -463,7 +463,7 @@ fn exited(code: u8) -> ExitStatus {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{PENDING_FOR, Request, Wanted, Write, answered, keep, read_push, waiting};
+    use super::{PENDING_FOR, Request, Wanted, Write, answered, keep, read_push, refused, waiting};
 
     #[test]
     fn a_push_reads_as_the_writes_it_asks_for() {

@@ -103,7 +103,9 @@ pub(super) fn apply(git: &Git, dir: &Path, url: &str) -> Result<Relayed, String>
         match push(git, url, &malformed, false, GIT_NETWORK_TIMEOUT) {
             Ok(pushed) => relayed.deleted += pushed.taken.len(),
             Err(why) => {
-                crate::stderr_line!("bay origin: the relay kept no request it cannot answer: {why}")
+                crate::stderr_line!(
+                    "bay origin: the relay kept no request it cannot answer: {why}"
+                );
             }
         }
     }
