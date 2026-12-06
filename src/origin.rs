@@ -7,11 +7,14 @@
 //!
 //! - `through`: the hosted remote is the authority for every ref. Before the origin takes a
 //!   push, its hook sends each pushed ref to the hosted remote, all or none, by compare-and-swap
-//!   on the value the push replaces. When the hosted remote refuses because a ref moved there,
-//!   the origin takes the hosted remote's values and refuses the push as stale, so the client
-//!   reads them and tries again. When the hosted remote refuses only because it could not check
-//!   the push (its objects or their large-file content), or refuses each ref as `failed` and says
-//!   no cause (G1054), the origin forwards it again, twice at most, within the hook's bound. `bay host serve` mirrors into the origin what other writers
+//!   on the value the push replaces. A push that writes a record shard sends its writes first
+//!   and its deletes only once the hosted remote took every write (G1069): a hosted remote can
+//!   refuse an atomic push's writes and still take its deletes. When the hosted remote refuses
+//!   because a ref moved there, the origin takes the hosted remote's values and refuses the
+//!   push as stale, so the client reads them and tries again. When the hosted remote refuses
+//!   only because it could not check the push (its objects or their large-file content), or
+//!   refuses each ref as `failed` and says no cause (G1054), the origin forwards it again, twice
+//!   at most, within the hook's bound. `bay host serve` mirrors into the origin what other writers
 //!   push to the hosted remote directly.
 //! - `tail`: the origin is the authority for bay's refs and notes. The hook sends only the
 //!   other refs, main among them, so a landing is still a compare-and-swap on the hosted
@@ -308,8 +311,8 @@ fn stray_kind(name: &str) -> String {
 
 /// The origin's part of a push's judgement, after bay's own checks pass (`pre-receive`): each
 /// pushed ref the origin does not own in its mode goes to the hosted remote first, all or none,
-/// by compare-and-swap on the value the push replaces. `within` is what is left of the hook's
-/// bound.
+/// by compare-and-swap on the value the push replaces, in the order [`waves`] gives. `within` is
+/// what is left of the hook's bound.
 ///
 /// # Errors
 ///
@@ -342,17 +345,32 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
         ));
     }
     let mark = Mark::write(dir, &sent)?;
-    let pushed = push_checked(&git.reading_quarantine(), &upstream.url, &sent, within);
-    if pushed
-        .as_ref()
-        .is_ok_and(|pushed| pushed.rejected.is_empty())
-    {
+    let reading = git.reading_quarantine();
+    let deadline = Instant::now() + within;
+    let mut refused = None;
+    for (at, wave) in waves(&sent).into_iter().enumerate() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let pushed = push_checked(&reading, &upstream.url, &wave, left);
+        if !pushed
+            .as_ref()
+            .is_ok_and(|pushed| pushed.rejected.is_empty())
+        {
+            refused = Some((at, wave, pushed));
+            break;
+        }
+    }
+    let Some((at, wave, pushed)) = refused else {
         // The mark stays until the origin takes the push (`post_receive`).
         return Ok(());
-    }
+    };
     mark.remove();
+    let what = if at == 0 {
+        "the push"
+    } else {
+        "the deletes it was sent after the push's records"
+    };
     let pushed =
-        pushed.map_err(|why| format!("{SAYS} the hosted remote did not take the push: {why}"))?;
+        pushed.map_err(|why| format!("{SAYS} the hosted remote did not take {what}: {why}"))?;
     let refusals = pushed.refusals();
     if !pushed
         .rejected
@@ -360,10 +378,12 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
         .any(|(_, why)| crate::git::ref_moved(why))
     {
         return Err(format!(
-            "{SAYS} the hosted remote refused the push: {refusals}"
+            "{SAYS} the hosted remote refused {what}: {refusals}"
         ));
     }
-    let names: BTreeSet<&str> = sent.iter().map(|update| update.name.as_str()).collect();
+    // Only the refs this refused push sent: a ref a later wave would have sent the hosted remote
+    // never saw, and its value there says nothing of this push.
+    let names: BTreeSet<&str> = wave.iter().map(|update| update.name.as_str()).collect();
     let scope: Vec<&str> = names.iter().copied().collect();
     let took = match mirror(
         &git.outside_quarantine(),
@@ -381,6 +401,32 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
     Err(format!(
         "{SAYS} moved on the hosted remote (stale info): {refusals}; {took}"
     ))
+}
+
+/// G1069 (a fleet finding, 2026-12-06: from 12-05 19:37Z to 12-06 04:11Z, about 20 compaction
+/// pushes forwarded to the hosted remote came back refused, each with its shard commits refused
+/// as `missing necessary objects` while the hosted remote took every delete of the same atomic
+/// push; the next try read those deletes as stale, the origin took the hosted remote's values,
+/// and 118 records were gone from both): the pushes a forward sends, in order. A push that
+/// writes a record shard ([`names::LANDED_INDEX`]) sends its writes first and its deletes only
+/// once the hosted remote took every write, so no delete is taken while a write is refused.
+/// Any other push goes whole, all or none, so a landing never moves the trunk on the hosted
+/// remote while the origin refuses it.
+fn waves(sent: &[Update]) -> Vec<Vec<Update>> {
+    let records = sent
+        .iter()
+        .any(|update| update.name.starts_with(names::LANDED_INDEX) && !absent(&update.new));
+    if !records {
+        return vec![sent.to_vec()];
+    }
+    let (writes, deletes): (Vec<Update>, Vec<Update>) = sent
+        .iter()
+        .cloned()
+        .partition(|update| !absent(&update.new));
+    [writes, deletes]
+        .into_iter()
+        .filter(|wave| !wave.is_empty())
+        .collect()
 }
 
 /// The origin's `post-receive` hook: ends the mark of each forward whose every ref the
@@ -1751,6 +1797,31 @@ fn serve_round(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_push_that_writes_a_record_shard_sends_its_deletes_after_its_writes() {
+        let update = |name: &str, old: &str, new: &str| Update {
+            name: name.to_owned(),
+            old: old.to_owned(),
+            new: new.to_owned(),
+        };
+        let zero = "0".repeat(40);
+        let shard = update("refs/bay/landed-index/7", "a1", "b2");
+        let gone = update("refs/bay/landed/k65bdiyt", "c3", &zero);
+        let request = update("refs/bay/requests/k65bdiyt", "d4", "");
+        let trunk = update("refs/heads/main", "e5", "f6");
+        assert_eq!(
+            waves(&[gone.clone(), shard.clone(), request.clone()]),
+            [vec![shard.clone()], vec![gone.clone(), request]]
+        );
+        // Any other push goes whole, a landing and a delete-only push among them (G966).
+        assert_eq!(
+            waves(&[gone.clone(), trunk.clone()]),
+            [vec![gone.clone(), trunk]]
+        );
+        assert_eq!(waves(&[gone.clone()]), [vec![gone]]);
+        assert_eq!(waves(&[shard.clone()]), [vec![shard]]);
+    }
 
     #[test]
     fn a_stray_names_the_runner_whose_ref_it_is_and_else_its_namespace() {

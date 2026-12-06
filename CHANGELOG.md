@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.84
+
+- An origin in `through` mode sends a compaction push to the hosted remote in two parts.
+- It sends the shard records first, and the deletes only when the hosted remote took every record.
+- Before, one atomic push carried both, and a hosted remote could take the deletes and refuse the records.
+- The origin then took the hosted remote's values, so those records were gone from both.
+- Any other push still goes to the hosted remote whole.
+
 ## 0.7.83
 
 - A view of a change whose chain was retention cut is due one retention window after the change ended.
