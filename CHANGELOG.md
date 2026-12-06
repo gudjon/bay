@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.87
+
+- A machine whose origin does not answer pushes bay's refs as a relay request on the hosted remote.
+- The origin's serve applies each request to itself once and answers it; the push reads the answer.
+- `bay.relay = false` in an origin turns its relay off.
+- A tailing origin keeps a stray's value at `refs/bay-origin/stray/<oid>` before it writes over it.
+- `bay doctor` in the origin is red, `UPSTREAM_BEHIND`, while it keeps one.
+- A red after a check changed goes to that change alone when no later merge is on its paths.
+- The help of `merge --wait` says a change behind another in line answers `queued` with its place.
+
 ## 0.7.86
 
 - `bay runner run --once --check <id>` is refused when the shell lacks a variable the check declares in `env`.
