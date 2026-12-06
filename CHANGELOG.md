@@ -9,7 +9,7 @@
 - A file in the view has no write bit and the commit's time, so an adapter trusts its listing.
 - The read set names `ready_ms`, the time the view took to answer.
 - A command started in the mount point runs in the view.
-- `bay start` releases the views of landed changes whose chains moved into the shard index.
+- `bay start` releases the views of landed and abandoned changes whose chains moved into the shard index. A view that holds work is saved under `refs/bay/view-kept/<change>` and freed once the retention window has passed since its change ended, however recently another chain moved into the same shard.
 
 ## 0.7.81
 

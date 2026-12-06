@@ -438,9 +438,9 @@ fn views_in_use(repo: &Repo, dir: &Path) -> Vec<String> {
 /// outlived every start; each change's chain had moved to the shard index, so reading its chain
 /// found no change and its view was never judged): a chain that moved is read from the shard
 /// that keeps it ([`crate::compact::kept_chain`]), and a view kept as holding something newer at
-/// that head is passed over (G747). A store that no longer holds the head takes the draft that
-/// landed from the landed marker ([`landed_draft`]); the change ended no later than the shard
-/// commit.
+/// that head is passed over (G747). A store that no longer holds the head reads what the change
+/// left, and when it ended, from its landed marker or the shard commit that wrote it
+/// ([`moved_end`]).
 fn ended_view(repo: &Repo, chain: &Chain, in_use: &[String], id: &str) -> Option<view::Ended> {
     if in_use.iter().any(|used| used == id) {
         return None;
@@ -480,7 +480,7 @@ fn ended_view(repo: &Repo, chain: &Chain, in_use: &[String], id: &str) -> Option
     }
     let (mut placed, ended_at) = match (chain.drafts_from(&head), shard) {
         (Ok(drafts), _) => (drafts, head.clone()),
-        (Err(_), Some(index)) => (vec![landed_draft(repo, id, &record)?], index),
+        (Err(_), Some(index)) => moved_end(repo, id, &record, &index)?,
         (Err(_), None) => return None,
     };
     let revision = crate::status::last_revision(&record, placed.first()?);
@@ -503,15 +503,26 @@ fn ended_view(repo: &Repo, chain: &Chain, in_use: &[String], id: &str) -> Option
     })
 }
 
-/// G1066: the draft that landed for change `id`, whose chain moved to the shard index and whose
-/// head this store no longer holds. A retention cut clears a record's operations before its chain
-/// moves, so the record the shard keeps names no draft: the draft is the `Revision-Id` of the
-/// commit the landed marker names, read from this store's marker or the shard record that stands
-/// in for it. `None` for a change that did not land, or when the marker, its commit or a single
-/// draft id cannot be read: the view stays.
-fn landed_draft(repo: &Repo, id: &str, record: &ChangeRecord) -> Option<String> {
+/// G1066: what change `id` left, whose chain moved to the shard history at `index` and whose head
+/// this store no longer holds: the commits a view of it may stand at, and the commit whose time
+/// is when it ended. A retention cut clears a record's operations before its chain moves, so the
+/// record the shard keeps names neither. A landed change ended at the commit its landed marker
+/// names, read from this store's marker or the shard record that stands in for it, and the draft
+/// that landed is that commit's `Revision-Id`. An abandoned one has no marker: its view is judged
+/// against its base, and it ended no later than the shard commit that wrote its chain there. Never
+/// the shard's tip: each later move into the shard makes the tip newer, so a view that holds work
+/// would never come due to be saved and freed (G784). `None` when any of it cannot be read: the
+/// view stays.
+fn moved_end(
+    repo: &Repo,
+    id: &str,
+    record: &ChangeRecord,
+    index: &str,
+) -> Option<(Vec<String>, String)> {
     if record.state != ChangeState::Landed {
-        return None;
+        let chain = format!("{}{id}", crate::names::CHANGES);
+        let written = crate::compact::written_at(&repo.git, index, &chain).ok()??;
+        return Some((vec![record.base.clone()], written));
     }
     let marker = format!("{}{id}", crate::names::LANDED);
     let published = match repo.git.ref_target(&marker).ok()? {
@@ -528,7 +539,7 @@ fn landed_draft(repo: &Repo, id: &str, record: &ChangeRecord) -> Option<String> 
         ])
         .ok()?;
     let draft = draft.trim();
-    crate::compact::is_object_id(draft).then(|| draft.to_owned())
+    crate::compact::is_object_id(draft).then(|| (vec![draft.to_owned()], published))
 }
 
 /// The refusal of a start whose `--lane` the config at trunk does not declare, whose `--fixes`

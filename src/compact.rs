@@ -179,6 +179,29 @@ pub fn recorded_at(git: &Git, index: &str, name: &str) -> Result<Option<String>,
     Ok(recorded_in(git, index, &[name.to_owned()])?.remove(name))
 }
 
+/// G1066: the commit of the shard history at `index` that last wrote the entry of `name`, in
+/// either layout: when `name` moved there, which a later move into the shard leaves as it is.
+/// `None` when no commit of that history wrote it.
+///
+/// # Errors
+///
+/// A git fault.
+pub fn written_at(git: &Git, index: &str, name: &str) -> Result<Option<String>, String> {
+    let written = git
+        .run(&[
+            "log",
+            "-1",
+            "--format=%H",
+            index,
+            "--",
+            &flat(name),
+            &path(name),
+        ])
+        .map_err(|error| error.message())?;
+    let written = written.trim();
+    Ok(is_object_id(written).then(|| written.to_owned()))
+}
+
 /// The target the shard commit `index` records for each of `names`, all of its shard, in either
 /// layout: one `ls-tree` and one batch read.
 fn recorded_in(

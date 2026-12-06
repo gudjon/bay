@@ -2,16 +2,20 @@
 //! outlived every `bay start`). Once a runner moved a change's chain into the shard index, the
 //! agent's store forgot the chain (G921), and a start found no change for the view, so it never
 //! judged the view. A start now reads a moved chain from the shard that keeps it. The record the
-//! shard keeps is the retention cut's, which names no draft, so a store without the cut's head
-//! takes the draft that landed from the landed marker's commit; a store that holds the head reads
-//! the drafts from it. Either way the view of a landed change that holds nothing newer goes, and
-//! one that holds work stays.
+//! shard keeps is the retention cut's, which names no draft and no end, so a store without the
+//! cut's head reads them elsewhere: a landed change's draft and end from the commit its landed
+//! marker names, an abandoned change's end from the shard commit that wrote its chain, never from
+//! the shard's tip, which each later move makes newer; a store that holds the head reads the
+//! drafts from it. The view of a landed change that holds nothing newer goes at once; one that
+//! holds work is saved and freed once due (G784), however new its shard.
 //!
 //! Guards to mutate: in `src/start.rs`, `ended_view` answering `None` for a chain it does not
 //! find (every view stays); `ended_view` answering `None` when the drafts of a moved chain
-//! cannot be read (the first test's views stay); `landed_draft` reading the marker's commit
-//! instead of its `Revision-Id` (the first test's landed view stays); in `src/compact.rs`,
-//! `kept_chain` answering `None` (every view stays).
+//! cannot be read (the first test's views stay); `moved_end` reading the marker's commit instead
+//! of its `Revision-Id` (the first test's landed view stays); `moved_end` taking the shard's tip
+//! as a landed change's end (the third test's view stays), or as an abandoned change's end (the
+//! fourth test's view stays); in `src/compact.rs`, `kept_chain` answering `None` (every view
+//! stays).
 
 #![cfg(unix)]
 
@@ -136,6 +140,76 @@ fn kept_head(test_box: &TestBox, repo: &Path, id: &str) -> (String, bool) {
     (head, present.status.success())
 }
 
+/// A commit dated a month on, on the host's shard that keeps the chain of `id`, as a later move
+/// into that shard writes: the shard's tip is then newer than the change's end. It changes no
+/// entry of the shard.
+fn later_move(test_box: &TestBox, (host, repo): (&Path, &Path), id: &str) {
+    let opened = bay::repo::Repo::open(repo).unwrap();
+    let tip = bay::compact::kept_chain(&opened.git, id)
+        .unwrap()
+        .unwrap()
+        .index;
+    let refs = test_box.git_bare(
+        host,
+        &[
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            "refs/bay/landed-index/",
+        ],
+    );
+    let shard = refs
+        .lines()
+        .find_map(|line| line.strip_prefix(&format!("{tip} ")))
+        .unwrap_or_else(|| panic!("no shard on the host is at {tip}: {refs}"))
+        .to_owned();
+    let month_on = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 30 * 86_400;
+    let date = format!("{month_on} +0000");
+    let made = test_box
+        .git(test_box.path())
+        .arg(format!("--git-dir={}", host.display()))
+        .args([
+            "commit-tree",
+            &format!("{tip}^{{tree}}"),
+            "-p",
+            &tip,
+            "-m",
+            "a later move",
+        ])
+        .env("GIT_AUTHOR_NAME", "runner")
+        .env("GIT_AUTHOR_EMAIL", "runner@example.invalid")
+        .env("GIT_COMMITTER_NAME", "runner")
+        .env("GIT_COMMITTER_EMAIL", "runner@example.invalid")
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let later = String::from_utf8(made.stdout).unwrap().trim().to_owned();
+    test_box.git_bare(host, &["update-ref", &shard, &later, &tip]);
+}
+
+/// The paths of the work saved for change `id` under bay's local ref in `repo` (G784).
+fn saved(test_box: &TestBox, repo: &Path, id: &str) -> Vec<String> {
+    let saved = test_box.git_ok(
+        repo,
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            &format!("refs/bay/view-kept/{id}"),
+        ],
+    );
+    saved.lines().map(str::to_owned).collect()
+}
+
 /// Whether `view` or its journal is still on disk.
 fn on_disk(view: &Path) -> (bool, bool) {
     (view.exists(), view.with_extension("journal").exists())
@@ -201,4 +275,60 @@ fn a_store_that_holds_a_moved_chains_head_judges_its_view_from_that_head() {
 
     // THEN the view is judged from the drafts that head names, holds nothing newer, and goes
     assert_eq!(on_disk(&done_view), (false, false), "{next}");
+}
+
+#[test]
+fn a_moved_landed_views_work_is_saved_and_freed_once_due_however_new_its_shard() {
+    let test_box = TestBox::new();
+    // GIVEN no retention window, so the view of an ended change that holds work is due at once
+    let (host, repo, runner, keys) = host(&test_box, "[retention]\nwindow_s = 0\nref_budget = 1\n");
+    let at = (host.as_path(), repo.as_path(), runner.as_path());
+    // AND a landed change whose view holds work no draft holds
+    let (done, view) = started(&test_box, &repo, "DUE-1");
+    landed(&test_box, at, &keys, (done.as_str(), view.as_path()));
+    std::fs::write(view.join("src/notes.txt"), "mine\n").unwrap();
+    // AND its chain moved into the shards, and the store lacks the head the shard names
+    moved(&test_box, at, &[done.as_str()]);
+    let (head, present) = kept_head(&test_box, &repo, &done);
+    assert!(!present, "the store holds {head}");
+    // AND a later move made the shard's tip a month newer than the landing
+    later_move(&test_box, (&host, &repo), &done);
+    assert_eq!(on_disk(&view), (true, true));
+
+    // WHEN the next change starts
+    let next = test_box.bay_ok(&repo, &["start", "DUE-NEXT", "--paths", "src/"]);
+
+    // THEN the view's work is saved under bay's local ref, and the view goes
+    assert_eq!(on_disk(&view), (false, false), "{next}");
+    let kept = saved(&test_box, &repo, &done);
+    assert!(kept.iter().any(|path| path == "src/notes.txt"), "{kept:?}");
+}
+
+#[test]
+fn a_moved_abandoned_views_work_is_saved_and_freed_once_due_however_new_its_shard() {
+    let test_box = TestBox::new();
+    let (host, repo, runner, _keys) =
+        host(&test_box, "[retention]\nwindow_s = 0\nref_budget = 1\n");
+    let at = (host.as_path(), repo.as_path(), runner.as_path());
+    // GIVEN a change submitted and then abandoned, whose view holds the file it was started for
+    let (gone, view) = started(&test_box, &repo, "GONE-1");
+    let (code, submitted) = result_json(test_box.bay(&view).arg("merge"));
+    assert_eq!(code, 0, "{submitted}");
+    test_box.bay_ok(&repo, &["abandon", &gone, "--why", "not needed"]);
+    // AND its chain moved into the shards, and the store lacks the head the shard names
+    moved(&test_box, at, &[gone.as_str()]);
+    let (head, present) = kept_head(&test_box, &repo, &gone);
+    assert!(!present, "the store holds {head}");
+    // AND a later move made the shard's tip a month newer than the move that wrote the chain
+    later_move(&test_box, (&host, &repo), &gone);
+    assert_eq!(on_disk(&view), (true, true));
+
+    // WHEN the next change starts
+    let next = test_box.bay_ok(&repo, &["start", "GONE-NEXT", "--paths", "src/"]);
+
+    // THEN the view's work is saved under bay's local ref, and the view goes
+    assert_eq!(on_disk(&view), (false, false), "{next}");
+    let kept = saved(&test_box, &repo, &gone);
+    let file = format!("src/{gone}.rs");
+    assert!(kept.iter().any(|path| *path == file), "{kept:?}");
 }
