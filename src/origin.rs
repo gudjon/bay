@@ -1819,8 +1819,8 @@ mod tests {
             waves(&[gone.clone(), trunk.clone()]),
             [vec![gone.clone(), trunk]]
         );
-        assert_eq!(waves(&[gone.clone()]), [vec![gone]]);
-        assert_eq!(waves(&[shard.clone()]), [vec![shard]]);
+        assert_eq!(waves(std::slice::from_ref(&gone)), [vec![gone]]);
+        assert_eq!(waves(std::slice::from_ref(&shard)), [vec![shard]]);
     }
 
     #[test]
