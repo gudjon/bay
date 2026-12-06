@@ -933,12 +933,18 @@ fn saved_work(repo: &Repo, id: &str, path: &Path) -> Option<String> {
 /// [`saved_work`]'s tree: every file of the view `git` reads, through the index `index`, and
 /// whether that index then holds the view whole. `None` when a file differs from it or is left
 /// out of it, or when Git fails.
+///
+/// G1082 (BACKLOG 513, a fleet finding, 2026-12-06: the view of an abandoned change stayed 23
+/// days after its end, its save failing each day): a sparse view can hold an edit to a file
+/// outside its sparse paths, and `add` without `--sparse` leaves such a file out, so the
+/// read-back found it differing. It is staged as a draft's freeze stages it
+/// ([`crate::change::freeze_draft`]).
 fn save_tree(git: &Git, index: &Path, more: &[(&str, &str)]) -> Option<String> {
     let index_text = index.display().to_string();
     let mut envs = vec![("GIT_INDEX_FILE", index_text.as_str())];
     envs.extend_from_slice(more);
     let envs = envs.as_slice();
-    git.run_with(&["add", "-A"], envs, None).ok()?;
+    git.run_with(&["add", "-A", "--sparse"], envs, None).ok()?;
     let (code, _, _) = git
         .run_status_with(&["--no-optional-locks", "diff-files", "--quiet"], envs)
         .ok()?;
