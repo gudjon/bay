@@ -84,6 +84,34 @@ pub const REGISTRY: &str = "refs/bay/registry";
 /// tails and removes it once it works through again. It is outside `refs/bay/`, so no mirror,
 /// tail or sweep of bay's refs moves it, and a peer reads it from the hosted remote.
 pub const ORIGIN_TAILS: &str = "refs/bay-origin/tails";
+/// The names a bay origin keeps about itself: on its hosted remote ([`ORIGIN_TAILS`],
+/// [`RELAY_SERVED`]) and in its own store ([`ORIGIN_STRAY`]). Only the origin writes them.
+pub const ORIGIN_MARKS: &str = "refs/bay-origin/";
+/// G1073 (BACKLOG 505): `refs/bay-origin/relay` on a hosted remote: its bay origin applies the
+/// relay requests ([`RELAY`]) of a machine that cannot reach it (`crate::relay`). Every serve
+/// writes it, in any mode, while `bay.relay` is not `false`, so the machines write through the
+/// relay before the origin tails.
+pub const RELAY_SERVED: &str = "refs/bay-origin/relay";
+/// G1073 (BACKLOG 505 R2): `refs/bay-origin/stray/<oid>` in a bay origin: a value another writer
+/// wrote over a bay ref on the hosted remote, which the origin did not take, kept for a person to
+/// read. It is never sent to the hosted remote.
+pub const ORIGIN_STRAY: &str = "refs/bay-origin/stray/";
+/// G1073 (BACKLOG 505): `refs/bay-relay/<machine>/<id>` on a hosted remote: the relay request
+/// `id` of `machine`, a commit of the empty tree whose message lists the updates it asks for. It is
+/// outside `refs/bay/`, so no mirror, tail or sweep of bay's refs copies or deletes it (R4).
+pub const RELAY: &str = "refs/bay-relay/";
+/// G1073: `refs/bay-relay-done/<machine>/<id>`: the origin's answer to the request `id`.
+pub const RELAY_DONE: &str = "refs/bay-relay-done/";
+/// G1073: `refs/bay-relay-seen/`: a machine's local copy of what it reads of the relay.
+pub const RELAY_SEEN: &str = "refs/bay-relay-seen/";
+
+/// G1073: whether `name` is a relay name: a request, an answer, or a machine's copy of one.
+#[must_use]
+pub fn relay_name(name: &str) -> bool {
+    [RELAY, RELAY_DONE, RELAY_SEEN]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
 /// G1028: `refs/bay/origin/lag` on a bay origin that mirrors: how far its hosted remote's trunk
 /// lags its own, the record `bay host serve` keeps in its git directory, as the message of a
 /// commit of the empty tree (`crate::origin`). The tail never sends it to the hosted remote, and
@@ -228,7 +256,7 @@ pub fn inflight_ref(op_id: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bay_ref, operator_name};
+    use super::{bay_ref, operator_name, relay_name};
 
     #[test]
     fn operator_names_are_short_lower_case_and_have_no_slash() {
@@ -269,6 +297,17 @@ mod tests {
         assert!(bay_ref("refs/bay/archive/ff").is_err());
         // The census copy is local only.
         assert!(bay_ref("refs/bay/census/heads/ff").is_err());
+    }
+
+    #[test]
+    fn relay_names_are_the_three_relay_prefixes_only() {
+        assert!(relay_name("refs/bay-relay/laptop-a/0123abcd"));
+        assert!(relay_name("refs/bay-relay-done/laptop-a/0123abcd"));
+        assert!(relay_name("refs/bay-relay-seen/laptop-a/0123abcd"));
+        assert!(!relay_name("refs/bay-relayed/laptop-a/0123abcd"));
+        assert!(!relay_name("refs/bay-origin/relay"));
+        assert!(!relay_name("refs/bay/changes/abcd2345"));
+        assert!(!relay_name("refs/heads/main"));
     }
 
     #[test]

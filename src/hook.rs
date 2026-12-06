@@ -302,6 +302,8 @@ fn targets(
         update.name != trunk
             && !update.name.starts_with(crate::names::BAY)
             && !update.name.starts_with(crate::names::NOTES)
+            && !crate::names::relay_name(&update.name)
+            && !update.name.starts_with(crate::names::ORIGIN_MARKS)
     };
     if !updates.iter().any(|update| other(&update)) {
         return Ok(());

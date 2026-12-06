@@ -327,6 +327,9 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
     let trunk = (upstream.mode == Mode::Mirror).then(|| trunk_ref(git));
     let sent: Vec<Update> = updates(input)
         .into_iter()
+        // G1073 (BACKLOG 505 R4): an answer of the relay goes to the hosted remote only once the
+        // refs it answers are there (`crate::relay`).
+        .filter(|update| !names::relay_name(&update.name))
         .filter(|update| match upstream.mode {
             Mode::Through => true,
             Mode::Tail => !owned(&update.name),
@@ -1432,28 +1435,7 @@ fn enter_tail(git: &Git, dir: &Path, url: &str) -> Result<(), String> {
     }
     let hosted = listing(git, url, false)?;
     if !hosted.contains_key(names::ORIGIN_TAILS) {
-        let tree = git
-            .run_with(&["mktree"], &[], Some("".as_bytes()))
-            .map_err(|error| error.message())?;
-        let envs = [
-            ("GIT_AUTHOR_NAME", "bay origin"),
-            ("GIT_AUTHOR_EMAIL", "origin@bay.invalid"),
-            ("GIT_COMMITTER_NAME", "bay origin"),
-            ("GIT_COMMITTER_EMAIL", "origin@bay.invalid"),
-        ];
-        let mark = git
-            .run_with(
-                &[
-                    "commit-tree",
-                    &tree,
-                    "--no-gpg-sign",
-                    "-m",
-                    "bay origin tails",
-                ],
-                &envs,
-                None,
-            )
-            .map_err(|error| error.message())?;
+        let mark = mark_commit(git, "bay origin tails")?;
         let update = Update {
             name: names::ORIGIN_TAILS.to_owned(),
             old: String::new(),
@@ -1473,6 +1455,83 @@ fn enter_tail(git: &Git, dir: &Path, url: &str) -> Result<(), String> {
         .filter(|(name, _)| tailed(name))
         .collect();
     write_state(&dir.join(TAIL_STATE), &state)
+}
+
+/// A commit of the empty tree by `bay origin` with `message`: the value of a mark on the hosted
+/// remote.
+///
+/// # Errors
+///
+/// Git could not write the tree or the commit.
+fn mark_commit(git: &Git, message: &str) -> Result<String, String> {
+    let tree = git
+        .run_with(&["mktree"], &[], Some("".as_bytes()))
+        .map_err(|error| error.message())?;
+    let envs = [
+        ("GIT_AUTHOR_NAME", "bay origin"),
+        ("GIT_AUTHOR_EMAIL", "origin@bay.invalid"),
+        ("GIT_COMMITTER_NAME", "bay origin"),
+        ("GIT_COMMITTER_EMAIL", "origin@bay.invalid"),
+    ];
+    git.run_with(
+        &["commit-tree", tree.trim(), "--no-gpg-sign", "-m", message],
+        &envs,
+        None,
+    )
+    .map(|commit| commit.trim().to_owned())
+    .map_err(|error| error.message())
+}
+
+/// G1073 (BACKLOG 505 R3): keeps [`names::RELAY_SERVED`] on the hosted remote at `url` as `relay`
+/// says (`crate::relay::on`): created when it is missing, removed when the relay is off.
+/// `written` or `removed` when this call changed it, `None` when it already stood so.
+///
+/// # Errors
+///
+/// The hosted remote did not answer or did not take the change: a later round tries again.
+fn relay_mark(git: &Git, url: &str, relay: bool) -> Result<Option<&'static str>, String> {
+    if !relay {
+        let delete = format!(":{}", names::RELAY_SERVED);
+        let (code, out, err) = git
+            .run_status_for(&["push", "--porcelain", url, &delete], GIT_NETWORK_TIMEOUT)
+            .map_err(|error| error.message())?;
+        // A remote with no such ref says so: Git's client before it sends (`remote ref does not
+        // exist`), or the remote as it takes the delete (`deleting a non-existent ref`).
+        if err.contains("remote ref does not exist") || err.contains("deleting a non-existent ref")
+        {
+            return Ok(None);
+        }
+        if code == 0 {
+            return Ok(Some("removed"));
+        }
+        return Err(format!(
+            "the hosted remote did not remove {}: {}",
+            names::RELAY_SERVED,
+            if err.is_empty() { out } else { err }
+        ));
+    }
+    let update = Update {
+        name: names::RELAY_SERVED.to_owned(),
+        old: String::new(),
+        new: mark_commit(git, "bay origin relays")?,
+    };
+    let pushed = push(git, url, &[update], false, GIT_NETWORK_TIMEOUT)?;
+    if pushed.rejected.is_empty() {
+        return Ok(Some("written"));
+    }
+    // A create of a name the hosted remote holds is refused as stale: the mark stands.
+    if pushed
+        .rejected
+        .iter()
+        .all(|(_, why)| why.contains("stale info"))
+    {
+        return Ok(None);
+    }
+    Err(format!(
+        "the hosted remote did not take {}: {}",
+        names::RELAY_SERVED,
+        pushed.refusals()
+    ))
 }
 
 /// G1003: makes the tailing origin at `dir` the authority for its trunk too (`mirror` mode). It adds
@@ -1533,11 +1592,14 @@ struct Pass {
     /// BACKLOG 290: `written` or `removed`, when the pass wrote or removed
     /// [`names::ORIGIN_TAILS`] on the hosted remote.
     tails_mark: Option<&'static str>,
+    /// G1073: `written` or `removed`, when the pass wrote or removed [`names::RELAY_SERVED`].
+    relay_mark: Option<&'static str>,
 }
 
 impl Pass {
     fn quiet(&self) -> bool {
         self.tails_mark.is_none()
+            && self.relay_mark.is_none()
             && self
                 .mirrored
                 .as_ref()
@@ -1554,6 +1616,7 @@ impl Pass {
             "mode": upstream.mode.name(),
             "configured": upstream.configured.name(),
             "tails_mark": self.tails_mark,
+            "relay_mark": self.relay_mark,
             "mirrored": self.mirrored.as_ref().map(|m| json!({
                 "taken": m.taken,
                 "deleted": m.deleted,
@@ -1683,6 +1746,8 @@ fn seconds(git: &Git, key: &str, default: u64) -> Duration {
 struct Due {
     polled: Option<Instant>,
     swept: Option<Instant>,
+    /// G1073: whether the relay mark stands on the hosted remote, as the last round left it.
+    relay_mark: Option<bool>,
 }
 
 fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
@@ -1749,6 +1814,19 @@ fn serve_round(
     due: &mut Due,
     pass: &mut Pass,
 ) -> Result<(), String> {
+    // G1073 (BACKLOG 505 R3): every serve, in any mode, says on its hosted remote whether it
+    // applies relay requests, so the machines that cannot reach it write through it before it
+    // tails. A round that could not say it says it the next round.
+    let relay = crate::relay::on(git);
+    if due.relay_mark != Some(relay) {
+        match relay_mark(git, &upstream.url, relay) {
+            Ok(changed) => {
+                due.relay_mark = Some(relay);
+                pass.relay_mark = changed;
+            }
+            Err(why) => crate::stderr_line!("bay origin: {why}"),
+        }
+    }
     if upstream.mode == Mode::Through && upstream.configured != Mode::Through {
         enter_tail(git, path, &upstream.url)?;
         upstream.mode = Mode::Tail;

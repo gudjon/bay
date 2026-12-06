@@ -289,8 +289,10 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
         }
         let git = Git::new(&at);
         let judging = std::time::Instant::now();
-        let judged =
-            judge_trunk(&git, &input).and_then(|()| crate::hook::pre_receive(&git, &input));
+        // G1073 (BACKLOG 505 R4): on an origin, only its own serve writes relay names and marks.
+        let judged = crate::relay::judge_names(&git, &at, &input)
+            .and_then(|()| judge_trunk(&git, &input))
+            .and_then(|()| crate::hook::pre_receive(&git, &input));
         let judge = judging.elapsed();
         // 0.7.0: an origin sends a push its checks pass to its hosted remote before it takes it.
         let (judged, forward) = match judged {
