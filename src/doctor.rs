@@ -997,6 +997,30 @@ fn origin_row(git: &Git, dir: &Path, report: &mut Report) -> Result<(), String> 
             }
         }
     }
+    // G1073 (BACKLOG 505 R2): a value another writer put over a bay ref on the hosted remote,
+    // which the origin keeps, waits for a person.
+    let listed = git
+        .run(&[
+            "for-each-ref",
+            "--format=%(refname)",
+            crate::names::ORIGIN_STRAY,
+        ])
+        .map_err(|error| error.message())?;
+    let kept = listed.lines().filter(|line| !line.is_empty()).count();
+    if kept > 0 {
+        report.red(
+            Reason::UpstreamBehind,
+            Some("the origin keeps a value another writer put over a bay ref on the hosted remote"),
+        );
+        row["state"] = json!("red");
+        row["quarantined"] = json!(kept);
+        if row["recovery"].is_null() {
+            row["recovery"] = json!(format!(
+                "read each commit under {} in the origin, bring what is still wanted in through bay, then remove its ref (git update-ref -d <ref>)",
+                crate::names::ORIGIN_STRAY
+            ));
+        }
+    }
     report.rows.push(row);
     Ok(())
 }

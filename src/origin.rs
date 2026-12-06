@@ -961,6 +961,49 @@ fn write_state(path: &Path, state: &BTreeMap<String, String>) -> Result<(), Stri
         .map_err(|error| format!("bay origin: cannot write the tail state: {error}"))
 }
 
+/// G1073 (BACKLOG 505 R2): keeps in the origin each of `values`, which another writer put over a
+/// bay ref on the hosted remote, at [`names::ORIGIN_STRAY`]`<oid>`. The fetch asks for them by id,
+/// as [`mirror`] does. Nothing under that prefix is sent: it is outside [`OWNED`].
+///
+/// # Errors
+///
+/// The hosted remote did not send the values, or the origin did not keep them.
+fn quarantine(git: &Git, url: &str, values: &BTreeSet<&str>) -> Result<(), String> {
+    if values.is_empty() {
+        return Ok(());
+    }
+    let wanted = values.iter().fold(String::new(), |mut input, oid| {
+        input.push_str(oid);
+        input.push('\n');
+        input
+    });
+    git.run_bytes_for(
+        &[
+            "fetch",
+            "--stdin",
+            "--no-tags",
+            "--no-write-fetch-head",
+            url,
+        ],
+        &[],
+        Some(wanted.as_bytes()),
+        GIT_NETWORK_TIMEOUT,
+    )
+    .map_err(|error| format!("cannot fetch a stray to keep it: {}", error.message()))?;
+    let mut input = String::new();
+    for oid in values {
+        let _ = writeln!(input, "update {}{oid} {oid}", names::ORIGIN_STRAY);
+    }
+    git.run_bytes_for(
+        &["update-ref", "--stdin"],
+        &[],
+        Some(input.as_bytes()),
+        GIT_CALL_TIMEOUT,
+    )
+    .map_err(|error| format!("cannot keep a stray: {}", error.message()))?;
+    Ok(())
+}
+
 /// What a tail pass did.
 #[derive(Clone, Copy, Debug, Default)]
 struct Tailed {
@@ -969,6 +1012,9 @@ struct Tailed {
     /// Refs another writer had moved on the hosted remote: the origin's value goes next pass,
     /// except the trunk's in `mirror` mode, which is never written over.
     strays: usize,
+    /// G1073 (BACKLOG 505 R2): values of those strays the origin keeps at
+    /// [`names::ORIGIN_STRAY`]`<oid>` before the origin's value goes over them.
+    quarantined: usize,
     /// Refs the hosted remote refused for another reason, left for [`REFUSED_BACKOFF`].
     refused: usize,
     /// Refs whose value the hosted remote does not yet hold.
@@ -1168,8 +1214,8 @@ impl Tail {
     }
 
     /// Sends the hosted remote `due`, bay's refs, in batches, each by compare-and-swap. A ref
-    /// another writer moved there is a STRAY: the tail takes the hosted value into `state`, so
-    /// the origin's value goes next pass.
+    /// another writer moved there is a STRAY: the origin keeps the hosted value ([`quarantine`]),
+    /// then the tail takes it into `state`, so the origin's value goes next pass.
     ///
     /// # Errors
     ///
@@ -1210,19 +1256,39 @@ impl Tail {
             return Ok(());
         }
         let hosted = listing(git, url, false)?;
+        // G1073 (BACKLOG 505 R2): the origin keeps the value another writer put there before the
+        // tail state takes it, so the origin's value that goes over it next pass loses nothing. A
+        // value the origin holds is no stray: a push whose answer did not come took it.
+        let kept: BTreeSet<&str> = moved
+            .iter()
+            .filter_map(|name| {
+                hosted
+                    .get(name)
+                    .filter(|there| origin.get(name) != Some(*there))
+            })
+            .map(String::as_str)
+            .collect();
+        quarantine(git, url, &kept)?;
         for name in moved {
             let there = hosted.get(&name);
-            crate::stderr_line!(
-                "bay origin: STRAY {name}: the hosted remote holds {}, the origin {}; the origin's value goes next",
-                there.map_or("nothing", String::as_str),
-                origin.get(&name).map_or("nothing", String::as_str),
-            );
+            if there != origin.get(&name) {
+                crate::stderr_line!(
+                    "bay origin: STRAY {name}: the hosted remote holds {}, the origin {}; {}the origin's value goes next",
+                    there.map_or("nothing", String::as_str),
+                    origin.get(&name).map_or("nothing", String::as_str),
+                    there.map_or_else(String::new, |oid| format!(
+                        "it is kept at {}{oid}, and ",
+                        names::ORIGIN_STRAY
+                    )),
+                );
+                tailed.strays += 1;
+            }
             match there {
                 Some(oid) => state.insert(name, oid.clone()),
                 None => state.remove(&name),
             };
-            tailed.strays += 1;
         }
+        tailed.quarantined += kept.len();
         Ok(())
     }
 
@@ -1655,6 +1721,7 @@ impl Pass {
             "tailed": self.tailed.map(|t| json!({
                 "sent": t.sent,
                 "strays": t.strays,
+                "quarantined": t.quarantined,
                 "refused": t.refused,
                 "pending": t.pending,
                 "trunk_lag_s": t.trunk_lag_s,

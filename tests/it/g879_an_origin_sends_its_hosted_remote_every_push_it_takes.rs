@@ -5,8 +5,8 @@
 //! after the hosted remote took it: a ref that moved there refuses the push as stale and the
 //! origin takes the hosted remote's value, and `bay host serve` takes what other writers push to
 //! the hosted remote. In `tail` mode bay's refs go to the hosted remote after the origin takes
-//! them, main still goes first, and a ref another writer moved there is named a STRAY and
-//! written over. Once an origin tails it stays tailing.
+//! them, main still goes first, and a ref another writer moved there is named a STRAY, kept in
+//! the origin (G1073) and written over. Once an origin tails it stays tailing.
 
 // Each case runs shell scripts (the check adapter), so these run on Unix only.
 #![cfg(unix)]
@@ -291,9 +291,27 @@ fn a_tailing_origin_sends_bays_refs_after_it_takes_them_and_stays_tailing() {
     );
     let served = serve_once(&test_box, &origin);
     assert_eq!(served["detail"]["tailed"]["strays"], 1, "{served}");
+    // G1073 (BACKLOG 505 R2): the origin keeps the other writer's value before it writes over it,
+    // never sends what it keeps, and its doctor is red until a person removes it.
+    assert_eq!(served["detail"]["tailed"]["quarantined"], 1, "{served}");
+    let kept = format!("refs/bay-origin/stray/{theirs}");
+    assert_eq!(value(&test_box, &origin, &kept), Some(theirs.clone()));
     assert_eq!(value(&test_box, &hosted, "refs/bay/test/x"), Some(theirs));
     serve_once(&test_box, &origin);
     assert_eq!(value(&test_box, &hosted, "refs/bay/test/x"), Some(later));
+    assert_eq!(value(&test_box, &hosted, &kept), None);
+    let (code, doctor) = result_json(test_box.bay(&origin).arg("doctor"));
+    assert_ne!(code, 0, "{doctor}");
+    assert_eq!(doctor["reason"], "UPSTREAM_BEHIND", "{doctor}");
+    let origin_row = support::row(&doctor, "origin");
+    assert_eq!(origin_row["state"], "red", "{doctor}");
+    assert_eq!(origin_row["quarantined"], 1, "{doctor}");
+    test_box.git_bare(&origin, &["update-ref", "-d", &kept]);
+    let (_, doctor) = result_json(test_box.bay(&origin).arg("doctor"));
+    assert!(
+        support::row(&doctor, "origin")["quarantined"].is_null(),
+        "{doctor}"
+    );
 
     // The config says through again, and the origin still tails: the hosted remote may lag it.
     test_box.git_bare(&origin, &["config", "bay.upstreamMode", "through"]);

@@ -296,8 +296,10 @@ still waits while the origin sends it to the hosted remote; in `tail` mode only 
    the serve takes most strays first), run `git config bay.upstreamMode tail` in the origin. bay's
    refs then reach the hosted remote in the next pass after the origin takes them; main still goes to
    the hosted remote first. What is live on one machine (leases, live rows, runner records) stays on
-   the origin. A ref another writer moved there is logged `STRAY` and written over. An origin that
-   tails stays tailing: setting `through` again does not move it back.
+   the origin. A ref another writer moved there is logged `STRAY` and written over; the origin first
+   keeps that writer's value at `refs/bay-origin/stray/<oid>`, and `bay doctor` in the origin is red
+   (`UPSTREAM_BEHIND`) until a person brings in through bay what is still wanted and removes the ref.
+   An origin that tails stays tailing: setting `through` again does not move it back.
 6. Optional, when the hosted remote must never be on a merge's path: protect main on the hosted
    remote so that only the origin may push it, then run `git config bay.upstreamMode mirror` in an
    origin that tails. A merge then moves main on the origin alone, and the serve sends it to the hosted remote
