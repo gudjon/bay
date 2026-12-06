@@ -2,12 +2,14 @@
 //! outlived every `bay start`). Once a runner moved a change's chain into the shard index, the
 //! agent's store forgot the chain (G921), and a start found no change for the view, so it never
 //! judged the view. A start now reads a moved chain from the shard that keeps it: the view of a
-//! landed change that holds nothing newer goes, one that holds work stays, and a store that
-//! pruned the chain's commits judges the view from the record the shard keeps.
+//! landed change that holds nothing newer goes, one that holds work stays, and a store that never
+//! read the chain's last state (a listing reads no ended change) judges the view from the record
+//! the shard keeps.
 //!
 //! Guards to mutate: in `src/start.rs`, `ended_view` answering `None` for a chain it does not
 //! find (the moved change's view stays); `ended_view` answering `None` when the drafts of a
-//! moved chain cannot be read (the pruned chain's view stays); in `src/compact.rs`,
+//! moved chain cannot be read (the view of the chain the store never read to its end stays); in
+//! `src/compact.rs`,
 //! `kept_chain` answering `None` (both views stay).
 
 #![cfg(unix)]
@@ -134,8 +136,11 @@ fn a_start_releases_the_view_of_a_landed_change_whose_chain_moved_to_the_shards(
     let (kept, kept_view) = started(&test_box, &repo, "MOVED-2");
     landed(&test_box, at, &keys, (done.as_str(), done_view.as_path()));
     landed(&test_box, at, &keys, (kept.as_str(), kept_view.as_path()));
-    // AND the agent's store read both landings before they moved
-    let _ = test_box.bay_ok(&repo, &["status"]);
+    // AND the agent's store read each change by name before it moved, so it holds each chain's
+    // last state (a listing reads no ended change)
+    for id in [&done, &kept] {
+        let _ = test_box.bay_ok(&repo, &["status", id]);
+    }
     // AND, after its landing, work no draft holds in one view
     std::fs::write(kept_view.join("src/notes.txt"), "mine\n").unwrap();
     // AND both chains moved into the shards, and the agent's store forgot them
@@ -168,16 +173,17 @@ fn a_start_releases_the_view_of_a_landed_change_whose_chain_moved_to_the_shards(
 }
 
 #[test]
-fn a_store_that_pruned_a_moved_chain_judges_its_view_from_the_shards_record() {
+fn a_store_that_never_read_a_moved_chains_last_state_judges_its_view_from_the_shards_record() {
     let test_box = TestBox::new();
     let (host, repo, runner, keys) = host(&test_box, "[retention]\nref_budget = 1\n");
     let at = (host.as_path(), repo.as_path(), runner.as_path());
     // GIVEN a landed change whose chain moved into the shards, which the store forgot
-    let (done, done_view) = started(&test_box, &repo, "PRUNED-1");
+    let (done, done_view) = started(&test_box, &repo, "UNREAD-1");
     landed(&test_box, at, &keys, (done.as_str(), done_view.as_path()));
     let _ = test_box.bay_ok(&repo, &["status"]);
     moved(&test_box, at, &[done.as_str()]);
-    // AND the store holds the chain's commits no more: no ref reaches its head, and a prune ran
+    // AND the store never read the chain's last state, the landing a runner wrote: a listing
+    // reads no ended change, so the store lacks the head the shard names
     let opened = bay::repo::Repo::open(&repo).unwrap();
     let head = bay::compact::kept_chain(&opened.git, &done)
         .unwrap()
@@ -188,26 +194,11 @@ fn a_store_that_pruned_a_moved_chain_judges_its_view_from_the_shards_record() {
         .args(["cat-file", "-e", &head])
         .output()
         .unwrap();
-    assert!(present.status.success(), "the store never held {head}");
-    let reaching = test_box.git_ok(
-        &repo,
-        &["for-each-ref", "--format=%(refname)", "--contains", &head],
-    );
-    for name in reaching.lines() {
-        test_box.git_ok(&repo, &["update-ref", "-d", name]);
-    }
-    test_box.git_ok(&repo, &["reflog", "expire", "--expire=now", "--all"]);
-    test_box.git_ok(&repo, &["gc", "--prune=now", "--quiet"]);
-    let present = test_box
-        .git(&repo)
-        .args(["cat-file", "-e", &head])
-        .output()
-        .unwrap();
-    assert!(!present.status.success(), "the store still holds {head}");
+    assert!(!present.status.success(), "the store holds {head}");
     assert_eq!(on_disk(&done_view), (true, true));
 
     // WHEN the next change starts
-    let next = test_box.bay_ok(&repo, &["start", "PRUNED-NEXT", "--paths", "src/"]);
+    let next = test_box.bay_ok(&repo, &["start", "UNREAD-NEXT", "--paths", "src/"]);
 
     // THEN the view is judged from the record the shard keeps, holds nothing newer, and goes
     assert_eq!(on_disk(&done_view), (false, false), "{next}");
