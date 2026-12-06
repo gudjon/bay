@@ -311,6 +311,11 @@ pub struct ChangeRecord {
     /// start, never moved; absent in a record written before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<u64>,
+    /// G1070 (K2, `bay save --commit`): the change was made with no view. A land of it on a
+    /// machine that holds no view of it lands its latest draft, never a refusal for a view
+    /// that was never made.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub viewless: bool,
 }
 
 /// The branch made outside bay a change took in (`bay start --from`, G268): the ref as the

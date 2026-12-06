@@ -30,6 +30,11 @@
 //! checkout's edits, not the worktree's, and move a branch and files of a checkout the caller
 //! does not stand in. With `--paths` the edits are read from the checkout bay runs in, and no
 //! ref, index or file of any checkout is written, so that rule has nothing to protect there.
+//!
+//! `--commit <commit>` (G1070, K2) saves the edits one commit makes on its one parent, which is on
+//! main's history, read from Git: no checkout is read or moved, and the change has no view
+//! ([`save_commit`]). It is for a producer that makes its edits as commits, with no checkout of
+//! its own to save from.
 
 use std::path::{Path, PathBuf};
 
@@ -51,7 +56,12 @@ pub struct SaveRequest {
     pub message: Option<String>,
     /// `--paths` (B3): save only the edits under these paths, from the checkout bay runs in,
     /// which stays as it was. Empty: every edit of the main checkout, which moves to the landing.
+    /// With `commit`, they must cover every file the commit changes.
     pub paths: Vec<String>,
+    /// `--commit` (G1070): save the edits this commit makes on its one parent, read from Git.
+    pub commit: Option<String>,
+    /// With `commit`: wait for the landing (`true`), or answer once the change is in line.
+    pub wait: bool,
 }
 
 /// The checkout a save takes its edits from: the main checkout, or with `--paths` the checkout
@@ -111,7 +121,11 @@ pub fn save(dir: &Path, request: &SaveRequest) -> BayResult {
         Ok(repo) => repo,
         Err(error) => return error.into_result(),
     };
-    let mut result = save_in(dir, &repo, request).unwrap_or_else(BayResult::failed);
+    let saved = match &request.commit {
+        Some(commit) => save_commit(dir, &repo, request, commit),
+        None => save_in(dir, &repo, request),
+    };
+    let mut result = saved.unwrap_or_else(BayResult::failed);
     // G80: every result says which trunk it reflects, and when that trunk was fetched.
     result.freshness = result.freshness.or_else(|| repo.freshness());
     result
@@ -660,6 +674,7 @@ fn start_saved(
             commit: snapshot.to_owned(),
             message: message.to_owned(),
             checkout: checkout.to_owned(),
+            viewless: request.commit.is_some(),
         }),
         adopt: false,
     };
@@ -759,6 +774,222 @@ fn replace_draft(
                 .map_err(|error| error.message())?;
             Ok(None)
         }
+    }
+}
+
+/// G1070 (K2): `bay save <intent> --commit <commit>`. The edits the commit makes on its one
+/// parent land as one change. The parent is on main's history, so the commit merges onto main's
+/// tip as a checkout's snapshot does (`start::take_saved`), and a conflict is refused. The
+/// change declares the files the commit changes, or `--paths`, which must cover them. No
+/// checkout is read or moved, and the change has no view: its draft lands as it was made
+/// (`publish::land_with`). The intent's live change, adopted, takes the commit as its next
+/// draft. Without `wait` the answer is the change in line, with its id.
+fn save_commit(
+    dir: &Path,
+    repo: &Repo,
+    request: &SaveRequest,
+    commit: &str,
+) -> Result<BayResult, String> {
+    intent_named(request)?;
+    let (named, parent, trunk) = commit_on_main(repo, commit)?;
+    let changed = crate::check::changed_paths(&repo.git, &parent, &named)?;
+    if changed.is_empty() {
+        return Ok(BayResult::ok(json!({
+            "saved": changed,
+            "saved_commit": named,
+            "why": "nothing to save: the commit changes no file",
+        })));
+    }
+    if let Some(refused) = uncovered(&changed, &request.paths, None) {
+        return Ok(refused);
+    }
+    if let Some(mut done) = on_main_already(repo, &trunk, &named, &changed, &parent)? {
+        let detail = with_fields(
+            done.detail.take(),
+            &[
+                ("saved_commit", json!(named)),
+                (
+                    "why",
+                    json!("nothing to save: main already holds the commit's edits"),
+                ),
+            ],
+        );
+        return Ok(done.with_detail(detail));
+    }
+    let entries: Vec<Entry> = changed
+        .iter()
+        .map(|path| Entry {
+            path: path.clone(),
+            tracked: true,
+        })
+        .collect();
+    if let Some(refused) = take_locks(repo, &repo.work_root, &entries, None) {
+        return Ok(refused);
+    }
+    let message = commit_message(repo, request, &named)?;
+    let name = format!("the commit {named}");
+    let started = start_saved(dir, request, &changed, &named, (&message, &name));
+    if started.decision != Decision::Ok {
+        return Ok(untouched(started, &changed, &name));
+    }
+    let id = started.change.clone().ok_or("start returned no change")?;
+    if let Some(refused) = take_locks(repo, &repo.work_root, &entries, Some(&id)) {
+        return Ok(untouched(refused, &changed, &name));
+    }
+    let adopted = started
+        .detail
+        .as_ref()
+        .is_some_and(|detail| detail.get("adopted").is_some());
+    let given = if adopted {
+        match next_draft(repo, &id, (&named, &trunk), &changed, &message)? {
+            Ok(draft) => Some(draft),
+            Err(refused) => return Ok(untouched(refused, &changed, &name)),
+        }
+    } else {
+        None
+    };
+    let mut result = publish::land_with(
+        dir,
+        Some(&id),
+        request.wait,
+        None,
+        None,
+        None,
+        given.as_deref(),
+    );
+    let landed = result.decision == Decision::Landed;
+    if !landed && (request.wait || result.decision != Decision::Queued) {
+        return Ok(untouched(result, &changed, &name));
+    }
+    let on_main = result
+        .detail
+        .as_ref()
+        .and_then(|detail| detail["commit"].as_str())
+        .filter(|_| landed)
+        .map(str::to_owned);
+    let detail = with_fields(
+        result.detail.take(),
+        &[
+            ("saved", json!(changed)),
+            ("saved_commit", json!(named)),
+            ("change", json!(id)),
+            ("landed", json!(on_main)),
+        ],
+    );
+    Ok(result.with_detail(detail))
+}
+
+/// `--commit` (G1070): the commit `commit` names, its one parent, and main's tip, fetched now.
+/// A root commit, a merge, or a parent off main's history is refused: bay merges a commit's own
+/// edits only, onto main.
+fn commit_on_main(repo: &Repo, commit: &str) -> Result<(String, String, String), String> {
+    let git = &repo.git;
+    if commit.is_empty() || commit.starts_with('-') {
+        return Err(format!("--commit {commit:?} names no commit"));
+    }
+    let named = git
+        .run(&[
+            "rev-parse",
+            "--verify",
+            "-q",
+            &format!("{commit}^{{commit}}"),
+        ])
+        .map_err(|_| format!("--commit {commit} names no commit in this repository"))?;
+    let line = git
+        .run(&["rev-list", "--parents", "-n", "1", &named])
+        .map_err(|error| error.message())?;
+    let parents: Vec<&str> = line.split_whitespace().skip(1).collect();
+    let [parent] = parents.as_slice() else {
+        return Err(format!(
+            "--commit {named} has {} parents: bay saves the edits of a commit with one parent, \
+             on main's history",
+            parents.len()
+        ));
+    };
+    let trunk = repo.fetch_trunk().map_err(|error| error.message())?;
+    if !git.is_ancestor(parent, &trunk)? {
+        return Err(format!(
+            "--commit {named} stands on {parent}, which is not on the history of main {} \
+             ({trunk}): make the commit on main's history",
+            repo.trunk()
+        ));
+    }
+    Ok((named, (*parent).to_owned(), trunk))
+}
+
+/// G1070: the files of `changed` that `paths` do not cover, as the `PATHS_UNDECLARED` refusal,
+/// so a change declares every file it lands; `None` when they cover all (no paths, or `.`, is
+/// the whole tree). `change` names the change whose declared paths these are.
+fn uncovered(changed: &[String], paths: &[String], change: Option<&str>) -> Option<BayResult> {
+    let declared = start::declared_paths(paths.to_vec());
+    let outside: Vec<&String> = changed
+        .iter()
+        .filter(|path| {
+            !declared.is_empty() && !declared.iter().any(|outer| inputs::within(outer, path))
+        })
+        .collect();
+    if outside.is_empty() {
+        return None;
+    }
+    let refused = BayResult::blocked(Reason::PathsUndeclared).with_detail(json!({
+        "uncovered": outside,
+        "declared": declared,
+        "why": "the commit changes files the paths do not cover",
+        "recovery": "save it again with --paths covering them, or under another intent",
+    }));
+    Some(match change {
+        Some(id) => refused.with_change(id),
+        None => refused,
+    })
+}
+
+/// The first draft's message for `--commit`: `--message`, else the commit's own, else
+/// `bay save <intent>`.
+fn commit_message(repo: &Repo, request: &SaveRequest, commit: &str) -> Result<String, String> {
+    if let Some(message) = request.message.clone().filter(|m| !m.trim().is_empty()) {
+        return Ok(message);
+    }
+    let own = repo
+        .git
+        .run(&["show", "-s", "--format=%B", commit])
+        .map_err(|error| error.message())?;
+    Ok(if own.trim().is_empty() {
+        format!("bay save {}", request.intent)
+    } else {
+        own.trim().to_owned()
+    })
+}
+
+/// G1070: the intent's live change, adopted, takes the commit as its next draft: merged onto
+/// main's tip `trunk`, or onto the change's base when that is newer, and committed there with
+/// the save's message. `Err` is the refusal: the change's declared paths do not cover the
+/// commit's files, or the merge conflicts.
+fn next_draft(
+    repo: &Repo,
+    id: &str,
+    (commit, trunk): (&str, &str),
+    changed: &[String],
+    message: &str,
+) -> Result<Result<String, BayResult>, String> {
+    let (_, record) = Chain::new(&repo.git)
+        .read(id)
+        .map_err(|error| error.message())?;
+    let declared = inputs::paths(&record.declared_inputs);
+    if let Some(refused) = uncovered(changed, &declared, Some(id)) {
+        return Ok(Err(refused));
+    }
+    let onto = if repo.git.is_ancestor(trunk, &record.base)? {
+        record.base
+    } else {
+        trunk.to_owned()
+    };
+    match merge_onto(&repo.git, &onto, commit).map_err(|error| error.message())? {
+        Merge::Conflict(conflicts, _) => Ok(Err(BayResult::blocked(Reason::MergeConflict)
+            .with_change(id)
+            .with_detail(json!({"conflicts": conflicts, "trunk": onto})))),
+        Merge::Clean(tree) => commit_on(&repo.git, &tree, &onto, message)
+            .map(Ok)
+            .map_err(|error| error.message()),
     }
 }
 

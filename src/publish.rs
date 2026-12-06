@@ -269,13 +269,14 @@ fn carry(
 /// change landed with its batch opens the next change of the same intent from that revision,
 /// in this process under the author's own key, as `bay save` opens one from a checkout's edits,
 /// and merges it: the answer is that change's, naming the change it follows in
-/// `detail.follow_up`. `None` when `result` carries nothing ([`carry`]).
+/// `detail.follow_up`. `None` when `result` carries nothing ([`carry`]). A change made with no
+/// view (`viewless`, G1070) is followed by one made with none.
 fn follow_up(
     dir: &Path,
     id: &str,
     result: &mut BayResult,
-    wait: bool,
-    observe: Option<Duration>,
+    (wait, observe): (bool, Option<Duration>),
+    viewless: bool,
 ) -> Option<BayResult> {
     let carry = result.detail.as_mut()?.as_object_mut()?.remove("carry")?;
     let revision = carry["revision"].as_str()?.to_owned();
@@ -301,6 +302,7 @@ fn follow_up(
             commit: revision.clone(),
             message: format!("{intent}: the edits made after {id} was checked"),
             checkout: format!("{id}'s newer revision"),
+            viewless,
         }),
         adopt: false,
     };
@@ -311,8 +313,12 @@ fn follow_up(
     let (Decision::Ok, Some(next)) = (started.decision, started.change.clone()) else {
         return Some(started);
     };
-    let view = started.detail.as_ref()?["view"].as_str()?.to_owned();
-    let mut landed = land(Path::new(&view), Some(&next), wait, observe, None, None);
+    let at: std::path::PathBuf = if viewless {
+        dir.to_path_buf()
+    } else {
+        started.detail.as_ref()?["view"].as_str()?.into()
+    };
+    let mut landed = land(&at, Some(&next), wait, observe, None, None);
     if let Some(detail) = landed.detail.as_mut().and_then(|d| d.as_object_mut()) {
         detail.insert(
             "follow_up".to_owned(),
@@ -333,6 +339,21 @@ pub fn land(
     observe: Option<Duration>,
     abandon: Option<Option<&str>>,
     expedite: Option<&str>,
+) -> BayResult {
+    land_with(dir, change, wait, observe, abandon, expedite, None)
+}
+
+/// [`land`] of the draft `given` (G1070, K2's `bay save --commit`), made with no view: it stands
+/// for the view's freeze ([`given_draft`]). `None` is [`land`].
+#[must_use]
+pub fn land_with(
+    dir: &Path,
+    change: Option<&str>,
+    wait: bool,
+    observe: Option<Duration>,
+    abandon: Option<Option<&str>>,
+    expedite: Option<&str>,
+    given: Option<&str>,
 ) -> BayResult {
     // G776 (a fleet finding, 2026-11-17: `bay merge --wait=90` returned after 151 s, its watch
     // timed from after the fetch, the submit and the start of the run): `--wait=<s>` bounds the
@@ -375,10 +396,10 @@ pub fn land(
                 &step,
                 until.unwrap_or_else(Instant::now),
                 timeout,
-                expedite,
+                (expedite, given),
             ),
-            None if wait => wait_land(&repo, &id, &step, expedite),
-            None => submit_land(&repo, &id, &step, false, expedite),
+            None if wait => wait_land(&repo, &id, &step, (expedite, given)),
+            None => submit_land(&repo, &id, &step, false, (expedite, given)),
         };
         if result.as_ref().is_err_and(|why| why == CHAIN_MOVED) {
             continue;
@@ -388,7 +409,7 @@ pub fn land(
     let mut result = result.unwrap_or_else(BayResult::failed);
     // G754: an author's newer revision of a change an earlier revision merged goes in next.
     if abandon.is_none()
-        && let Some(next) = follow_up(dir, &id, &mut result, wait, observe)
+        && let Some(next) = follow_up(dir, &id, &mut result, (wait, observe), given.is_some())
     {
         return next;
     }
@@ -408,10 +429,10 @@ fn wait_land(
     repo: &Repo,
     id: &str,
     step: &Step,
-    expedite: Option<&str>,
+    (expedite, given): (Option<&str>, Option<&str>),
 ) -> Result<BayResult, String> {
     loop {
-        let result = submit_land(repo, id, step, true, expedite)?;
+        let result = submit_land(repo, id, step, true, (expedite, given))?;
         // G952: a landing main never took opens again on the author's land once its record is
         // old enough; the wait waits that out, then lands the change as a ready one.
         if let Some(left) = reopens_in(&result) {
@@ -436,7 +457,7 @@ fn wait_land(
             if !watch_until_done(repo, id, &op_id, watch + deadline) {
                 return Ok(still_running(repo, id, op_id, deadline, watch));
             }
-            return submit_land(repo, id, step, false, None)
+            return submit_land(repo, id, step, false, (None, given))
                 .map(|result| checked_elsewhere(repo, id, &op_id, result));
         }
         if !not_taken(&result) {
@@ -544,13 +565,13 @@ fn observe_land(
     step: &Step,
     until: Instant,
     timeout: Duration,
-    expedite: Option<&str>,
+    (expedite, given): (Option<&str>, Option<&str>),
 ) -> Result<BayResult, String> {
-    let mut submitted = submit_land(repo, id, step, false, expedite)?;
+    let mut submitted = submit_land(repo, id, step, false, (expedite, given))?;
     // G952: as in [`wait_land`], inside this command's bound.
     while let Some(left) = reopens_in(&submitted).filter(|left| Instant::now() + *left < until) {
         std::thread::sleep(left);
-        submitted = submit_land(repo, id, step, false, expedite)?;
+        submitted = submit_land(repo, id, step, false, (expedite, given))?;
     }
     if submitted.decision != Decision::Queued
         || submitted.waiting_for.as_deref() != Some("executor")
@@ -577,7 +598,7 @@ fn observe_land(
     let watch = Instant::now();
     if watch_until_done(repo, id, &op_id, until) {
         // The outcome is in the chain; reading it again returns the same result the run did.
-        return submit_land(repo, id, step, false, None)
+        return submit_land(repo, id, step, false, (None, given))
             .map(|result| checked_elsewhere(repo, id, &op_id, result));
     }
     Ok(still_running(repo, id, op_id, timeout, watch))
@@ -1638,14 +1659,15 @@ impl Drop for Ctx<'_> {
 }
 
 /// The agent's part of `land` (§ 9a): freeze, scan, and append the request. Returns at once
-/// with the operation id; with `wait` it also runs the executor's part inline.
+/// with the operation id; with `wait` it also runs the executor's part inline. A draft `given`
+/// (G1070) is the revision in place of the view's freeze ([`drafted`]).
 #[allow(clippy::too_many_lines)]
 fn submit_land(
     repo: &Repo,
     id: &str,
     step: &Step,
     wait: bool,
-    expedite: Option<&str>,
+    (expedite, given): (Option<&str>, Option<&str>),
 ) -> Result<BayResult, String> {
     let mut ctx = Ctx::load(repo, step, id)?;
     // G688: a change that ended with nothing to add (or behind a newer one) is refused in plain
@@ -1720,12 +1742,10 @@ fn submit_land(
     }
 
     step.set("freeze");
-    stand_on_view_base(&mut ctx, &trunk);
-    let revision = match freeze(&ctx)? {
+    let revision = match drafted(&mut ctx, &trunk, given)? {
         Ok(revision) => revision,
         Err(refusal) => return Ok(refusal),
     };
-    observe_inputs(&mut ctx)?;
     drop(held);
 
     if let Some(mut result) = scanned(&mut ctx, &trunk, &revision)? {
@@ -7949,6 +7969,78 @@ fn verify_request(ctx: &mut Ctx, op_id: &str) -> Result<Option<BayResult>, Strin
         .with_change(ctx.id.clone())
         .with_op(op_id),
     ))
+}
+
+/// The revision a land submits: the view frozen ([`freeze`]) on the base it stands on, with
+/// what it read recorded. G1070: for a change made with no view, the draft `given`, or with
+/// none given and no view of the change on this machine, its latest draft ([`given_draft`]).
+fn drafted(
+    ctx: &mut Ctx,
+    trunk: &str,
+    given: Option<&str>,
+) -> Result<Result<String, BayResult>, String> {
+    let given = match given {
+        Some(given) => Some(given.to_owned()),
+        None if ctx.record.viewless && !view::exists(&ctx.repo.view_path(&ctx.id)) => Some(
+            ctx.chain
+                .latest_draft(&ctx.id)
+                .map_err(|error| error.message())?,
+        ),
+        None => None,
+    };
+    if let Some(given) = given {
+        return given_draft(ctx, trunk, &given);
+    }
+    stand_on_view_base(ctx, trunk);
+    let revision = match freeze(ctx)? {
+        Ok(revision) => revision,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    observe_inputs(ctx)?;
+    Ok(Ok(revision))
+}
+
+/// G1070: a draft made with no view stands for the view's freeze. It stands on a commit of
+/// main's history at or past the change's base, which becomes the change's base, as a view's
+/// newer base does (G416). A draft that holds what the latest one holds, on the same base, is
+/// that one, so a retry names the same revision.
+fn given_draft(
+    ctx: &mut Ctx,
+    trunk: &str,
+    given: &str,
+) -> Result<Result<String, BayResult>, String> {
+    let repo = ctx.repo;
+    let git = &repo.git;
+    let parent = parent_of(git, given)?;
+    let on_main = match &parent {
+        Some(parent) => {
+            git.is_ancestor(parent, trunk)? && git.is_ancestor(&ctx.record.base, parent)?
+        }
+        None => false,
+    };
+    let Some(parent) = parent.filter(|_| on_main) else {
+        return Ok(Err(BayResult::failed(format!(
+            "the draft {given} does not stand on main's history at or past the base {} of \
+             change {}",
+            ctx.record.base, ctx.id
+        ))
+        .with_change(ctx.id.clone())));
+    };
+    let latest = ctx
+        .chain
+        .latest_draft(&ctx.id)
+        .map_err(|error| error.message())?;
+    let revision = if latest != given
+        && crate::change::same_draft(git, given, &latest).map_err(|error| error.message())?
+        && parent_of(git, &latest)?.as_deref() == Some(parent.as_str())
+    {
+        latest
+    } else {
+        given.to_owned()
+    };
+    ctx.record.base = parent;
+    ctx.record.viewless = true;
+    Ok(Ok(revision))
 }
 
 /// G416: the change stands on the base its view stands on, when that is newer than the one it

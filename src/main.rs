@@ -90,7 +90,8 @@ enum Command {
     /// Merge the edits made in the main checkout as one change: start, merge --wait, then move
     /// the checkout to the new tip of main. With --paths, only the edits under those paths, from
     /// any checkout (a linked worktree too), and the checkout stays as it was. Never in a view
-    /// (use merge there)
+    /// (use merge there). With --commit, the edits of one commit, read from Git: no checkout is
+    /// read or moved, and no view is made
     Save {
         /// What this work is, in a few words (or a card id)
         intent: String,
@@ -102,6 +103,15 @@ enum Command {
         /// files stay as they were. A path with no edit is refused
         #[arg(long, num_args = 1.., value_parser = bay::inputs::declared_path)]
         paths: Vec<String>,
+        /// Save the edits this commit makes on its one parent, which is on main's history: they
+        /// merge onto main's tip, and the change declares the files it changes (with --paths,
+        /// those must cover them). The intent's open change takes it as its next draft
+        #[arg(long, value_name = "COMMIT")]
+        commit: Option<String>,
+        /// With --commit: answer once the change is in line, with its id, instead of waiting for
+        /// it to merge
+        #[arg(long, requires = "commit")]
+        no_wait: bool,
     },
     /// The changes waiting for an approval this machine's approver (`bay.approverName`) can give,
     /// each with its candidate, paths and diff; with no approver set, every one, with who can
@@ -982,18 +992,25 @@ fn abandon(dir: &std::path::Path, change: Option<&str>, why: Option<&str>) -> Ba
 }
 
 /// `bay save`: the request its arguments make.
-fn save(
-    dir: &std::path::Path,
-    intent: String,
-    message: Option<String>,
-    paths: Vec<String>,
-) -> BayResult {
+fn save_change(dir: &std::path::Path, command: Command) -> BayResult {
+    let Command::Save {
+        intent,
+        message,
+        paths,
+        commit,
+        no_wait,
+    } = command
+    else {
+        unreachable!("save takes a save command")
+    };
     bay::save::save(
         dir,
         &bay::save::SaveRequest {
             intent,
             message,
             paths,
+            commit,
+            wait: !no_wait,
         },
     )
 }
@@ -1155,11 +1172,7 @@ fn main() -> ExitCode {
     }
     let result = match cli.command {
         start @ Command::Start { .. } => start_change(&cli.dir, start),
-        Command::Save {
-            intent,
-            message,
-            paths,
-        } => save(&cli.dir, intent, message, paths),
+        save @ Command::Save { .. } => save_change(&cli.dir, save),
         Command::Waiting => bay::approve::waiting(&cli.dir),
         approve @ (Command::Approve { .. } | Command::Reject { .. }) => {
             approve_change(&cli.dir, approve)

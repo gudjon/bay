@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.85
+
+- `bay save <intent> --commit <commit>` lands the edits one commit makes on its parent, with no view.
+- The parent is on main's history; the commit merges onto main's tip, and a conflict is refused.
+- No checkout is read or moved; the change declares the files the commit changes, or `--paths` covering them.
+- `--no-wait` answers once the change is in line, with its id.
+- The same intent's open change takes a new commit as its next draft.
+- `bay merge --wait <change>` lands such a change from any checkout, with no view.
+
 ## 0.7.84
 
 - An origin in `through` mode sends a compaction push to the hosted remote in two parts.

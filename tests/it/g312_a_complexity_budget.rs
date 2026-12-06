@@ -94,8 +94,12 @@ use support::TestBox;
 ///   or a review of one commit opened a change for a tree it never edited, and held a slot of the
 ///   live-change limit while it read; now one command writes that commit's tree read-only,
 ///   shared on the machine, with no change, and `--end` removes it.
+/// - 0.7.85, two flags (`save --commit`, its `--no-wait`, G1070): a producer that makes its
+///   edits as commits, with no checkout to save from, opened a change, copied each commit into
+///   its view and merged it; now one command lands the commit with no view, and `--no-wait`
+///   answers once it is in line.
 const COMMANDS: usize = 33;
-const FLAGS: usize = 106;
+const FLAGS: usize = 108;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,

@@ -69,6 +69,14 @@ pub struct Saved {
     pub message: String,
     /// How a refusal names the checkout: `the main checkout`, or the worktree and its path.
     pub checkout: String,
+    /// G1070 (K2, `bay save --commit`): the edits are a commit read from Git, and the change
+    /// has no view: its drafts are made and landed with none.
+    pub viewless: bool,
+}
+
+/// G1070: a save of a commit makes no view.
+fn viewless(request: &StartRequest) -> bool {
+    request.saved.as_ref().is_some_and(|saved| saved.viewless)
 }
 
 /// How long a start whose claim push met a held remote ref lock waits before it re-reads.
@@ -1845,6 +1853,7 @@ fn create(
         from: taken_in.and_then(|taken_in| taken_in.from.clone()),
         after: dedup(&request.after),
         started_at: Some(crate::live::unix_now()),
+        viewless: viewless(request),
     };
     let draft = taken_in.map_or(base, |taken_in| taken_in.draft.as_str());
     // § 8: the view is of `base`, so what the actor reads there is what it observed.
@@ -1900,26 +1909,39 @@ fn create(
     }
     // The claim is the remote's now; its local copy is created, never moved (G198).
     let _ = repo.git.run(&["update-ref", &intent_ref, &head, ""]);
-    let view = view::create(repo, &id, draft, &request.paths).map_err(|error| error.message())?;
-    Ok(Some(
-        BayResult::ok(json!({
-            "view": view.display().to_string(),
-            "base": base,
-            "paths": request.paths,
-            "inputs": request.inputs,
-            "observed_versions": record.observed_versions,
-            "intent": intent_ref,
-            "actor": record.actor,
-            "actor_source": record.actor_source,
-            "fixes": record.fixes,
-            "supersedes": record.supersedes,
-            "lane": record.lane,
-            "from": record.from,
-            "after": record.after,
-            "pushed": true,
-        }))
-        .with_change(id),
-    ))
+    let view = new_view(repo, &record, &id, draft, &request.paths)?;
+    let detail = json!({
+        "view": view,
+        "base": base,
+        "paths": request.paths,
+        "inputs": request.inputs,
+        "observed_versions": record.observed_versions,
+        "intent": intent_ref,
+        "actor": record.actor,
+        "actor_source": record.actor_source,
+        "fixes": record.fixes,
+        "supersedes": record.supersedes,
+        "lane": record.lane,
+        "from": record.from,
+        "after": record.after,
+        "pushed": true,
+    });
+    Ok(Some(BayResult::ok(detail).with_change(id)))
+}
+
+/// § 8: the view of a new change, made at `draft`; none for a viewless change (G1070).
+fn new_view(
+    repo: &Repo,
+    record: &ChangeRecord,
+    id: &str,
+    draft: &str,
+    paths: &[String],
+) -> Result<Option<String>, String> {
+    if record.viewless {
+        return Ok(None);
+    }
+    let view = view::create(repo, id, draft, paths).map_err(|error| error.message())?;
+    Ok(Some(view.display().to_string()))
 }
 
 /// G273: an adoption's `--after` adds the changes it names to the change's dependencies, in
@@ -1993,6 +2015,16 @@ fn adopt_or_refuse(
     let mut chain = Chain::new(&repo.git);
     let (mut head, mut record) = chain.read(change).map_err(|error| error.message())?;
     same_from(request, &record, change)?;
+    // G1070: a commit saved with no view never drafts a change a view of this machine holds:
+    // the view's next freeze would set its draft back.
+    if viewless(request) && view::exists(&repo.view_path(change)) {
+        return Ok(BayResult::failed(format!(
+            "change {change} of this intent has a view on this machine ({}): merge its edits \
+             there with bay merge, or save the commit under another intent",
+            repo.view_path(change).display()
+        ))
+        .with_change(change));
+    }
     // G273: a change never lands after itself.
     if let Some(why) = after_itself(repo, request, change) {
         return Err(why);
@@ -2103,21 +2135,25 @@ fn adopt_or_refuse(
     add_dependencies(repo, request, me, change, (&mut chain, &head), &mut record)?;
     let path = repo.view_path(change);
     // G520: an adoption takes this machine's view over too, and names the actor it was for.
+    // G1070: a save of a commit makes no view and takes none over; it lands its own draft.
     let mut view_adopted_from = None;
-    if view::exists(&path) {
-        view_adopted_from = view::take_over(repo, change, &me.name)?;
-    } else {
-        let draft = newest_draft(&chain, change)?;
-        view::create(
-            repo,
-            change,
-            &draft,
-            &inputs::paths(&record.declared_inputs),
-        )
-        .map_err(|error| error.message())?;
+    let with_view = !viewless(request);
+    if with_view {
+        if view::exists(&path) {
+            view_adopted_from = view::take_over(repo, change, &me.name)?;
+        } else {
+            let draft = newest_draft(&chain, change)?;
+            view::create(
+                repo,
+                change,
+                &draft,
+                &inputs::paths(&record.declared_inputs),
+            )
+            .map_err(|error| error.message())?;
+        }
     }
     let mut detail = json!({
-        "view": path.display().to_string(),
+        "view": with_view.then(|| path.display().to_string()),
         "adopted": previous != *me || view_adopted_from.is_some(),
         "adopted_from": previous,
         "view_adopted_from": view_adopted_from,

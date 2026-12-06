@@ -52,6 +52,7 @@ fn record(id: &str, base: &str) -> ChangeRecord {
         from: None,
         after: Vec::new(),
         started_at: None,
+        viewless: false,
     }
 }
 
