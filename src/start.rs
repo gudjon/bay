@@ -2056,6 +2056,21 @@ fn adopt_or_refuse(
                     "why": format!("its operation {} waits in the queue", op.op_id),
                     "recovery": format!("bay start {change} --adopt takes it over")})));
         }
+        // G1076 (BACKLOG 508; a fleet finding, 2026-12-06: a start by intent took over another
+        // actor's change once its chain was quiet for the takeover window, while that actor's
+        // view on this machine held a commit its chain did not record yet): work a view holds
+        // and no checkpoint records is no part of the chain's quiet. A start leaves a change
+        // whose view here holds such work to its actor at once; `--adopt` takes it over.
+        if !request.adopt
+            && let Some(why) = view_holds_work(repo, &chain, change, &me.name)
+        {
+            return Ok(BayResult::blocked(Reason::ChangeSuperseded)
+                .with_change(change)
+                .with_detail(json!({"held_by": record.actor,
+                    "held_by_source": record.actor_source,
+                    "why": why,
+                    "recovery": format!("bay start {change} --adopt takes it over")})));
+        }
         if let Some(why) = holder_works(repo, change, &remote, &record.actor.name)? {
             return Ok(BayResult::blocked(Reason::ChangeSuperseded)
                 .with_change(change)
@@ -2257,6 +2272,32 @@ fn live_holder(repo: &Repo, change: &str, me: &Actor) -> Result<Option<serde_jso
         })));
     }
     Ok(None)
+}
+
+/// G1076: why the view of `change` on this machine holds work that no checkpoint records (its
+/// files differ from the change's latest draft, or it holds untracked files) of another actor
+/// than `me`; `None` when there is no view here, the view is `me`'s, or it holds no such work.
+/// A view that cannot be read counts as holding work: no start takes edits it could not see.
+fn view_holds_work(repo: &Repo, chain: &Chain, change: &str, me: &str) -> Option<String> {
+    let path = repo.view_path(change);
+    if !view::exists(&path) {
+        return None;
+    }
+    let owner = view::actor(repo, change);
+    if owner.as_deref() == Some(me) {
+        return None;
+    }
+    let held = match chain.latest_draft(change) {
+        Ok(draft) => view::uncheckpointed(&path, &draft).unwrap_or(true),
+        Err(_) => true,
+    };
+    held.then(|| {
+        format!(
+            "its view on this machine ({}) holds work of {} that its chain does not record",
+            path.display(),
+            owner.as_deref().unwrap_or("its actor")
+        )
+    })
 }
 
 /// Watches the chain and the live refs for the takeover window (§ 4): a remote chain that
