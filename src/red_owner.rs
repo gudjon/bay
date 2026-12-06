@@ -55,6 +55,11 @@
 //! first failure, and the merges on the check's paths after it, up to that failure, are told as
 //! G634 tells a range (or that failure, when none was on its paths). The merge that changed the
 //! check stays the red's fix name ([`Red::fixes`]).
+//!
+//! G1077 (a fleet finding, 2026-12-06: a merge off the check's paths, the first failure after the
+//! merge that changed the check, was told to fix the red with its own change): with no merge on
+//! the check's paths after the change of the check, that change alone is told. The first failure
+//! is told only when the merge that changed the check has no change, so that someone hears of it.
 
 use std::collections::BTreeSet;
 
@@ -212,7 +217,8 @@ enum Owns {
     /// (G947): no run of the changed check passed before its first failure, at landing `failed`.
     Changed { failed: String },
     /// G1051: one of `among` merges on the check's paths after the merge that changed it, up to
-    /// its first failure; `among` is 0 when none was, and the change is that failure.
+    /// its first failure; `among` is 0 when none was and that merge has no change (G1077), and
+    /// the change is that failure.
     SinceChange { among: usize },
 }
 
@@ -292,6 +298,8 @@ fn changed_owners(
 /// G1051: the merge `added` that changed the check, told so with the first failure `failed`,
 /// then the marks of `after` (the landings after it up to `failed`) told as [`on_paths`] reads
 /// them. A mark of `added`'s own change is told once, as the merge that changed the check.
+/// G1077: with none of them on the check's paths, `added`'s change alone is told; the first
+/// failure is told only when `added` has no change to tell.
 fn changed_told<'m, 'c>(
     red: &Red,
     added: &'m Mark,
@@ -300,6 +308,14 @@ fn changed_told<'m, 'c>(
 ) -> Vec<(String, Owns)> {
     let (to_tell, among) = on_paths(red, after, failed);
     let changer = added.change.as_ref();
+    // G1077 (a fleet finding, 2026-12-06: a change off the check's paths, the first failure after
+    // a merge that changed the check, was told to fix the red the changer owned, so two seats
+    // were told to fix one red, the first with a fix that names its own change).
+    let to_tell = if among == 0 && changer.is_some() {
+        Vec::new()
+    } else {
+        to_tell
+    };
     changer
         .map(|change| {
             let failed = failed.landing.clone();
@@ -655,8 +671,8 @@ mod tests {
 
     /// G1051: after a merge that changed the check, that merge is told it changed it, with the
     /// first failure, and the merges on the check's paths after it are told as a range; with none
-    /// on its paths, the first failure alone, and 0. A mark of the changer's own change is not told
-    /// twice.
+    /// on its paths, the changer alone (G1077), or the first failure and 0 when the changer has no
+    /// change. A mark of the changer's own change is not told twice.
     #[test]
     fn a_change_of_the_check_is_told_apart_from_the_merges_after_it() {
         let red = Red {
@@ -687,9 +703,24 @@ mod tests {
                 ("c".to_owned(), Owns::SinceChange { among: 1 }),
             ]
         );
+        // G1077: none on the check's paths: the changer alone, unless it has no change.
         let off = [vec!["conf/b".to_owned()], vec!["docs/c.md".to_owned()]];
         let told = changed_told(&red, &added, after.iter().zip(&off), &after[1]);
-        assert_eq!(told[1], ("c".to_owned(), Owns::SinceChange { among: 0 }));
+        assert_eq!(
+            told,
+            vec![(
+                "a".to_owned(),
+                Owns::Changed {
+                    failed: "c".to_owned()
+                }
+            )]
+        );
+        let pushed = Mark {
+            landing: "a".to_owned(),
+            change: None,
+        };
+        let told = changed_told(&red, &pushed, after.iter().zip(&off), &after[1]);
+        assert_eq!(told, vec![("c".to_owned(), Owns::SinceChange { among: 0 })]);
         let same = Mark {
             landing: "b".to_owned(),
             change: Some("a".to_owned()),
