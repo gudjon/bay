@@ -770,6 +770,7 @@ fn release(repo: &Repo, id: &str, ended: &Ended) -> Result<bool, GitError> {
 /// [`release`] under the view's lock.
 fn release_held(repo: &Repo, id: &str, ended: &Ended) -> Result<bool, GitError> {
     let path = repo.view_path(id);
+    indexed(&path);
     match standing(repo, id, ended)? {
         Standing::Kept | Standing::HoldsNewerKept => return Ok(false),
         Standing::HoldsNewer => {
@@ -828,6 +829,22 @@ fn release_held(repo: &Repo, id: &str, ended: &Ended) -> Result<bool, GitError> 
     match std::fs::remove_file(journal_path(repo, id)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(GitError::Spawn(error)),
         _ => Ok(true),
+    }
+}
+
+/// G1081 (BACKLOG 512, a fleet finding, 2026-12-06: the view of an abandoned change stayed 27
+/// days after its end, 2.7 GB of a shared store: its first checkout was cut off before Git wrote
+/// its index, G636's case, so cleanup read each of its files as deleted and again as untracked,
+/// and its save, which copies the view's index, failed each day): gives the view at `path`, when
+/// it has no index, the index of its `HEAD`, so cleanup reads its files as they are. No file of
+/// the view is written. A view with an index, or one Git cannot read, is left as it is.
+fn indexed(path: &Path) {
+    let git = Git::new(path);
+    let Ok(index) = git.run(&["rev-parse", "--git-path", "index"]) else {
+        return;
+    };
+    if !path.join(index.trim()).exists() {
+        let _ = git.run(&["read-tree", "HEAD"]);
     }
 }
 
