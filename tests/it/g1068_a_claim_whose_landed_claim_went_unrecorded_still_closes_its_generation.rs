@@ -22,8 +22,12 @@ use support::{TestBox, TestKeys, check_files, passing_result, result_json};
 
 /// A change of intent `reference` merged on a host, then its claim recorded in its shard and
 /// both its claim and its landed claim gone from the host, past the hook, as G1068 found them:
-/// the host, the agent's store that made it, the keys, the claim and the landed claim.
-fn orphaned(test_box: &TestBox, reference: &str) -> (PathBuf, PathBuf, TestKeys, String, String) {
+/// the host, the agent's store that made it, the keys, the claim, the landed claim and the commit
+/// the landed claim named.
+fn orphaned(
+    test_box: &TestBox,
+    reference: &str,
+) -> (PathBuf, PathBuf, TestKeys, String, String, String) {
     let host = test_box.path().join("host.git");
     test_box.host_init(&host);
     let repo = test_box.repo_without_remote_any("repo");
@@ -60,7 +64,7 @@ fn orphaned(test_box: &TestBox, reference: &str) -> (PathBuf, PathBuf, TestKeys,
     for name in [&intent, &landed_intent] {
         test_box.git_bare(&host, &["update-ref", "-d", name]);
     }
-    (host, repo, keys, intent, landed_intent)
+    (host, repo, keys, intent, landed_intent, landed)
 }
 
 /// Deletes `name` from the store in `dir` when it holds it.
@@ -90,19 +94,13 @@ fn starts_the_next_generation(test_box: &TestBox, dir: &Path, reference: &str, i
 fn a_store_holding_only_the_landed_claim_starts_the_next_generation() {
     let test_box = TestBox::new();
     // GIVEN a claim recorded in its shard whose landed claim the host lost unrecorded
-    let (host, repo, keys, intent, landed_intent) = orphaned(&test_box, "ORPHAN-1");
-    // AND a store that holds its copy of the landed claim and not the claim's commit
+    let (host, _repo, keys, intent, landed_intent, landed) = orphaned(&test_box, "ORPHAN-1");
+    // AND a store that holds its copy of the landed claim and not the claim's commit, as a seat
+    // store that read the landed claim before the host lost it (the clone holds the trunk commit
+    // the landed claim names)
     let fresh = test_box.clone_of(&host, "fresh");
     test_box.use_keys(&fresh, &keys);
-    test_box.git_ok(
-        &fresh,
-        &[
-            "fetch",
-            "-q",
-            repo.to_str().unwrap(),
-            &format!("+{landed_intent}:{landed_intent}"),
-        ],
-    );
+    test_box.git_ok(&fresh, &["update-ref", &landed_intent, &landed]);
 
     // WHEN it starts the intent, THEN it claims the next generation
     starts_the_next_generation(&test_box, &fresh, "ORPHAN-1", &intent);
@@ -112,7 +110,7 @@ fn a_store_holding_only_the_landed_claim_starts_the_next_generation() {
 fn a_store_holding_only_the_claims_commit_starts_the_next_generation() {
     let test_box = TestBox::new();
     // GIVEN a claim recorded in its shard whose landed claim the host lost unrecorded
-    let (_host, repo, _keys, intent, landed_intent) = orphaned(&test_box, "ORPHAN-2");
+    let (_host, repo, _keys, intent, landed_intent, _landed) = orphaned(&test_box, "ORPHAN-2");
     // AND the store that made the change, holding neither the claim nor the landed claim but the
     // claim's commit, its chain's
     forget(&test_box, &repo, &intent);
