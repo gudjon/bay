@@ -5,6 +5,11 @@
 - `bay runner run --once --check <id>` is refused when the shell lacks a variable the check declares in `env`.
 - The refusal names each such variable. The check does not run, and no record is written.
 - Before, the check ran without the variable and wrote an infrastructure failure for main's tip.
+- A runner's idle pass closes a quiet open talk as `lapsed`; a later pass moves it into its shard.
+- A talk is quiet when its last entry and its reply time are both `[retention] talk_lapse_s` old (default two weeks).
+- One pass closes at most 50 talks of the runner's own shards; a refused close waits a day.
+- The host takes a lapsed close from any agent or runner key, only past the lapse, naming its state alone.
+- `talk_lapse_s = 0` closes no talk as lapsed.
 
 ## 0.7.85
 

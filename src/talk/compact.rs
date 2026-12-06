@@ -22,7 +22,10 @@ use crate::repo::Repo;
 
 /// The most talk tips one pass fetches and reads for the first time, so the first pass over a
 /// remote of many talks stays bounded; the passes after it read the rest.
-const UNSEEN_MAX: usize = 512;
+pub(crate) const UNSEEN_MAX: usize = 512;
+
+/// The state file that keeps what the passes read of each talk ([`Seen`]).
+pub(crate) const SEEN_FILE: &str = "compaction-talks";
 
 /// How long a closed talk stays on the remote after its tip was written: the retention window,
 /// and never less than [`super::replies::RECENT_S`], the time `bay talk` shows a closed talk
@@ -101,6 +104,31 @@ fn parse(text: &str) -> BTreeMap<String, Seen> {
             Some((name.to_owned(), seen))
         })
         .collect()
+}
+
+/// G1074 (BACKLOG 506): the open talks the state file `seen_file` holds at the tips `remote`
+/// lists whose last entry is `lapse` or more before `now` (`super::lapse::lapsed`, with no
+/// reply time read yet), oldest first: each name, its tip and that entry's time.
+pub(crate) fn quiet(
+    seen_file: &Path,
+    remote: &HashMap<String, String>,
+    lapse: u64,
+    now: u64,
+) -> Vec<(String, String, u64)> {
+    let seen = std::fs::read_to_string(seen_file)
+        .map(|text| parse(&text))
+        .unwrap_or_default();
+    let mut quiet: Vec<(String, String, u64)> = seen
+        .into_iter()
+        .filter(|(name, seen)| {
+            !seen.closed
+                && remote.get(name) == Some(&seen.tip)
+                && super::lapse::lapsed(seen.time, None, lapse, now)
+        })
+        .map(|(name, seen)| (name, seen.tip, seen.time))
+        .collect();
+    quiet.sort_by_key(|(_, _, time)| *time);
+    quiet
 }
 
 /// The state file's text for `seen` ([`parse`]).
@@ -206,10 +234,21 @@ fn read(git: &Git, talks: &[(String, String)]) -> Result<Vec<(String, Seen)>, St
 /// their commits and trees and no blob (`--filter=blob:none`); a full clone takes them whole, a
 /// talk's few small blobs, and is never made partial by a filter.
 fn fetch_tips(repo: &Repo, talks: &[(String, String)]) -> Result<(), String> {
+    let tips: Vec<String> = talks.iter().map(|(_, tip)| tip.clone()).collect();
+    fetch_objects(repo, &tips)
+}
+
+/// Each of `objects` (commits or blobs) this store lacks, fetched from its remote by its id in
+/// one fetch: a partial store takes a commit's trees with no blob, and a blob named by its id.
+///
+/// # Errors
+///
+/// A git fault, or the fetch failed.
+pub(crate) fn fetch_objects(repo: &Repo, objects: &[String]) -> Result<(), String> {
     let git = &repo.git;
     let mut wanted = String::new();
-    for (_, tip) in talks {
-        let _ = writeln!(wanted, "{tip}");
+    for object in objects {
+        let _ = writeln!(wanted, "{object}");
     }
     let checked = git
         .run_with(
@@ -243,7 +282,7 @@ fn fetch_tips(repo: &Repo, talks: &[(String, String)]) -> Result<(), String> {
     args.extend(["--stdin", repo.remote()]);
     git.run_with(&args, &[], Some(absent.as_bytes()))
         .map(|_| ())
-        .map_err(|error| format!("the talk tips cannot be fetched: {}", error.message()))
+        .map_err(|error| format!("the talk objects cannot be fetched: {}", error.message()))
 }
 
 /// G1034: talk `id` as its shard records it once a pass moved it off its ref; `None` when no

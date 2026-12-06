@@ -396,15 +396,20 @@ pub const MAX_RED_UNDO_AFTER_S: u64 = 30 * 86_400;
 /// The longest `[plugin.hold] timeout_s` (N-8): the hold adapter is asked before each publication.
 pub const MAX_HOLD_TIMEOUT_S: u64 = 120;
 
-/// How long a closed change keeps its drafts before the retention cut (§ 5), and the bay ref
-/// count past which an executor cuts the oldest ended changes and moves their refs into their
-/// shard indexes (§ 10a ref-growth budget, `crate::compact`).
+/// How long a closed change keeps its drafts before the retention cut (§ 5), the bay ref count
+/// past which an executor cuts the oldest ended changes and moves their refs into their shard
+/// indexes (§ 10a ref-growth budget, `crate::compact`), and how long an open talk stays quiet
+/// before it closes as `lapsed` (G1074, `crate::talk::lapse`).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Retention {
     pub window_s: Option<u64>,
     pub ref_budget: Option<u64>,
+    pub talk_lapse_s: Option<u64>,
 }
+
+/// G1074: an open talk's lapse when `[retention] talk_lapse_s` names none: two weeks.
+pub const DEFAULT_TALK_LAPSE_S: u64 = 14 * 24 * 3600;
 
 /// `[[lane]]` (NEW-4): a sandbox lane. `refs` are the ref names its work lives under, as the
 /// remote names them (`refs/heads/research/*`); each is a full ref name under `refs/`, outside
@@ -1214,6 +1219,17 @@ impl Config {
             .unwrap_or(crate::compact::DEFAULT_BUDGET)
     }
 
+    /// G1074 (BACKLOG 506): `[retention] talk_lapse_s`, how long past both its last entry and its
+    /// reply time an open talk closes as `lapsed` (`crate::talk::lapse`); by default
+    /// [`DEFAULT_TALK_LAPSE_S`]. 0 closes none.
+    #[must_use]
+    pub fn talk_lapse_s(&self) -> u64 {
+        self.retention
+            .as_ref()
+            .and_then(|retention| retention.talk_lapse_s)
+            .unwrap_or(DEFAULT_TALK_LAPSE_S)
+    }
+
     #[must_use]
     pub fn lease(&self) -> std::time::Duration {
         std::time::Duration::from_secs(
@@ -1886,14 +1902,19 @@ product = "claude"                 # leave this table out when the box does not 
     #[test]
     fn the_executor_and_retention_keys_built_features_use_are_read() {
         let config: Config = toml::from_str(
-            "[runner]\nlease_s = 5\nheartbeat_s = 2\n[retention]\nwindow_s = 0\nref_budget = 7\n",
+            "[runner]\nlease_s = 5\nheartbeat_s = 2\n[retention]\nwindow_s = 0\nref_budget = 7\ntalk_lapse_s = 9\n",
         )
         .unwrap();
         assert_eq!(config.lease().as_secs(), 5);
         assert_eq!(config.heartbeat().as_secs(), 2);
         assert_eq!(config.retention_window().as_secs(), 0);
         assert_eq!(config.ref_budget(), 7);
+        assert_eq!(config.talk_lapse_s(), 9);
         assert_eq!(Config::default().ref_budget(), 0);
+        assert_eq!(
+            Config::default().talk_lapse_s(),
+            super::DEFAULT_TALK_LAPSE_S
+        );
     }
 
     /// N-17: a candidate's checks run one after another by default, and at most

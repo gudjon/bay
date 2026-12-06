@@ -536,7 +536,7 @@ fn movable_talks(
         repo,
         remote,
         crate::talk::standing::reader_now(),
-        state_file(repo, "compaction-talks").as_deref(),
+        state_file(repo, crate::talk::compact::SEEN_FILE).as_deref(),
     ) {
         Ok(talks) => (talks, None),
         Err(error) => (Vec::new(), Some(format!("no talk moved: {error}"))),
@@ -849,7 +849,7 @@ fn lifted(kept: &[Timed], now: u64) -> bool {
 
 /// BACKLOG 366: the names `record` holds that the host refused to lock less than
 /// [`REFUSED_STANDS`] before `now`, each with the time it was refused.
-fn refused(record: &std::path::Path, now: u64) -> BTreeMap<String, u64> {
+pub(crate) fn refused(record: &std::path::Path, now: u64) -> BTreeMap<String, u64> {
     std::fs::read_to_string(record)
         .unwrap_or_default()
         .lines()
@@ -872,7 +872,7 @@ fn unlockable<'m>(refusal: &str, moved: &'m [(String, String)]) -> Vec<&'m str> 
 }
 
 /// BACKLOG 366: adds `names`, refused at `now`, to `record`, which keeps those that still stand.
-fn refuse(record: &std::path::Path, names: &[&str], now: u64) {
+pub(crate) fn refuse(record: &std::path::Path, names: &[&str], now: u64) {
     let mut kept = refused(record, now);
     for name in names {
         kept.insert((*name).to_owned(), now);
@@ -942,6 +942,25 @@ fn retired_presences(git: &Git, remote: &HashMap<String, String>, now: u64) -> H
         })
         .map(|((name, _), _)| name.clone())
         .collect()
+}
+
+/// The runners `remote` lists, `me` among them, each by its presence ref. G995 (BACKLOG 416): a
+/// presence a day past its runner's last pass owns no shard.
+fn listed_runners<'a>(git: &Git, remote: &'a HashMap<String, String>, me: &'a str) -> Vec<&'a str> {
+    let retired = retired_presences(git, remote, crate::presence::reader_now());
+    runners(
+        remote
+            .keys()
+            .map(String::as_str)
+            .filter(|name| !retired.contains(*name)),
+        me,
+    )
+}
+
+/// G1074: the shards `me`, a runner's presence ref, owns among the runners `remote` lists
+/// ([`owned`]), by shard number: each runner writes to the names of its own shards only.
+pub(crate) fn owned_by(git: &Git, remote: &HashMap<String, String>, me: &str) -> [bool; 256] {
+    owned(me, &listed_runners(git, remote, me))
 }
 
 /// BACKLOG 397: the runners whose presence refs `refs` names, and `me` (a presence ref too),
@@ -1059,7 +1078,7 @@ fn counted(marker: &std::path::Path, budget: u64, chains: usize) -> bool {
 }
 
 /// `name` in this store's own bay state, `<git-common-dir>/bay/<name>`.
-fn state_file(repo: &Repo, name: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn state_file(repo: &Repo, name: &str) -> Option<std::path::PathBuf> {
     repo.git
         .common_dir()
         .ok()
@@ -1070,7 +1089,7 @@ fn state_file(repo: &Repo, name: &str) -> Option<std::path::PathBuf> {
 /// compaction ([`run`]) and its budget's cut ([`to_cut`]) read.
 #[derive(Debug)]
 pub struct Over {
-    remote: HashMap<String, String>,
+    pub(crate) remote: HashMap<String, String>,
     budget: u64,
 }
 
@@ -1297,15 +1316,7 @@ pub fn run(
         .iter()
         .flat_map(|held| names_of(&held.id, &held.record))
         .collect();
-    // G995 (BACKLOG 416): a presence a day past its runner's last pass owns no shard.
-    let retired = retired_presences(&repo.git, remote, crate::presence::reader_now());
-    let listed_runners = runners(
-        remote
-            .keys()
-            .map(String::as_str)
-            .filter(|name| !retired.contains(*name)),
-        me,
-    );
+    let listed_runners = listed_runners(&repo.git, remote, me);
     let mine = owned(me, &listed_runners);
     let hold_over = lifted(&kept, now);
     let own = listed_movable(&cut, remote)

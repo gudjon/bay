@@ -1225,7 +1225,9 @@ fn pass(
     );
     let mut budget_cut = Vec::new();
     if let Some(over) = &over {
-        ran.extend(compaction(repo, &chains, over));
+        let keys = Keys::load(&repo.git);
+        ran.extend(compaction(repo, &keys, &chains, over));
+        ran.extend(lapse(repo, &keys, over));
         budget_cut =
             crate::compact::to_cut(over, &chains, &closed.within, &closed.due, || owed(repo));
     }
@@ -2825,8 +2827,12 @@ fn owed(repo: &Repo) -> Option<std::collections::BTreeSet<String>> {
 /// chains the pass read: whole shards in this runner's own order, its own first, once they fill a
 /// batch or its hold ends (BACKLOG 332, 353, 397).
 /// `None` when nothing moved; a failure is reported and the next pass tries again.
-fn compaction(repo: &Repo, chains: &[HeldChain], over: &crate::compact::Over) -> Option<Value> {
-    let keys = Keys::load(&repo.git);
+fn compaction(
+    repo: &Repo,
+    keys: &Keys,
+    chains: &[HeldChain],
+    over: &crate::compact::Over,
+) -> Option<Value> {
     let me = crate::presence::presence_ref(&keys.executor_name);
     match crate::compact::run(repo, (keys.executor.as_ref(), &me), chains, over) {
         Ok(None) => None,
@@ -2871,6 +2877,25 @@ fn compaction(repo: &Repo, chains: &[HeldChain], over: &crate::compact::Over) ->
         Err(error) => {
             crate::stderr_line!("bay runner: compaction: {error}");
             Some(json!({"compacted": null, "error": error}))
+        }
+    }
+}
+
+/// G1074 (BACKLOG 506): after the pass's compaction, the quiet open talks of the shards this
+/// runner owns close as `lapsed` (`crate::talk::lapse`), so a later pass moves them. `None`
+/// when none closed; a failure is reported and the next pass tries again.
+fn lapse(repo: &Repo, keys: &Keys, over: &crate::compact::Over) -> Option<Value> {
+    let me = crate::presence::presence_ref(&keys.executor_name);
+    let signer = (keys.executor.as_ref(), keys.executor_name.as_str());
+    match crate::talk::lapse::run(repo, signer, &me, &over.remote) {
+        Ok(closed) if closed.is_empty() => None,
+        Ok(closed) => {
+            crate::stderr_line!("bay runner: closed {} quiet talks as lapsed", closed.len());
+            Some(json!({"lapsed": closed}))
+        }
+        Err(error) => {
+            crate::stderr_line!("bay runner: lapse: {error}");
+            Some(json!({"lapsed": null, "error": error}))
         }
     }
 }

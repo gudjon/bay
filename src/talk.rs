@@ -56,6 +56,7 @@ mod backbrief;
 pub(crate) mod compact;
 mod judge;
 mod lander;
+pub(crate) mod lapse;
 mod open;
 pub mod poll;
 pub mod replies;

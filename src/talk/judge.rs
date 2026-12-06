@@ -26,16 +26,18 @@
 //! change (G148), or as `done` when the reliability talk's latest backbrief says `done` or
 //! `validated` with evidence that resolves to the close's `evidence`, a commit on this host's
 //! trunk (BACKLOG 240), or as `expired` when its ack's commit time is later than its `expires`
-//! (G52).
+//! (G52). A close as `lapsed` is the one entry not by `who`: any agent or runner key signs it,
+//! naming nothing but its state, once the talk's last entry and its reply time are both
+//! `[retention] talk_lapse_s` behind this host's clock (G1074).
 //! A closed talk takes nothing. A chain holds at most [`ENTRIES_MAX`] entries.
 
 use serde_json::Value;
 
 use super::{
-    ANSWERS, BAY_TALK_CLOCK_SKEW_S, BAY_TALK_MAX_BYTES, BAY_TALK_OPEN_MAX, ENTRIES_MAX, File,
-    Known, STATUS_WORDS, TALK_FILE, TALK_PREFIX, Talk, backlog, check_actors, check_body,
-    check_entry, entry_name, files, is_talk_id, open_findings, talk_ref, talks_matching,
-    talks_where, trailer_values,
+    ANSWERS, BAY_TALK_CLOCK_SKEW_S, BAY_TALK_MAX_BYTES, BAY_TALK_OPEN_MAX, ENTRIES_MAX,
+    ENTRY_COMMON, File, Known, STATUS_WORDS, TALK_FILE, TALK_PREFIX, Talk, backlog, check_actors,
+    check_body, check_entry, entry_name, files, is_talk_id, open_findings, talk_ref,
+    talks_matching, talks_where, trailer_values,
 };
 use crate::canonical::canonical;
 use crate::clock::unix_of;
@@ -461,6 +463,9 @@ impl Chain {
         let by_a_person = super::asks_a_person(&self.talk.body) || self.talk.party(actor);
         let classes: &[KeyClass] = if kind == "answer" && by_a_person {
             &[KeyClass::Agent, KeyClass::Approver, KeyClass::Registry]
+        } else if kind == "close" && entry["state"] == "lapsed" {
+            // G1074: a lapsed close stands on the talk's quiet, so a runner signs it too.
+            &[KeyClass::Agent, KeyClass::Runner]
         } else {
             &[KeyClass::Agent]
         };
@@ -884,6 +889,10 @@ fn close(
     entry: &Value,
     known: &Known,
 ) -> Result<(), String> {
+    // G1074: a lapsed close stands on the talk's quiet, whoever writes it.
+    if entry["state"] == "lapsed" {
+        return lapsed(push, talk, entry, known);
+    }
     if actor != talk.who {
         return Err(format!("only {} closes talk {}", talk.who, talk.id));
     }
@@ -930,6 +939,41 @@ fn close(
     let successor = Talk::read(push.git, &name, &tip)?;
     if successor.supersedes() != Some(talk.id.as_str()) {
         return Err(format!("talk {by} does not supersede {}", talk.id));
+    }
+    Ok(())
+}
+
+/// G1074 (BACKLOG 506): a `lapsed` close names nothing but its state, and closes a talk whose
+/// last entry and reply time (its latest backbrief's `follow_up`, else its own) are both this
+/// host's `[retention] talk_lapse_s` or more behind its clock (`super::lapse::lapsed`).
+fn lapsed(push: &Push, talk: &Talk, entry: &Value, known: &Known) -> Result<(), String> {
+    if let Some(field) = entry
+        .as_object()
+        .into_iter()
+        .flat_map(|map| map.keys())
+        .find(|key| key.as_str() != "state" && !ENTRY_COMMON.contains(&key.as_str()))
+    {
+        return Err(format!(
+            "a lapsed close names its state alone, not `{field}`"
+        ));
+    }
+    let lapse = super::lapse::host_lapse_s(push.git)?;
+    if lapse == 0 {
+        return Err(
+            "this host closes no talk as lapsed: its `[retention] talk_lapse_s` is 0".to_owned(),
+        );
+    }
+    let last = super::compact::tip_times(push.git, std::slice::from_ref(&talk.tip))?
+        .remove(&talk.tip)
+        .ok_or_else(|| format!("{} has no committer time", talk.tip))?;
+    let follow_up = talk.follow_up_known(push.git, known)?;
+    let follow_up = follow_up.as_deref().and_then(unix_of);
+    if !super::lapse::lapsed(last, follow_up, lapse, super::standing::reader_now()) {
+        return Err(format!(
+            "talk {} closes as lapsed only {} days after both its last entry and its reply time",
+            talk.id,
+            lapse / 86_400
+        ));
     }
     Ok(())
 }

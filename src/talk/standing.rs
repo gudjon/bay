@@ -163,7 +163,7 @@ fn preload(git: &Git, talks: &[Talk]) -> Result<(), String> {
 pub struct Followed {
     /// The talk's row, as [`rows`] lists it.
     pub row: Value,
-    /// How it closed (`answered`, `superseded` or `expired`); `None` while it is open. A
+    /// How it closed (`answered`, `superseded`, `expired` or `lapsed`); `None` while it is open. A
     /// discovery talk closed by its answer, with no close entry, closed as `answered`.
     pub closed: Option<String>,
     /// How many replies it holds: its backbriefs and answers.
