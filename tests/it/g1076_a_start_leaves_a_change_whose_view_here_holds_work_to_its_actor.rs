@@ -106,7 +106,10 @@ fn a_start_leaves_a_change_whose_view_here_holds_work_to_its_actor() {
     );
     assert_eq!(code, 0, "{adopted}");
     assert_eq!(adopted["detail"]["adopted"], true, "{adopted}");
-    assert!(view.join("src/v.rs").exists(), "the adoption lost the view's work");
+    assert!(
+        view.join("src/v.rs").exists(),
+        "the adoption lost the view's work"
+    );
 }
 
 #[test]
