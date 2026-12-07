@@ -1695,6 +1695,50 @@ impl Git {
         }
     }
 
+    /// G1085 (a fleet finding, 2026-12-07: once a fleet's origin tailed, the status reads of its
+    /// stores said no runner ran while seven did). A status sweep asks for bay's refs and each
+    /// promotion target in one fetch. A target is a branch the origin does not serve
+    /// ([`through_origin`]), so the whole sweep went to the hosted remote, whose copies of what a
+    /// tailing origin keeps to itself (presence, leases, live) stopped at the switch. The
+    /// refspecs of one fetch from `remote` split by where they go: those the store's origin
+    /// serves, then the rest, for the hosted remote. `None` when one call takes them all: the
+    /// store has no origin, its calls go past it now, or every refspec goes the same way.
+    ///
+    /// # Errors
+    ///
+    /// The store names an origin and its route cannot be found.
+    pub fn origin_split(
+        &self,
+        remote: &str,
+        refspecs: &[String],
+    ) -> Result<Option<(Vec<String>, Vec<String>)>, GitError> {
+        let routable = |spec: &String, trunk: Option<&str>| {
+            through_origin(&["fetch", remote, spec.as_str()], trunk)
+        };
+        // A call no trunk would route never asks for the store's route ([`Self::way_for`]).
+        if !refspecs.iter().any(|spec| routable(spec, None)) {
+            return Ok(None);
+        }
+        let Some(common) = self.store_dir() else {
+            return Ok(None);
+        };
+        let route = route_of(&common).map_err(|why| GitError::Failed {
+            args: format!("fetch {remote}"),
+            stderr: format!("bay origin: {why}"),
+        })?;
+        let Some(route) = route else {
+            return Ok(None);
+        };
+        if origin_down(&common).is_some() {
+            return Ok(None);
+        }
+        let (served, hosted): (Vec<String>, Vec<String>) = refspecs
+            .iter()
+            .cloned()
+            .partition(|spec| routable(spec, Some(&route.trunk)));
+        Ok((!served.is_empty() && !hosted.is_empty()).then_some((served, hosted)))
+    }
+
     /// BACKLOG 290: where a call `route` sent to an origin that never answered (`why`) goes
     /// instead, as the hosted remote's [`Markers`] say. G1073: while the origin serves the relay,
     /// this store's writes go by it and its reads go to the hosted remote. Else while the hosted

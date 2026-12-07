@@ -101,7 +101,8 @@ impl Swept {
 }
 
 /// Asks `remote` once for every ref `refspecs` name, pruned to what it holds: the objects of
-/// each ref that moved come, and no ref is written.
+/// each ref that moved come, and no ref is written. A store whose origin serves only some of
+/// them asks it for those and the hosted remote for the rest (G1085).
 ///
 /// # Errors
 ///
@@ -109,21 +110,37 @@ impl Swept {
 pub fn sweep(git: &Git, remote: &str, refspecs: &[String]) -> Result<Swept, GitError> {
     let unix = crate::live::unix_now();
     let at = crate::clock::rfc3339_of(unix);
-    let mut args = vec![
-        "fetch",
-        "--dry-run",
-        "--porcelain",
-        "--prune",
-        "--no-tags",
-        remote,
-    ];
-    args.extend(refspecs.iter().map(String::as_str));
-    let listed = git.run(&args)?;
-    Ok(Swept {
-        moves: parse(&listed),
-        at,
-        unix,
-    })
+    let ask = |refspecs: &[String]| -> Result<BTreeMap<String, Move>, GitError> {
+        let mut args = vec![
+            "fetch",
+            "--dry-run",
+            "--porcelain",
+            "--prune",
+            "--no-tags",
+            remote,
+        ];
+        args.extend(refspecs.iter().map(String::as_str));
+        git.run(&args).map(|listed| parse(&listed))
+    };
+    // G1085: the origin's share and the hosted remote's are asked side by side; each call prunes
+    // only the namespaces it names.
+    let moves = match git.origin_split(remote, refspecs)? {
+        None => ask(refspecs)?,
+        Some((served, hosted)) => {
+            let (from_origin, from_hosted) = std::thread::scope(|scope| {
+                let from_hosted = scope.spawn(|| ask(&hosted));
+                let from_origin = ask(&served);
+                let from_hosted = from_hosted
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                (from_origin, from_hosted)
+            });
+            let mut moves = from_origin?;
+            moves.extend(from_hosted?);
+            moves
+        }
+    };
+    Ok(Swept { moves, at, unix })
 }
 
 /// In a test build, the window `BAY_TEST_SWEPT_S` sets, in seconds after the sweep's end,
