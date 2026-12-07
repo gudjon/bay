@@ -882,6 +882,9 @@ impl GitError {
     }
 }
 
+/// [`Git::origin_split`]'s answer: the refspecs the store's origin serves, then the rest.
+pub type OriginSplit = (Vec<String>, Vec<String>);
+
 impl Git {
     #[must_use]
     pub fn new(dir: impl Into<PathBuf>) -> Self {
@@ -1711,7 +1714,7 @@ impl Git {
         &self,
         remote: &str,
         refspecs: &[String],
-    ) -> Result<Option<(Vec<String>, Vec<String>)>, GitError> {
+    ) -> Result<Option<OriginSplit>, GitError> {
         let routable = |spec: &String, trunk: Option<&str>| {
             through_origin(&["fetch", remote, spec.as_str()], trunk)
         };
