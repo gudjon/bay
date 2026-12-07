@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.92
+
+- A view's walk costs one request per directory, not per file: each listed entry carries its attributes.
+- The view reads a directory's file sizes in batches, and the kernel keeps each listing and link.
+- A read set names each entry a listing gave as present, whether or not the command looked it up.
+
 ## 0.7.91
 
 - A check stops when its author asks again for the change, or gives it up, while the check runs.
