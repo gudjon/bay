@@ -123,7 +123,8 @@ fn a_quiet_talk_whose_entry_no_remote_holds_stays_open_a_day_and_the_rest_close(
     let left_out: Vec<String> = passes
         .iter()
         .flat_map(|ran| ran["detail"]["ran"].as_array().into_iter().flatten())
-        .filter_map(|step| step.get("left_out"))
+        .filter(|step| step.get("lapsed").is_some())
+        .flat_map(|step| step["left_out"].as_array().into_iter().flatten())
         .map(Value::to_string)
         .collect();
     assert_eq!(left_out.len(), 1, "{passes:?}");
