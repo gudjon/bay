@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.89
+
+- Two runners of one remote no longer cut one change's chain: the runner that owns its shard cuts it.
+
 ## 0.7.88
 
 - Tail mode: the origin takes in a create or fast-forward another writer made on the hosted remote alone.
