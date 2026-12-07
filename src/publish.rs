@@ -1012,6 +1012,9 @@ struct Ctx<'a> {
     yielded: std::cell::Cell<bool>,
     /// G1048: the change of the head that check gave way to, which [`ahead_of_turn`] names.
     gave_way: std::cell::RefCell<Option<String>>,
+    /// G1086: the operation the remote's chain ended while it was checked ([`ChainWatch`]):
+    /// nothing of its checks is recorded, and it is not checked again ([`replaced_from`]).
+    replaced: std::cell::RefCell<Option<Replaced>>,
     /// G867: this visit's queue gate found a place ahead that another runner holds, whose lease
     /// names no batch yet ([`batch_behind`]): its wait ends at that runner's next beat.
     batch_unnamed: std::cell::Cell<bool>,
@@ -1090,6 +1093,7 @@ impl<'a> Ctx<'a> {
             other_checks: Vec::new(),
             yielded: std::cell::Cell::new(false),
             gave_way: std::cell::RefCell::new(None),
+            replaced: std::cell::RefCell::new(None),
             batch_unnamed: std::cell::Cell::new(false),
             unmarked: std::cell::RefCell::new(Vec::new()),
         })
@@ -3348,6 +3352,10 @@ fn batch(
     let id = throughput::batch_id(op_id, trunk)?;
     let Some((search, mut checks)) = search_batch(ctx, op_id, trunk, &policy, &members, &id)?
     else {
+        // G1086: a head the remote's chain ended claims no member, and its visit ends.
+        if let Some(ended) = replaced_from(ctx, op_id) {
+            return Ok(Some(ended));
+        }
         return taken_from(ctx, op_id, revision);
     };
     // G910: a head another runner took claims no member, and checks nothing more.
@@ -3370,7 +3378,8 @@ fn batch(
         (&mut checks, &mut stopped),
     )?
     else {
-        return Ok(None);
+        // G1086: a head the remote's chain ended ends its visit; any other goes on alone.
+        return Ok(replaced_from(ctx, op_id));
     };
     let landing = &members[..size];
     // G1032: a batch that lands names its rounds on its attempt (`batch.checks`), whose time its
@@ -4099,6 +4108,9 @@ fn bisect_batch(
             "stopped"
         } else if taken_over(ctx, op_id) {
             "taken"
+        } else if replaced_from(ctx, op_id).is_some() {
+            // G1086: nor one whose head the remote's chain ended.
+            "ended"
         } else if refusal
             .as_ref()
             .is_some_and(|refusal| refusal.reason == Some(Reason::CheckUnavailable))
@@ -4117,7 +4129,7 @@ fn bisect_batch(
                 "tree": tip.tree, "verdict": verdict, "ended": ended,
                 "seconds": started.elapsed().as_secs()}),
         );
-        if matches!(ended, "stopped" | "taken" | "unavailable") {
+        if matches!(ended, "stopped" | "taken" | "ended" | "unavailable") {
             return Ok(None);
         }
         if ended == "no_answer" {
@@ -4218,6 +4230,8 @@ fn join_or_cut<'a>(
         // G796: main's move stopped the cut batch's check.
         let cause = if ctx.stopped.borrow().is_some() {
             "main moved under the batch"
+        } else if replaced_from(ctx, op_id).is_some() {
+            "the remote's chain ended the head"
         } else {
             "the cut batch did not pass its check"
         };
@@ -5338,31 +5352,18 @@ impl HeadWatch {
 /// G796 (a fleet measurement, 2026-11-19: in one day 124 heads ran 5.5 h of checks on
 /// candidates main had already moved past, learning it only when the merging push was refused;
 /// one 4-minute check went on 224 s after a change that passed its head landed 28 s into it):
-/// one beat's look at main, while a candidate merged onto `trunk` is checked. One `ls-remote`
-/// of main; only once it moved, one fetch of main, which reads what the move changed. Then every
-/// check stops but those whose record a candidate on the new main carries ([`carried_across`]),
-/// and the new tip is returned. `None` while main stands, once the checks already stopped, or
-/// when the remote cannot be read.
+/// one beat's look at main, while a candidate merged onto `trunk` is checked. `tip` is main as
+/// the beat's one `ls-remote` lists it ([`list_remote`]); only once it moved, one fetch of main,
+/// which reads what the move changed. Then every check stops but those whose record a candidate
+/// on the new main carries ([`carried_across`]), and the new tip is returned. `None` while main
+/// stands, once the checks already stopped, or when the remote cannot be read.
 fn watch_main(
     ctx: &Ctx,
     (policy, reusing): (&policy::Policy, bool),
-    trunk: &str,
+    (trunk, tip): (&str, &str),
     halt: &check::Halt,
 ) -> Option<String> {
-    if halt.moved() {
-        return None;
-    }
-    let main = format!("refs/heads/{}", ctx.repo.trunk());
-    let listed = ctx
-        .repo
-        .git
-        .run(&["ls-remote", ctx.repo.remote(), &main])
-        .ok()?;
-    let tip = listed
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .find_map(|(tip, name)| (name == main).then_some(tip))?;
-    if tip == trunk {
+    if halt.moved() || tip == trunk {
         return None;
     }
     let now = ctx.repo.refetch_trunk().ok().filter(|now| now != trunk)?;
@@ -5380,6 +5381,147 @@ fn watch_main(
     };
     halt.stop_all_but(carried);
     Some(now)
+}
+
+/// One `ls-remote` of `refs`: each the remote holds, by name, with its tip; empty when the
+/// remote cannot be read.
+fn list_remote(ctx: &Ctx, refs: &[&str]) -> Vec<(String, String)> {
+    let mut args = vec!["ls-remote", ctx.repo.remote()];
+    args.extend(refs.iter().copied());
+    ctx.repo
+        .git
+        .run(&args)
+        .map(|listed| {
+            listed
+                .lines()
+                .filter_map(|line| line.split_once('\t'))
+                .map(|(tip, name)| (name.to_owned(), tip.to_owned()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The tip [`list_remote`] listed for `name`.
+fn tip_of<'a>(listed: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    listed
+        .iter()
+        .find(|(listed, _)| listed == name)
+        .map(|(_, tip)| tip.as_str())
+}
+
+/// G1086: an operation the remote's chain ended while it was checked ([`ChainWatch`]).
+struct Replaced {
+    op_id: String,
+    epoch: u64,
+    owner: Option<String>,
+}
+
+/// G1086 (a fleet reading, 2026-12-06: a runner checked an operation for 27 minutes after its
+/// author asked again and another runner took the new request; it built the old one again when
+/// main moved, held two of its machine's three check places while the new request was refused
+/// one, and learned only at its record's write, 39 minutes on, that the chain had moved): what
+/// the beats of a check read of its change's chain. When the remote's chain moved past the head
+/// this visit knows, its record there is read, once for each new tip. When that record ends the
+/// checked operation (its author asked again, or gave the change up), every check stops, nothing
+/// of them is recorded, and the visit ends as the remote's chain reads ([`replaced_from`]): the
+/// operation is not built again. A batch member its author revised is not ended: it lands its
+/// checked revision (G754, [`revised`]).
+struct ChainWatch {
+    /// The chain tip the last look read; at first the one this visit knows.
+    seen: String,
+    /// When a check ahead of its turn last looked: it looks each [`head_probe`], as it asks who
+    /// holds the line's head (G861). A head's check looks at each beat, in the one `ls-remote`
+    /// that reads main for [`watch_main`].
+    looked: Option<Instant>,
+}
+
+impl ChainWatch {
+    fn new(ctx: &Ctx) -> Self {
+        Self {
+            seen: ctx.pushed_head.clone().unwrap_or_else(|| ctx.head.clone()),
+            looked: None,
+        }
+    }
+
+    /// Whether this beat looks at the chain: each beat for a head's check, and each
+    /// [`head_probe`] for a check `ahead` of its turn.
+    fn due(&mut self, ahead: bool) -> bool {
+        if ahead && self.looked.is_some_and(|at| at.elapsed() < head_probe()) {
+            return false;
+        }
+        self.looked = Some(Instant::now());
+        true
+    }
+
+    /// The beat's look at `tip`, the remote's head of the chain: how the record there ended
+    /// `op_id`, once every check stopped; `None` while the operation stands.
+    fn look(&mut self, ctx: &Ctx, op_id: &str, tip: &str, halt: &check::Halt) -> Option<String> {
+        if tip == self.seen || tip == ctx.head || ctx.replaced.borrow().is_some() {
+            return None;
+        }
+        let (head, record) = remote_record_of(ctx)?;
+        self.seen = head;
+        let op = record.operations.iter().find(|op| op.op_id == op_id)?;
+        if op.state != OpState::Superseded
+            || (ctx.membership == Membership::Batch && revised(&record, op))
+        {
+            return None;
+        }
+        *ctx.replaced.borrow_mut() = Some(Replaced {
+            op_id: op_id.to_owned(),
+            epoch: op.epoch,
+            owner: op.owner.clone(),
+        });
+        halt.stop_all_but(Vec::new());
+        Some(
+            op.outcome
+                .clone()
+                .unwrap_or_else(|| "superseded".to_owned()),
+        )
+    }
+}
+
+/// G1086: the remote's head of this visit's chain and its record, fetched under this process's
+/// scratch, so the chain ref the visit writes stays where it is; `None` when the remote or the
+/// record cannot be read.
+fn remote_record_of(ctx: &Ctx) -> Option<(String, ChangeRecord)> {
+    let git = &ctx.repo.git;
+    let name = change_ref(&ctx.id);
+    let scratch = format!(
+        "{}watch-{}",
+        crate::scratch::own(crate::names::FETCH),
+        ctx.id
+    );
+    git.run(&[
+        "fetch",
+        "-q",
+        "--no-tags",
+        ctx.repo.remote(),
+        &format!("+{name}:{scratch}"),
+    ])
+    .ok()?;
+    let head = git.run(&["rev-parse", "--verify", &scratch]).ok();
+    if let Some(head) = &head {
+        let _ = git.run(&["update-ref", "-d", &scratch, head]);
+    }
+    let head = head?;
+    let record = Chain::new(git).record_at(&head).ok()?;
+    Some((head, record))
+}
+
+/// G1086: the result of a visit whose operation `op_id` the remote's chain ended while it was
+/// checked ([`ChainWatch`]), as [`still_owner`] reports one superseded; `None` while it stands.
+fn replaced_from(ctx: &Ctx, op_id: &str) -> Option<BayResult> {
+    let replaced = ctx.replaced.borrow();
+    let replaced = replaced
+        .as_ref()
+        .filter(|replaced| replaced.op_id == op_id)?;
+    Some(superseded(
+        &ctx.id,
+        op_id,
+        replaced.epoch,
+        replaced.owner.as_ref(),
+    ))
 }
 
 /// G796: the checks of `policy` whose record on a candidate a move of main changing `changed`
@@ -6517,7 +6659,8 @@ fn precheck(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Option<serde_json
 }
 
 /// G861: the verdict a check ahead of its turn observed, `ran`: none when it gave way to a free
-/// head (`yielded`) or no worker answered it, so nothing is recorded.
+/// head (`yielded`), no worker answered it, or the remote's chain ended its operation (G1086),
+/// so nothing is recorded.
 fn observed(
     (verdict, refusal): &(&'static str, Option<BayResult>),
     yielded: bool,
@@ -6525,7 +6668,10 @@ fn observed(
     let unanswered = refusal
         .as_ref()
         .is_some_and(|refusal| refusal.reason == Some(Reason::CheckUnavailable));
-    (!yielded && !unanswered).then_some(*verdict)
+    let ended = refusal
+        .as_ref()
+        .is_some_and(|refusal| refusal.state.as_deref() == Some("superseded"));
+    (!yielded && !unanswered && !ended).then_some(*verdict)
 }
 
 /// The `detail.precheck` a pass shows of `precheck`, a check ahead of its turn `on` a
@@ -6776,6 +6922,12 @@ fn screen(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Option<serde_json::
     op.prechecks
         .retain(|precheck| !(precheck.screen && precheck.at_ms == marked));
     let Some(verdict) = verdict else {
+        // G1086: an operation the remote's chain ended is written to no more.
+        if replaced_from(ctx, op_id).is_some() {
+            return Ok(Some(
+                json!({"on": "screen", "unchecked": "the remote's chain ended it"}),
+            ));
+        }
         // Nothing was observed: the mark is taken back, so a later pass screens it.
         ctx.save(&revision, None, &format!("took back the screen of {op_id}"))?;
         ctx.push_chain();
@@ -6941,6 +7093,12 @@ fn checked_ahead(
     let (verdict, refusal) = ran?;
     if ctx.yielded.take() {
         return Ok(json!({"on": "batch", "size": size, "unchecked": "it gave way to the head"}));
+    }
+    // G1086: nothing is recorded of an operation the remote's chain ended.
+    if replaced_from(ctx, op_id).is_some() {
+        return Ok(
+            json!({"on": "batch", "size": size, "unchecked": "the remote's chain ended it"}),
+        );
     }
     if refusal
         .as_ref()
@@ -9521,6 +9679,11 @@ fn build_and_check(
     if let Some(taken) = taken_from(ctx, op_id, revision)? {
         return Ok(Err(taken));
     }
+    // G1086: the remote's chain ended the operation while its candidate was checked (its author
+    // asked again, or gave the change up): nothing of it is persisted, and it is not built again.
+    if let Some(ended) = replaced_from(ctx, op_id) {
+        return Ok(Err(ended));
+    }
     // G796: main moved while the candidate was checked; nothing of it is persisted but its time
     // (G1032).
     if ctx.stopped.borrow().is_some()
@@ -10268,6 +10431,10 @@ fn run_policy(
     adapter_from: &str,
     inputs: &[String],
 ) -> Result<(&'static str, Option<BayResult>), String> {
+    // G1086: an operation the remote's chain ended while it was checked is checked no more.
+    if let Some(ended) = replaced_from(ctx, op_id) {
+        return Ok(("unknown", Some(ended)));
+    }
     let git = &ctx.repo.git;
     let base_tree = tree_of(git, trunk)?;
     // The checks' scratch is the repository's own, in bay's state directory, and hidden from
@@ -10344,6 +10511,9 @@ fn run_policy(
     let reusing = ctx.repo.config.evidence_reuse() && ctx.reuse_trusted(trunk) && inputs.is_empty();
     let moved_to: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
     let mut line = ctx.ahead_of_turn.then(|| HeadWatch::new(git, &ctx.id));
+    let mut chain = ChainWatch::new(ctx);
+    let main_ref = format!("refs/heads/{}", ctx.repo.trunk());
+    let chain_ref = change_ref(&ctx.id);
     let mut beat = || {
         heartbeat(ctx, op_id);
         let Some(halt) = &halt else {
@@ -10359,6 +10529,28 @@ fn run_policy(
             }
             return;
         }
+        // G1086: one `ls-remote` reads the change's chain and, for a head's check, main.
+        let mut refs = Vec::new();
+        if ctx.replaced.borrow().is_none() && chain.due(line.is_some()) {
+            refs.push(chain_ref.as_str());
+        }
+        let main_watched = line.is_none() && !halt.moved();
+        if main_watched {
+            refs.push(main_ref.as_str());
+        }
+        let listed = if refs.is_empty() {
+            Vec::new()
+        } else {
+            list_remote(ctx, &refs)
+        };
+        if let Some(tip) = tip_of(&listed, &chain_ref)
+            && let Some(ended) = chain.look(ctx, op_id, tip, halt)
+        {
+            crate::stderr_line!(
+                "bay runner: {op_id} {ended} while {candidate_id} was checked: its checks stop, and it is not built again"
+            );
+            return;
+        }
         if let Some(line) = line.as_mut() {
             if let Some(head) = line.gives_way(ctx.repo, halt) {
                 crate::stderr_line!(
@@ -10370,7 +10562,9 @@ fn run_policy(
             }
             return;
         }
-        if let Some(now) = watch_main(ctx, (policy, reusing), trunk, halt) {
+        if let Some(tip) = tip_of(&listed, &main_ref)
+            && let Some(now) = watch_main(ctx, (policy, reusing), (trunk, tip), halt)
+        {
             crate::stderr_line!(
                 "bay runner: {} main moved to {} while {candidate_id} was checked: its checks stop, and it is built again",
                 ctx.id,
@@ -10436,6 +10630,11 @@ fn run_policy(
             stopped: false,
         }
     };
+    // G1086: a check of an operation the remote's chain ended is no verdict: nothing of it is
+    // recorded, and the visit ends as the remote's chain reads.
+    if let Some(ended) = replaced_from(ctx, op_id) {
+        return Ok(("unknown", Some(ended)));
+    }
     // G861: a check that gave way to a head nobody runs is no verdict: nothing of it is recorded.
     // G910: nor is one another runner took over.
     if stopped && (ctx.yielded.get() || taken_over(ctx, op_id)) {
