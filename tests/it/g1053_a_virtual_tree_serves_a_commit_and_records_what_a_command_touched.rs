@@ -3,11 +3,14 @@
 //! read set of what the command found, looked up in vain, listed and read there. A view that
 //! fails answers 125 and names its fault: the command never runs, and its code is never the answer.
 //! G1087: with `--layer`, the command writes in the view as in a made tree, and its writes go to
-//! the layer, never the store.
+//! the layer, never the store. G1088: a listing gives each entry with its attributes, and the
+//! read set names each `present`.
 //!
 //! Guards to mutate: in `src/check/virtual_tree.rs` `Server::lookup`, the `absent` note (the
-//! read set loses `missing.txt`); in `Server::readdir`, the `listed` note (it loses `dir`); in
-//! `serve`, mount the view at the mount point when a layer is given (the writes are refused).
+//! read set loses `missing.txt`); in `Server::list`, the `listed` note (it loses `dir`) and the
+//! `present` note (it loses `dir/b.txt` and the wide files); in `Server::sizes`, pair a batch's
+//! sizes in the wrong order (the wide walk sees wrong sizes); in `serve`, mount the view at the
+//! mount point when a layer is given (the writes are refused).
 
 // FUSE in a user namespace is Linux's.
 #![cfg(target_os = "linux")]
@@ -114,8 +117,9 @@ fn a_command_reads_a_commit_through_the_view_and_its_read_set_names_what_it_touc
     assert_eq!(names(&record, "read"), ["a.txt"]);
     assert_eq!(names(&record, "listed"), ["dir"]);
     assert_eq!(names(&record, "absent"), ["missing.txt"]);
+    // (dir/b.txt: the listing of dir gave its attributes, G1088)
     let present = names(&record, "present");
-    for path in ["a.txt", "dir"] {
+    for path in ["a.txt", "dir", "dir/b.txt"] {
         assert!(present.iter().any(|seen| seen == path), "{path}: {record}");
     }
     assert!(
@@ -125,6 +129,60 @@ fn a_command_reads_a_commit_through_the_view_and_its_read_set_names_what_it_touc
     // AND no mount is left outside the command's namespace
     let table = std::fs::read_to_string("/proc/self/mountinfo").unwrap();
     assert!(!table.contains(&view.display().to_string()), "{table}");
+}
+
+/// G1088: a listing gives each entry with its attributes, their sizes read from the store in
+/// batches. A walk of a directory wider than a batch and than one listing's page sees each file
+/// with the size the commit gave it, and the read set names each file `present`.
+#[test]
+fn a_walk_of_a_wide_directory_sees_every_file_with_its_size() {
+    if !mounts() {
+        eprintln!("skipped: no /dev/fuse, or no user namespace");
+        return;
+    }
+    // GIVEN a trunk with a directory of 100 files, each of its own size
+    let test_box = TestBox::new();
+    let repo = test_box.repo_any("work");
+    let files: Vec<(String, String)> = (0..100)
+        .map(|i| (format!("wide/{i:03}-{}.txt", "x".repeat(40)), "y".repeat(i)))
+        .collect();
+    let seeded: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let commit = test_box.seed_trunk(&repo, &seeded);
+    let view = test_box.path().join("view");
+    std::fs::create_dir_all(&view).unwrap();
+    let set = test_box.path().join("read-set.json");
+    // WHEN a command walks the directory and prints each file's size
+    let script = format!(
+        "cd {}/wide && find . -type f -printf '%s %P\\n'",
+        view.display()
+    );
+    let out = run(&test_box, &repo, &commit, (&view, None), &set, &script);
+    // THEN it sees every file, each with its size in the commit
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut seen: Vec<&str> = stdout.lines().collect();
+    seen.sort_unstable();
+    let mut want: Vec<String> = files
+        .iter()
+        .map(|(path, text)| format!("{} {}", text.len(), &path["wide/".len()..]))
+        .collect();
+    want.sort_unstable();
+    assert_eq!(seen, want);
+    // AND the read set names the directory listed and each of its files present
+    let record = read_set(&set);
+    assert!(record["fault"].is_null(), "{record}");
+    assert!(
+        names(&record, "listed").iter().any(|seen| seen == "wide"),
+        "{record}"
+    );
+    let present = names(&record, "present");
+    for (path, _) in &files {
+        assert!(present.iter().any(|seen| seen == path), "{path}: {record}");
+    }
 }
 
 /// A check sandbox runs its command as another user of a nested user namespace, mapped back to

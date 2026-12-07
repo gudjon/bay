@@ -24,6 +24,13 @@
 //! directory when a lookup or a listing reaches it, a size when a lookup finds a file, the bytes
 //! when the file is opened. The store fetches nothing (`GIT_NO_LAZY_FETCH`).
 //!
+//! A walk costs one request a directory, not one an entry (G1088). A listing gives each entry
+//! with its attributes (READDIRPLUS), so the kernel asks no lookup of it, and the sizes of a
+//! directory's files are read from the store in batches. The read set names each entry a
+//! listing gave `present`: the command can use its attributes without asking again, so the set
+//! may hold more than the command used, never less. The kernel keeps each listing, the target
+//! of each link and the bytes of each opened file: the tree never changes.
+//!
 //! With a layer (`--layer <layer>`, G1087), the command writes in the view as it writes in a
 //! made tree. The view is mounted at `<layer>/view`, and the kernel's overlay at the mount point
 //! puts `<layer>/upper` over it ([`overlay`]): every write, delete and rename goes there, and
@@ -63,6 +70,18 @@ const MINOR: u32 = 31;
 const IN_HEADER: usize = 40;
 /// The kernel keeps an opened file's pages: its bytes never change.
 const FOPEN_KEEP_CACHE: u32 = 2;
+/// The kernel keeps a directory's listing, and [`FOPEN_KEEP_CACHE`] keeps it from one opening
+/// to the next: a second walk of the view asks the server for no listing.
+const FOPEN_CACHE_DIR: u32 = 8;
+/// INIT: each entry of a listing carries its attributes, as a lookup's answer does, so a walk
+/// that looks up each entry it lists asks the server no lookup.
+const FUSE_DO_READDIRPLUS: u32 = 1 << 13;
+/// INIT: the kernel keeps the target of a link: it never changes.
+const FUSE_CACHE_SYMLINKS: u32 = 1 << 23;
+/// The most sizes asked of the store before their answers are read. The requests of a batch
+/// (70 bytes each at most) and its answers (91 at most) each fit in one page, the least a pipe
+/// holds, so neither side waits on the other with a full pipe.
+const BATCH: usize = 32;
 
 const S_IFDIR: u32 = 0o040_000;
 const S_IFREG: u32 = 0o100_000;
@@ -103,6 +122,7 @@ mod op {
     pub const INTERRUPT: u32 = 36;
     pub const DESTROY: u32 = 38;
     pub const BATCH_FORGET: u32 = 42;
+    pub const READDIRPLUS: u32 = 44;
     /// The opcodes that write; the view answers each with `EROFS` (the mount is `ro` too).
     pub const WRITES: &[u32] = &[4, 6, 8, 9, 10, 11, 12, 13, 16, 21, 24, 35, 43, 45, 47, 51];
 }
@@ -443,6 +463,30 @@ impl Store {
         Ok(size)
     }
 
+    /// The sizes of blobs `oids`, in their order: every request in one write, then every
+    /// answer, so the batch costs one round trip. Each answer is read before the first fault is
+    /// answered, so the next answer starts where it should.
+    fn sizes(&mut self, oids: &[&str]) -> Result<Vec<u64>, String> {
+        let mut requests = String::with_capacity(oids.len() * 70);
+        for oid in oids {
+            let _ = writeln!(requests, "info {oid}");
+        }
+        self.input
+            .write_all(requests.as_bytes())
+            .and_then(|()| self.input.flush())
+            .map_err(|error| format!("git cat-file stopped: {error}"))?;
+        // Every answer is read before a fault is answered.
+        let answers: Vec<_> = oids.iter().map(|oid| self.answer(oid)).collect();
+        oids.iter()
+            .zip(answers)
+            .map(|(oid, answer)| -> Result<u64, String> {
+                let (found, size) = answer?;
+                expect(oid, &found, "blob")?;
+                Ok(size)
+            })
+            .collect()
+    }
+
     /// The bytes of `oid`, an object of type `kind`. The bytes are read whatever the type, so
     /// the next answer starts where it should.
     fn contents(&mut self, oid: &str, kind: &str) -> Result<Vec<u8>, String> {
@@ -464,6 +508,11 @@ impl Store {
         writeln!(self.input, "{command} {oid}")
             .and_then(|()| self.input.flush())
             .map_err(|error| format!("git cat-file stopped: {error}"))?;
+        self.answer(oid)
+    }
+
+    /// Reads the header line of the answer for `oid`: the object's type and size.
+    fn answer(&mut self, oid: &str) -> Result<(String, u64), String> {
         let mut line = String::new();
         self.output
             .read_line(&mut line)
@@ -547,7 +596,7 @@ struct Node {
     path: String,
     kind: Kind,
     oid: String,
-    /// A blob's size, read at the first lookup that finds it.
+    /// A blob's size, read at the first lookup that finds it or listing that gives it.
     size: Option<u64>,
     /// A directory's entries, by name, read at the first lookup or listing in it.
     children: Option<Vec<(Vec<u8>, u64)>>,
@@ -636,9 +685,11 @@ fn init(body: &[u8]) -> Reply {
         return Reply::Error(EPROTO);
     }
     let minor = minor.min(MINOR);
+    // The flags the view asks for, of those the kernel offers.
+    let flags = u32_at(body, 12).unwrap_or(0) & (FUSE_DO_READDIRPLUS | FUSE_CACHE_SYMLINKS);
     let mut out = Vec::with_capacity(64);
-    // major, minor, max_readahead (the kernel's), flags (none)
-    for value in [7, minor, readahead, 0_u32] {
+    // major, minor, max_readahead (the kernel's), flags
+    for value in [7, minor, readahead, flags] {
         out.extend(value.to_le_bytes());
     }
     // max_background and congestion_threshold: the kernel's own
@@ -654,9 +705,12 @@ fn init(body: &[u8]) -> Reply {
     Reply::Data(out)
 }
 
-/// `fuse_attr` (88 bytes): every time is the commit's, every entry the namespace root's.
+/// The size of `fuse_attr`.
+const ATTR: usize = 88;
+
+/// `fuse_attr` ([`ATTR`] bytes): every time is the commit's, every entry the namespace root's.
 fn attr(ino: u64, size: u64, kind: Kind, time: u64) -> Vec<u8> {
-    let mut out = Vec::with_capacity(88);
+    let mut out = Vec::with_capacity(ATTR);
     // ino, size, blocks, atime, mtime, ctime
     for value in [ino, size, size.div_ceil(512), time, time, time] {
         out.extend(value.to_le_bytes());
@@ -729,7 +783,8 @@ impl Server {
             op::READ => self.read(body),
             op::RELEASE => self.release(body),
             op::OPENDIR => self.opendir(nodeid),
-            op::READDIR => self.readdir(nodeid, body),
+            op::READDIR => self.list(nodeid, body, false),
+            op::READDIRPLUS => self.list(nodeid, body, true),
             op::STATFS => Reply::Data(self.statfs()),
             op::FLUSH | op::RELEASEDIR | op::DESTROY => Reply::Data(Vec::new()),
             op::FORGET | op::BATCH_FORGET | op::INTERRUPT => Reply::None,
@@ -948,11 +1003,16 @@ impl Server {
         if let Err(why) = self.load(index) {
             return self.fail(why);
         }
-        // fh 0, no flags, a pad
-        Reply::Data(vec![0; 16])
+        // fh 0, open_flags, a pad
+        let mut out = vec![0; 16];
+        out[8..12].copy_from_slice(&(FOPEN_CACHE_DIR | FOPEN_KEEP_CACHE).to_le_bytes());
+        Reply::Data(out)
     }
 
-    fn readdir(&mut self, ino: u64, body: &[u8]) -> Reply {
+    /// A listing (READDIR), or with `plus` a listing whose entries carry their attributes
+    /// (READDIRPLUS): the kernel then asks no lookup of them, so the read set names each entry
+    /// it gave `present`, as a lookup that found it would.
+    fn list(&mut self, ino: u64, body: &[u8], plus: bool) -> Reply {
         let (Some(offset), Some(size)) = (u64_at(body, 8), u32_at(body, 16)) else {
             return Reply::Error(EINVAL);
         };
@@ -965,39 +1025,94 @@ impl Server {
         if let Err(why) = self.load(index) {
             return self.fail(why);
         }
+        if plus && let Err(why) = self.sizes(index) {
+            return self.fail(why);
+        }
         let path = self.nodes[index].path.clone();
         note(&self.seen, |seen| {
             seen.listed.insert(path);
         });
         let node = &self.nodes[index];
+        // The dots carry no attributes (node 0): the kernel links neither.
         let dots = [
-            (b".".as_slice(), ino, DT_DIR),
-            (b"..".as_slice(), node.parent, DT_DIR),
+            (b".".as_slice(), ino, None),
+            (b"..".as_slice(), node.parent, None),
         ];
         let children = node.children.as_deref().unwrap_or_default();
-        let entries = dots.into_iter().chain(children.iter().map(|(name, child)| {
-            let kind = self
-                .index(*child)
-                .map_or(DT_REG, |at| self.nodes[at].kind.dirent());
-            (name.as_slice(), *child, kind)
-        }));
+        let entries = dots.into_iter().chain(
+            children
+                .iter()
+                .map(|(name, child)| (name.as_slice(), *child, self.index(*child))),
+        );
         let skip = usize::try_from(offset).unwrap_or(usize::MAX);
         let limit = usize::try_from(size).unwrap_or(usize::MAX);
+        // An entry: with `plus`, a `fuse_entry_out` (40 bytes and the attributes); then a
+        // `fuse_dirent`: ino, the offset of the next, namelen, type, the name padded to 8.
+        let head = if plus { 40 + ATTR } else { 0 };
         let mut out = Vec::new();
-        // Each `fuse_dirent`: ino, the offset of the next, namelen, type, the name padded to 8.
-        for (at, (name, child, kind)) in entries.enumerate().skip(skip) {
-            let whole = (24 + name.len()).next_multiple_of(8);
+        let mut given = Vec::new();
+        for (at, (name, child, found)) in entries.enumerate().skip(skip) {
+            let whole = (head + 24 + name.len()).next_multiple_of(8);
             if out.len() + whole > limit {
                 break;
+            }
+            let kind = found.map_or(DT_DIR, |entry| self.nodes[entry].kind.dirent());
+            if plus && let Some(at_node) = found {
+                let entry = &self.nodes[at_node];
+                let size = if entry.kind.is_dir() {
+                    Some(0)
+                } else {
+                    entry.size
+                };
+                let Some(size) = size else {
+                    let why = format!("{} has no size in a listing", entry.path);
+                    return self.fail(why);
+                };
+                // nodeid, generation, entry_valid, attr_valid, their nanoseconds
+                for value in [child, 0, VALID_S, VALID_S] {
+                    out.extend(value.to_le_bytes());
+                }
+                out.extend([0_u8; 8]);
+                out.extend(attr(child, size, entry.kind, self.time));
+                given.push(entry.path.clone());
+            } else {
+                // a dot, or a listing without attributes (`head` is then 0)
+                out.resize(out.len() + head, 0);
             }
             out.extend(child.to_le_bytes());
             out.extend(u64::try_from(at + 1).unwrap_or(u64::MAX).to_le_bytes());
             out.extend(u32::try_from(name.len()).unwrap_or(u32::MAX).to_le_bytes());
             out.extend(kind.to_le_bytes());
             out.extend_from_slice(name);
-            out.resize(out.len() + whole - 24 - name.len(), 0);
+            out.resize(out.len() + whole - head - 24 - name.len(), 0);
         }
+        note(&self.seen, |seen| seen.present.extend(given));
         Reply::Data(out)
+    }
+
+    /// Reads the size of each file of the directory at `index` that has none yet, [`BATCH`]
+    /// at a time: a listing with attributes needs them all, and one request a file costs a
+    /// round trip to the store each.
+    fn sizes(&mut self, index: usize) -> Result<(), String> {
+        let wanted: Vec<usize> = self.nodes[index]
+            .children
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|(_, child)| self.index(*child))
+            .filter(|&at| !self.nodes[at].kind.is_dir() && self.nodes[at].size.is_none())
+            .collect();
+        for batch in wanted.chunks(BATCH) {
+            let oids: Vec<&str> = batch
+                .iter()
+                .map(|&at| self.nodes[at].oid.as_str())
+                .collect();
+            let sizes = self.store.sizes(&oids)?;
+            for (&at, size) in batch.iter().zip(sizes) {
+                self.nodes[at].size = Some(size);
+            }
+        }
+        Ok(())
     }
 
     /// `fuse_kstatfs` (80 bytes): no free space, one file per node read so far.
@@ -1060,6 +1175,22 @@ mod tests {
             init(&[8_u32, 0, 0, 0].map(u32::to_le_bytes).concat()),
             Reply::Error(71)
         ));
+    }
+
+    /// G1088: INIT asks for listings with attributes and kept links, of what the kernel offers.
+    #[test]
+    fn init_asks_for_listings_with_attributes_only_when_the_kernel_offers_them() {
+        let flags = |offered: u32| {
+            let body = [7_u32, 31, 4096, offered].map(u32::to_le_bytes).concat();
+            let Reply::Data(out) = init(&body) else {
+                panic!("no answer")
+            };
+            out[12..16].to_vec()
+        };
+        let both: u32 = (1 << 13) | (1 << 23);
+        assert_eq!(flags(u32::MAX), both.to_le_bytes());
+        assert_eq!(flags(1 << 13), (1_u32 << 13).to_le_bytes());
+        assert_eq!(flags(0), 0_u32.to_le_bytes());
     }
 
     #[test]
