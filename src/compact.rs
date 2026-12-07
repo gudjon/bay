@@ -963,6 +963,31 @@ pub(crate) fn owned_by(git: &Git, remote: &HashMap<String, String>, me: &str) ->
     owned(me, &listed_runners(git, remote, me))
 }
 
+/// G1083 (BACKLOG 514): the shards `me`, a runner's presence ref, owns among the runners whose
+/// presence this store holds, as its pass fetched them ([`owned_by`]). A store that cannot list
+/// them reads `me` alone, which owns every shard.
+pub(crate) fn owned_here(git: &Git, me: &str) -> [bool; 256] {
+    let listed = git
+        .run(&[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            crate::presence::PRESENCE_PREFIX,
+        ])
+        .unwrap_or_default();
+    let held: HashMap<String, String> = listed
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(name, commit)| (name.to_owned(), commit.to_owned()))
+        .collect();
+    owned_by(git, &held, me)
+}
+
+/// G1083: whether the chain of change `id` is in one of the shards `owned` marks.
+#[must_use]
+pub fn chain_owned(owned: &[bool; 256], id: &str) -> bool {
+    owned[usize::from(shard(&format!("{CHANGES}{id}")))]
+}
+
 /// BACKLOG 397: the runners whose presence refs `refs` names, and `me` (a presence ref too),
 /// whose first pass may not have pushed its own yet.
 fn runners<'a>(refs: impl Iterator<Item = &'a str>, me: &'a str) -> Vec<&'a str> {

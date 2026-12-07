@@ -1252,7 +1252,22 @@ fn pass(
     let budget = budget_cut
         .iter()
         .map(|id| (id.as_str(), publish::Cut::Budget));
-    for (id, cut) in window.chain(budget) {
+    // G1083 (BACKLOG 514; a fleet finding, 2026-12-06: each runner of one remote made every due
+    // cut, and the host refused the push of the runner that came second, about 32 a day on one
+    // store): a pass makes the cuts of the changes whose chains are in the shards its runner owns
+    // (`crate::compact::owned_here`), as its compaction moves those shards' names. A runner a day
+    // past its last pass owns no shard (G995), so the runners that pass take its cuts.
+    let cuts: Vec<(&str, publish::Cut)> = window.chain(budget).collect();
+    let owned = if cuts.is_empty() {
+        [false; 256]
+    } else {
+        let me = crate::presence::presence_ref(&Keys::load(&repo.git).executor_name);
+        crate::compact::owned_here(&repo.git, &me)
+    };
+    let mine = cuts
+        .into_iter()
+        .filter(|(id, _)| crate::compact::chain_owned(&owned, id));
+    for (id, cut) in mine {
         if began.elapsed() >= bound {
             break;
         }
