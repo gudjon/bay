@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.90
+
+- A runner fetches the entries of a quiet talk its store lacks, then closes the talk.
+- A talk it still cannot close stays open a day, and the pass names it.
+- A status read through a tailing origin reads bay's refs from the origin, and target branches from the hosted remote.
+- So `bay status` and the session hook no longer say that no runner runs while one does.
+
 ## 0.7.89
 
 - Two runners of one remote no longer cut one change's chain: the runner that owns its shard cuts it.
