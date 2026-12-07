@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.91
+
+- A check stops when its author asks again for the change, or gives it up, while the check runs.
+- The runner records nothing of that check, and does not build the old operation again after main moves.
+- A batch member that its author revised still lands.
+
 ## 0.7.90
 
 - A runner fetches the entries of a quiet talk its store lacks, then closes the talk.
