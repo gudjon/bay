@@ -24,6 +24,13 @@
 //! directory when a lookup or a listing reaches it, a size when a lookup finds a file, the bytes
 //! when the file is opened. The store fetches nothing (`GIT_NO_LAZY_FETCH`).
 //!
+//! With a layer (`--layer <layer>`, G1087), the command writes in the view as it writes in a
+//! made tree. The view is mounted at `<layer>/view`, and the kernel's overlay at the mount point
+//! puts `<layer>/upper` over it ([`overlay`]): every write, delete and rename goes there, and
+//! none reaches the store. A check whose adapter makes its tree a Git repository (`git init`
+//! in it) runs on a view so. A file the command wrote is read from the layer, never the view, so
+//! the read set names only what the commit gave it. Without a layer, the view refuses every write.
+//!
 //! A fault of the view (the mount refused, an object the store lacks) is in the set, and the run
 //! answers [`VIEW_FAILED`], never the command's code: unknown is never a pass.
 
@@ -31,7 +38,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -101,20 +108,28 @@ mod op {
 }
 
 /// Runs `command` with the tree of `rev` (in the repository at `repo`) mounted read-only at
-/// `dir`, in a new user and mount namespace, and leaves its read set in `read_set`. Answers the
-/// command's exit code, or [`VIEW_FAILED`] when the view failed: the set then names the fault.
+/// `dir`, in a new user and mount namespace, and leaves its read set in `read_set`. With
+/// `layer`, the command's writes go to that directory ([`overlay`]). Answers the command's exit
+/// code, or [`VIEW_FAILED`] when the view failed: the set then names the fault.
 #[must_use]
-pub fn run(repo: &Path, rev: &str, dir: &Path, read_set: &Path, command: &[String]) -> u8 {
-    let (Ok(repo), Ok(dir), Ok(read_set)) = (
+pub fn run(
+    repo: &Path,
+    rev: &str,
+    (dir, layer): (&Path, Option<&Path>),
+    read_set: &Path,
+    command: &[String],
+) -> u8 {
+    let (Ok(repo), Ok(dir), Ok(layer), Ok(read_set)) = (
         std::path::absolute(repo),
         std::path::absolute(dir),
+        layer.map(std::path::absolute).transpose(),
         std::path::absolute(read_set),
     ) else {
         eprintln!("bay: virtual-tree: a path cannot be made absolute");
         return VIEW_FAILED;
     };
     let _ = std::fs::remove_file(&read_set);
-    let entered = enter(&repo, rev, &dir, &read_set, command);
+    let entered = enter(&repo, rev, (&dir, layer.as_deref()), &read_set, command);
     let record = std::fs::read_to_string(&read_set)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
@@ -148,13 +163,14 @@ pub fn run(repo: &Path, rev: &str, dir: &Path, read_set: &Path, command: &[Strin
 fn enter(
     repo: &Path,
     rev: &str,
-    dir: &Path,
+    (dir, layer): (&Path, Option<&Path>),
     read_set: &Path,
     command: &[String],
 ) -> Result<(), String> {
     let program = std::env::current_exe()
         .map_err(|error| format!("bay cannot name its own program: {error}"))?;
-    Command::new("unshare")
+    let mut inside = Command::new("unshare");
+    inside
         .args(["-Urm", "--propagation", "private"])
         .arg(program)
         .arg("-C")
@@ -163,7 +179,11 @@ fn enter(
         .arg(rev)
         .arg(dir)
         .arg("--read-set")
-        .arg(read_set)
+        .arg(read_set);
+    if let Some(layer) = layer {
+        inside.arg("--layer").arg(layer);
+    }
+    inside
         .arg("--inside")
         .arg("--")
         .args(command)
@@ -172,14 +192,27 @@ fn enter(
         .map_err(|error| format!("unshare could not start: {error}"))
 }
 
-/// Inside the namespaces [`run`] made: mounts the tree of `rev` at `dir`, serves it while
-/// `command` runs, and writes the read set. Answers the command's exit code (128 when a signal
-/// ended it), or [`VIEW_FAILED`] when the view failed.
+/// Inside the namespaces [`run`] made: mounts the tree of `rev` at `dir`, with `layer` over it
+/// when one is given, serves it while `command` runs, and writes the read set. Answers the
+/// command's exit code (128 when a signal ended it), or [`VIEW_FAILED`] when the view failed.
 #[must_use]
-pub fn serve(repo: &Path, rev: &str, dir: &Path, read_set: &Path, command: &[String]) -> u8 {
+pub fn serve(
+    repo: &Path,
+    rev: &str,
+    (dir, layer): (&Path, Option<&Path>),
+    read_set: &Path,
+    command: &[String],
+) -> u8 {
     let seen = Arc::new(Mutex::new(Seen::default()));
     let began = std::time::Instant::now();
-    let exit = match start(repo, rev, dir, &seen) {
+    let mounted = match layer {
+        Some(layer) => layers(layer).and_then(|dirs| {
+            start(repo, rev, &dirs[0], &seen)?;
+            overlay(&dirs, dir)
+        }),
+        None => start(repo, rev, dir, &seen),
+    };
+    let exit = match mounted {
         Ok(()) => {
             let ready = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
             note(&seen, |seen| seen.ready_ms = Some(ready));
@@ -287,6 +320,48 @@ fn start(repo: &Path, rev: &str, dir: &Path, seen: &Arc<Mutex<Seen>>) -> Result<
         .spawn(move || server.serve(&device))
         .map(drop)
         .map_err(|error| format!("the view's server could not start: {error}"))
+}
+
+/// The directories of `layer`, made: the view's mount point, the overlay's upper directory,
+/// which takes the command's writes, and its work directory, the kernel's.
+fn layers(layer: &Path) -> Result<[PathBuf; 3], String> {
+    let dirs = [layer.join("view"), layer.join("upper"), layer.join("work")];
+    for dir in &dirs {
+        std::fs::create_dir_all(dir)
+            .map_err(|error| format!("{} cannot be made: {error}", dir.display()))?;
+    }
+    Ok(dirs)
+}
+
+/// Mounts the kernel's overlay at `dir`: the view, mounted at `view`, under it, and `upper` over
+/// it, which takes every write, delete and rename (`work` is the kernel's). The overlay keeps
+/// its own marks in user xattrs, the kind a user namespace may write (Linux 5.11 or later). An
+/// option names each directory, so a path that holds a separator of the options is refused.
+fn overlay([view, upper, work]: &[PathBuf; 3], dir: &Path) -> Result<(), String> {
+    let mut options = String::new();
+    for (key, path) in [("lowerdir", view), ("upperdir", upper), ("workdir", work)] {
+        let text = path
+            .to_str()
+            .filter(|text| !text.contains([',', ':', '\\']))
+            .ok_or_else(|| format!("{} cannot be named in an overlay's options", path.display()))?;
+        let _ = write!(options, "{key}={text},");
+    }
+    options.push_str("userxattr");
+    let mounted = Command::new("mount")
+        .args(["-i", "-t", "overlay", "-o"])
+        .arg(options)
+        .arg("bayview")
+        .arg(dir)
+        .status()
+        .map_err(|error| format!("mount could not start: {error}"))?;
+    if mounted.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "mount refused the layer at {}: {mounted}",
+            dir.display()
+        ))
+    }
 }
 
 /// Runs the command to its end: its exit code, 128 when a signal ended it, 127 when it could

@@ -1,14 +1,17 @@
 //! G1065 (BACKLOG 449; S7 step 2, the virtual checkouts design of 2026-12-04): a box that names
-//! a check in `bay.viewShadow` runs it a second time after each real run, on a read-only view of
-//! the candidate that bay serves from the store (`bay virtual-tree`, G1053), and writes one line
+//! a check in `bay.viewShadow` runs it a second time after each real run, on a view of the
+//! candidate that bay serves from the store (`bay virtual-tree`, G1053), and writes one line
 //! that compares the two runs: verdicts, units, times, how long the view took to be ready and
 //! what the check read in it. The shadow decides nothing: the change lands on the real run's
-//! verdict, whatever the view's.
+//! verdict, whatever the view's. G1087: the check writes in its tree, as an adapter that makes
+//! the tree a Git repository does, and the view takes the write in a layer of the shadow's own.
 //!
 //! Guards to mutate: in `src/check.rs` `run_once`, drop the `view_shadow::start` call (no
 //! shadow line); in `run_one`, drop the `view.wrap` (the second run sees the empty mount point,
 //! and its units differ); in `src/check/virtual_tree.rs` `Kind::mode`, give a file its write bit
-//! back (the view's files are not the kept files an adapter trusts, and its units differ).
+//! back (the view's files are not the kept files an adapter trusts, and its units differ); in
+//! `src/check/view_shadow.rs` `View::wrap`, drop the `--layer` (the check cannot write in its
+//! tree, and the view's run fails).
 
 // FUSE in a user namespace, and `bwrap`, are Linux's.
 #![cfg(target_os = "linux")]
@@ -32,11 +35,12 @@ fn views() -> bool {
         && support::sandbox() == Some("bwrap")
 }
 
-/// Check-script shell that names what the check's tree holds in two units: `files-<id>`, the
-/// blob and path of each file, hashed, and `odd-<n>`, the count of its files that are writable
-/// or newer than the kept time the request names. Two runs on the same files that bay kept
-/// give the same units.
-const SEEN: &str = r#"scratch=$(mktemp -d)
+/// Check-script shell that first writes in the check's tree, and fails when it cannot, then
+/// names what the tree holds in two units: `files-<id>`, the blob and path of each file, hashed,
+/// and `odd-<n>`, the count of its files that are writable or newer than the kept time the
+/// request names. Two runs on the same files that bay kept give the same units.
+const SEEN: &str = r#": > .bay-wrote && rm .bay-wrote || exit 3
+scratch=$(mktemp -d)
 format=sha1; case "$req" in *'"tree":"'????????????????????????????????????????????????????????????????'"'*) format=sha256 ;; esac
 git init -q --bare --object-format="$format" "$scratch/g"
 files=$(find . -type f | sort | while read -r f; do printf '%s:%s,' "$(GIT_DIR="$scratch/g" git hash-object --no-filters "$f")" "${f#./}"; done)

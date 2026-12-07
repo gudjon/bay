@@ -2,9 +2,12 @@
 //! serves the tree of a commit read-only from the object store for one command, and writes the
 //! read set of what the command found, looked up in vain, listed and read there. A view that
 //! fails answers 125 and names its fault: the command never runs, and its code is never the answer.
+//! G1087: with `--layer`, the command writes in the view as in a made tree, and its writes go to
+//! the layer, never the store.
 //!
 //! Guards to mutate: in `src/check/virtual_tree.rs` `Server::lookup`, the `absent` note (the
-//! read set loses `missing.txt`); in `Server::readdir`, the `listed` note (it loses `dir`).
+//! read set loses `missing.txt`); in `Server::readdir`, the `listed` note (it loses `dir`); in
+//! `serve`, mount the view at the mount point when a layer is given (the writes are refused).
 
 // FUSE in a user namespace is Linux's.
 #![cfg(target_os = "linux")]
@@ -44,22 +47,24 @@ fn trunk(test_box: &TestBox) -> (PathBuf, String, PathBuf, PathBuf) {
     (repo, commit, view, test_box.path().join("read-set.json"))
 }
 
-/// `bay virtual-tree <rev> <view> --read-set <set> -- sh -c <script>`.
+/// `bay virtual-tree <rev> <view> --read-set <set> [--layer <layer>] -- sh -c <script>`.
 fn run(
     test_box: &TestBox,
     repo: &Path,
     rev: &str,
-    view: &Path,
+    (view, layer): (&Path, Option<&Path>),
     set: &Path,
     script: &str,
 ) -> Output {
-    test_box
-        .bay(repo)
-        .args(["virtual-tree", rev])
+    let mut bay = test_box.bay(repo);
+    bay.args(["virtual-tree", rev])
         .arg(view)
         .arg("--read-set")
-        .arg(set)
-        .args(["--", "sh", "-c", script])
+        .arg(set);
+    if let Some(layer) = layer {
+        bay.arg("--layer").arg(layer);
+    }
+    bay.args(["--", "sh", "-c", script])
         .timeout(Duration::from_secs(60))
         .output()
         .unwrap()
@@ -93,7 +98,7 @@ fn a_command_reads_a_commit_through_the_view_and_its_read_set_names_what_it_touc
         "cat {m}/a.txt; ls {m}/dir; test -e {m}/missing.txt || echo absent; \
          grep -c bayview /proc/self/mountinfo"
     );
-    let out = run(&test_box, &repo, &commit, &view, &set, &script);
+    let out = run(&test_box, &repo, &commit, (&view, None), &set, &script);
     // THEN it read the bytes of the commit, and saw one mount: its own
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
@@ -137,7 +142,7 @@ fn a_user_of_a_nested_namespace_mapped_back_to_the_caller_reads_the_view() {
     let m = view.display();
     let script =
         format!("bwrap --unshare-user --uid 4321 --gid 4321 --dev-bind / / cat {m}/dir/b.txt");
-    let out = run(&test_box, &repo, &commit, &view, &set, &script);
+    let out = run(&test_box, &repo, &commit, (&view, None), &set, &script);
     // THEN it read the bytes, and the read set names the file
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
@@ -145,6 +150,83 @@ fn a_user_of_a_nested_namespace_mapped_back_to_the_caller_reads_the_view() {
     let record = read_set(&set);
     assert!(record["fault"].is_null(), "{record}");
     assert_eq!(names(&record, "read"), ["dir/b.txt"]);
+}
+
+/// G1087: an adapter makes its tree a Git repository, writes in it and deletes from it. With a
+/// layer, the view takes each write as a made tree does, and keeps it in the layer.
+#[test]
+fn a_command_writes_in_a_layer_over_the_view_and_the_store_keeps_none_of_it() {
+    if !mounts() {
+        eprintln!("skipped: no /dev/fuse, or no user namespace");
+        return;
+    }
+    // GIVEN a trunk of three files, and a layer for the view's writes
+    let test_box = TestBox::new();
+    let (repo, commit, view, set) = trunk(&test_box);
+    let layer = test_box.path().join("layer");
+    // WHEN a command runs git init in the view, writes a file, deletes one and reads two
+    let m = view.display();
+    let script = format!(
+        "git init -q {m} && echo new > {m}/new.txt && rm -f {m}/dir/b.txt && cat {m}/new.txt {m}/a.txt \
+         && test ! -e {m}/dir/b.txt && echo deleted"
+    );
+    let out = run(
+        &test_box,
+        &repo,
+        &commit,
+        (&view, Some(&layer)),
+        &set,
+        &script,
+    );
+    // THEN each write was taken, and the command read its own file and the commit's
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "new\nalpha\ndeleted\n"
+    );
+    // AND the read set names the commit's file it read, and the names it made as absent there
+    let record = read_set(&set);
+    assert!(record["fault"].is_null(), "{record}");
+    let read = names(&record, "read");
+    assert!(read.iter().any(|path| path == "a.txt"), "{record}");
+    assert!(!read.iter().any(|path| path == "new.txt"), "{record}");
+    let absent = names(&record, "absent");
+    for path in [".git", "new.txt"] {
+        assert!(absent.iter().any(|seen| seen == path), "{path}: {record}");
+    }
+    // AND the writes are in the layer, and the store never had them
+    assert_eq!(
+        std::fs::read_to_string(layer.join("upper/new.txt")).unwrap(),
+        "new\n"
+    );
+    assert!(layer.join("upper/.git/HEAD").is_file());
+    let written = layer.join("upper/new.txt");
+    let oid = test_box.git_ok(&repo, &["hash-object", &written.display().to_string()]);
+    let held = test_box
+        .git(&repo)
+        .args(["cat-file", "-e", oid.trim()])
+        .output()
+        .unwrap();
+    assert!(!held.status.success(), "the store holds {oid}");
+    // AND no mount is left outside the command's namespace
+    let table = std::fs::read_to_string("/proc/self/mountinfo").unwrap();
+    assert!(!table.contains(&view.display().to_string()), "{table}");
+    // AND without a layer, the view refuses the same write
+    let refused = run(
+        &test_box,
+        &repo,
+        &commit,
+        (&view, None),
+        &set,
+        &format!("echo new > {m}/new.txt"),
+    );
+    assert_ne!(refused.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("Read-only file system"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
 }
 
 #[test]
@@ -155,7 +237,7 @@ fn a_view_that_cannot_be_served_answers_125_and_never_runs_the_command() {
     let marker = test_box.path().join("ran");
     // WHEN a command is run on a view of it
     let script = format!("touch {}", marker.display());
-    let out = run(&test_box, &repo, "nosuchrev", &view, &set, &script);
+    let out = run(&test_box, &repo, "nosuchrev", (&view, None), &set, &script);
     // THEN the answer is the view's fault, named on stderr and in the read set
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(125), "stderr: {stderr}");

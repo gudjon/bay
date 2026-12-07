@@ -284,6 +284,10 @@ enum Command {
         /// Where the read set is written
         #[arg(long)]
         read_set: PathBuf,
+        /// Where the command's writes go: a directory that holds the view and the layer over
+        /// it. Without it, the view refuses every write
+        #[arg(long)]
+        layer: Option<PathBuf>,
         /// Serve the view: bay's own call inside the namespaces it made
         #[arg(long, hide = true)]
         inside: bool,
@@ -955,13 +959,15 @@ fn own_exit(dir: &std::path::Path, command: Command) -> ExitCode {
             rev,
             mount,
             read_set,
+            layer,
             inside,
             command,
         } => {
+            let at = (mount.as_path(), layer.as_deref());
             let code = if inside {
-                bay::check::virtual_tree::serve(dir, &rev, &mount, &read_set, &command)
+                bay::check::virtual_tree::serve(dir, &rev, at, &read_set, &command)
             } else {
-                bay::check::virtual_tree::run(dir, &rev, &mount, &read_set, &command)
+                bay::check::virtual_tree::run(dir, &rev, at, &read_set, &command)
             };
             ExitCode::from(code)
         }

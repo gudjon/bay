@@ -1,8 +1,10 @@
 //! S7 step 2 (BACKLOG 449; the virtual checkouts design of 2026-12-04, its order item 2): the
 //! view shadow. A box names checks in `bay.viewShadow` ([`KEY`]), a comma list of check ids, in
 //! the Git config of the clone that runs them. After each run of such a check, bay runs it once
-//! more on a read-only view of the candidate ([`super::virtual_tree`]) in place of the tree it
-//! wrote, and writes one line to stderr (a runner's journal) that compares the two runs:
+//! more on a view of the candidate ([`super::virtual_tree`]) in place of the tree it wrote. The
+//! check writes in the view as in a made tree: its writes go to a layer in the shadow's scratch
+//! (G1087), which goes with the scratch. Then bay writes one line to stderr (a runner's journal)
+//! that compares the two runs:
 //!
 //! `bay: check <id> on <commit> view shadow: same|DIFFERS (verdict <real>/<view>; units <n>/<m>,
 //! <d> differ); ran <s>s / view <s>s; made <s>s, ready <ms> ms; read <r> listed <l> absent <a>
@@ -167,6 +169,8 @@ pub(super) struct View {
     repo: PathBuf,
     commit: String,
     mount: PathBuf,
+    /// Where the check's writes in the view go (G1087): in the shadow's scratch.
+    layer: PathBuf,
     read_set: PathBuf,
     /// The user and group the check runs as in the sandbox: the scratch's, as on a real run.
     owner: (u32, u32),
@@ -188,6 +192,8 @@ impl View {
             .arg(&self.mount)
             .arg("--read-set")
             .arg(&self.read_set)
+            .arg("--layer")
+            .arg(&self.layer)
             .arg("--")
             .arg(sandboxed.get_program())
             .args(["--unshare-user", "--uid"])
@@ -419,6 +425,7 @@ impl Shadow {
             repo: self.git_dir.clone(),
             commit: candidate.commit.to_owned(),
             mount: tree.clone(),
+            layer: self.dir.join("layer"),
             read_set: self.dir.join("read-set.json"),
             owner,
             time: commit_time(&git, candidate.commit),
@@ -606,6 +613,7 @@ mod tests {
             repo: PathBuf::from("/repo"),
             commit: "c0ffee".to_owned(),
             mount: PathBuf::from("/scratch/candidate"),
+            layer: PathBuf::from("/scratch/layer"),
             read_set: PathBuf::from("/scratch/read-set.json"),
             owner: (1000, 1001),
             time: 7,
@@ -628,6 +636,8 @@ mod tests {
                 "/scratch/candidate",
                 "--read-set",
                 "/scratch/read-set.json",
+                "--layer",
+                "/scratch/layer",
                 "--",
                 "/usr/bin/bwrap",
                 "--unshare-user",
