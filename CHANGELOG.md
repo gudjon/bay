@@ -6,6 +6,9 @@
 - The runner records nothing of that check, and does not build the old operation again after main moves.
 - A batch member that its author revised still lands.
 - When its author asks again, a queue head keeps its place for the new request.
+- A check that `bay.viewShadow` names can now write in its tree on the view, as in a made tree.
+- Its writes go to a layer in the shadow's own scratch, never to the store.
+- `bay virtual-tree --layer <dir>` takes the command's writes; without it, the view refuses them.
 
 ## 0.7.90
 
