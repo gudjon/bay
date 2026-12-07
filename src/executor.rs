@@ -2903,15 +2903,27 @@ fn compaction(
 
 /// G1074 (BACKLOG 506): after the pass's compaction, the quiet open talks of the shards this
 /// runner owns close as `lapsed` (`crate::talk::lapse`), so a later pass moves them. `None`
-/// when none closed; a failure is reported and the next pass tries again.
+/// when none closed; a failure is reported and the next pass tries again. G1084: a talk whose
+/// close this store could not write is named in `left_out` and waits a day.
 fn lapse(repo: &Repo, keys: &Keys, over: &crate::compact::Over) -> Option<Value> {
     let me = crate::presence::presence_ref(&keys.executor_name);
     let signer = (keys.executor.as_ref(), keys.executor_name.as_str());
     match crate::talk::lapse::run(repo, signer, &me, &over.remote) {
-        Ok(closed) if closed.is_empty() => None,
-        Ok(closed) => {
-            crate::stderr_line!("bay runner: closed {} quiet talks as lapsed", closed.len());
-            Some(json!({"lapsed": closed}))
+        Ok(lapsed) if lapsed.closed.is_empty() && lapsed.left_out.is_empty() => None,
+        Ok(lapsed) => {
+            crate::stderr_line!(
+                "bay runner: closed {} quiet talks as lapsed",
+                lapsed.closed.len()
+            );
+            let mut ran = json!({"lapsed": lapsed.closed});
+            if !lapsed.left_out.is_empty() {
+                crate::stderr_line!(
+                    "bay runner: lapse left open: {}",
+                    lapsed.left_out.join("; ")
+                );
+                ran["left_out"] = json!(lapsed.left_out);
+            }
+            Some(ran)
         }
         Err(error) => {
             crate::stderr_line!("bay runner: lapse: {error}");

@@ -10,6 +10,11 @@
 //! close stands on the quiet, not on its writer: the host takes it from any agent or runner, and
 //! only past the lapse (`super::judge`). A talk closed so moves a window later, as any closed talk
 //! does. A close the host refuses is not tried again for a day (`crate::compact::refused`).
+//!
+//! G1084: a close's tree lists every entry its talk holds, and a runner's store is blob-less, so a
+//! pass fetches the entries of the talks it closes ([`fetch_entries`]): one fetch, else one a
+//! talk. A talk whose close the store still cannot write stays open a day, named in
+//! [`Lapsed::left_out`], and the rest close.
 
 use std::collections::HashMap;
 
@@ -28,6 +33,16 @@ pub const LAPSE_MAX: usize = 50;
 const SESSION: &str = "runner";
 /// The state file of the closes the host refused, each with its time.
 const REFUSED_FILE: &str = "lapse-refused";
+
+/// One pass's lapsed closes.
+#[derive(Debug, Default)]
+pub(crate) struct Lapsed {
+    /// The talk refs it closed.
+    pub(crate) closed: Vec<String>,
+    /// G1084: each quiet talk whose close this store could not write, as `<ref>: <why>`. It
+    /// stays open, and out of the passes of the next day.
+    pub(crate) left_out: Vec<String>,
+}
 
 /// Whether a talk whose last entry is at `last`, with reply time `follow_up`, is quiet at `now`:
 /// both are `lapse` or more before it. A `lapse` of 0 lapses nothing.
@@ -53,7 +68,8 @@ pub(crate) fn host_lapse_s(git: &Git) -> Result<u64, String> {
 
 /// One pass's lapsed closes by the runner `name` (its presence ref `me`), with its `signer` under
 /// `signing = "all"`, of the quiet talks `remote` lists in the shards it owns: the talk refs it
-/// closed. A talk whose reply time is still inside the lapse stays open.
+/// closed, and those it could not close (G1084). A talk whose reply time is still inside the lapse
+/// stays open.
 ///
 /// # Errors
 ///
@@ -64,18 +80,18 @@ pub(crate) fn run(
     (signer, name): (Option<&Signer>, &str),
     me: &str,
     remote: &HashMap<String, String>,
-) -> Result<Vec<String>, String> {
+) -> Result<Lapsed, String> {
     let lapse = repo.config.talk_lapse_s();
     let now = super::standing::reader_now();
     let (Some(seen), Some(refusals)) = (
         crate::compact::state_file(repo, super::compact::SEEN_FILE),
         crate::compact::state_file(repo, REFUSED_FILE),
     ) else {
-        return Ok(Vec::new());
+        return Ok(Lapsed::default());
     };
     let quiet = super::compact::quiet(&seen, remote, lapse, now);
     if quiet.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Lapsed::default());
     }
     let held = crate::compact::refused(&refusals, crate::live::unix_now());
     let mine = crate::compact::owned_by(&repo.git, remote, me);
@@ -87,7 +103,7 @@ pub(crate) fn run(
         .take(super::compact::UNSEEN_MAX)
         .collect();
     if quiet.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Lapsed::default());
     }
     let (key, name) = match crate::registry::signing_mode(&repo.git)? {
         Signing::Approvals => (None, name),
@@ -103,29 +119,68 @@ pub(crate) fn run(
         .collect();
     let talks = read(repo, &quiet)?;
     let known = backbriefs(&repo.git, &talks)?;
+    let due: Vec<&Talk> = talks
+        .iter()
+        .filter(|talk| {
+            // A reply time that cannot be read leaves its talk open.
+            let Ok(follow_up) = talk.follow_up_known(&repo.git, &known) else {
+                return false;
+            };
+            let follow_up = follow_up.as_deref().and_then(unix_of);
+            last.get(talk.name.as_str())
+                .is_some_and(|&last| lapsed(last, follow_up, lapse, now))
+        })
+        .take(LAPSE_MAX)
+        .collect();
+    let fetched = fetch_entries(repo, &due).is_ok();
     let mut closes = Vec::new();
-    for talk in &talks {
-        if closes.len() == LAPSE_MAX {
-            break;
-        }
-        // A reply time that cannot be read leaves its talk open.
-        let Ok(follow_up) = talk.follow_up_known(&repo.git, &known) else {
-            continue;
-        };
-        let follow_up = follow_up.as_deref().and_then(unix_of);
-        let Some(&last) = last.get(talk.name.as_str()) else {
-            continue;
-        };
-        if !lapsed(last, follow_up, lapse, now) {
-            continue;
-        }
+    let mut unwritten = Vec::new();
+    for talk in due {
         let entry = json!({"schema": TALK_SCHEMA, "entry": "close", "talk": talk.id,
             "actor": {"name": name, "session": SESSION}, "state": "lapsed",
             "at": rfc3339_of(crate::live::unix_now())});
-        let commit = super::entry_commit_as(&repo.git, &talk.tip, &entry, key, name)?;
-        closes.push((talk.name.clone(), format!("{commit}:{}", talk.name)));
+        // One fetch failed whole: the remote lacks a blob of one talk, so each asks alone.
+        let entries = if fetched {
+            Ok(())
+        } else {
+            fetch_entries(repo, &[talk])
+        };
+        match entries.and_then(|()| super::entry_commit_as(&repo.git, &talk.tip, &entry, key, name))
+        {
+            Ok(commit) => closes.push((talk.name.clone(), format!("{commit}:{}", talk.name))),
+            Err(error) => unwritten.push((talk.name.as_str(), error)),
+        }
     }
-    push(repo, &closes, &refusals)
+    let held: Vec<&str> = unwritten.iter().map(|(talk, _)| *talk).collect();
+    if !held.is_empty() {
+        crate::compact::refuse(&refusals, &held, crate::live::unix_now());
+    }
+    let left_out = unwritten
+        .into_iter()
+        .map(|(talk, why)| format!("{talk}: {why}"))
+        .collect();
+    Ok(Lapsed {
+        closed: push(repo, &closes, &refusals)?,
+        left_out,
+    })
+}
+
+/// G1084 (BACKLOG 515, a fleet finding, 2026-12-07: from 2026-12-06 17:59Z each lapse pass of the
+/// two runner stores of one machine failed at `git mktree`, `entry '0001-ack.json' object <blob>
+/// is unavailable`, so no talk closed): the blob of each entry of `talks`, fetched by its id when
+/// this store lacks it. A close's tree lists every entry its talk holds
+/// (`super::entry_commit_as`), and [`read`] fetched a quiet talk's body and backbriefs alone.
+///
+/// # Errors
+///
+/// The fetch failed: it fails whole when the remote lacks one of the blobs.
+fn fetch_entries(repo: &Repo, talks: &[&Talk]) -> Result<(), String> {
+    let blobs: Vec<String> = talks
+        .iter()
+        .flat_map(|talk| &talk.entries)
+        .map(|entry| entry.blob.clone())
+        .collect();
+    super::compact::fetch_objects(repo, &blobs)
 }
 
 /// Each of `quiet` read whole: its commit, its `talk.json` and its backbriefs, fetched first when

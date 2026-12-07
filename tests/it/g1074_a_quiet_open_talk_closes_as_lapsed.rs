@@ -30,13 +30,13 @@ const DAY: u64 = 86_400;
 
 /// The default lapse, a day and an hour more, in seconds: a talk sent now and owed in an hour is
 /// quiet on a clock this far on.
-fn past_the_lapse() -> String {
+pub(crate) fn past_the_lapse() -> String {
     (bay::config::DEFAULT_TALK_LAPSE_S + DAY + 3600).to_string()
 }
 
 /// A discovery talk from `agent` to `agent-b` about `decision`, owed a reply `secs` from now: its
 /// id.
-fn sent(case: &TalkCase, what: &str, decision: &str, secs: u64) -> String {
+pub(crate) fn sent(case: &TalkCase, what: &str, decision: &str, secs: u64) -> String {
     let follow_up = from_now(secs);
     let (code, sent) = case.talk(
         "agent",
@@ -57,7 +57,7 @@ fn sent(case: &TalkCase, what: &str, decision: &str, secs: u64) -> String {
 
 /// Runner passes in `executor`, its talk clock skewed by `skew`, until `done`, at most 12: what
 /// each ran. A step that failed fails the case.
-fn passes_until(
+pub(crate) fn passes_until(
     case: &TalkCase,
     executor: &Path,
     skew: Option<&str>,

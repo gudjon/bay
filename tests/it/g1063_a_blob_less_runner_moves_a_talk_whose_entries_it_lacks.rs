@@ -33,7 +33,7 @@ use support::shards::{index, path};
 use support::talk::{TalkCase, talk_ref};
 
 /// A blob-less clone of the host, as a runner's store is, with the runner's keys.
-fn blob_less_runner(case: &TalkCase) -> PathBuf {
+pub(crate) fn blob_less_runner(case: &TalkCase) -> PathBuf {
     let test_box = &case.test_box;
     test_box.git_bare(&case.host, &["config", "uploadpack.allowFilter", "true"]);
     let dir = test_box.path().join("blob-less-runner");
@@ -52,7 +52,7 @@ fn blob_less_runner(case: &TalkCase) -> PathBuf {
 }
 
 /// Each entry of the talk at `tip`, as its path and its blob, read on the host.
-fn entry_blobs(case: &TalkCase, tip: &str) -> Vec<(String, String)> {
+pub(crate) fn entry_blobs(case: &TalkCase, tip: &str) -> Vec<(String, String)> {
     case.files(None, tip)
         .into_iter()
         .filter(|file| file.starts_with("entries/"))
@@ -66,7 +66,7 @@ fn entry_blobs(case: &TalkCase, tip: &str) -> Vec<(String, String)> {
 }
 
 /// Whether `store` holds `oid`, asked without fetching it.
-fn holds(case: &TalkCase, store: &Path, oid: &str) -> bool {
+pub(crate) fn holds(case: &TalkCase, store: &Path, oid: &str) -> bool {
     case.test_box
         .git(store)
         .env("GIT_NO_LAZY_FETCH", "1")
