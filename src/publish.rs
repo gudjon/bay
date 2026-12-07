@@ -2979,13 +2979,37 @@ fn execute_op(ctx: &mut Ctx, op_id: &str, trunk: String) -> Result<BayResult, St
         && !given_up
         && ctx.pushed_landing.is_none()
         && holds_place(ctx, op_id)
-        && !crate::queue::Queue::read(ctx.repo)?.released.contains(&at)
     {
-        let signer = ctx.executor_signer().ok().flatten();
-        let reason = release_reason(&outcome);
-        let _ = crate::queue::release(ctx.repo, signer.as_ref(), at, op_id, &reason);
+        let queue = crate::queue::Queue::read(ctx.repo)?;
+        if !queue.released.contains(&at) {
+            pass_place_on(ctx, &queue, at, op_id, &outcome);
+        }
     }
     outcome
+}
+
+/// Gives the head's place at `at` back after the run of `op_id`. G402 after G1086 (a release
+/// gate, 2026-12-07: a runner's beat stopped a head whose author asked again, and its release
+/// sent the new request to the back): an operation its author replaced passes its place to the
+/// newer request, as the executor's sweep does ([`crate::executor::successor`]); any other
+/// outcome releases it.
+fn pass_place_on(
+    ctx: &Ctx,
+    queue: &crate::queue::Queue,
+    at: u64,
+    op_id: &str,
+    outcome: &Result<BayResult, String>,
+) {
+    let signer = ctx.executor_signer().ok().flatten();
+    let own = queue.entries.get(&at).filter(|entry| entry.op_id == op_id);
+    let next =
+        crate::executor::successor(&ctx.record, op_id).filter(|next| queue.of(next).is_none());
+    if let (Some(entry), Some(next)) = (own, next) {
+        let _ = crate::queue::replace(ctx.repo, signer.as_ref(), entry, &next);
+        return;
+    }
+    let reason = release_reason(outcome);
+    let _ = crate::queue::release(ctx.repo, signer.as_ref(), at, op_id, &reason);
 }
 
 /// The reason a head's place is released with after `outcome`, its run's outcome.

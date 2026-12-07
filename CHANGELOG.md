@@ -5,6 +5,7 @@
 - A check stops when its author asks again for the change, or gives it up, while the check runs.
 - The runner records nothing of that check, and does not build the old operation again after main moves.
 - A batch member that its author revised still lands.
+- When its author asks again, a queue head keeps its place for the new request.
 
 ## 0.7.90
 

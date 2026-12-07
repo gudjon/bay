@@ -3,9 +3,11 @@
 //! main moved, and learned only at its record's write that the chain had moved). A runner whose
 //! beat finds that the remote's chain ended the operation it checks (its author asked again)
 //! stops its checks at once, records nothing of them, ends its visit as the chain reads, and
-//! never builds that operation again. The newer request lands.
+//! never builds that operation again. Its place passes to the newer request, which lands from
+//! it (G402: a release gate of 0.7.91 found the place released and the request sent to the back).
 //!
-//! Guard to mutate, in `src/publish.rs`: `ChainWatch::look` answering `None`.
+//! Guards to mutate, in `src/publish.rs`: `ChainWatch::look` answering `None`; `pass_place_on`
+//! releasing the place when the operation has a successor.
 
 #![cfg(unix)]
 
@@ -79,6 +81,23 @@ fn a_check_whose_author_asked_again_stops_and_is_not_built_again() {
     let ran = ran_for(&pass, &one);
     assert_eq!(ran["op_id"], first.as_str(), "{pass}");
     assert_eq!(ran["detail"]["superseded"], true, "{pass}");
+
+    // AND its place passes to the newer request: none waits at the back
+    let place = held
+        .test_box
+        .git_bare(&held.remote, &["show", "refs/bay/queue/1:entry.json"]);
+    assert!(
+        place.contains(again["op_id"].as_str().unwrap()),
+        "the place names the newer request: {place}\n{pass}"
+    );
+    let places = held.test_box.git_bare(
+        &held.remote,
+        &["for-each-ref", "--format=%(refname)", "refs/bay/queue/"],
+    );
+    assert!(
+        !places.contains("refs/bay/queue/2"),
+        "no place at the back: {places}"
+    );
 
     // AND the newer request lands, and the old one was never built again
     let mut passes = vec![pass];

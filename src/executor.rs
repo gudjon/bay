@@ -804,7 +804,7 @@ fn finished(record: &ChangeRecord, head: &crate::queue::Entry) -> Option<String>
 /// The newer live operation of `record` that `op_id` was superseded by, when there is one: its
 /// place passes to it, never released (the trust-agents ruling, 2026-10-26: a revision made at
 /// the head kept no place and joined behind 120 changes).
-fn successor(record: &ChangeRecord, op_id: &str) -> Option<String> {
+pub(crate) fn successor(record: &ChangeRecord, op_id: &str) -> Option<String> {
     let op = record.operations.iter().find(|op| op.op_id == op_id)?;
     if op.state != OpState::Superseded {
         return None;
