@@ -1300,7 +1300,7 @@ impl Tail {
                     sent = self.send_trunk_after(
                         git,
                         url,
-                        update,
+                        &update,
                         &mut origin,
                         &mut state,
                         &mut tailed,
@@ -1420,7 +1420,7 @@ impl Tail {
             return Ok(());
         };
         update.old = there;
-        self.send_trunk_after(git, url, update, origin, state, tailed)
+        self.send_trunk_after(git, url, &update, origin, state, tailed)
     }
 
     /// G1099: takes `update.old`, a value another writer put on the hosted trunk, into the
@@ -1435,7 +1435,7 @@ impl Tail {
         &mut self,
         git: &Git,
         url: &str,
-        update: Update,
+        update: &Update,
         origin: &mut BTreeMap<String, String>,
         state: &mut BTreeMap<String, String>,
         tailed: &mut Tailed,

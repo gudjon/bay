@@ -707,41 +707,9 @@ fn fixed_query(args: &[&str], input: Option<&[u8]>) -> bool {
     let Some((sub, rest)) = args.split_first() else {
         return false;
     };
-    // G736 (a measurement, 2026-11-15: each listing read the same evidence notes of fixed notes
-    // commits in two sections, a 4,100-line `cat-file --batch-check` among them, 0.3 s): a batch
-    // read of objects each named for good, its answer naming only what they are.
+    // G736: a batch read of objects each named for good ([`fixed_batch`]).
     if *sub == "cat-file" {
-        let fixed_format = |format: &str| {
-            let mut rest = format;
-            while let Some(at) = rest.find("%(") {
-                let Some(end) = rest[at..].find(')') else {
-                    return false;
-                };
-                if !matches!(
-                    &rest[at..=at + end],
-                    "%(objectname)" | "%(objecttype)" | "%(objectsize)"
-                ) {
-                    return false;
-                }
-                rest = &rest[at + end + 1..];
-            }
-            true
-        };
-        let batch = match rest {
-            ["--batch" | "--batch-check"] => true,
-            [option] => option
-                .strip_prefix("--batch-check=")
-                .or_else(|| option.strip_prefix("--batch="))
-                .is_some_and(fixed_format),
-            _ => false,
-        };
-        return batch
-            && input.is_some_and(|input| {
-                std::str::from_utf8(input).is_ok_and(|text| {
-                    text.lines()
-                        .all(|line| line.trim().is_empty() || fixed_object(line.trim()))
-                })
-            });
+        return fixed_batch(rest, input);
     }
     // G1096 (a /proc poll of two runners, 2026-12-08: 1,042 `rev-parse --verify` processes in
     // 9 min for 74 names, each a full object id with a walk, a peel or a path; 577 of them the
@@ -784,6 +752,43 @@ fn fixed_query(args: &[&str], input: Option<&[u8]>) -> bool {
                 .all(|line| fixed_range(line.trim()) || line.trim().is_empty())
         })
     })
+}
+
+/// G736 (a measurement, 2026-11-15: each listing read the same evidence notes of fixed notes
+/// commits in two sections, a 4,100-line `cat-file --batch-check` among them, 0.3 s): a batch
+/// read of objects each named for good, its answer naming only what they are.
+fn fixed_batch(rest: &[&str], input: Option<&[u8]>) -> bool {
+    let fixed_format = |format: &str| {
+        let mut rest = format;
+        while let Some(at) = rest.find("%(") {
+            let Some(end) = rest[at..].find(')') else {
+                return false;
+            };
+            if !matches!(
+                &rest[at..=at + end],
+                "%(objectname)" | "%(objecttype)" | "%(objectsize)"
+            ) {
+                return false;
+            }
+            rest = &rest[at + end + 1..];
+        }
+        true
+    };
+    let batch = match rest {
+        ["--batch" | "--batch-check"] => true,
+        [option] => option
+            .strip_prefix("--batch-check=")
+            .or_else(|| option.strip_prefix("--batch="))
+            .is_some_and(fixed_format),
+        _ => false,
+    };
+    batch
+        && input.is_some_and(|input| {
+            std::str::from_utf8(input).is_ok_and(|text| {
+                text.lines()
+                    .all(|line| line.trim().is_empty() || fixed_object(line.trim()))
+            })
+        })
 }
 
 /// Whether `haystack` holds `needle`.

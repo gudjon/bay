@@ -156,20 +156,17 @@ pub(super) fn judge(view: &View, entry: &CheckEntry, commit: &str, judged: &mut 
         entry.id,
         super::short(commit)
     );
-    let failed = match &set {
-        Some(set) => {
-            line.push_str(&seen(set));
-            set["fault"].as_str().map(|fault| {
-                let fault = one_line(fault);
-                let _ = write!(line, "; fault {fault}");
-                format!("the view of the candidate failed: {fault}")
-            })
-        }
-        None => {
-            line.push_str("no read set");
-            (judged.verdict != Verdict::InfraFailure)
-                .then(|| "the view of the candidate wrote no read set".to_owned())
-        }
+    let failed = if let Some(set) = &set {
+        line.push_str(&seen(set));
+        set["fault"].as_str().map(|fault| {
+            let fault = one_line(fault);
+            let _ = write!(line, "; fault {fault}");
+            format!("the view of the candidate failed: {fault}")
+        })
+    } else {
+        line.push_str("no read set");
+        (judged.verdict != Verdict::InfraFailure)
+            .then(|| "the view of the candidate wrote no read set".to_owned())
     };
     crate::stderr_line!("{line}");
     if let Some(why) = failed
