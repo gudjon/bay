@@ -96,9 +96,10 @@ fn an_executor_pass_publishes_its_presence_and_replaces_the_last_one() {
     );
     assert_eq!(code, 0, "{queued}");
     let op_id = queued["op_id"].as_str().unwrap().to_owned();
-    once(&test_box, &executor);
+    let again = once(&test_box, &executor);
     let (second, record) = presence(&test_box, &remote, "local");
-    assert_ne!(first, second);
+    // A pass whose presence did not move says why: its result carries its presence write's outcome.
+    assert_ne!(first, second, "{again}");
     assert!(
         record["holding"].is_null() || record["holding"] == op_id.as_str(),
         "{record}"
