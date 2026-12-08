@@ -9,18 +9,20 @@
 //! - a create, or a fast-forward of a name that is no claim ([`CLAIMS`]): the origin takes it,
 //!   by compare-and-swap on its own value, and the tail state takes it in the same step, so
 //!   neither side loses a write;
-//! - any other write (a move that is no fast-forward, a move of a claim, a delete) is a STRAY:
-//!   the origin keeps the hosted value at [`names::ORIGIN_STRAY`]`<oid>` ([`quarantine`]), the
-//!   tail state takes it, and the tail sends the origin's value over it in the same pass.
+//! - any other write (a move that is no fast-forward, a move of a claim, a delete): the tail
+//!   state takes it, and the tail sends the origin's value over it in the same pass
+//!   ([`take_hosted`]). It is a STRAY, whose hosted value the origin keeps at
+//!   [`names::ORIGIN_STRAY`]`<oid>` first, unless the origin's value holds it (G1089,
+//!   [`super::is_stray`]).
 //!
-//! A ref the origin moved too is the tail's to send, and a refusal there is a stray
+//! A ref the origin moved too is the tail's to send, and a refusal there is judged the same way
 //! ([`super::Tail::send_refs`]). As a sweep in `through` mode does, the origin takes the
 //! hosted value as the hosted remote holds it: its hook judged no write that never reached it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use super::{Tailed, fetch_by_id, listing, quarantine, rejected, say_stray, tailed};
+use super::{Tailed, fetch_by_id, listing, rejected, tailed, take_hosted};
 use crate::git::Git;
 use crate::names;
 use crate::result::GIT_CALL_TIMEOUT;
@@ -116,26 +118,7 @@ pub(super) fn sweep(
         fetch_by_id(git, url, &ids)?;
         strays.extend(take(git, &hosted, taking, origin, state, tailed_now)?);
     }
-    if strays.is_empty() {
-        return Ok(());
-    }
-    let kept: BTreeSet<&str> = strays
-        .iter()
-        .filter_map(|name| hosted.get(name))
-        .map(String::as_str)
-        .collect();
-    quarantine(git, url, &kept)?;
-    for name in strays {
-        let there = hosted.get(&name);
-        say_stray(&name, there, origin.get(&name));
-        tailed_now.strays += 1;
-        match there {
-            Some(oid) => state.insert(name, oid.clone()),
-            None => state.remove(&name),
-        };
-    }
-    tailed_now.quarantined += kept.len();
-    Ok(())
+    take_hosted(git, url, &strays, &hosted, origin, state, tailed_now)
 }
 
 /// Takes into the origin each of `taking` that is a create or a fast-forward to its value in

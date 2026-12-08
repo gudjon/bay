@@ -1009,6 +1009,63 @@ fn quarantine(git: &Git, url: &str, values: &BTreeSet<&str>) -> Result<(), Strin
     Ok(())
 }
 
+/// G1089 (a fleet reading, 2026-12-08: 14 of a day's 52 strays on one origin were values its own
+/// ref held, so 14 of its 38 kept values held nothing the origin lacked): whether `there`, the
+/// hosted remote's value of a ref, is a STRAY against `mine`, the origin's. A value `mine` holds,
+/// the same commit or an ancestor of it, is none: a push whose answer did not come took it, or the
+/// hosted remote is only behind, and the origin's value that goes over it loses nothing. A value
+/// whose ancestry the origin cannot read, one it lacks among them, is a stray.
+fn is_stray(git: &Git, there: Option<&String>, mine: Option<&String>) -> bool {
+    match (there, mine) {
+        (Some(there), Some(mine)) => {
+            there != mine && !git.is_ancestor(there, mine).unwrap_or(false)
+        }
+        (there, mine) => there != mine,
+    }
+}
+
+/// Takes into `state` the hosted value (`hosted`) of each of `moved`, refs the hosted remote
+/// holds at another value than the tail last saw there, so the tail sends the origin's value
+/// over it. G1073 (BACKLOG 505 R2): first the origin keeps the value of each STRAY among them
+/// ([`is_stray`], [`quarantine`]) and says it, so the origin's value loses nothing.
+///
+/// # Errors
+///
+/// The hosted remote did not send a stray's value, or the origin did not keep it.
+fn take_hosted(
+    git: &Git,
+    url: &str,
+    moved: &[String],
+    hosted: &BTreeMap<String, String>,
+    origin: &BTreeMap<String, String>,
+    state: &mut BTreeMap<String, String>,
+    tailed: &mut Tailed,
+) -> Result<(), String> {
+    let strays: BTreeSet<&String> = moved
+        .iter()
+        .filter(|name| is_stray(git, hosted.get(*name), origin.get(*name)))
+        .collect();
+    let kept: BTreeSet<&str> = strays
+        .iter()
+        .filter_map(|name| hosted.get(*name))
+        .map(String::as_str)
+        .collect();
+    quarantine(git, url, &kept)?;
+    for name in moved {
+        let there = hosted.get(name);
+        if strays.contains(name) {
+            say_stray(name, there, origin.get(name));
+            tailed.strays += 1;
+        }
+        match there {
+            Some(oid) => state.insert(name.clone(), oid.clone()),
+            None => state.remove(name),
+        };
+    }
+    tailed.quarantined += kept.len();
+    Ok(())
+}
+
 /// Says that another writer moved `name` on the hosted remote to `there` while the origin holds
 /// `origin`, and what becomes of each value.
 fn say_stray(name: &str, there: Option<&String>, origin: Option<&String>) {
@@ -1245,9 +1302,9 @@ impl Tail {
         Ok(tailed)
     }
 
-    /// Sends the hosted remote `due`, bay's refs, in batches, each by compare-and-swap. A ref
-    /// another writer moved there is a STRAY: the origin keeps the hosted value ([`quarantine`]),
-    /// then the tail takes it into `state`, so the origin's value goes next pass.
+    /// Sends the hosted remote `due`, bay's refs, in batches, each by compare-and-swap. The tail
+    /// takes the hosted value of a ref that moved there into `state` ([`take_hosted`]), so the
+    /// origin's value goes next pass.
     ///
     /// # Errors
     ///
@@ -1288,32 +1345,7 @@ impl Tail {
             return Ok(());
         }
         let hosted = listing(git, url, false)?;
-        // G1073 (BACKLOG 505 R2): the origin keeps the value another writer put there before the
-        // tail state takes it, so the origin's value that goes over it next pass loses nothing. A
-        // value the origin holds is no stray: a push whose answer did not come took it.
-        let kept: BTreeSet<&str> = moved
-            .iter()
-            .filter_map(|name| {
-                hosted
-                    .get(name)
-                    .filter(|there| origin.get(name) != Some(*there))
-            })
-            .map(String::as_str)
-            .collect();
-        quarantine(git, url, &kept)?;
-        for name in moved {
-            let there = hosted.get(&name);
-            if there != origin.get(&name) {
-                say_stray(&name, there, origin.get(&name));
-                tailed.strays += 1;
-            }
-            match there {
-                Some(oid) => state.insert(name, oid.clone()),
-                None => state.remove(&name),
-            };
-        }
-        tailed.quarantined += kept.len();
-        Ok(())
+        take_hosted(git, url, &moved, &hosted, origin, state, tailed)
     }
 
     /// G1003: sends the hosted remote the origin's trunk as a fast-forward. A trunk the hosted
