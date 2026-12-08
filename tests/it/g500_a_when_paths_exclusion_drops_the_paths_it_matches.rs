@@ -181,6 +181,11 @@ fn a_list_that_starts_with_an_exclusion_makes_the_policy_invalid() {
             "when_paths = [\"**/AGENTS.md\"]\npaths = [\"apps/\", \"!notes/\"]\n",
             "exclusions",
         ),
+        // G1101: a check's paths are names; a glob there is refused, never kept as nothing.
+        (
+            "when_paths = [\"**/AGENTS.md\"]\npaths = [\"apps/**\"]\n",
+            "not globs",
+        ),
     ] {
         let (test_box, repo, _remote) = trunk(bad);
         let (code, refused) = land_broken(&test_box, &repo, "apps/AGENTS.md");

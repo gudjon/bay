@@ -2576,6 +2576,14 @@ fn validate_materialization(entry: &CheckEntry) -> Result<(), String> {
                 entry.id
             ));
         }
+        // G1101: a path is kept by its name ([`crate::materialize`] `Keep`), so a glob would keep
+        // nothing and the check would run, without a word, on a tree that lacks what it reads.
+        if path.contains(['*', '?']) {
+            return Err(format!(
+                "check {} names the glob {path:?} in paths; paths takes names, not globs: name the directory, ending in '/', or each file (when_paths takes globs)",
+                entry.id
+            ));
+        }
         if !seen.insert(path.as_str()) {
             return Err(format!("check {} names the path {path} twice", entry.id));
         }
@@ -3845,8 +3853,8 @@ mod tests {
         );
     }
 
-    /// A check that could see nothing, a path bay could never find in a tree, and a bound
-    /// that is always exceeded make the policy invalid.
+    /// A check that could see nothing, a path bay could never find in a tree (G1101: a glob
+    /// among them), and a bound that is always exceeded make the policy invalid.
     #[test]
     fn a_bad_paths_list_or_bound_is_invalid() {
         let text = "id = \"tests\"\nenvironment = \"local\"\ncommand = \"scripts/bay-check\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\n";
@@ -3868,9 +3876,18 @@ mod tests {
             "paths = [\"a\\\\b\"]\n",
             "paths = [\"board/\", \"board/\"]\n",
             "materialize_timeout_s = 0\n",
+            "paths = [\"board/**\"]\n",
+            "paths = [\"board/\", \"apps/**/*.py\"]\n",
+            "paths = [\"board/?.md\"]\n",
         ] {
             assert!(check(bad).is_err(), "{bad}");
         }
+        // G1101: a glob is refused with the way to say it, never kept as nothing.
+        let glob = check("paths = [\"board/\", \"notes/cards/**\"]\n").unwrap_err();
+        assert!(
+            glob.contains("\"notes/cards/**\"") && glob.contains("ending in '/'"),
+            "{glob}"
+        );
     }
 
     /// BACKLOG 28: `commit` and `history` are the inputs bay identifies, and both key evidence
