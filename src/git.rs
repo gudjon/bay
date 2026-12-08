@@ -2129,8 +2129,8 @@ impl Git {
         }
         for chunk in name_chunks(&refs) {
             match self.refs_at(chunk) {
-                Some(listed) => found.extend(listed),
-                None => alone.extend(chunk.iter().map(|name| (*name).to_owned())),
+                Ok(listed) => found.extend(listed),
+                Err(_) => alone.extend(chunk.iter().map(|name| (*name).to_owned())),
             }
         }
         let mut by_rev: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -2278,22 +2278,21 @@ impl Git {
     /// The refs among `names` (full ref names) this store holds, each with the object id it
     /// points at: one `for-each-ref`, each name a pattern. It reads no object, so a ref whose
     /// object the store lacks answers too. A pattern also matches the refs below the name, which
-    /// are left out. `None` when the listing fails.
-    fn refs_at(&self, names: &[&str]) -> Option<Vec<(String, String)>> {
+    /// are left out.
+    fn refs_at(&self, names: &[&str]) -> Result<Vec<(String, String)>, GitError> {
         let asked: std::collections::HashSet<&str> = names.iter().copied().collect();
         let mut args = vec!["for-each-ref", "--format=%(objectname) %(refname)"];
         args.extend_from_slice(names);
-        let out = self.run(&args).ok()?;
-        Some(
-            out.lines()
-                .filter_map(|line| {
-                    let (oid, name) = line.split_once(' ')?;
-                    asked
-                        .contains(name)
-                        .then(|| (name.to_owned(), oid.to_owned()))
-                })
-                .collect(),
-        )
+        let out = self.run(&args)?;
+        Ok(out
+            .lines()
+            .filter_map(|line| {
+                let (oid, name) = line.split_once(' ')?;
+                asked
+                    .contains(name)
+                    .then(|| (name.to_owned(), oid.to_owned()))
+            })
+            .collect())
     }
 
     /// Whether this store is a partial clone ([`Git::promisor_remote`]).
@@ -2498,6 +2497,26 @@ impl Git {
                 std::sync::Arc::new(Mutex::new(Some(format!("{object}\n").into_bytes()))),
             );
         }
+    }
+
+    /// G1098 (a measurement, 2026-12-08: two runners ran 3,399 `rev-parse` of a shard index in
+    /// nine minutes, about 100 in a row each pass, one for each shard it read): the refs among
+    /// `names` (full ref names) this store holds, each with the object it points at, from one
+    /// `for-each-ref` for each chunk of names. Unlike [`Git::ref_target`], it reads no object, so a
+    /// ref whose object the store lacks answers too.
+    ///
+    /// # Errors
+    ///
+    /// A listing fails (see [`Git::run`]).
+    pub fn ref_targets(
+        &self,
+        names: &[&str],
+    ) -> Result<std::collections::HashMap<String, String>, GitError> {
+        let mut targets = std::collections::HashMap::new();
+        for chunk in name_chunks(names) {
+            targets.extend(self.refs_at(chunk)?);
+        }
+        Ok(targets)
     }
 
     /// The object a ref points at, or `None` when the ref does not exist.

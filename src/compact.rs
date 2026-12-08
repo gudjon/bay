@@ -256,8 +256,8 @@ pub fn recorded(git: &Git, name: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// What this repository's copy of the shard indexes records for each of `names`: one `ls-tree`
-/// per shard that would hold any of them.
+/// What this repository's copy of the shard indexes records for each of `names`: one listing of
+/// the tips of the shards that would hold any of them (G1098), and one `ls-tree` per shard.
 fn recorded_all<'a>(
     git: &Git,
     names: impl Iterator<Item = &'a str>,
@@ -269,12 +269,14 @@ fn recorded_all<'a>(
             .or_default()
             .push(name.to_owned());
     }
+    let indexes: Vec<&str> = wanted.keys().map(String::as_str).collect();
+    let tips = git.ref_targets(&indexes).map_err(|error| error.message())?;
     let mut found = HashMap::new();
     for (index, names) in &wanted {
-        let Some(tip) = git.ref_target(index).map_err(|error| error.message())? else {
+        let Some(tip) = tips.get(index) else {
             continue;
         };
-        found.extend(recorded_in(git, &tip, names)?);
+        found.extend(recorded_in(git, tip, names)?);
     }
     Ok(found)
 }
@@ -1963,15 +1965,16 @@ fn commit(
 mod tests {
     use std::time::Duration;
 
-    use std::collections::{BTreeSet, HashMap};
+    use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
     use super::{
         ASKS, FIRST, HOLD, KEPT, Over, PUSH_MAX, PUSH_MIN, REFUSED_STANDS, TARGET, Timed,
-        UNGIVEN_FOR, Ungiven, absent_of, batch, compactable, cost, counted, index_ref, keep,
-        lifted, name_of, order, owned, path, pushes, record_file, refuse, refused, runners, shard,
-        sized, target_of, to_cut, unlockable,
+        UNGIVEN_FOR, Ungiven, absent_of, batch, compactable, cost, counted, forgotten, index_ref,
+        keep, lifted, name_of, order, owned, path, pushes, record_file, refuse, refused, runners,
+        shard, sized, target_of, to_cut, unlockable,
     };
     use crate::change::HeldChain;
+    use crate::git::{Git, take_times};
     use crate::names::{CHANGES, LANDED, REQUESTS};
 
     /// G923: a name sits at `<hh>/<name>` in its shard, and a shard written flat still reads.
@@ -1995,6 +1998,89 @@ mod tests {
         assert!(compactable(name));
         assert!(compactable("refs/bay/landed-intent/0123/1"));
         assert!(!compactable("refs/bay/landed-index/7"));
+    }
+
+    /// G1098: what the shards record for a dozen names in about as many shards is read with one
+    /// listing of the shards' tips, not one `rev-parse` of each (one may resolve the store), and
+    /// just the names a shard records are forgotten.
+    #[test]
+    fn the_shards_a_read_needs_are_listed_at_once() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let run = |index: Option<&std::path::Path>, args: &[&str]| -> String {
+            let mut git = std::process::Command::new("git");
+            git.arg("-C")
+                .arg(dir.path())
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
+            if let Some(index) = index {
+                git.env("GIT_INDEX_FILE", index);
+            }
+            let out = git.output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        run(None, &["init", "-q"]);
+        let empty = run(None, &["mktree"]);
+        let target = run(None, &["commit-tree", "-m", "t", empty.as_str()]);
+        std::fs::write(dir.path().join("record"), format!("{target}\n")).unwrap();
+        let blob = run(None, &["hash-object", "-w", "record"]);
+        let names: Vec<String> = (0..12).map(|n| format!("{LANDED}n{n}")).collect();
+        let (recorded, unrecorded) = names.split_at(6);
+        let mut shards: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+        for name in recorded {
+            shards
+                .entry(index_ref(name))
+                .or_default()
+                .push(name.as_str());
+        }
+        for (number, (index, names)) in shards.iter().enumerate() {
+            let file = dir.path().join(format!("index-{number}"));
+            for name in names {
+                let entry = format!("100644,{blob},{}", path(name));
+                run(
+                    Some(file.as_path()),
+                    &["update-index", "--add", "--cacheinfo", entry.as_str()],
+                );
+            }
+            let tree = run(Some(file.as_path()), &["write-tree"]);
+            let commit = run(None, &["commit-tree", "-m", "shard", tree.as_str()]);
+            run(None, &["update-ref", index.as_str(), commit.as_str()]);
+        }
+        let held: Vec<(String, String)> = names
+            .iter()
+            .map(|name| (name.clone(), target.clone()))
+            .collect();
+        for name in &names {
+            run(None, &["update-ref", name.as_str(), target.as_str()]);
+        }
+        let git = Git::new(dir.path());
+        let _ = take_times(usize::MAX);
+        let gone = forgotten(&git, &held).unwrap();
+        let times = take_times(usize::MAX);
+        let count = |command: &str| -> u32 {
+            times
+                .split(", ")
+                .find_map(|time| {
+                    let (_, rest) = time.strip_prefix(command)?.split_once(" x")?;
+                    rest.split(' ').next()?.parse().ok()
+                })
+                .unwrap_or(0)
+        };
+        assert!(count("rev-parse ") <= 1, "{times}");
+        assert_eq!(count("for-each-ref "), 1, "{times}");
+        assert_eq!(gone, recorded.iter().cloned().collect::<HashSet<_>>());
+        for name in recorded {
+            assert!(
+                run(None, &["for-each-ref", name.as_str()]).is_empty(),
+                "{name} stayed"
+            );
+        }
+        for name in unrecorded {
+            assert_eq!(run(None, &["rev-parse", name.as_str()]), target);
+        }
     }
 
     /// G921: a chain and a request move with their record, a tree whose `target` names the ref's.
