@@ -38,7 +38,7 @@ fn value(test_box: &TestBox, bare: &Path, name: &str) -> Option<String> {
 }
 
 /// A hosted remote with a checked trunk and a repository that reads it: (hosted, repository).
-fn fleet(test_box: &TestBox) -> (PathBuf, PathBuf) {
+pub fn fleet(test_box: &TestBox) -> (PathBuf, PathBuf) {
     let hosted = test_box.bare_any("hosted.git");
     let repo = test_box.repo_without_remote_any("repo");
     test_box.add_origin(&repo, &hosted);

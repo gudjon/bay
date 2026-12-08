@@ -226,33 +226,97 @@ type DownStores = std::collections::HashMap<PathBuf, (Instant, Down)>;
 static ORIGIN_DOWN: std::sync::LazyLock<Mutex<DownStores>> =
     std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
-/// Where the calls of the store whose common directory is `common` go now: `None` to its
-/// origin, else past it, since the origin did not answer less than [`ORIGIN_DOWN_FOR`] ago.
-fn origin_down(common: &Path) -> Option<Down> {
+/// Where the calls of the store whose common directory is `common`, whose origin is `origin`,
+/// go now: `None` to its origin, else past it, since the origin did not answer less than
+/// [`ORIGIN_DOWN_FOR`] ago, in this process or (G1090) in one that recorded it for the store.
+fn origin_down(common: &Path, origin: &str) -> Option<Down> {
     let key = std::fs::canonicalize(common).unwrap_or_else(|_| common.to_path_buf());
     let mut down = ORIGIN_DOWN.lock().unwrap_or_else(PoisonError::into_inner);
     match down.get(&key) {
-        Some((until, way)) if *until > Instant::now() => Some(*way),
+        Some((until, way)) if *until > Instant::now() => return Some(*way),
         Some(_) => {
             down.remove(&key);
-            None
         }
-        None => None,
+        None => {}
+    }
+    let (left, way) = down_recorded(&key, origin)?;
+    down.insert(key, (Instant::now() + left, way));
+    Some(way)
+}
+
+/// Sends the calls of the store whose common directory is `common` past its origin `origin`, as
+/// `way` says, for [`ORIGIN_DOWN_FOR`]; `None` sends them to the origin again. G1090: `shared`
+/// records it for every bay process of the store ([`ORIGIN_DOWN_FILE`]); `None` removes that
+/// record too.
+fn set_down(common: &Path, origin: &str, way: Option<Down>, shared: bool) {
+    let key = std::fs::canonicalize(common).unwrap_or_else(|_| common.to_path_buf());
+    {
+        let mut down = ORIGIN_DOWN.lock().unwrap_or_else(PoisonError::into_inner);
+        match way {
+            Some(way) => {
+                down.insert(key.clone(), (Instant::now() + ORIGIN_DOWN_FOR, way));
+            }
+            None => {
+                down.remove(&key);
+            }
+        }
+    }
+    if way.is_none() || shared {
+        record_down(&key, origin, way);
     }
 }
 
-/// Sends the calls of the store whose common directory is `common` past its origin, as `way`
-/// says, for [`ORIGIN_DOWN_FOR`]; `None` sends them to the origin again.
-fn set_down(common: &Path, way: Option<Down>) {
-    let key = std::fs::canonicalize(common).unwrap_or_else(|_| common.to_path_buf());
-    let mut down = ORIGIN_DOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    match way {
-        Some(way) => {
-            down.insert(key, (Instant::now() + ORIGIN_DOWN_FOR, way));
-        }
+/// G1090 (a fleet finding, 2026-12-08: a desk whose origin's name does not resolve paid a failed
+/// lookup and a read of the hosted remote's marks in each bay process, since only the process
+/// that asked kept the answer): the file in a store's `bay` folder that says where the calls of
+/// each bay process of the store go while its origin's name does not resolve, `<way> <origin>`.
+/// It holds for [`ORIGIN_DOWN_FOR`] after it was written.
+const ORIGIN_DOWN_FILE: &str = "origin-down";
+
+/// G1090: the words of a call whose origin's host name did not resolve here. Unlike a connection
+/// the origin refused (a restart), it says something of this machine, so every process of the
+/// store reads it ([`ORIGIN_DOWN_FILE`]).
+const NAME_UNRESOLVED: &str = "Could not resolve host";
+
+/// G1090: what [`ORIGIN_DOWN_FILE`] of the store at `common` says of its origin `origin`: how
+/// long its calls still go past it, and where. `None` when there is no record, it names another
+/// origin, or it is older than [`ORIGIN_DOWN_FOR`] or dated in the future.
+fn down_recorded(common: &Path, origin: &str) -> Option<(std::time::Duration, Down)> {
+    let file = common.join("bay").join(ORIGIN_DOWN_FILE);
+    let written = std::fs::metadata(&file).ok()?.modified().ok()?;
+    let left = ORIGIN_DOWN_FOR.checked_sub(written.elapsed().ok()?)?;
+    let text = std::fs::read_to_string(&file).ok()?;
+    let (way, named) = text.trim_end_matches('\n').split_once(' ')?;
+    if named != origin {
+        return None;
+    }
+    let way = match way {
+        "relay" => Down::Relay,
+        "hosted" => Down::Hosted,
+        _ => return None,
+    };
+    Some((left, way))
+}
+
+/// G1090: writes [`ORIGIN_DOWN_FILE`] of the store at `common` for its origin `origin` and
+/// `way`, or removes it for `None`. Best effort: a store whose `bay` folder cannot be written
+/// keeps the answer to this process.
+fn record_down(common: &Path, origin: &str, way: Option<Down>) {
+    let file = common.join("bay").join(ORIGIN_DOWN_FILE);
+    let way = match way {
+        Some(Down::Relay) => "relay",
+        Some(Down::Hosted) => "hosted",
         None => {
-            down.remove(&key);
+            let _ = std::fs::remove_file(&file);
+            return;
         }
+    };
+    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
+    if std::fs::create_dir_all(common.join("bay")).is_err()
+        || std::fs::write(&tmp, format!("{way} {origin}\n")).is_err()
+        || crate::durable::rename_cache(&tmp, &file).is_err()
+    {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -1678,18 +1742,20 @@ impl Git {
         };
         // BACKLOG 290: the calls of a store whose origin did not answer go past it for a while.
         let push = command_of(args) == Some("push");
-        match origin_down(&common) {
+        match origin_down(&common, &route.origin) {
             None => Ok(Way::Origin(route)),
             Some(Down::Relay) if push => Ok(Way::Relay(route)),
             // G1073 (BACKLOG 505 R3): a write while the calls go to the hosted remote asks again
             // how the origin works, since it may serve the relay, or tail, by now.
             Some(Down::Hosted) if push => match self.markers(&route) {
                 Ok(Markers { relay: true, .. }) => {
-                    set_down(&common, Some(Down::Relay));
+                    // G1090: a record every process reads says the same from now on.
+                    let shared = down_recorded(&common, &route.origin).is_some();
+                    set_down(&common, &route.origin, Some(Down::Relay), shared);
                     Ok(Way::Relay(route))
                 }
                 Ok(Markers { tails: true, .. }) => {
-                    set_down(&common, None);
+                    set_down(&common, &route.origin, None, false);
                     Ok(Way::Origin(route))
                 }
                 _ => Ok(Way::Direct),
@@ -1732,7 +1798,7 @@ impl Git {
         let Some(route) = route else {
             return Ok(None);
         };
-        if origin_down(&common).is_some() {
+        if origin_down(&common, &route.origin).is_some() {
             return Ok(None);
         }
         let (served, hosted): (Vec<String>, Vec<String>) = refspecs
@@ -1769,8 +1835,11 @@ impl Git {
         } else {
             Down::Hosted
         };
+        let first = why.lines().find(|line| never_connected(line)).unwrap_or("");
+        // G1090: a name that does not resolve here says so for every process of the store.
+        let shared = first.contains(NAME_UNRESOLVED);
         if let Some(common) = self.store_dir() {
-            set_down(&common, Some(down));
+            set_down(&common, &route.origin, Some(down), shared);
         }
         let shown_hosted = route
             .hosted
@@ -1784,9 +1853,13 @@ impl Git {
                 "it serves the relay on {shown_hosted}, so this store's writes go by the relay and its reads go there"
             ),
         };
-        let first = why.lines().find(|line| never_connected(line)).unwrap_or("");
+        let every = if shared {
+            ", in every bay process of this store"
+        } else {
+            ""
+        };
         crate::stderr_line!(
-            "bay origin: ORIGIN_UNREACHABLE {origin}: {}; {goes} for {} s",
+            "bay origin: ORIGIN_UNREACHABLE {origin}: {}; {goes} for {} s{every}",
             first.trim(),
             ORIGIN_DOWN_FOR.as_secs()
         );
