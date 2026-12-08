@@ -743,6 +743,21 @@ fn fixed_query(args: &[&str], input: Option<&[u8]>) -> bool {
                 })
             });
     }
+    // G1096 (a /proc poll of two runners, 2026-12-08: 1,042 `rev-parse --verify` processes in
+    // 9 min for 74 names, each a full object id with a walk, a peel or a path; 577 of them the
+    // first parents of 13 landings, asked again on every pass): one object named for
+    // good resolves to one object id. A name that does not resolve fails, and a failure is never
+    // kept, so a name the store comes to hold resolves.
+    if *sub == "rev-parse" {
+        let (options, names): (Vec<&str>, Vec<&str>) =
+            rest.iter().copied().partition(|arg| arg.starts_with('-'));
+        return input.is_none()
+            && options.contains(&"--verify")
+            && options
+                .iter()
+                .all(|option| matches!(*option, "--verify" | "--quiet" | "-q"))
+            && matches!(names[..], [name] if fixed_object(name));
+    }
     if !READS.contains(sub) {
         return false;
     }
@@ -4507,6 +4522,66 @@ mod tests {
         assert_eq!(git.resolve_names(&names), expected);
     }
 
+    /// G1096: a `rev-parse --verify` of a name fixed for good is answered once per process: asked
+    /// again with the store's objects gone, it answers the same. A name that fails is not kept: a
+    /// first parent asked while the store lacks the commit resolves once the store holds it.
+    #[test]
+    fn a_name_fixed_for_good_resolves_once() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let git = Git::new(dir.path());
+        git.run(&["init", "-q"]).unwrap();
+        let commit = |text: &str| {
+            std::fs::write(dir.path().join("file"), text).unwrap();
+            git.run(&["add", "file"]).unwrap();
+            git.run(&[
+                "-c",
+                "user.name=bay",
+                "-c",
+                "user.email=bay@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                text,
+            ])
+            .unwrap();
+            git.run(&["rev-parse", "HEAD"]).unwrap()
+        };
+        let (root, head) = (commit("one\n"), commit("two\n"));
+        let ask = |name: &str| git.run(&["rev-parse", "--verify", "--quiet", name]).ok();
+        let parent = format!("{head}^1");
+        // the store lacks the commit: its first parent does not resolve, and is asked again
+        let loose = dir
+            .path()
+            .join(".git/objects")
+            .join(&head[..2])
+            .join(&head[2..]);
+        let aside = dir.path().join("aside");
+        std::fs::rename(&loose, &aside).unwrap();
+        assert_eq!(ask(&parent), None);
+        std::fs::rename(&aside, &loose).unwrap();
+        let names = [parent, format!("{head}~1^{{tree}}"), format!("{head}:file")];
+        let oid = |name: &str| git.run(&["rev-parse", name]).ok();
+        let expected = [
+            Some(root.clone()),
+            oid(&format!("{root}^{{tree}}")),
+            oid("HEAD:file"),
+        ];
+        assert!(expected.iter().all(Option::is_some));
+        assert_eq!(
+            names.iter().map(|name| ask(name)).collect::<Vec<_>>(),
+            expected
+        );
+        // the store loses every object
+        std::fs::rename(dir.path().join(".git/objects"), dir.path().join("gone")).unwrap();
+        assert_eq!(
+            names.iter().map(|name| ask(name)).collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(ask(&format!("{root}^1")), None);
+    }
+
     /// G1018: full ref names resolve through one `for-each-ref`, in the order given. A ref whose
     /// object the store lacks resolves (the fetch of G104b needs its id); an absent ref, and a
     /// name with refs below it that is no ref, resolve to nothing; any other name resolves alone.
@@ -5376,6 +5451,43 @@ mod fixed_queries {
         assert!(!fixed_query(
             &["cat-file", "--batch", "--follow-symlinks"],
             Some(fixed.as_bytes())
+        ));
+    }
+
+    #[test]
+    fn a_verified_name_of_one_object_for_good_is_fixed_and_one_through_a_ref_is_not() {
+        for name in [
+            A.to_owned(),
+            format!("{A}^1"),
+            format!("{A}~15"),
+            format!("{A}^{{tree}}"),
+            format!("{A}:presence.json"),
+        ] {
+            for quiet in ["--quiet", "-q"] {
+                let args = ["rev-parse", "--verify", quiet, &name];
+                assert!(fixed_query(&args, None), "{args:?}");
+            }
+            assert!(
+                fixed_query(&["rev-parse", "--verify", &name], None),
+                "{name}"
+            );
+        }
+        let walk = format!("{A}^1");
+        for args in [
+            vec!["rev-parse", "--verify", "-q", "refs/bay/registry^{object}"],
+            vec!["rev-parse", "--verify", "-q", "HEAD"],
+            vec!["rev-parse", "--verify", "-q", A, B],
+            vec!["rev-parse", "--verify", "--short", A],
+            vec!["rev-parse", "--verify", "-q", "--symbolic-full-name", A],
+            vec!["rev-parse", "-q", &walk],
+            vec!["rev-parse", &walk],
+            vec!["rev-parse", "--show-toplevel"],
+        ] {
+            assert!(!fixed_query(&args, None), "{args:?}");
+        }
+        assert!(!fixed_query(
+            &["rev-parse", "--verify", "-q", &walk],
+            Some(b"x\n")
         ));
     }
 }
