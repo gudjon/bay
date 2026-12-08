@@ -508,6 +508,12 @@ static OBJECTS: std::sync::LazyLock<Mutex<Kept>> =
 /// G975: the id (hex) of the entry `name` in a raw tree object, whose entries are
 /// `<mode> <name>\0<id>` with ids of `id_bytes` bytes; `None` when it names none.
 fn tree_entry(tree: &[u8], name: &[u8], id_bytes: usize) -> Option<String> {
+    tree_item(tree, name, id_bytes).map(|(_, id)| id)
+}
+
+/// G1095: the entry `name` in a raw tree object ([`tree_entry`]): whether it is a tree, and
+/// its id (hex); `None` when the tree names none.
+fn tree_item(tree: &[u8], name: &[u8], id_bytes: usize) -> Option<(bool, String)> {
     use std::fmt::Write as _;
 
     let mut rest = tree;
@@ -516,10 +522,11 @@ fn tree_entry(tree: &[u8], name: &[u8], id_bytes: usize) -> Option<String> {
         let nul = entry.iter().position(|&byte| byte == 0)?;
         let id = entry.get(nul + 1..nul + 1 + id_bytes)?;
         if &entry[..nul] == name {
-            return Some(id.iter().fold(String::new(), |mut hex, byte| {
+            let hex = id.iter().fold(String::new(), |mut hex, byte| {
                 let _ = write!(hex, "{byte:02x}");
                 hex
-            }));
+            });
+            return Some((&rest[..space] == b"40000", hex));
         }
         rest = &entry[nul + 1 + id_bytes..];
     }
@@ -528,6 +535,23 @@ fn tree_entry(tree: &[u8], name: &[u8], id_bytes: usize) -> Option<String> {
 
 /// The most objects [`OBJECTS`] keeps; past it, it starts again empty.
 const OBJECTS_KEPT: usize = 20_000;
+
+/// G1095: a tree [`Git::trees`] read: the bytes of an object id in it, and its raw entries.
+type KeptTree = std::sync::Arc<(usize, Vec<u8>)>;
+
+/// G1095: the trees named for good this process read to resolve names ([`Git::walk_trees`]),
+/// by directory and the name read, with the bytes they hold. A tree never changes, so a kept
+/// one is right in any process.
+type Trees = (
+    usize,
+    std::collections::HashMap<(PathBuf, String), KeptTree>,
+);
+static TREES: std::sync::LazyLock<Mutex<Trees>> =
+    std::sync::LazyLock::new(|| Mutex::new((0, std::collections::HashMap::new())));
+
+/// The most bytes of trees [`TREES`] keeps; past it, it starts again empty. A tree of more
+/// than a sixty-fourth of it is not kept.
+const TREES_KEPT_BYTES: usize = 32 << 20;
 
 /// Whether `name` names one object for good: a full hex object id, alone or with `~<n>`.
 fn fixed_name(name: &str) -> bool {
@@ -1965,18 +1989,20 @@ impl Git {
     /// processes, one for each ref of the changes its compaction moved that the store does not
     /// hold): full ref names are resolved by one `for-each-ref` a chunk ([`Git::refs_at`]). G1063:
     /// a full object id is its own object id, so no process is spent on it (a compaction asks for
-    /// the entries of thousands of talks by id). A listing that fails resolves its names one at a
-    /// time, as any other name is.
+    /// the entries of thousands of talks by id). G1095: the `<rev>:<path>` names are first read
+    /// from the trees on their way ([`Git::walk_trees`]), for every rev at once, and listed only
+    /// where that read cannot answer. A listing that fails resolves its names one at a time, as
+    /// any other name is.
     fn resolve_names<'a>(&self, names: &'a [String]) -> Vec<(&'a str, String)> {
-        let mut by_rev: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut paths: Vec<(&str, &str)> = Vec::new();
         let mut refs: Vec<&str> = Vec::new();
         let mut alone: Vec<String> = Vec::new();
         let mut found: BTreeMap<String, String> = BTreeMap::new();
         for name in names {
             if crate::compact::is_object_id(name) {
                 found.insert(name.clone(), name.clone());
-            } else if let Some((rev, path)) = tree_path(name) {
-                by_rev.entry(rev).or_default().push(path);
+            } else if let Some(rev_path) = tree_path(name) {
+                paths.push(rev_path);
             } else if plain_ref(name) {
                 refs.push(name);
             } else {
@@ -1988,6 +2014,10 @@ impl Git {
                 Some(listed) => found.extend(listed),
                 None => alone.extend(chunk.iter().map(|name| (*name).to_owned())),
             }
+        }
+        let mut by_rev: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (rev, path) in self.walk_trees(&paths, &mut found) {
+            by_rev.entry(rev).or_default().push(path);
         }
         for (rev, paths) in by_rev {
             for chunk in name_chunks(&paths) {
@@ -2031,6 +2061,100 @@ impl Git {
                 })
                 .collect(),
         )
+    }
+
+    /// G1095 (a measurement, 2026-12-08: in nine minutes two runners of a blob-less store started
+    /// 9,804 `ls-tree` processes, 470 to 530 an op, 2 to 5 s of it: an evidence read in such a
+    /// store asks again for each note a batch found missing, and the listing of G593 took one
+    /// process for each producer's notes tree at each fanout depth): the `<rev>:<path>` names
+    /// `paths`, each read from the trees on its way, a depth at a time. The trees of one depth,
+    /// of every rev, are read together ([`Git::trees`]), and a tree named for good is read once
+    /// in this process, so a notes tree asked again costs no Git call. A name found goes to
+    /// `found`; a path a tree lacks, or that runs through an entry that is no tree, is absent.
+    /// The names no tree read can answer (a rev that names no tree here, a tree the store lacks,
+    /// a read that fails) are returned, to be listed as before.
+    fn walk_trees<'a>(
+        &self,
+        paths: &[(&'a str, &'a str)],
+        found: &mut BTreeMap<String, String>,
+    ) -> Vec<(&'a str, &'a str)> {
+        // Each name still open: its rev and path, the tree it is at, and the depth of that tree.
+        let mut open: Vec<(&str, &str, String, usize)> = paths
+            .iter()
+            .map(|&(rev, path)| (rev, path, format!("{rev}^{{tree}}"), 0))
+            .collect();
+        let mut left = Vec::new();
+        while !open.is_empty() {
+            let wanted: std::collections::BTreeSet<&str> =
+                open.iter().map(|(_, _, at, _)| at.as_str()).collect();
+            let wanted: Vec<String> = wanted.into_iter().map(str::to_owned).collect();
+            let trees = self.trees(&wanted);
+            let mut next = Vec::new();
+            for (rev, path, at, depth) in open {
+                let Some(Some(tree)) = trees.get(&at) else {
+                    left.push((rev, path));
+                    continue;
+                };
+                let mut parts = path.split('/').skip(depth);
+                let part = parts.next().unwrap_or_default();
+                let last = parts.next().is_none();
+                match tree_item(&tree.1, part.as_bytes(), tree.0) {
+                    Some((_, id)) if last => {
+                        found.insert(format!("{rev}:{path}"), id);
+                    }
+                    Some((true, id)) => next.push((rev, path, id, depth + 1)),
+                    // The tree lacks the path, or it runs through a file or a submodule.
+                    _ => {}
+                }
+            }
+            open = next;
+        }
+        left
+    }
+
+    /// G1095: the tree each of `names` names, `None` for a name that names no tree this store
+    /// holds, and for each name of a read that fails. A kept tree ([`TREES`]) costs no Git call;
+    /// the others are read by one `cat-file --batch`, and those named for good are kept.
+    fn trees(&self, names: &[String]) -> std::collections::HashMap<String, Option<KeptTree>> {
+        let mut trees = std::collections::HashMap::new();
+        let mut unread = Vec::new();
+        {
+            let kept = TREES.lock().unwrap_or_else(PoisonError::into_inner);
+            for name in names {
+                match kept.1.get(&(self.dir.clone(), name.clone())) {
+                    Some(tree) => {
+                        trees.insert(name.clone(), Some(std::sync::Arc::clone(tree)));
+                    }
+                    None => unread.push(name.clone()),
+                }
+            }
+        }
+        let read = self
+            .answers(&unread)
+            .unwrap_or_else(|_| vec![None; unread.len()]);
+        let mut kept = TREES.lock().unwrap_or_else(PoisonError::into_inner);
+        for (name, answer) in unread.into_iter().zip(read) {
+            let tree = answer.and_then(|(header, raw)| {
+                let mut words = header.split(' ');
+                let id = words.next()?;
+                (words.next() == Some("tree")).then(|| std::sync::Arc::new((id.len() / 2, raw)))
+            });
+            if let Some(tree) = &tree
+                && fixed_object(&name)
+                && tree.1.len() <= TREES_KEPT_BYTES / 64
+            {
+                if kept.0 + tree.1.len() > TREES_KEPT_BYTES {
+                    *kept = (0, std::collections::HashMap::new());
+                }
+                kept.0 += tree.1.len();
+                kept.1.insert(
+                    (self.dir.clone(), name.clone()),
+                    std::sync::Arc::clone(tree),
+                );
+            }
+            trees.insert(name, tree);
+        }
+        trees
     }
 
     /// The refs among `names` (full ref names) this store holds, each with the object id it
@@ -4334,6 +4458,55 @@ mod tests {
         assert_eq!(chunks, [&paths[..1], &paths[1..2], &paths[2..]]);
     }
 
+    /// G1095: the `<rev>:<path>` names of revs named for good resolve from the trees on their
+    /// way: a path a tree lacks, or one through a file, to nothing, and a rev that names no tree
+    /// to nothing. A tree read once is kept: asked again with the store's objects gone, every
+    /// name resolves the same.
+    #[test]
+    fn tree_names_resolve_from_trees_kept_once_read() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let git = Git::new(dir.path());
+        git.run(&["init", "-q"]).unwrap();
+        std::fs::create_dir_all(dir.path().join("ab/cd")).unwrap();
+        std::fs::write(dir.path().join("ab/cd/ef"), "one\n").unwrap();
+        std::fs::write(dir.path().join("top"), "two\n").unwrap();
+        git.run(&["add", "."]).unwrap();
+        git.run(&[
+            "-c",
+            "user.name=bay",
+            "-c",
+            "user.email=bay@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "tree",
+        ])
+        .unwrap();
+        let oid = |name: &str| git.run(&["rev-parse", name]).unwrap();
+        let (head, ab) = (oid("HEAD"), oid("HEAD:ab"));
+        let names = [
+            format!("{head}:ab/cd/ef"),
+            format!("{head}:top"),
+            format!("{head}:ab/cd"),
+            format!("{head}:ab/zz/qq"),
+            format!("{head}:top/x"),
+            format!("{ab}:cd/ef"),
+            format!("{}:top", "0".repeat(40)),
+        ];
+        let expected = [
+            (names[0].as_str(), oid("HEAD:ab/cd/ef")),
+            (names[1].as_str(), oid("HEAD:top")),
+            (names[2].as_str(), oid("HEAD:ab/cd")),
+            (names[5].as_str(), oid("HEAD:ab/cd/ef")),
+        ];
+        assert_eq!(git.resolve_names(&names), expected);
+        // the store loses every object
+        std::fs::rename(dir.path().join(".git/objects"), dir.path().join("gone")).unwrap();
+        assert_eq!(git.resolve_names(&names), expected);
+    }
+
     /// G1018: full ref names resolve through one `for-each-ref`, in the order given. A ref whose
     /// object the store lacks resolves (the fetch of G104b needs its id); an absent ref, and a
     /// name with refs below it that is no ref, resolve to nothing; any other name resolves alone.
@@ -5052,7 +5225,7 @@ mod times {
 
 #[cfg(test)]
 mod tree_entries {
-    use super::tree_entry;
+    use super::{tree_entry, tree_item};
 
     /// A raw tree of `entries` (`(mode, name, id byte)`), each id 20 bytes of its byte.
     fn tree(entries: &[(&str, &str, u8)]) -> Vec<u8> {
@@ -5077,6 +5250,8 @@ mod tree_entries {
         assert_eq!(tree_entry(&raw, b"a", 20), None);
         assert_eq!(tree_entry(&raw, b"removed", 20), None);
         assert_eq!(tree_entry(&[], b"a.txt", 20), None);
+        assert_eq!(tree_item(&raw, b"dir", 20), Some((true, "1f".repeat(20))));
+        assert_eq!(tree_item(&raw, b"z", 20), Some((false, "20".repeat(20))));
     }
 
     #[test]

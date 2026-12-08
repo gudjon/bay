@@ -2,10 +2,14 @@
 //! update, its thread on a CPU for 12 s of them). In a blob-less clone an evidence read asks for
 //! each note at every depth of the notes tree, and the names the tree lacks are answered
 //! `missing` with the note blobs the store lacks. Each such name cost a `rev-parse` of its own
-//! to tell the two apart, about 27,000 git processes for 109 landings. Now the names of one
-//! notes ref are resolved by one tree listing, and the read still fetches the note it needs.
+//! to tell the two apart, about 27,000 git processes for 109 landings. The names of one notes
+//! ref were then resolved by one tree listing, and that listing took a process for each notes
+//! tree at each depth: 470 to 530 a runner's op (G1095, 2026-12-08). Now the names are read from
+//! the trees on their way, a depth at a time for every notes tree at once, and the read still
+//! fetches the note it needs.
 //!
-//! Guard to mutate: `src/git.rs` `tree_path` answering `None`, so each name resolves alone.
+//! Guards to mutate: `src/git.rs` `tree_path` answering `None`, so each name resolves alone;
+//! `walk_trees` returning every name it is given, so each notes tree is listed.
 
 #![cfg(unix)]
 
@@ -45,7 +49,7 @@ fn evidence_calls(trace: &Path, word: &str, path: bool, trees: &[String]) -> Vec
 }
 
 #[test]
-fn a_blob_less_clone_resolves_absent_note_names_a_listing_at_a_time() {
+fn a_blob_less_clone_resolves_absent_note_names_from_their_trees() {
     let held = host(&Check {
         config: CONFIG,
         policy: None,
@@ -104,7 +108,12 @@ fn a_blob_less_clone_resolves_absent_note_names_a_listing_at_a_time() {
         alone.iter().take(3).collect::<Vec<_>>()
     );
     let listings = evidence_calls(&trace, "ls-tree", false, &trees);
-    assert!(!listings.is_empty(), "the absent note names were listed");
+    assert!(
+        listings.is_empty(),
+        "{} notes trees listed for the absent note names: {:#?}",
+        listings.len(),
+        listings.iter().take(3).collect::<Vec<_>>()
+    );
     let change = &status["detail"]["changes"][0];
     assert_eq!(change["change"], id.as_str(), "{status}");
     assert!(
