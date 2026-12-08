@@ -990,7 +990,7 @@ fn origin_row(git: &Git, dir: &Path, report: &mut Report) -> Result<(), String> 
                 report.red(Reason::UpstreamBehind, Some(note));
                 row["state"] = json!("red");
                 row["recovery"] = json!(if row["trunk"]["stray"].is_string() {
-                    "take the commit main.stray names into main through bay, or off the hosted remote's main; the tail then sends main"
+                    "the origin cannot take the commit main.stray names (it conflicts with main, or the hosted remote's main no longer holds what the origin sent): take it into main through bay, or off the hosted remote's main; the tail then sends main"
                 } else {
                     "check that bay host serve runs here and that the hosted remote takes its pushes (main.refusal names why it did not)"
                 });

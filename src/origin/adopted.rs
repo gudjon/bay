@@ -16,7 +16,8 @@
 //!   [`super::is_stray`]).
 //!
 //! A ref the origin moved too is the tail's to send, and a refusal there is judged the same way
-//! ([`super::Tail::send_refs`]). As a sweep in `through` mode does, the origin takes the
+//! ([`super::Tail::send_refs`]). G1099: in `mirror` mode the sweep also reads the hosted trunk:
+//! a value there that only another writer put goes to the trunk's intake ([`super::intake`]). As a sweep in `through` mode does, the origin takes the
 //! hosted value as the hosted remote holds it: its hook judged no write that never reached it.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,7 +73,8 @@ fn found(
 /// Sweeps the hosted remote at `url` (module docs). The origin takes each create and
 /// fast-forward only the hosted remote holds, and `origin` and `state` take it too; each other
 /// write is kept apart, and `state` takes its hosted value, so the tail sends the origin's value
-/// over it.
+/// over it. G1099: with `trunk`, the trunk of an origin in `mirror` mode, it returns the hosted
+/// trunk's value.
 ///
 /// # Errors
 ///
@@ -81,11 +83,14 @@ fn found(
 pub(super) fn sweep(
     git: &Git,
     url: &str,
+    trunk: Option<&str>,
     origin: &mut BTreeMap<String, String>,
     state: &mut BTreeMap<String, String>,
     tailed_now: &mut Tailed,
-) -> Result<(), String> {
-    let hosted: BTreeMap<String, String> = listing(git, url, false)?
+) -> Result<Option<String>, String> {
+    let listed = listing(git, url, false)?;
+    let hosted_trunk = trunk.and_then(|trunk| listed.get(trunk).cloned());
+    let hosted: BTreeMap<String, String> = listed
         .into_iter()
         .filter(|(name, _)| tailed(name))
         .collect();
@@ -118,7 +123,8 @@ pub(super) fn sweep(
         fetch_by_id(git, url, &ids)?;
         strays.extend(take(git, &hosted, taking, origin, state, tailed_now)?);
     }
-    take_hosted(git, url, &strays, &hosted, origin, state, tailed_now)
+    take_hosted(git, url, &strays, &hosted, origin, state, tailed_now)?;
+    Ok(hosted_trunk)
 }
 
 /// Takes into the origin each of `taking` that is a create or a fast-forward to its value in

@@ -27,11 +27,13 @@
 //! - `mirror` (G1003): the origin is the authority for its trunk too, so no landing waits on the
 //!   hosted remote. The hook sends only the refs that are neither bay's nor the trunk. `bay host
 //!   serve` sends the trunk first in each tail pass, as a fast-forward with no lease and no force,
-//!   then bay's refs. A trunk another writer moved on the hosted remote is a STRAY: it is never
-//!   written over, the tail tries the trunk again after [`TRUNK_BACKOFF`], and `bay doctor` on the
-//!   origin is red (`UPSTREAM_BEHIND`). [`MIRROR_LAG`] holds how far the hosted trunk lags, and
-//!   (G1028) the serve publishes it at [`names::ORIGIN_LAG`], which the tail never sends, so a
-//!   clone's `bay status` shows it as `detail.origin.main`.
+//!   then bay's refs. G1099: a commit another writer put on the hosted trunk goes into the
+//!   origin's trunk when that loses nothing, as it is or by a merge with no conflict ([`intake`]).
+//!   Any other is a STRAY: it is never written over, the tail tries the trunk again after
+//!   [`TRUNK_BACKOFF`], and `bay doctor` on the origin is red (`UPSTREAM_BEHIND`).
+//!   [`MIRROR_LAG`] holds how far the hosted trunk lags, and (G1028) the serve publishes it at
+//!   [`names::ORIGIN_LAG`], which the tail never sends, so a clone's `bay status` shows it as
+//!   `detail.origin.main`.
 //!
 //! A fleet starts in `through` mode, which is safe while a peer that does not read `[origin]`
 //! still writes to the hosted remote, and moves to `tail` when `bay host serve` has mirrored no
@@ -57,6 +59,7 @@
 //! hosted remote holds what it wrote ([`relayed`]).
 
 mod adopted;
+mod intake;
 mod relayed;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1098,6 +1101,11 @@ struct Tailed {
     adopted: usize,
     /// Refs whose value the hosted remote does not yet hold.
     pending: usize,
+    /// G1099: in `mirror` mode, writes another writer put on the hosted trunk that the origin's
+    /// trunk took as they were ([`intake`]).
+    trunk_taken: usize,
+    /// G1099: such writes the origin's trunk took as a merge with its own value.
+    trunk_merged: usize,
     /// G1003: in `mirror` mode, how long the hosted trunk has lagged the origin's, in seconds
     /// (0 when it holds it).
     trunk_lag_s: Option<u64>,
@@ -1167,22 +1175,7 @@ fn write_lag_ref(git: &Git, record: &LagRecord) -> Result<(), String> {
     let mut record = record.clone();
     record.checked = unix_now();
     let message = serde_json::to_string(&record).map_err(|error| error.to_string())?;
-    let tree = git
-        .run_with(&["mktree"], &[], Some(b"".as_slice()))
-        .map_err(|error| error.message())?;
-    let envs = [
-        ("GIT_AUTHOR_NAME", "bay origin"),
-        ("GIT_AUTHOR_EMAIL", "origin@bay.invalid"),
-        ("GIT_COMMITTER_NAME", "bay origin"),
-        ("GIT_COMMITTER_EMAIL", "origin@bay.invalid"),
-    ];
-    let commit = git
-        .run_with(
-            &["commit-tree", &tree, "--no-gpg-sign", "-m", &message],
-            &envs,
-            None,
-        )
-        .map_err(|error| error.message())?;
+    let commit = mark_commit(git, &[], &message)?;
     git.run(&["update-ref", names::ORIGIN_LAG, &commit])
         .map_err(|error| error.message())?;
     Ok(())
@@ -1274,17 +1267,46 @@ impl Tail {
         self.refused.retain(|_, due| now < *due);
         let mut tailed = Tailed::default();
         // G1079: the sweep goes first, so the origin's value goes over a stray it finds this pass.
+        let mut hosted_trunk = None;
         let mut sent = if sweep {
-            adopted::sweep(git, url, &mut origin, &mut state, &mut tailed)
+            adopted::sweep(git, url, trunk, &mut origin, &mut state, &mut tailed)
+                .map(|found| hosted_trunk = found)
         } else {
             Ok(())
         };
         let mut due = differences(&origin, &state, &self.refused);
         if sent.is_ok()
-            && let Some(at) = trunk.and_then(|trunk| due.iter().position(|u| u.name == trunk))
+            && let Some(trunk) = trunk
         {
-            let update = due.remove(at);
-            sent = self.send_trunk(git, url, &update, &mut state, &mut tailed, now);
+            let (mine, seen) = (origin.get(trunk).cloned(), state.get(trunk).cloned());
+            if let Some(at) = due.iter().position(|u| u.name == trunk) {
+                let update = due.remove(at);
+                sent = self.send_trunk(git, url, update, &mut origin, &mut state, &mut tailed);
+            } else if let Some(there) = hosted_trunk
+                && mine == seen
+                && let Some(mine) = mine
+            {
+                if seen.as_ref() == Some(&there) {
+                    // G1099: the hosted trunk holds the origin's again, so no stray stands.
+                    self.trunk.stray = None;
+                } else if !self.refused.contains_key(trunk) {
+                    // G1099: only another writer moved the hosted trunk. One the origin could not
+                    // take waits its backoff, as a refused trunk does.
+                    let update = Update {
+                        name: trunk.to_owned(),
+                        old: there,
+                        new: mine,
+                    };
+                    sent = self.send_trunk_after(
+                        git,
+                        url,
+                        update,
+                        &mut origin,
+                        &mut state,
+                        &mut tailed,
+                    );
+                }
+            }
         }
         if sent.is_ok() {
             sent = self.send_refs(git, url, &due, &origin, &mut state, &mut tailed);
@@ -1349,8 +1371,8 @@ impl Tail {
     }
 
     /// G1003: sends the hosted remote the origin's trunk as a fast-forward. A trunk the hosted
-    /// remote refuses waits [`TRUNK_BACKOFF`]; one refused because it moved there is a STRAY and
-    /// is never written over: the hosted remote holds a commit the origin's trunk does not.
+    /// remote refuses waits [`TRUNK_BACKOFF`]. G1099: one refused because another writer moved it
+    /// there goes to [`Tail::send_trunk_after`].
     ///
     /// # Errors
     ///
@@ -1359,18 +1381,19 @@ impl Tail {
         &mut self,
         git: &Git,
         url: &str,
-        update: &Update,
+        mut update: Update,
+        origin: &mut BTreeMap<String, String>,
         state: &mut BTreeMap<String, String>,
         tailed: &mut Tailed,
-        now: Instant,
     ) -> Result<(), String> {
+        let now = Instant::now();
         // The trunk rule keeps the origin's trunk; the tail never deletes the hosted one.
         if absent(&update.new) {
             self.refused
                 .insert(update.name.clone(), now + TRUNK_BACKOFF);
             return Ok(());
         }
-        let pushed = fast_forward(git, url, update)?;
+        let pushed = fast_forward(git, url, &update)?;
         if pushed.rejected.is_empty() {
             state.insert(update.name.clone(), update.new.clone());
             self.trunk.stray = None;
@@ -1378,8 +1401,6 @@ impl Tail {
             tailed.sent += 1;
             return Ok(());
         }
-        self.refused
-            .insert(update.name.clone(), now + TRUNK_BACKOFF);
         let refusals = pushed.refusals();
         let moved = pushed
             .rejected
@@ -1390,25 +1411,104 @@ impl Tail {
         } else {
             None
         };
-        if let Some(there) = there {
-            crate::stderr_line!(
-                "bay origin: STRAY {}: the hosted remote holds {there}, which the origin's {} does not hold; it is not written over, and the trunk waits",
-                update.name,
-                update.new,
-            );
-            self.trunk.stray = Some(there);
-            self.trunk.refusal = None;
-            tailed.strays += 1;
-        } else {
+        let Some(there) = there else {
             crate::stderr_line!(
                 "bay origin: the hosted remote refused {}: {refusals}",
                 update.name
             );
-            self.trunk.stray = None;
-            self.trunk.refusal = Some(refusals.chars().take(300).collect());
-            tailed.refused += 1;
-        }
+            self.refuse_trunk(&update.name, &refusals, tailed);
+            return Ok(());
+        };
+        update.old = there;
+        self.send_trunk_after(git, url, update, origin, state, tailed)
+    }
+
+    /// G1099: takes `update.old`, a value another writer put on the hosted trunk, into the
+    /// origin's trunk, which holds `update.new` ([`intake`]), and sends the hosted remote the
+    /// merge that made, if one. What the origin cannot take is a STRAY: it is never written over,
+    /// and the trunk waits [`TRUNK_BACKOFF`].
+    ///
+    /// # Errors
+    ///
+    /// The hosted remote did not answer the merge's push.
+    fn send_trunk_after(
+        &mut self,
+        git: &Git,
+        url: &str,
+        update: Update,
+        origin: &mut BTreeMap<String, String>,
+        state: &mut BTreeMap<String, String>,
+        tailed: &mut Tailed,
+    ) -> Result<(), String> {
+        let (trunk, mine, there) = (&update.name, &update.new, &update.old);
+        let seen = state.get(trunk).cloned();
+        let why = match intake::intake(git, url, trunk, mine, seen.as_deref(), there) {
+            Ok(intake::Intake::Taken) => {
+                crate::stderr_line!(
+                    "bay origin: {trunk} took {there}, which another writer put on the hosted remote"
+                );
+                origin.insert(trunk.clone(), there.clone());
+                state.insert(trunk.clone(), there.clone());
+                self.trunk.stray = None;
+                self.trunk.refusal = None;
+                tailed.trunk_taken += 1;
+                return Ok(());
+            }
+            Ok(intake::Intake::Merged(merge)) => {
+                crate::stderr_line!(
+                    "bay origin: {trunk} took {there}, which another writer put on the hosted remote, by the merge {merge}"
+                );
+                origin.insert(trunk.clone(), merge.clone());
+                state.insert(trunk.clone(), there.clone());
+                tailed.trunk_merged += 1;
+                // Sent once: a write that moved the hosted trunk again waits for a later pass.
+                let merged = Update {
+                    name: trunk.clone(),
+                    old: there.clone(),
+                    new: merge,
+                };
+                let pushed = fast_forward(git, url, &merged)?;
+                if pushed.rejected.is_empty() {
+                    state.insert(merged.name, merged.new);
+                    self.trunk.stray = None;
+                    self.trunk.refusal = None;
+                    tailed.sent += 1;
+                } else {
+                    let refusals = pushed.refusals();
+                    crate::stderr_line!(
+                        "bay origin: the hosted remote refused {trunk}: {refusals}"
+                    );
+                    self.refuse_trunk(trunk, &refusals, tailed);
+                }
+                return Ok(());
+            }
+            // The next pass sends the trunk a landing moved.
+            Ok(intake::Intake::Moved) => return Ok(()),
+            Ok(intake::Intake::Left(why)) => why,
+            Err(why) => {
+                crate::stderr_line!("bay origin: {trunk} cannot take {there}: {why}");
+                self.refuse_trunk(trunk, &why, tailed);
+                return Ok(());
+            }
+        };
+        crate::stderr_line!(
+            "bay origin: STRAY {trunk}: the hosted remote holds {there}, which the origin's {mine} does not hold, and {why}; it is not written over, and the trunk waits"
+        );
+        self.refused
+            .insert(trunk.clone(), Instant::now() + TRUNK_BACKOFF);
+        self.trunk.stray = Some(there.clone());
+        self.trunk.refusal = None;
+        tailed.strays += 1;
         Ok(())
+    }
+
+    /// G1003: leaves the trunk, which the hosted remote refused for `why`, for [`TRUNK_BACKOFF`].
+    fn refuse_trunk(&mut self, trunk: &str, why: &str, tailed: &mut Tailed) {
+        self.refused
+            .insert(trunk.to_owned(), Instant::now() + TRUNK_BACKOFF);
+        self.trunk.stray = None;
+        self.trunk.refusal = Some(why.chars().take(300).collect());
+        tailed.refused += 1;
     }
 
     /// G1003: notes how long the hosted trunk has lagged the origin's, in seconds, and keeps
@@ -1425,8 +1525,15 @@ impl Tail {
             self.trunk.read = true;
             self.trunk.behind_since = read_lag(dir).and_then(|lag| lag.behind_since);
         }
-        let (mine, hosted) = (origin.get(trunk), state.get(trunk));
-        if mine == hosted {
+        // G1099: a stray the sweep found while the origin's trunk had not moved is what the hosted
+        // remote holds.
+        let mine = origin.get(trunk);
+        let hosted = self
+            .trunk
+            .stray
+            .clone()
+            .or_else(|| state.get(trunk).cloned());
+        if mine == hosted.as_ref() {
             self.trunk.behind_since = None;
             self.trunk.stray = None;
             self.trunk.refusal = None;
@@ -1438,7 +1545,7 @@ impl Tail {
             Some(LagRecord {
                 trunk: trunk.to_owned(),
                 origin: mine.cloned(),
-                hosted: hosted.cloned(),
+                hosted,
                 behind_since: self.trunk.behind_since,
                 stray: self.trunk.stray.clone(),
                 refusal: self.trunk.refusal.clone(),
@@ -1586,14 +1693,17 @@ fn enter_tail(git: &Git, dir: &Path, url: &str) -> Result<(), String> {
     write_state(&dir.join(TAIL_STATE), &state)
 }
 
+/// The identity (name, email) of the commits an origin writes.
+const ORIGIN_WHO: (&str, &str) = ("bay origin", "origin@bay.invalid");
+
 /// A commit of the empty tree by `bay origin` with `parents` and `message`: the value of a mark
-/// on the hosted remote, or of an answer of the relay.
+/// on the hosted remote, of an answer of the relay, or of the trunk's lag record.
 ///
 /// # Errors
 ///
 /// Git could not write the tree or the commit.
 fn mark_commit(git: &Git, parents: &[&str], message: &str) -> Result<String, String> {
-    empty_commit(git, parents, message, ("bay origin", "origin@bay.invalid"))
+    empty_commit(git, parents, message, ORIGIN_WHO)
 }
 
 /// G1073: a commit of the empty tree with `parents` and `message`, by `who` (name, email): an
@@ -1611,7 +1721,22 @@ pub(crate) fn empty_commit(
     let tree = git
         .run_with(&["mktree"], &[], Some("".as_bytes()))
         .map_err(|error| error.message())?;
-    let mut args = vec!["commit-tree", tree.trim()];
+    commit_of(git, tree.trim(), parents, message, who)
+}
+
+/// A commit of `tree` with `parents` and `message`, by `who` (name, email).
+///
+/// # Errors
+///
+/// Git could not write the commit.
+fn commit_of(
+    git: &Git,
+    tree: &str,
+    parents: &[&str],
+    message: &str,
+    who: (&str, &str),
+) -> Result<String, String> {
+    let mut args = vec!["commit-tree", tree];
     for &parent in parents {
         args.extend(["-p", parent]);
     }
@@ -1753,9 +1878,9 @@ impl Pass {
                 .mirrored
                 .as_ref()
                 .is_none_or(|m| m.taken + m.deleted + m.left == 0)
-            && self
-                .tailed
-                .is_none_or(|t| t.sent + t.strays + t.refused + t.adopted == 0)
+            && self.tailed.is_none_or(|t| {
+                t.sent + t.strays + t.refused + t.adopted + t.trunk_taken + t.trunk_merged == 0
+            })
     }
 
     fn detail(&self, path: &Path, upstream: &Upstream) -> Value {
@@ -1781,6 +1906,8 @@ impl Pass {
                 "refused": t.refused,
                 "adopted": t.adopted,
                 "pending": t.pending,
+                "trunk_taken": t.trunk_taken,
+                "trunk_merged": t.trunk_merged,
                 "trunk_lag_s": t.trunk_lag_s,
             })),
         })

@@ -3,8 +3,9 @@
 //! In `mirror` mode (`git config bay.upstreamMode mirror` on the origin) the origin is the
 //! authority for its trunk as well as bay's refs: its hook sends the hosted remote only the refs
 //! that are neither, so a landing pushes to the origin alone, and `bay host serve` sends the trunk
-//! after it, as a fast-forward with no lease and no force. A trunk another writer moved on the
-//! hosted remote is a STRAY: it is never written over, and `bay doctor` on the origin is red,
+//! after it, as a fast-forward with no lease and no force. A commit another writer put on the
+//! hosted trunk that the origin cannot take (G1099: here, one that conflicts with the origin's
+//! trunk) is a STRAY: it is never written over, and `bay doctor` on the origin is red,
 //! `UPSTREAM_BEHIND`, naming the commit. A hosted trunk that lags is degraded past
 //! `bay.lagDegradedS` and red past `bay.lagRedS`; a serve that stopped reads as a lag that grows.
 //!
@@ -28,9 +29,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::{
-    commit_on, fleet, serve_once, value,
-};
+use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::{fleet, serve_once, value};
+use crate::g1099_a_mirroring_origin_takes_in_a_trunk_another_writer_moved::commit_writing;
 use crate::support;
 
 use support::{TestBox, result_json, row};
@@ -40,7 +40,7 @@ const MAIN: &str = "refs/heads/main";
 const LAG: &str = "refs/bay/origin/lag";
 
 /// A fleet whose origin mirrors: (hosted, origin, repository).
-fn mirroring(test_box: &TestBox) -> (PathBuf, PathBuf, PathBuf) {
+pub fn mirroring(test_box: &TestBox) -> (PathBuf, PathBuf, PathBuf) {
     let (hosted, origin, repo) = fleet(test_box);
     test_box.git_bare(&origin, &["config", "bay.upstreamMode", "mirror"]);
     let served = serve_once(test_box, &origin);
@@ -106,8 +106,9 @@ fn a_trunk_another_writer_moved_on_the_hosted_remote_is_a_stray_never_written_ov
     let (hosted, origin, repo) = mirroring(&test_box);
     let trunk = value(&test_box, &origin, MAIN).unwrap();
 
-    // A writer that reads no origin puts a commit on the hosted trunk.
-    let theirs = commit_on(&test_box, &repo, &trunk, "theirs");
+    // A writer that reads no origin puts on the hosted trunk a commit that writes the file the
+    // landing writes, with other words, so the origin cannot merge it.
+    let theirs = commit_writing(&test_box, &repo, &trunk, "src/new.rs", "fn theirs() {}\n");
     test_box.git_ok(
         &repo,
         &[
@@ -124,6 +125,7 @@ fn a_trunk_another_writer_moved_on_the_hosted_remote_is_a_stray_never_written_ov
 
     let served = serve_once(&test_box, &origin);
     assert_eq!(served["detail"]["tailed"]["strays"], 1, "{served}");
+    assert_eq!(served["detail"]["tailed"]["trunk_merged"], 0, "{served}");
     assert_eq!(value(&test_box, &hosted, MAIN), Some(theirs.clone()));
     assert_eq!(value(&test_box, &origin, MAIN), Some(commit));
 
