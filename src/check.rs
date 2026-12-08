@@ -2699,7 +2699,11 @@ struct Place<'a> {
 ///   tree at that time, with no write bit, of its listed size and executable exactly when its
 ///   entry is, holds its listed blob's bytes, so an adapter takes its id from the listing; it
 ///   hashes any other file. Absent when bay could not write the listing: an adapter then hashes
-///   every file, as before. The files a manifest keeps outside Git are not in it.
+///   every file, as before. The files a manifest keeps outside Git are not in it. In a view, also
+///   `"view": true` (G1092): bay serves the tree from the store, and when the command starts the
+///   tree holds the listed entries and nothing else, each its listed blob at that time; the
+///   command's writes go to a layer over it (G1087). So an adapter takes the tree's files and
+///   their attributes from the listing, and need not walk the tree.
 /// - `materialized`: `"changed"`, only for a check with `materialize = "changed"` (N-18): its
 ///   tree holds only the request's `changed_paths` that the candidate still has, and the
 ///   entry's `paths`.
@@ -2781,6 +2785,11 @@ fn request(
         };
         if let Some(kept) = kept {
             named["kept_mtime_s"] = json!(kept);
+        }
+        // G1092: a view serves the listed entries and nothing else, so an adapter need not
+        // walk it to learn its files.
+        if place.view.is_some() {
+            named["view"] = json!(true);
         }
         request["candidate"]["listing"] = named;
     }

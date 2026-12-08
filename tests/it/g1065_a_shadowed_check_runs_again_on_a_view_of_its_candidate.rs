@@ -12,6 +12,11 @@
 //! back (the view's files are not the kept files an adapter trusts, and its units differ); in
 //! `src/check/view_shadow.rs` `View::wrap`, drop the `--layer` (the check cannot write in its
 //! tree, and the view's run fails).
+//!
+//! G1092: the view's run is told its tree is a view (`candidate.listing.view`), and the real run
+//! is not, so an adapter may take the tree's files from the listing and walk nothing. Guard to
+//! mutate: in `src/check.rs` `request`, drop `named["view"]` (the view's run is not told, and
+//! the shadow finds the same units).
 
 // FUSE in a user namespace, and `bwrap`, are Linux's.
 #![cfg(target_os = "linux")]
@@ -53,8 +58,19 @@ rm -rf "$scratch"
 
 /// The result of a run with the two units of [`SEEN`], each with `verdict`.
 fn result(verdict: &str) -> String {
+    result_of(verdict, &["files-$sum", "odd-$odd"])
+}
+
+/// The result of a run with the units `ids`, each with `verdict`.
+fn result_of(verdict: &str, ids: &[&str]) -> String {
+    let checks = ids
+        .iter()
+        .map(|id| format!("{{\\\"id\\\":\\\"{id}\\\",\\\"verdict\\\":\\\"{verdict}\\\"}}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let n = ids.len();
     format!(
-        "printf '%s' \"{{\\\"schema\\\":\\\"bay.check.result/1\\\",\\\"exercised\\\":{{\\\"commit\\\":\\\"$commit\\\",\\\"tree\\\":\\\"$tree\\\"}},\\\"plan\\\":{{\\\"discovered\\\":2,\\\"selected\\\":2,\\\"completed\\\":2}},\\\"checks\\\":[{{\\\"id\\\":\\\"files-$sum\\\",\\\"verdict\\\":\\\"{verdict}\\\"}},{{\\\"id\\\":\\\"odd-$odd\\\",\\\"verdict\\\":\\\"{verdict}\\\"}}]}}\""
+        "printf '%s' \"{{\\\"schema\\\":\\\"bay.check.result/1\\\",\\\"exercised\\\":{{\\\"commit\\\":\\\"$commit\\\",\\\"tree\\\":\\\"$tree\\\"}},\\\"plan\\\":{{\\\"discovered\\\":{n},\\\"selected\\\":{n},\\\"completed\\\":{n}}},\\\"checks\\\":[{checks}]}}\""
     )
 }
 
@@ -171,6 +187,32 @@ fn a_shadow_whose_check_fails_in_the_view_says_so_and_decides_nothing() {
     let line = shadow_line(&stderr);
     assert!(
         line.contains("view shadow: DIFFERS (verdict pass/product_failure; units 2/2, 4 differ)"),
+        "{line}"
+    );
+    assert_eq!(views_left(&test_box, &runner), Vec::<String>::new());
+}
+
+#[test]
+fn a_check_in_a_view_is_told_its_tree_is_a_view_and_a_real_run_is_not() {
+    if !views() {
+        eprintln!("skipped: no /dev/fuse, no user namespace or no bwrap");
+        return;
+    }
+    // GIVEN a box that shadows the check `tests`, whose third unit says whether its request
+    // names its tree a view, and whose real run fails when its request says so
+    let test_box = TestBox::new();
+    let check = format!(
+        "case \"$(pwd -P)\" in */view-*) ;; *) case \"$req\" in *'\"view\":true'*) exit 4 ;; esac ;; esac\ncase \"$req\" in *'\"view\":true'*) view=1 ;; *) view=0 ;; esac\n{}",
+        result_of("pass", &["files-$sum", "odd-$odd", "view-$view"])
+    );
+    let (remote, runner, id) = queued(&test_box, &check);
+    // WHEN the runner checks and merges it
+    let stderr = merge(&test_box, &remote, &runner, &id);
+    // THEN the real run was not told, the view's run was, and nothing else differs: the same
+    // files with the same kept times, and only the unit that names the flag (view-0, view-1)
+    let line = shadow_line(&stderr);
+    assert!(
+        line.contains("view shadow: DIFFERS (verdict pass/pass; units 3/3, 2 differ)"),
         "{line}"
     );
     assert_eq!(views_left(&test_box, &runner), Vec::<String>::new());
