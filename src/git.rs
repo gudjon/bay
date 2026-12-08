@@ -1660,6 +1660,22 @@ impl Git {
                 return output;
             }
         };
+        // G1097: a fetch through the origin that would change no ref does not run.
+        let timeout = match routed
+            .as_ref()
+            .filter(|_| envs.is_empty() && input.is_none())
+        {
+            Some(route) => {
+                if let Some(answer) = self.fetch_unchanged(args, route, timeout) {
+                    return Ok(answer);
+                }
+                // What the listing took came out of the process's deadline (BACKLOG 218).
+                crate::deadline::bounded(timeout).ok_or_else(|| GitError::Deadline {
+                    args: args_display.clone(),
+                })?
+            }
+            None => timeout,
+        };
         let run = |routed: Option<&Route>, timeout: std::time::Duration| {
             let mut cmd = self.command();
             cmd.args(as_formatted(args));
@@ -1754,6 +1770,93 @@ impl Git {
                 Ok(output)
             }
         }
+    }
+
+    /// G1097: the answer of the fetch `args` through `route` when it would change no ref, from one
+    /// `ls-remote` of its sources there and one `for-each-ref` of the refs it writes
+    /// ([`crate::fetch_unchanged`]). `None`, and the fetch runs, in a store that is not a partial
+    /// clone, for a fetch that module does not judge, when either read fails, and when a ref
+    /// would change.
+    fn fetch_unchanged(
+        &self,
+        args: &[&str],
+        route: &Route,
+        timeout: std::time::Duration,
+    ) -> Option<Output> {
+        use crate::fetch_unchanged::{self as judge, Spec};
+        let plan = judge::plan(args)?;
+        if !self.is_partial() {
+            return None;
+        }
+        let configured = judge::configured(plan.remote, &self.config_entries()?)?;
+        let prunes = judge::prunes(&plan, &configured)?;
+        let mut listing = vec!["ls-remote", "--refs", plan.remote];
+        listing.extend(plan.specs.iter().map(Spec::source));
+        let mut cmd = self.command();
+        cmd.args(&listing);
+        for (key, value) in route_env(route) {
+            cmd.env(key, value);
+        }
+        let began = Instant::now();
+        let listed = run_bounded_for(
+            cmd,
+            &listing.join(" "),
+            None,
+            timeout.min(judge::PROBE_MOST),
+        );
+        let spent = began.elapsed();
+        record_time(&listing, spent);
+        record_tier(&listing, true, unreached_by(true, &listed).is_none(), spent);
+        let remote = judge::refs(&listed.ok().filter(|out| out.status.success())?.stdout);
+        let mut reading = vec!["for-each-ref", "--format=%(objectname)%09%(refname)"];
+        reading.extend(
+            plan.specs
+                .iter()
+                .chain(&configured.fetch)
+                .map(Spec::listing),
+        );
+        let mut cmd = self.command();
+        cmd.args(&reading);
+        let began = Instant::now();
+        let read = run_bounded_for(cmd, &reading.join(" "), None, GIT_CALL_TIMEOUT);
+        record_time(&reading, began.elapsed());
+        let local = judge::refs(&read.ok().filter(|out| out.status.success())?.stdout);
+        judge::unchanged(&plan, &configured, prunes, &remote, &local).then(|| Output {
+            status: std::process::ExitStatus::default(),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    }
+
+    /// G1097: every entry of the config Git reads here, in Git's order, with its key as
+    /// `git config --list` writes it and its value (`None` for a key with no value), from this
+    /// handle's snapshot ([`Snapshot`]), listed again after a write or a change of its files.
+    fn config_entries(&self) -> Option<Vec<(String, Option<String>)>> {
+        let mut snapshots = SNAPSHOTS.lock().unwrap_or_else(PoisonError::into_inner);
+        let slot = snapshots.entry(self.dir.clone()).or_default();
+        let writes = CONFIG_WRITES.load(Ordering::SeqCst);
+        if slot
+            .as_ref()
+            .is_none_or(|snapshot| snapshot.writes != writes || snapshot.changed())
+        {
+            *slot = Some(self.list_config(writes).ok()?);
+        }
+        let snapshot = slot.as_ref()?;
+        Some(
+            snapshot
+                .entries
+                .iter()
+                .map(|entry| {
+                    (
+                        String::from_utf8_lossy(&entry.key).into_owned(),
+                        entry
+                            .value
+                            .as_deref()
+                            .map(|value| String::from_utf8_lossy(value).trim_end().to_owned()),
+                    )
+                })
+                .collect(),
+        )
     }
 
     /// Where `git <args>`, a call to a remote, goes: to the store's origin when the store has
@@ -3455,7 +3558,7 @@ fn bay_key(key: &str) -> Option<Vec<u8>> {
 }
 
 /// Whether a config value is one Git reads as boolean true.
-fn config_true(value: &str) -> bool {
+pub(crate) fn config_true(value: &str) -> bool {
     matches!(value.to_ascii_lowercase().as_str(), "true" | "yes" | "on")
         || value.parse::<i64>().is_ok_and(|number| number != 0)
 }
@@ -5110,6 +5213,105 @@ mod tests {
             .run(&["fetch", "-q", "origin", fetch_a.as_str()])
             .unwrap();
         assert_eq!(git(&client, &["rev-parse", "refs/remotes/origin/bay-a"]), b);
+    }
+
+    /// G1097: in a partial clone routed to its origin, a fetch whose refs already hold the
+    /// origin's ids is answered without Git's fetch (which would write `FETCH_HEAD`), and one
+    /// that moves or prunes a ref runs.
+    #[test]
+    fn a_routed_partial_store_answers_a_fetch_that_changes_no_ref_without_running_it() {
+        use super::{Route, set_route};
+        use crate::names::CHANGES;
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        let git = |at: &std::path::Path, args: &[&str]| -> String {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(at)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let hosted = root.join("hosted.git");
+        let origin = root.join("origin.git");
+        let client = root.join("client");
+        for bare in [&hosted, &origin] {
+            git(
+                root,
+                &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()],
+            );
+        }
+        git(
+            root,
+            &["init", "-q", "-b", "main", client.to_str().unwrap()],
+        );
+        git(&client, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        let a = git(&client, &["rev-parse", "HEAD"]);
+        git(
+            &client,
+            &["remote", "add", "origin", hosted.to_str().unwrap()],
+        );
+        git(&client, &["config", "remote.origin.promisor", "true"]);
+        let change = |name: &str| format!("{CHANGES}{name}");
+        let push_to_origin = |name: &str| {
+            git(
+                &client,
+                &[
+                    "push",
+                    "-q",
+                    origin.to_str().unwrap(),
+                    format!("HEAD:{}", change(name)).as_str(),
+                ],
+            );
+        };
+        push_to_origin("a");
+        set_route(
+            &client.join(".git"),
+            Some(Route {
+                origin: origin.to_str().unwrap().to_owned(),
+                hosted: vec![hosted.to_str().unwrap().to_owned()],
+                trunk: "main".to_owned(),
+            }),
+        );
+        let store = Git::new(&client);
+        let spec = format!("+{CHANGES}*:{CHANGES}*");
+        let fetch = [
+            "fetch",
+            "-q",
+            "--no-tags",
+            "--prune",
+            "origin",
+            spec.as_str(),
+        ];
+        let fetch_head = client.join(".git").join("FETCH_HEAD");
+        store.run(&fetch).unwrap();
+        assert_eq!(git(&client, &["rev-parse", change("a").as_str()]), a);
+        assert!(fetch_head.exists(), "the first fetch did not run");
+        std::fs::remove_file(&fetch_head).unwrap();
+        store.run(&fetch).unwrap();
+        assert!(!fetch_head.exists(), "a fetch of refs the store holds ran");
+        git(&client, &["commit", "-q", "--allow-empty", "-m", "b"]);
+        let b = git(&client, &["rev-parse", "HEAD"]);
+        push_to_origin("a");
+        store.run(&fetch).unwrap();
+        assert_eq!(git(&client, &["rev-parse", change("a").as_str()]), b);
+        assert!(fetch_head.exists(), "a fetch that moves a ref did not run");
+        std::fs::remove_file(&fetch_head).unwrap();
+        git(&origin, &["update-ref", "-d", change("a").as_str()]);
+        store.run(&fetch).unwrap();
+        assert!(
+            git(&client, &["for-each-ref", change("a").as_str()]).is_empty(),
+            "a pruning fetch kept a ref whose source is gone"
+        );
+        git(&origin, &["update-ref", change("c").as_str(), b.as_str()]);
+        store.run(&fetch).unwrap();
+        assert_eq!(git(&client, &["rev-parse", change("c").as_str()]), b);
     }
 }
 
