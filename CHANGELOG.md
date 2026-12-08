@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.93
+
+- An origin no longer keeps a hosted value as a stray when its own ref already holds that value.
+- So such a value no longer holds the origin's doctor red until a person removes it.
+- A machine whose origin's name does not resolve asks it once in five minutes, not once per bay process.
+- The answer is kept in the store, so each bay process of that store goes past the origin.
+
 ## 0.7.92
 
 - A view's walk costs one request per directory, not per file: each listed entry carries its attributes.
