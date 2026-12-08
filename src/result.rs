@@ -2358,6 +2358,11 @@ fn worker_wait_say(id: &str, op: &Value) -> Option<String> {
         format!(
             "{id} waits for a runner whose machine serves {environments} together, and no live runner does{moved}: tell the user."
         )
+    } else if op["served_together"].is_null() {
+        // G1100: a copy of the runners too old to judge says so, never "no live runner".
+        format!(
+            "{id} waits for a runner whose machine serves {environments}; whether a live one does is unknown, as this read's copy of the runners is too old to judge."
+        )
     } else {
         format!(
             "{id} waits for a runner whose machine serves {environments}; a live one does, so it is taken without you."
@@ -2801,6 +2806,31 @@ mod tests {
     use super::{BayResult, Decision, Freshness, Reason, SCHEMA, plain, unplain};
     use serde_json::json;
     use std::collections::HashSet;
+
+    #[test]
+    fn a_wait_for_a_worker_on_a_copy_too_old_to_judge_says_unknown_and_asks_no_one() {
+        let said = |together: serde_json::Value| {
+            let mut result = BayResult::ok(json!({"changes": [{
+                "change": "abcd1234",
+                "intent": "Fix the parser",
+                "state": "ready",
+                "operation": {"lease": null, "outcome": null, "waiting_for": "worker",
+                    "environments": ["env-a", "env-b"], "served_together": together},
+            }]}));
+            result.change = Some("abcd1234".to_owned());
+            result.say()
+        };
+        // GIVEN a copy of the runners too old to judge (G1100)
+        let unknown = said(serde_json::Value::Null);
+        // THEN the say names the environments, says it is unknown, and asks no one to act
+        assert!(unknown.contains("env-a and env-b"), "{unknown}");
+        assert!(unknown.contains("is unknown"), "{unknown}");
+        assert!(!unknown.contains("tell the user"), "{unknown}");
+        assert!(!unknown.contains("no live runner"), "{unknown}");
+        // AND a fresh copy with none that serves both still says to tell the user
+        let none = said(json!(false));
+        assert!(none.contains("tell the user"), "{none}");
+    }
 
     #[test]
     fn a_change_whose_runner_lease_looks_expired_is_never_said_to_be_checked() {

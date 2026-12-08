@@ -256,7 +256,7 @@ fn environments(
                 .iter()
                 .filter_map(|check| check["ran"]["p50_s"].as_u64())
                 .max();
-            let serving = runners.as_ref().map(|rows| serving(rows, name));
+            let serving = runners.as_ref().and_then(|rows| serving(rows, name));
             let waiting = waits
                 .iter()
                 .filter(|needs| needs.iter().any(|need| need == name))
@@ -279,21 +279,55 @@ fn environments(
 
 /// G786d: how many of the runner rows `rows` ([`crate::fleet::executors`]) are live and serve
 /// `environment`, and how many of those hold a change now. A live runner that declares nothing
-/// serves every environment, as `crate::presence` reads it.
+/// serves every environment, as `crate::presence` reads it. G1100: `None` when the copy of the
+/// runners the rows come from is too old to judge any of them live ([`copy_too_old`]): an
+/// unknown count is never zero.
 #[must_use]
-pub fn serving(rows: &[Value], environment: &str) -> (u64, u64) {
+pub fn serving(rows: &[Value], environment: &str) -> Option<(u64, u64)> {
+    if copy_too_old(rows) {
+        return None;
+    }
     let live: Vec<&Value> = rows
         .iter()
         .filter(|row| row["readable"] == true && row["stale"] == false)
-        .filter(|row| {
-            row["environments"]["source"] == "default"
-                || row["environments"]["declared"]
-                    .as_array()
-                    .is_some_and(|declared| declared.iter().any(|served| served == environment))
-        })
+        .filter(|row| serves(row, environment))
         .collect();
     let busy = live.iter().filter(|row| !row["holding"].is_null()).count();
-    (live.len() as u64, busy as u64)
+    Some((live.len() as u64, busy as u64))
+}
+
+/// G1100 (a fleet finding, 2026-12-08: `bay status` told an agent that no live runner served
+/// a change's environments together and to tell the user, while two live runners on one box
+/// served them; it judged them on the presence refs of its store, which no status read fetches
+/// and which were 18 minutes old): whether one live runner of `rows` serves every one of
+/// `environments`, judged on the copy of the runners a status read fetches. `None` when that
+/// copy is too old to judge ([`copy_too_old`]) and none of it reads live.
+#[must_use]
+pub fn served_together(rows: &[Value], environments: &[String]) -> Option<bool> {
+    let together = rows
+        .iter()
+        .filter(|row| row["readable"] == true && row["stale"] == false)
+        .any(|row| {
+            environments
+                .iter()
+                .all(|environment| serves(row, environment))
+        });
+    (together || !copy_too_old(rows)).then_some(together)
+}
+
+/// G1100: whether `rows` come from a copy of the runners too old to judge whether any is live:
+/// `crate::fleet` marks each readable row of such a copy `stale: null`.
+fn copy_too_old(rows: &[Value]) -> bool {
+    rows.iter()
+        .any(|row| row["readable"] == true && row["stale"].is_null())
+}
+
+/// Whether runner row `row` serves `environment`: it declares it, or declares none.
+fn serves(row: &Value, environment: &str) -> bool {
+    row["environments"]["source"] == "default"
+        || row["environments"]["declared"]
+            .as_array()
+            .is_some_and(|declared| declared.iter().any(|served| served == environment))
 }
 
 /// `by_actor` of [`flow`]: each actor's live changes, in name order, beside the WIP limit of the
@@ -696,7 +730,8 @@ fn started(git: &Git, chains: &[&HeldChain]) -> HashMap<String, u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{committer_time, percentile};
+    use super::{committer_time, percentile, served_together, serving};
+    use serde_json::{Value, json};
 
     #[test]
     fn a_percentile_is_by_nearest_rank() {
@@ -714,5 +749,32 @@ mod tests {
         let text = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor bay <bay@bay.invalid> 100 +0000\ncommitter bay <bay@bay.invalid> 1700000000 +0100\n\ncommitter 5 +0000\n";
         assert_eq!(committer_time(text), Some(1_700_000_000));
         assert_eq!(committer_time("tree x\n\nbody\n"), None);
+    }
+
+    fn row(declared: &[&str], stale: Option<bool>) -> Value {
+        json!({"readable": true, "stale": stale, "holding": null,
+            "environments": {"source": "config", "declared": declared}})
+    }
+
+    #[test]
+    fn a_copy_too_old_to_judge_counts_no_runner_and_says_unknown() {
+        let both = ["env-a".to_owned(), "env-b".to_owned()];
+        // GIVEN a fresh copy: one live runner for each environment, none for both
+        let fresh = [row(&["env-a"], Some(false)), row(&["env-b"], Some(false))];
+        // THEN each is served once and none serves both
+        assert_eq!(serving(&fresh, "env-a"), Some((1, 0)));
+        assert_eq!(served_together(&fresh, &both), Some(false));
+        // AND a live runner for both serves them together
+        let with_both = [fresh[0].clone(), row(&["env-a", "env-b"], Some(false))];
+        assert_eq!(served_together(&with_both, &both), Some(true));
+        // AND a runner known stale serves nothing
+        let dead = [row(&["env-a", "env-b"], Some(true))];
+        assert_eq!(served_together(&dead, &both), Some(false));
+        assert_eq!(serving(&dead, "env-a"), Some((0, 0)));
+        // WHEN the copy is too old to judge (its rows read `stale: null`)
+        let old = [row(&["env-a", "env-b"], None), row(&["env-a"], None)];
+        // THEN neither the count nor the togetherness is read as none
+        assert_eq!(serving(&old, "env-a"), None);
+        assert_eq!(served_together(&old, &both), None);
     }
 }

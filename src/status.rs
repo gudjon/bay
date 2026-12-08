@@ -2854,10 +2854,16 @@ fn waiting(
         // G817 (a fleet finding, 2026-11-20): a change waited 2.6 hours for a worker that served
         // both its environments while each live runner served one, and status said it was being
         // checked. A runner takes such a change only when its box serves every one of them.
-        let together = crate::presence::serving_until(&repo.git, "", &whole.environments).is_some();
+        // G1100: judged on the runners' presences this read fetched (`crate::fleet`), never on
+        // the store's own presence refs, which a status read does not fetch; null when that copy
+        // is too old to judge (an unknown is never "no live runner").
+        let together = crate::fleet::executors(repo)
+            .ok()
+            .flatten()
+            .and_then(|rows| crate::flow::served_together(&rows, &whole.environments));
         operation["environments"] = json!(whole.environments);
         operation["served_together"] = json!(together);
-        if !together && !whole.moved.is_empty() {
+        if together == Some(false) && !whole.moved.is_empty() {
             operation["moved"] = whole.moved_rows();
         }
     }
@@ -3081,7 +3087,9 @@ fn eta_of(
         .unwrap_or_default()
         .into_iter()
         .map(|name| {
-            let live = runners.map(|rows| crate::flow::serving(rows, &name).0);
+            let live = runners
+                .and_then(|rows| crate::flow::serving(rows, &name))
+                .map(|(live, _)| live);
             (name, live)
         })
         .collect();
