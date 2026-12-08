@@ -20,6 +20,14 @@
 //!
 //! The gate of step 2 reads these lines: 50 runs of one check on one box with the same verdict
 //! and the same units, the view ready in under 1 s.
+//!
+//! S7 step 3 (G1094): a box names in `bay.viewRun` ([`RUN_KEY`]) the checks it runs on a view in
+//! place of a made tree, once their shadow has met that gate on the box. Such a check, where the
+//! view can stand in for its tree ([`runs`]), runs on a view as its shadow does, and bay writes no
+//! tree for it; its line says what the view saw: `bay: check <id> on <commit> ran on a view:
+//! ready <ms> ms; read <r> listed <l> absent <a> present <p>`. A fault of the view, or a view that
+//! wrote no read set, makes the run `infra_failure`, whatever the check answered ([`judge`]): an
+//! answer read through a failed view is not the candidate's. Such a check is not shadowed too.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -39,6 +47,10 @@ use crate::policy::{CheckEntry, Policy, Provenance};
 
 /// The checks a box shadows on a view: a comma list of check ids, in Git config.
 pub const KEY: &str = "bay.viewShadow";
+
+/// S7 step 3 (G1094): the checks a box runs on a view in place of a made tree: a comma list of
+/// check ids, in Git config, as [`KEY`].
+pub const RUN_KEY: &str = "bay.viewRun";
 
 /// The most bytes of the view run's `why` its line keeps.
 const WHY_MAX: usize = 200;
@@ -60,7 +72,18 @@ pub fn ids(value: &str) -> Vec<String> {
 /// The checks the box shadows ([`KEY`]), as `git` reads them: none when the key is unset or
 /// cannot be read. A shadow is a measurement, and a fault of its own never stops a check.
 pub(super) fn of_box(git: &Git) -> Vec<String> {
-    git.config_get(KEY)
+    listed(git, KEY)
+}
+
+/// The checks the box runs on a view ([`RUN_KEY`]), as `git` reads them: none when the key is
+/// unset or cannot be read, so each of them runs on a made tree, as before.
+pub(super) fn runs_of_box(git: &Git) -> Vec<String> {
+    listed(git, RUN_KEY)
+}
+
+/// The check ids `key` names in `git`'s config ([`ids`]): none when it is unset or unreadable.
+fn listed(git: &Git, key: &str) -> Vec<String> {
+    git.config_get(key)
         .ok()
         .flatten()
         .as_deref()
@@ -68,23 +91,95 @@ pub(super) fn of_box(git: &Git) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Whether the run of `entry` on `candidate` that just ended is shadowed: the box names it, and
-/// the view can stand in for its tree. `offered`: the run was offered units to reuse.
+/// Whether the run of `entry` on `candidate` that just ended is shadowed: the box names it, does
+/// not run it on a view already ([`runs`]), and the view can stand in for its tree. `offered`:
+/// the run was offered units to reuse.
 pub(super) fn applies(
     entry: &CheckEntry,
     limits: &Limits,
     candidate: &Candidate,
     offered: bool,
 ) -> bool {
+    limits.sandbox.view_shadow.contains(&entry.id)
+        && !limits.sandbox.view_run.contains(&entry.id)
+        && stands_in(entry, limits, candidate, offered)
+}
+
+/// G1094: whether `entry` runs on a view of `candidate` in place of a made tree: the box names
+/// it ([`RUN_KEY`]), the view can stand in for its tree, and the candidate keeps no file
+/// outside Git, which a view does not serve. `offered`: the run is offered units to reuse.
+pub(super) fn runs(
+    git: &Git,
+    entry: &CheckEntry,
+    limits: &Limits,
+    candidate: &Candidate,
+    offered: bool,
+) -> bool {
+    limits.sandbox.view_run.contains(&entry.id)
+        && stands_in(entry, limits, candidate, offered)
+        && !keeps_outside_git(git, candidate.commit)
+}
+
+/// Whether a view can stand in for the tree of `entry` on `candidate`: Linux, `bwrap` as the
+/// sandbox, the whole candidate as the tree, and a check that reads no history, observes no
+/// footprint, is offered no units (`offered`) and is no rerun.
+fn stands_in(entry: &CheckEntry, limits: &Limits, candidate: &Candidate, offered: bool) -> bool {
     cfg!(target_os = "linux")
         && limits.sandbox.kind == "bwrap"
-        && limits.sandbox.view_shadow.contains(&entry.id)
         && entry.materialized(candidate.changed_paths).is_none()
         && !entry.reads_history()
         && entry.footprint != crate::policy::FootprintMode::Observed
         && !offered
         && candidate.retry == 0
         && candidate.rerun.is_empty()
+}
+
+/// Whether `commit` keeps files outside Git (its [`crate::assets::MANIFEST`]), which a view does
+/// not serve. An answer `git` cannot give counts as kept.
+fn keeps_outside_git(git: &Git, commit: &str) -> bool {
+    let manifest = format!("{commit}:{}", crate::assets::MANIFEST);
+    !git.run_status(&["cat-file", "-e", &manifest])
+        .is_ok_and(|(code, _, _)| code != 0)
+}
+
+/// G1094: writes what the view of a check that ran on `view` saw, on one line, and makes the
+/// run's `judged` `infra_failure` when the view failed (its read set names a fault) or wrote no
+/// read set, whatever the check answered: an answer read through a failed view is not the
+/// candidate's. An `unavailable` answer stays one, and a run with no read set that is already
+/// `infra_failure` (a sandbox that could not be built, say) keeps its own why.
+pub(super) fn judge(view: &View, entry: &CheckEntry, commit: &str, judged: &mut Judged) {
+    let set: Option<Value> = std::fs::read_to_string(&view.read_set)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok());
+    let mut line = format!(
+        "bay: check {} on {} ran on a view: ",
+        entry.id,
+        super::short(commit)
+    );
+    let failed = match &set {
+        Some(set) => {
+            line.push_str(&seen(set));
+            set["fault"].as_str().map(|fault| {
+                let fault = one_line(fault);
+                let _ = write!(line, "; fault {fault}");
+                format!("the view of the candidate failed: {fault}")
+            })
+        }
+        None => {
+            line.push_str("no read set");
+            (judged.verdict != Verdict::InfraFailure)
+                .then(|| "the view of the candidate wrote no read set".to_owned())
+        }
+    };
+    crate::stderr_line!("{line}");
+    if let Some(why) = failed
+        && judged.unavailable.is_none()
+    {
+        *judged = Judged::without_units(
+            Verdict::InfraFailure,
+            Some(format!("{why}; the check's answer is not used")),
+        );
+    }
 }
 
 /// Starts the shadow of the run of `entry`, the `index`th check, on `candidate`, judged
@@ -163,7 +258,8 @@ fn head(entry: &CheckEntry, commit: &str) -> String {
     )
 }
 
-/// Where a shadow's command runs: in the view, which bay itself serves around the sandbox.
+/// Where a shadow's command, or that of a check the box runs on a view (G1094), runs: in the
+/// view, which bay itself serves around the sandbox.
 pub(super) struct View {
     program: PathBuf,
     repo: PathBuf,
@@ -179,6 +275,31 @@ pub(super) struct View {
 }
 
 impl View {
+    /// The view of `commit` that `git`'s store serves at `mount`, which is made when it is not
+    /// there, with its layer and read set in `dir`, the run's scratch, whose owner the check runs
+    /// as. In a test build `BAY_TEST_VIEW_REV` names the revision served instead, so a test can
+    /// make the view fail.
+    pub(super) fn at(git: &Git, commit: &str, dir: &Path, mount: &Path) -> Result<Self, String> {
+        std::fs::create_dir_all(mount)
+            .map_err(|error| format!("{} cannot be made: {error}", mount.display()))?;
+        let owner = owner(dir).ok_or("the scratch's owner cannot be read")?;
+        let served = std::env::var("BAY_TEST_VIEW_REV")
+            .ok()
+            .filter(|_| crate::version::TEST_HOOKS)
+            .unwrap_or_else(|| commit.to_owned());
+        Ok(Self {
+            program: std::env::current_exe()
+                .map_err(|error| format!("bay cannot name its own program: {error}"))?,
+            repo: git.dir().to_path_buf(),
+            commit: served,
+            mount: mount.to_path_buf(),
+            layer: dir.join("layer"),
+            read_set: dir.join("read-set.json"),
+            owner,
+            time: commit_time(git, commit),
+        })
+    }
+
     /// `sandboxed`, a `bwrap` command, run in the view: `bay virtual-tree` mounts it in a user
     /// namespace of its own, where the caller is root, and `bwrap` makes a user namespace in
     /// that one whose user is the caller's again (G1053's second case), so the check runs as the
@@ -307,18 +428,7 @@ impl Viewed {
         );
         match &self.read_set {
             Some(set) => {
-                let count = |key: &str| set[key].as_array().map_or(0, Vec::len);
-                let ready = set["ready_ms"]
-                    .as_u64()
-                    .map_or_else(|| "?".to_owned(), |ms| ms.to_string());
-                let _ = write!(
-                    line,
-                    "ready {ready} ms; read {} listed {} absent {} present {}",
-                    count("read"),
-                    count("listed"),
-                    count("absent"),
-                    count("present"),
-                );
+                line.push_str(&seen(set));
                 if let Some(fault) = set["fault"].as_str() {
                     let _ = write!(line, "; fault {}", one_line(fault));
                 }
@@ -332,6 +442,21 @@ impl Viewed {
         }
         line
     }
+}
+
+/// What a read set says its view saw: `ready <ms> ms; read <r> listed <l> absent <a> present <p>`.
+fn seen(set: &Value) -> String {
+    let count = |key: &str| set[key].as_array().map_or(0, Vec::len);
+    let ready = set["ready_ms"]
+        .as_u64()
+        .map_or_else(|| "?".to_owned(), |ms| ms.to_string());
+    format!(
+        "ready {ready} ms; read {} listed {} absent {} present {}",
+        count("read"),
+        count("listed"),
+        count("absent"),
+        count("present"),
+    )
 }
 
 /// `text` on one line, at most [`WHY_MAX`] bytes of it.
@@ -385,11 +510,7 @@ impl Shadow {
     fn view_run(&self) -> Result<Viewed, String> {
         let git = Git::new(&self.git_dir);
         let candidate = self.candidate.candidate();
-        let manifest = format!("{}:{}", candidate.commit, crate::assets::MANIFEST);
-        if git
-            .run_status(&["cat-file", "-e", &manifest])
-            .is_ok_and(|(code, _, _)| code == 0)
-        {
+        if keeps_outside_git(&git, candidate.commit) {
             return Err(format!(
                 "the candidate keeps files outside Git ({})",
                 crate::assets::MANIFEST
@@ -397,9 +518,7 @@ impl Shadow {
         }
         let _ = super::remove_tree(&self.dir);
         let (tree, adapter) = (self.dir.join("candidate"), self.dir.join("adapter"));
-        std::fs::create_dir_all(&tree)
-            .map_err(|error| format!("{} cannot be made: {error}", tree.display()))?;
-        let owner = owner(&self.dir).ok_or("the scratch's owner cannot be read")?;
+        let view = View::at(&git, candidate.commit, &self.dir, &tree)?;
         let making = Instant::now();
         let (deadline, _) = super::materialize_deadline(self.entry.materialize_timeout_s.0, None);
         super::materialize(
@@ -419,17 +538,6 @@ impl Shadow {
         super::make_read_only(&adapter);
         let listing = super::write_listing(&git, &self.entry, &candidate, &self.dir);
         let made_s = making.elapsed().as_secs_f64();
-        let view = View {
-            program: std::env::current_exe()
-                .map_err(|error| format!("bay cannot name its own program: {error}"))?,
-            repo: self.git_dir.clone(),
-            commit: candidate.commit.to_owned(),
-            mount: tree.clone(),
-            layer: self.dir.join("layer"),
-            read_set: self.dir.join("read-set.json"),
-            owner,
-            time: commit_time(&git, candidate.commit),
-        };
         let stop = || false;
         let place = Place {
             tree: &tree,
@@ -502,8 +610,10 @@ fn owner(_: &Path) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Summary, View, Viewed, ids, one_line};
+    use super::super::Judged;
+    use super::{Summary, View, Viewed, ids, judge, one_line};
     use crate::evidence::Verdict;
+    use crate::policy::CheckEntry;
     use std::collections::BTreeSet;
     use std::path::PathBuf;
     use std::process::Command;
@@ -650,5 +760,105 @@ mod tests {
                 "/adapter/check",
             ]
         );
+    }
+
+    /// A view whose read set is `set` (none when `None`), in `dir`.
+    fn view_with(dir: &std::path::Path, set: Option<&serde_json::Value>) -> View {
+        let read_set = dir.join("read-set.json");
+        if let Some(set) = set {
+            std::fs::write(&read_set, set.to_string()).unwrap();
+        }
+        View {
+            program: PathBuf::from("/bin/bay"),
+            repo: PathBuf::from("/repo"),
+            commit: "c0ffee".to_owned(),
+            mount: dir.join("candidate"),
+            layer: dir.join("layer"),
+            read_set,
+            owner: (1000, 1000),
+            time: 7,
+        }
+    }
+
+    fn entry() -> CheckEntry {
+        toml::from_str(
+            "id = \"tests\"\nenvironment = \"local\"\ncommand = \"c\"\nadapter = [\"c\"]\nexpected_minimum = 1\n",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_run_on_a_view_that_did_not_fail_keeps_its_answer() {
+        // GIVEN a pass on a view whose read set names no fault
+        let dir = tempfile::tempdir().unwrap();
+        let view = view_with(
+            dir.path(),
+            Some(&serde_json::json!({"ready_ms": 40, "read": ["a"], "fault": null})),
+        );
+        let mut judged = Judged::without_units(Verdict::Pass, None);
+        // WHEN it is judged
+        judge(&view, &entry(), "c0ffee", &mut judged);
+        // THEN it stays a pass
+        assert_eq!(judged.verdict, Verdict::Pass);
+        assert_eq!(judged.why, None);
+    }
+
+    #[test]
+    fn a_fault_of_the_view_makes_even_a_pass_an_infra_failure_naming_it() {
+        // GIVEN a pass on a view whose read set names a fault
+        let dir = tempfile::tempdir().unwrap();
+        let view = view_with(
+            dir.path(),
+            Some(&serde_json::json!({"fault": "the store\nanswered EIO"})),
+        );
+        let mut judged = Judged::without_units(Verdict::Pass, None);
+        // WHEN it is judged
+        judge(&view, &entry(), "c0ffee", &mut judged);
+        // THEN it is an infra failure whose why names the fault, on one line
+        assert_eq!(judged.verdict, Verdict::InfraFailure);
+        assert_eq!(
+            judged.why.as_deref(),
+            Some(
+                "the view of the candidate failed: the store answered EIO; the check's answer is not used"
+            )
+        );
+    }
+
+    #[test]
+    fn a_view_that_wrote_no_read_set_is_an_infra_failure_unless_one_was_named() {
+        // GIVEN a view that wrote no read set, under a pass and under an infra failure of its own
+        let dir = tempfile::tempdir().unwrap();
+        let view = view_with(dir.path(), None);
+        let mut passed = Judged::without_units(Verdict::Pass, None);
+        let mut refused =
+            Judged::without_units(Verdict::InfraFailure, Some("bwrap cannot start".to_owned()));
+        // WHEN each is judged
+        judge(&view, &entry(), "c0ffee", &mut passed);
+        judge(&view, &entry(), "c0ffee", &mut refused);
+        // THEN the pass is an infra failure that says so, and the other keeps its why
+        assert_eq!(passed.verdict, Verdict::InfraFailure);
+        assert!(
+            passed
+                .why
+                .as_deref()
+                .is_some_and(|why| why.starts_with("the view of the candidate wrote no read set")),
+            "{:?}",
+            passed.why
+        );
+        assert_eq!(refused.why.as_deref(), Some("bwrap cannot start"));
+    }
+
+    #[test]
+    fn an_unavailable_answer_stays_one_whatever_the_view() {
+        // GIVEN an unavailable answer on a view that failed
+        let dir = tempfile::tempdir().unwrap();
+        let view = view_with(dir.path(), Some(&serde_json::json!({"fault": "gone"})));
+        let mut judged = Judged::without_units(Verdict::Unknown, None);
+        judged.unavailable = Some("no worker".to_owned());
+        // WHEN it is judged
+        judge(&view, &entry(), "c0ffee", &mut judged);
+        // THEN it is still the adapter's answer that no worker could run it
+        assert_eq!(judged.verdict, Verdict::Unknown);
+        assert_eq!(judged.unavailable.as_deref(), Some("no worker"));
     }
 }

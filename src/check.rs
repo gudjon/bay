@@ -641,6 +641,10 @@ pub struct Sandbox {
     /// real run, to measure the view ([`view_shadow::KEY`]). A box fact, as `read` is; the
     /// shadow decides nothing. Empty until [`Sandbox::of_box`] reads it.
     pub view_shadow: Vec<String>,
+    /// S7 step 3 (G1094): the checks this box runs on a view of the candidate in place of a made
+    /// tree ([`view_shadow::RUN_KEY`]), where the view can stand in for it. A box fact, as `read`
+    /// is. Empty until [`Sandbox::of_box`] reads it.
+    pub view_run: Vec<String>,
 }
 
 impl Sandbox {
@@ -680,12 +684,14 @@ impl Sandbox {
             cpus: None,
             tools,
             view_shadow: Vec::new(),
+            view_run: Vec::new(),
         }
     }
 
     /// The sandbox with the box's settings for checks, as `git` reads them: its read paths
-    /// (`bay.checkReadPath`, G285), its CPU list (`bay.checkCpus`, G955) and the checks it
-    /// shadows on a view (`bay.viewShadow`, G1065). A read path that is not absolute once a
+    /// (`bay.checkReadPath`, G285), its CPU list (`bay.checkCpus`, G955), the checks it
+    /// shadows on a view (`bay.viewShadow`, G1065) and those it runs on one (`bay.viewRun`,
+    /// G1094). A read path that is not absolute once a
     /// leading `~/` is expanded refuses every check, naming it; so does a CPU list this machine
     /// cannot pin a check to ([`pinnable`]). A shadow list it cannot read shadows no check.
     #[must_use]
@@ -703,6 +709,7 @@ impl Sandbox {
             }
         }
         self.view_shadow = view_shadow::of_box(git);
+        self.view_run = view_shadow::runs_of_box(git);
         self
     }
 }
@@ -2008,13 +2015,15 @@ fn saying_still<T>(what: &str, work: impl FnOnce() -> T) -> T {
 
 /// One run of the check `entry`, the `index`th of `policy`, on `candidate`: its tree and adapter
 /// freshly materialized under `work_dir` and removed after, within what is left of the budget
-/// since `started`, with `about` in its request. Returns the judgement and when the check
-/// itself started, after its materialization.
+/// since `started`, with `about` in its request; a check the box runs on a view (G1094) gets
+/// the view in place of a made tree. Returns the judgement and when the check itself started,
+/// after its materialization.
 ///
 /// # Errors
 ///
 /// The candidate or the adapter cannot be materialized, or the history of a check with
 /// `inputs = ["history"]` cannot be made (a fault of bay's own, not a verdict).
+#[allow(clippy::too_many_lines)]
 fn run_once(
     git: &Git,
     policy: &Policy,
@@ -2039,21 +2048,42 @@ fn run_once(
     let tree_dir = dir.join("candidate");
     let adapter_dir = dir.join("adapter");
     let refusal = refused_before_run(limits, entry);
+    let offer = reuse::offer(entry, policy, candidate, &limits.reusable);
+    // S7 step 3 (G1094): a check the box runs on a view gets no made tree. bay serves the view
+    // around its sandbox, and the view's read set judges the run ([`view_shadow::judge`]).
+    let on_view =
+        refusal.is_none() && view_shadow::runs(git, entry, limits, candidate, offer.is_some());
     let making = Instant::now();
-    let not_run = match refusal {
+    let mut not_run = match refusal {
         Some(why) => Some(Judged::without_units(Verdict::InfraFailure, Some(why))),
         None => prepare(
             git,
             entry,
             candidate,
-            (&tree_dir, &adapter_dir),
+            ((!on_view).then_some(tree_dir.as_path()), &adapter_dir),
             budget.map(|budget| budget.saturating_sub(started.elapsed())),
             (&mut *hooks.beat, limits.heartbeat),
         )?,
     };
+    let view = if on_view && not_run.is_none() {
+        match view_shadow::View::at(git, candidate.commit, &dir, &tree_dir) {
+            Ok(view) => Some(view),
+            Err(why) => {
+                not_run = Some(Judged::without_units(
+                    Verdict::InfraFailure,
+                    Some(format!(
+                        "the view of the candidate cannot be made: {why}; the check did not run"
+                    )),
+                ));
+                None
+            }
+        }
+    } else {
+        None
+    };
     let listing = not_run
         .is_none()
-        .then(|| tree_made(git, entry, candidate, &dir, making))
+        .then(|| tree_made(git, entry, candidate, &dir, (making, view.is_some())))
         .flatten();
     // G267: a check that reads history gets it through a repository of its own run, which
     // borrows the store's objects and is removed with the scratch.
@@ -2063,7 +2093,6 @@ fn run_once(
         None
     };
     let kept = paths_tree(git, entry, candidate, &dir);
-    let offer = reuse::offer(entry, policy, candidate, &limits.reusable);
     let linked = entry.footprint != crate::policy::FootprintMode::Observed;
     let place = Place {
         tree: &tree_dir,
@@ -2080,7 +2109,7 @@ fn run_once(
         stop: &stop,
         tools: limits.sandbox.tools.as_deref(),
         offer: offer.as_ref(),
-        view: None,
+        view: view.as_ref(),
     };
     // Items 1 and 2: a check whose footprint is observed has its tree armed before it runs.
     let armed = (not_run.is_none() && entry.footprint == crate::policy::FootprintMode::Observed)
@@ -2112,6 +2141,9 @@ fn run_once(
         .zip(crate::run::child_cpu())
         .map(|(from, to)| ((to - from) * 1000.0).round() / 1000.0);
     stamp_observed(git, candidate, &tree_dir, armed, &mut judged);
+    if let Some(view) = &view {
+        view_shadow::judge(view, entry, candidate.commit, &mut judged);
+    }
     // S7 step 2 (G1065): a run the box shadows runs again on a view of the candidate, on a
     // thread beside the next check; the shadow writes one line and decides nothing.
     if ran_here && !stop() && view_shadow::applies(entry, limits, candidate, offer.is_some()) {
@@ -2805,13 +2837,15 @@ fn request(
 /// G906: the time bay spent writing the check's files (`making` is when it began), apart from the
 /// check's own seconds in its record, so a journal shows what a faster tree could save on each
 /// box. G1037: the listing is part of the tree an adapter reads, so it is written first and its
-/// time is in that line. The listing's path ([`write_listing`]).
+/// time is in that line. G1094: a check that runs on a view (`on_view`) has no tree made, and
+/// the line says `view`; its seconds are its adapter's and its listing's. The listing's path
+/// ([`write_listing`]).
 fn tree_made(
     git: &Git,
     entry: &CheckEntry,
     candidate: &Candidate,
     dir: &Path,
-    making: Instant,
+    (making, on_view): (Instant, bool),
 ) -> Option<PathBuf> {
     let listing = write_listing(git, entry, candidate, dir);
     crate::stderr_line!(
@@ -2819,7 +2853,11 @@ fn tree_made(
         entry.id,
         short(candidate.commit),
         making.elapsed().as_secs_f64(),
-        tree_kind(entry, candidate),
+        if on_view {
+            "view"
+        } else {
+            tree_kind(entry, candidate)
+        },
     );
     listing
 }
@@ -2913,7 +2951,8 @@ fn run_one(
         Ok(cmd) => cmd,
         Err(why) => return Judged::without_units(Verdict::InfraFailure, Some(why)),
     };
-    // G1065: a shadow's command runs in its view, which bay serves around the sandbox.
+    // G1065, G1094: a shadow's command, or that of a check the box runs on a view, runs in its
+    // view, which bay serves around the sandbox.
     let cmd = match place.view {
         Some(view) => view.wrap(&cmd),
         None => cmd,
@@ -3495,7 +3534,8 @@ fn run_with_timeout(
 }
 
 /// Materializes what `entry` sees of the candidate (its `paths`, or the whole tree) into
-/// `tree_dir` and its adapter paths from the base into `adapter_dir`, read-only, and, for a
+/// `tree_dir`, unless there is none (a check that runs on a view, G1094), and its adapter paths
+/// from the base into `adapter_dir`, read-only, and, for a
 /// check that reads history, fetches the history of its `when_paths` into a partial clone
 /// (G566, [`crate::materialize::prefetch_history`]), all within
 /// the entry's `materialize_timeout_s` and what is left of the execution budget (`left`),
@@ -3506,11 +3546,12 @@ fn run_with_timeout(
 /// # Errors
 ///
 /// Either tree cannot be materialized for another reason (a fault of bay's own).
+#[allow(clippy::too_many_lines)]
 fn prepare(
     git: &Git,
     entry: &CheckEntry,
     candidate: &Candidate,
-    (tree_dir, adapter_dir): (&Path, &Path),
+    (tree_dir, adapter_dir): (Option<&Path>, &Path),
     left: Option<Duration>,
     (beat, heartbeat): (&mut dyn FnMut(), Option<Duration>),
 ) -> Result<Option<Judged>, String> {
@@ -3541,52 +3582,58 @@ fn prepare(
     } else {
         materialize
     };
-    let made = candidate_tree(
-        git,
-        candidate.commit,
-        kept.as_deref(),
-        tree_dir,
-        deadline,
-        &mut tick,
-    )
-    .and_then(|()| {
-        materialize(
-            git,
-            candidate.base,
-            Some(&entry.adapter),
-            adapter_dir,
-            deadline,
-            &mut tick,
-        )
-    })
-    // G566: in a partial clone, the history the check reads is fetched before it runs.
-    .and_then(|()| {
-        if entry.reads_history() {
-            crate::materialize::prefetch_history(
+    let made = tree_dir
+        .map_or(Ok(()), |tree_dir| {
+            candidate_tree(
                 git,
                 candidate.commit,
-                entry.history_globs(),
+                kept.as_deref(),
+                tree_dir,
                 deadline,
+                &mut tick,
             )
-        } else {
-            Ok(())
-        }
-    });
+        })
+        .and_then(|()| {
+            materialize(
+                git,
+                candidate.base,
+                Some(&entry.adapter),
+                adapter_dir,
+                deadline,
+                &mut tick,
+            )
+        })
+        // G566: in a partial clone, the history the check reads is fetched before it runs.
+        .and_then(|()| {
+            if entry.reads_history() {
+                crate::materialize::prefetch_history(
+                    git,
+                    candidate.commit,
+                    entry.history_globs(),
+                    deadline,
+                )
+            } else {
+                Ok(())
+            }
+        });
     // BACKLOG 49 phase 2: the files the manifest keeps outside Git, by their bytes.
     let made = made.map(|()| {
-        crate::assets::fill_check(
-            git,
-            candidate.commit,
-            candidate.base,
-            tree_dir,
-            kept.as_deref(),
-            deadline,
-        )
+        tree_dir.map_or(Ok(()), |tree_dir| {
+            crate::assets::fill_check(
+                git,
+                candidate.commit,
+                candidate.base,
+                tree_dir,
+                kept.as_deref(),
+                deadline,
+            )
+        })
     });
-    let made_of = if entry.reads_history() {
-        "the candidate, the plugin and the history the check reads"
-    } else {
-        "the candidate and the plugin"
+    let made_of = match (tree_dir.is_some(), entry.reads_history()) {
+        (true, true) => "the candidate, the plugin and the history the check reads",
+        (true, false) => "the candidate and the plugin",
+        (false, true) => "the plugin and the history the check reads",
+        (false, false) => "the plugin",
     };
     match made {
         Ok(Err(why)) => Ok(Some(Judged::without_units(

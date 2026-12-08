@@ -269,6 +269,10 @@ would meet before opening it: `bay start <intent> --paths <paths> --dry-run`.
 9. Only to measure a read-only view of the candidate (Linux, `bwrap`, `/dev/fuse`): `git config --global
    bay.viewShadow <check ids>`. After each run of a named check, bay runs it again on the view and writes one
    line to its log that compares the two runs. The view's run decides nothing.
+10. Only after a check's shadow ran `same` on this machine, and the view and its run took less time than the made tree and its run:
+    `git config --global bay.viewRun <check ids>`.
+    bay then runs each named check on the view in place of a full checkout, and its log says `ran on a view`.
+    A fault of the view makes the check `infra_failure`, never a pass.
 
 ## Serve a fleet from an origin (only when the user asks)
 
