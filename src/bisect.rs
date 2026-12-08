@@ -459,7 +459,7 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
 }
 
 /// What a post run of `id` on `tip` is asked: the landing it asks what changed since, and the
-/// units a red check runs again. `last` is the landings back this box last answered it.
+/// units a red check runs again. `last` is where this box last ran it ([`last_runs`]).
 ///
 /// G439 (a fleet finding, 2026-10-28): a post run on the tip was asked about the tip's last
 /// landing alone, so a check whose adapter picks its tests by changed paths ran nothing
@@ -500,9 +500,10 @@ fn asked(
                 .and_then(|suspect| suspect.passed.as_ref())
                 .map_or_else(|| span_start(git, tip), |passed| Ok(passed.landing.clone()))?,
         },
-        None => last.map_or_else(
+        // G1091: since its last answer, not its last run.
+        None => last.and_then(|last| last.answered).map_or_else(
             || span_start(git, tip),
-            |last| rev(git, &format!("{tip}~{}", last.ago)),
+            |answered| rev(git, &format!("{tip}~{answered}")),
         )?,
     };
     Ok((since, failing))
@@ -857,24 +858,29 @@ fn main_line(git: &Git, tip: &str) -> Vec<Landing> {
 
 /// How many landings back from the tip this box last recorded each of `entries` (G433), or
 /// another producer answered it there ([`answered_elsewhere`], G625), on main's line from the
-/// tip (`line`); a check answered on none is absent. Only an order.
+/// tip (`line`); a check answered on none is absent. With it, where it was last answered
+/// (G1091, [`LastRun::answered`]): a record of this box that answered nothing ([`answers`])
+/// is a run, so the order of [`in_turn`] counts it, but no answer. An answer older than that
+/// run is read from this box's own records on `line`, which are already read, so it costs no
+/// Git call; another producer's answer there is not read, so the range is wider, never narrower.
 fn last_runs(
     git: &Git,
     trust: (Option<&Registry>, &Writer, &crate::policy::Policy),
     line: &[Landing],
     entries: &[&crate::policy::CheckEntry],
 ) -> std::collections::HashMap<(String, String), LastRun> {
-    let mut ran = std::collections::HashMap::new();
+    let mut ran: std::collections::HashMap<(String, String), LastRun> =
+        std::collections::HashMap::new();
     for (ago, (commit, records)) in line.iter().enumerate() {
         if ran.len() == entries.len() {
             break;
         }
-        let own: Vec<CheckId> = records
+        let own: Vec<(CheckId, bool)> = records
             .iter()
             .filter(|record| {
                 record.producer.name == trust.1.name && record.kind == evidence::KIND_CHECK
             })
-            .map(|record| record.check.clone())
+            .map(|record| (record.check.clone(), answers(record)))
             .collect();
         let times: Vec<(CheckId, u64)> = records
             .iter()
@@ -883,7 +889,10 @@ fn last_runs(
             .collect();
         let elsewhere =
             answered_elsewhere(git, trust, entries, (commit, records)).unwrap_or_default();
-        for check in own.into_iter().chain(elsewhere) {
+        for (check, answer) in own
+            .into_iter()
+            .chain(elsewhere.into_iter().map(|check| (check, true)))
+        {
             if entries
                 .iter()
                 .any(|entry| check == CheckId::new(&entry.id, &entry.environment))
@@ -893,21 +902,48 @@ fn last_runs(
                     .filter(|(answered, _)| *answered == check)
                     .map(|(_, at)| *at)
                     .max();
-                ran.entry((check.id, check.environment))
-                    .or_insert(LastRun { ago, at });
+                let last = ran.entry((check.id, check.environment)).or_insert(LastRun {
+                    ago,
+                    at,
+                    answered: None,
+                });
+                if answer && last.ago == ago {
+                    last.answered = Some(ago);
+                }
             }
+        }
+    }
+    for ((id, environment), last) in &mut ran {
+        if last.answered.is_none() {
+            let check = CheckId::new(id, environment);
+            last.answered = line
+                .iter()
+                .enumerate()
+                .skip(last.ago + 1)
+                .find(|(_, (_, records))| {
+                    records.iter().any(|record| {
+                        record.producer.name == trust.1.name
+                            && record.kind == evidence::KIND_CHECK
+                            && record.check == check
+                            && answers(record)
+                    })
+                })
+                .map(|(ago, _)| ago);
         }
     }
     ran
 }
 
-/// Where a check was last answered on main's line ([`last_runs`]).
+/// Where a check was last run on main's line, and last answered ([`last_runs`]).
 #[derive(Clone, Copy, Debug)]
 struct LastRun {
     /// How many landings back from the tip.
     ago: usize,
     /// G822: when the newest record of the check there was written, in Unix seconds.
     at: Option<u64>,
+    /// G1091: how many landings back from the tip it was last answered, with a pass or a
+    /// product failure ([`answers`]); `None` when no landing of the line answers it.
+    answered: Option<usize>,
 }
 
 /// G822 (a fleet finding, 2026-11-19: three runners served one environment, and each ran each
@@ -1102,6 +1138,18 @@ fn could_not_run(record: &EvidenceRecord) -> bool {
         }
         Verdict::Pass | Verdict::ProductFailure => false,
     }
+}
+
+/// G1091 (BACKLOG 398, a fleet finding, 2026-11-28: a runner with no node kit ran a post check on
+/// main's tip, and every unit was an `infra_failure`; that record counted as the check's last
+/// run, so the run on the next tip was asked only what changed after that tip, and an adapter
+/// that picks its units by changed paths never ran the units of the tip that tested nothing):
+/// `record` answered its check, with a pass or a product failure. A run that answered nothing
+/// (an unknown verdict, or [`could_not_run`]) is no answer ([`LastRun::answered`]), so the next
+/// run is asked what changed since the check's last answer ([`asked`]). It is still a run: the
+/// order of post checks (G433, [`in_turn`]) and the election's wait ([`left_to`]) count it.
+fn answers(record: &EvidenceRecord) -> bool {
+    matches!(record.verdict, Verdict::Pass | Verdict::ProductFailure)
 }
 
 /// G951 (a fleet finding, 2026-11-27): on one machine, a post check had a unit that could not
