@@ -478,10 +478,22 @@ struct Binary {
 
 impl Binary {
     fn now() -> Self {
-        let path = std::env::current_exe().ok();
-        let stamp = path.as_deref().and_then(stamp);
+        Self::of(std::env::current_exe().ok())
+    }
+
+    /// G1105: the binary of a runner that runs `running`. One an update replaced before the
+    /// runner looked (Linux names the running file `<path> (deleted)`) is watched at the path it
+    /// was started from, and what identified it is unknown: the file there is a change, so the
+    /// runner moves to it after its first pass. It once watched the name of a file that was gone,
+    /// which never changes, and stayed on its version, silent, until it was restarted.
+    fn of(running: Option<PathBuf>) -> Self {
+        let stamp = running.as_deref().and_then(stamp);
+        let started = running
+            .as_deref()
+            .and_then(replaced)
+            .filter(|_| stamp.is_none());
         Self {
-            path,
+            path: started.or(running),
             stamp,
             held: None,
         }
@@ -573,6 +585,15 @@ impl Binary {
             crate::version::BAY
         )
     }
+}
+
+/// The path a running file was started from, when that file was replaced since: Linux names
+/// such a file `<path> (deleted)`.
+fn replaced(running: &Path) -> Option<PathBuf> {
+    running
+        .to_str()?
+        .strip_suffix(" (deleted)")
+        .map(PathBuf::from)
 }
 
 fn stamp(path: &Path) -> Option<(u64, Option<std::time::SystemTime>, u64)> {
@@ -3087,6 +3108,28 @@ mod tests {
     use crate::queue::{Entry, Queue};
     use crate::result::{BayResult, Decision, Reason};
     use std::collections::HashSet;
+
+    #[test]
+    fn a_binary_an_update_replaced_before_the_runner_looked_is_watched_at_its_path() {
+        use super::Binary;
+        use std::path::PathBuf;
+        // G1105: GIVEN the file an update left at a path, and the running file Linux names
+        // "<path> (deleted)" as it was replaced
+        let dir = std::env::temp_dir().join(format!("bay-g1105-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bay");
+        std::fs::write(&path, "new").unwrap();
+        // WHEN a runner takes the running file as its binary
+        let replaced = Binary::of(Some(PathBuf::from(format!("{} (deleted)", path.display()))));
+        // THEN it watches the path it was started from, and the file there is a change
+        assert_eq!(replaced.path.as_deref(), Some(path.as_path()));
+        assert!(replaced.changed());
+        // AND a running file still at its path is its own, and no change
+        let running = Binary::of(Some(path.clone()));
+        assert_eq!(running.path.as_deref(), Some(path.as_path()));
+        assert!(!running.changed());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_head_past_its_deadline_keeps_its_place_while_its_chain_moves() {

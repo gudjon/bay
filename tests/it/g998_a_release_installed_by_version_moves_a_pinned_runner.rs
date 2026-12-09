@@ -97,6 +97,12 @@ fn a_pinned_runner_moves_to_the_release_bay_update_version_installed() {
     // What the runner said, so a runner that stays says why.
     let mut said = Vec::new();
     while !std::fs::read_to_string(&ran).is_ok_and(|args| args.contains("runner run")) {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            panic!(
+                "the pinned runner ended ({status}) before it moved; it said:\n{}",
+                said.join("\n")
+            );
+        }
         assert!(
             start.elapsed() < Duration::from_secs(60),
             "the pinned runner never moved to the release bay update installed; it said:\n{}",
