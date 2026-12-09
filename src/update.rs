@@ -1417,8 +1417,8 @@ impl Drop for TempDir {
 #[cfg(test)]
 mod tests {
     use super::{
-        RELEASE_KEYS, TempDir, allowed_signers, compare, key_lines, pin_source, place, retry_at,
-        same_bytes, sum_of, tag_of, valid,
+        RELEASE_KEYS, TempDir, allowed_signers, compare, key_lines, pin_source, retry_at, sum_of,
+        tag_of, valid,
     };
     use std::cmp::Ordering;
     use std::process::Command;
@@ -1482,6 +1482,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_running_file_an_update_replaced_is_kept_from_the_process_itself() {
+        // G1108: imported here, so a Windows build of the tests has no unused import.
+        use super::{place, same_bytes};
         // GIVEN a running file whose name no longer opens, as Linux names a replaced one
         let gone = std::env::temp_dir()
             .join("g1106-absent")

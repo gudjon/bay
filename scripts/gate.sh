@@ -92,11 +92,12 @@ sh "$root/scripts/changelog-fits.sh"
 find "$root/target/debug/incremental" -mindepth 1 -maxdepth 1 -mtime +3 -exec rm -rf {} + 2>/dev/null || true
 run fmt cargo fmt --check
 run clippy sh -c 'test -z "$(cargo clippy -q --all-targets 2>&1 | grep -E "^(warning|error)")"'
-# The Windows target keeps compiling. Where that target is not installed the check does not
-# run, and nothing is recorded for it.
+# The Windows target keeps compiling, with no warning, as clippy's rule (G1108: an import only a
+# Linux test used warned on Windows and the gate passed it). Where that target is not installed
+# the check does not run, and nothing is recorded for it.
 windows=
 if rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-msvc; then
-    run check-windows cargo check -q --target x86_64-pc-windows-msvc --all-targets
+    run check-windows sh -c 'test -z "$(cargo check -q --target x86_64-pc-windows-msvc --all-targets 2>&1 | grep -E "^(warning|error)")"'
     windows=check-windows
 else
     echo "gate: check-windows skipped, not recorded: the x86_64-pc-windows-msvc target is not installed (rustup target add x86_64-pc-windows-msvc)" >&2
