@@ -4673,7 +4673,8 @@ mod tests {
         ];
         assert_eq!(git.resolve_names(&names), expected);
         // the store loses every object
-        std::fs::rename(dir.path().join(".git/objects"), dir.path().join("gone")).unwrap();
+        crate::durable::rename_dir(dir.path().join(".git/objects"), dir.path().join("gone"))
+            .unwrap();
         assert_eq!(git.resolve_names(&names), expected);
     }
 
@@ -4713,9 +4714,9 @@ mod tests {
             .join(&head[..2])
             .join(&head[2..]);
         let aside = dir.path().join("aside");
-        std::fs::rename(&loose, &aside).unwrap();
+        crate::durable::rename(&loose, &aside).unwrap();
         assert_eq!(ask(&parent), None);
-        std::fs::rename(&aside, &loose).unwrap();
+        crate::durable::rename(&aside, &loose).unwrap();
         let names = [parent, format!("{head}~1^{{tree}}"), format!("{head}:file")];
         let oid = |name: &str| git.run(&["rev-parse", name]).ok();
         let expected = [
@@ -4729,7 +4730,8 @@ mod tests {
             expected
         );
         // the store loses every object
-        std::fs::rename(dir.path().join(".git/objects"), dir.path().join("gone")).unwrap();
+        crate::durable::rename_dir(dir.path().join(".git/objects"), dir.path().join("gone"))
+            .unwrap();
         assert_eq!(
             names.iter().map(|name| ask(name)).collect::<Vec<_>>(),
             expected
