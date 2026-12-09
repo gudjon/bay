@@ -42,9 +42,9 @@ fn trunk() -> (TestBox, PathBuf, PathBuf) {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let marker = test_box.path().join("no-kit");
-    let marked = test_box.relay(&format!("[ -e '{}' ]", marker.display()));
+    let probe = test_box.relay(&format!("[ -e '{}' ]", marker.display()));
     let suite = format!(
-        r#"if [ "$1" = suite ]; then {marked}if [ $? = 0 ]; then {NO_KIT}; exit 0; fi; units=$(printf '%s' "$req" | grep -o '"edge/[^"]*"' | tr -d '"' | sort -u); {RESULT}; exit 0; fi"#
+        r#"if [ "$1" = suite ]; then {probe}if [ $? = 0 ]; then {NO_KIT}; exit 0; fi; units=$(printf '%s' "$req" | grep -o '"edge/[^"]*"' | tr -d '"' | sort -u); {RESULT}; exit 0; fi"#
     );
     let mut files = check_files(&suite, &passing_result(1), 1, 60);
     for (path, text) in &mut files {
