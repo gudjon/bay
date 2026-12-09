@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.95
+
+- A runner whose file an update replaced before it first looked now moves to the new release.
+- Before, it watched the name of a file that was gone, and kept its version until it was restarted.
+- The bay processes such a runner starts now run its own release. Before, they could fail to start.
+
 ## 0.7.94
 
 - A machine can run named checks on a view of the candidate, in place of a made tree.
