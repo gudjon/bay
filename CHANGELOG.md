@@ -19,6 +19,8 @@
 - A post run that answered nothing no longer narrows what the next run on main is asked to test.
 - A check in a view is told so: its request carries candidate.listing.view = true.
 - Its adapter can then take the tree's files from the listing and walk nothing.
+- A change whose check adapter answers `unavailable` again waits twice as long each time, up to ten leases.
+- Before, each new claim reset that count, so an outage cost about one claim per lease.
 
 ## 0.7.93
 

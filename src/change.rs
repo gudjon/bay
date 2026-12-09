@@ -483,6 +483,11 @@ pub struct Operation {
     /// what no worker answered for. Cleared once a check of it runs to an answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<Unavailable>,
+    /// G1104: how many `unavailable` answers in a row a check adapter gave this operation since a
+    /// check of it last ran to an answer. Each rejoin is a claim, and a claim clears `unavailable`
+    /// (G690), so the count that doubles the rejoin gap (§ 6) is kept here.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unavailable_answers: u32,
     /// G797 (owner ruling 2026-11-19, "keep place, bounded"): the queue place this operation
     /// kept when a runner's worker answered `unavailable`, so another runner that serves it
     /// takes it there. A claim clears `unavailable`, so the bound is kept here.
@@ -517,6 +522,11 @@ pub struct Operation {
     /// member that fails. It then runs alone when it is head, judged by its own candidate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_culprit: Option<String>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 /// One pre-check of a queued operation (`crate::throughput`): the base it was checked on (a
@@ -581,9 +591,6 @@ pub struct Unavailable {
     /// When it was recorded, in Unix milliseconds: the clock of the rejoin gap after an
     /// adapter's answer.
     pub at_ms: u64,
-    /// How many adapter answers in a row before this one: the gap doubles with each.
-    #[serde(default)]
-    pub repeats: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

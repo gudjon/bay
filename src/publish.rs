@@ -4713,6 +4713,7 @@ fn persist_each<'a>(
             |op| {
                 op.attempts.push(attempt.clone());
                 op.unavailable = None;
+                op.unavailable_answers = 0;
                 op.state = OpState::Checked;
                 op.outcome = None;
                 op.blocked_on = None;
@@ -7796,6 +7797,7 @@ fn retry_blocked(
     op.checked_on = None;
     op.blocked_why = None;
     op.unavailable = None;
+    op.unavailable_answers = 0;
     op.trunk_moved = 0;
     ctx.save_or_moved(revision, None, &format!("rearmed {op_id}"))?;
     ctx.push_chain();
@@ -8315,6 +8317,7 @@ fn submit(ctx: &mut Ctx, revision: &str, expedite: Option<&str>) -> Result<Strin
         checked_on: None,
         blocked_why: None,
         unavailable: None,
+        unavailable_answers: 0,
         early_conflict: None,
         undoes: None,
         prechecks: Vec::new(),
@@ -9855,6 +9858,7 @@ fn persist_attempt(
             }
             op.attempts.push(attempt.clone());
             op.unavailable = None;
+            op.unavailable_answers = 0;
             op.state = state;
             op.outcome.clone_from(&outcome);
             op.blocked_on.clone_from(&blocked_on);
@@ -11123,10 +11127,13 @@ fn wait_for_worker(
         .and_then(|_| keeps_place(ctx, op_id, &environments));
     let op = ctx.op_mut(op_id);
     op.kept.clone_from(&kept);
-    // The gap doubles only while the adapter's answer repeats.
-    let repeats = match (&op.unavailable, &adapter) {
-        (Some(before), Some(_)) if before.adapter.is_some() => before.repeats.saturating_add(1),
-        _ => 0,
+    // G1104 (a dev run, 2026-12-09: three operations took 21 places in a 23-second outage): the
+    // gap doubles only while the adapter's answer repeats. Each rejoin is a claim, and a claim
+    // clears `unavailable` (G690), so the answers are counted on the operation.
+    op.unavailable_answers = if adapter.is_some() {
+        op.unavailable_answers.saturating_add(1)
+    } else {
+        0
     };
     op.outcome = Some(Reason::CheckUnavailable.code().to_owned());
     if let Some(machine) = &machine
@@ -11138,7 +11145,6 @@ fn wait_for_worker(
         environments: environments.clone(),
         adapter,
         at_ms: now_ms(),
-        repeats,
     });
     let kept_at = kept.as_ref().map(|kept| kept.place);
     let worker = match &machine {
@@ -11574,7 +11580,10 @@ fn waits_for_worker(ctx: &Ctx, op_id: &str, revision: &str, trunk: &str) -> Opti
         .is_some_and(|still| still.iter().any(|environment| !served.serves(environment)));
     let answered_here = op.owner.as_deref() == Some(ctx.executor_name().as_str());
     let early = waiting.adapter.is_some() && answered_here && {
-        let gap = rejoin_gap(ctx.repo.config.lease(), waiting.repeats);
+        let gap = rejoin_gap(
+            ctx.repo.config.lease(),
+            op.unavailable_answers.saturating_sub(1),
+        );
         now_ms()
             < waiting
                 .at_ms
