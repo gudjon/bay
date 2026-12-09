@@ -1124,8 +1124,18 @@ fn resolve_own() -> Option<PathBuf> {
 pub fn pin_own_binary() {
     let pinned = std::env::current_exe()
         .ok()
-        .and_then(|running| pin(&running).ok());
+        .and_then(|running| pin(&pin_source(running)).ok());
     let _ = OWN.set(pinned.or_else(resolve_own));
+}
+
+/// G1106: the file [`pin`] keeps for the running binary. When an update replaced the install
+/// path before this process pinned it, Linux names the running file "<path> (deleted)", and that
+/// name no longer opens; `/proc/self/exe` still opens the running file, so it is kept from there.
+fn pin_source(running: PathBuf) -> PathBuf {
+    if cfg!(target_os = "linux") && std::fs::metadata(&running).is_err() {
+        return PathBuf::from("/proc/self/exe");
+    }
+    running
 }
 
 /// Keeps `running`, this version's binary, as [`version_path`] of this version: a file there
@@ -1407,7 +1417,8 @@ impl Drop for TempDir {
 #[cfg(test)]
 mod tests {
     use super::{
-        RELEASE_KEYS, TempDir, allowed_signers, compare, key_lines, retry_at, sum_of, tag_of, valid,
+        RELEASE_KEYS, TempDir, allowed_signers, compare, key_lines, pin_source, place, retry_at,
+        same_bytes, sum_of, tag_of, valid,
     };
     use std::cmp::Ordering;
     use std::process::Command;
@@ -1457,6 +1468,32 @@ mod tests {
             })
             .collect();
         assert_eq!(listed, RELEASE_KEYS);
+    }
+
+    #[test]
+    fn a_running_file_that_still_opens_is_kept_from_its_own_name() {
+        // GIVEN a running file whose name opens
+        let running = std::env::current_exe().unwrap();
+        // WHEN bay picks the file to keep
+        // THEN it is that file
+        assert_eq!(pin_source(running.clone()), running);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_running_file_an_update_replaced_is_kept_from_the_process_itself() {
+        // GIVEN a running file whose name no longer opens, as Linux names a replaced one
+        let gone = std::env::temp_dir()
+            .join("g1106-absent")
+            .join("bay (deleted)");
+        // WHEN bay picks the file to keep, and keeps it
+        let source = pin_source(gone);
+        let dir = TempDir::new(&std::env::temp_dir()).unwrap();
+        let kept = dir.0.join("versions").join("bay");
+        place(&source, &kept).unwrap();
+        // THEN it reads the process's own file, and the kept file holds the running bytes
+        assert_eq!(source, std::path::PathBuf::from("/proc/self/exe"));
+        assert!(same_bytes(&std::env::current_exe().unwrap(), &kept));
     }
 
     #[test]
