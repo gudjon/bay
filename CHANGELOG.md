@@ -5,6 +5,9 @@
 - A runner whose file an update replaced before it first looked now moves to the new release.
 - Before, it watched the name of a file that was gone, and kept its version until it was restarted.
 - The bay processes such a runner starts now run its own release. Before, they could fail to start.
+- A read path a machine names twice, as `~/x` and as its absolute path, is bound once.
+- Each check record now lists it once. Before, the sandbox bound it twice and records listed it twice.
+- The release gate's Windows check now fails on a warning, as its clippy check does.
 
 ## 0.7.94
 
