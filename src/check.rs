@@ -819,7 +819,7 @@ pub fn read_path(value: &str, home: Option<&Path>) -> Result<PathBuf, String> {
 }
 
 /// G285: every value of [`READ_PATH_KEY`] as `git config --get-all` reads it in `git`'s clone,
-/// each made a path by [`read_path`]. Unset is none.
+/// each made a path by [`read_path`] and kept once ([`paths_of`]). Unset is none.
 ///
 /// # Errors
 ///
@@ -829,18 +829,36 @@ pub fn read_paths(git: &Git) -> Result<Vec<PathBuf>, String> {
     match git.run_status(&["config", "--get-all", READ_PATH_KEY]) {
         // `git config --get-all` exits 1 for a key that is not set.
         Ok((1, _, _)) => Ok(Vec::new()),
-        Ok((0, values, _)) => values
-            .lines()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(|value| read_path(value, home.as_deref()))
-            .collect(),
+        Ok((0, values, _)) => paths_of(&values, home.as_deref()),
         Ok((_, _, stderr)) => Err(format!("{READ_PATH_KEY} could not be read: {stderr}")),
         Err(error) => Err(format!(
             "{READ_PATH_KEY} could not be read: {}",
             error.message()
         )),
     }
+}
+
+/// G1107: the read paths `values` names, one value a line as `git config --get-all` prints them,
+/// each made a path by [`read_path`] and kept once, in the order first named. A box that sets a
+/// path globally and in the clone, or as `~/x` and as its absolute path, binds it once, and each
+/// record lists it once in [`SANDBOX_READ`].
+///
+/// # Errors
+///
+/// A value that is not absolute.
+fn paths_of(values: &str, home: Option<&Path>) -> Result<Vec<PathBuf>, String> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for value in values
+        .lines()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let path = read_path(value, home)?;
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    Ok(paths)
 }
 
 /// G955: the box's CPUs for checks: a CPU list as `taskset -c` reads it (`8-11,20-23`), Git
@@ -3806,6 +3824,28 @@ mod tests {
         assert_eq!(check_path(&path, None), "/usr/local/bin:/usr/bin:/bin");
         let without = ["/opt/bin", "/bin"].map(str::to_owned);
         assert_eq!(check_path(&without, Some(tools)), "/opt/bin:/bin");
+    }
+
+    /// G1107: a box that names one read path twice (globally and in the clone, or as `~/` and
+    /// as its absolute path, with or without a last `/`) keeps it once, in the order first named.
+    #[test]
+    fn a_read_path_named_twice_is_kept_once() {
+        use std::path::{Path, PathBuf};
+        // GIVEN /opt/store named three ways and ~/.store named two ways
+        let home = Some(Path::new("/home/me"));
+        let values = "/opt/store\n~/.store\n/opt/store\n\n/home/me/.store\n/opt/store/\n";
+        // WHEN bay reads the values
+        let paths = super::paths_of(values, home).unwrap();
+        // THEN each path is kept once, first-named first
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("/opt/store"),
+                PathBuf::from("/home/me/.store")
+            ]
+        );
+        // AND a value that is not absolute still refuses them all
+        assert!(super::paths_of("/opt/store\nstore\n", home).is_err());
     }
 
     thread_local! {

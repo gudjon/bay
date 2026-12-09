@@ -22,9 +22,10 @@
 //! directory with `"--ro-bind"` (make it `"--bind"`, and the write lands); `read_path` refuses
 //! a value with `if path.is_absolute()` (make it `if true`, and the relative case is not
 //! refused by name); `evidence` inserts `SANDBOX_READ` (drop it, and the record does not list
-//! the path); `doctor::read_paths_row` sets `"degraded"` for a missing path. The sandboxed
-//! cases need the check sandbox; on a machine without one they are skipped, unless
-//! `BAY_REQUIRE_SANDBOX` is set.
+//! the path); `doctor::read_paths_row` sets `"degraded"` for a missing path; `paths_of` keeps a
+//! path once with `if !paths.contains(&path)` (drop it, and a store named twice, as `~/.store`
+//! and as its absolute path, is listed twice: G1107). The sandboxed cases need the check
+//! sandbox; on a machine without one they are skipped, unless `BAY_REQUIRE_SANDBOX` is set.
 
 #![cfg(unix)]
 
@@ -57,6 +58,57 @@ fn records(test_box: &TestBox, repo: &Path) -> String {
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// G1107: every `sandbox_read` list in the records of `repo`'s notes (one line of JSON each).
+fn read_lists(test_box: &TestBox, repo: &Path) -> Vec<Vec<String>> {
+    fn walk(value: &serde_json::Value, lists: &mut Vec<Vec<String>>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, inner) in map {
+                    match (key.as_str(), inner.as_array()) {
+                        ("sandbox_read", Some(paths)) => lists.push(
+                            paths
+                                .iter()
+                                .filter_map(|path| path.as_str().map(str::to_owned))
+                                .collect(),
+                        ),
+                        _ => walk(inner, lists),
+                    }
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    walk(item, lists);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut lists = Vec::new();
+    let notes = test_box.git_ok(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/notes/bay/evidence/",
+        ],
+    );
+    for notes_ref in notes.lines() {
+        let blobs = test_box.git_ok(
+            repo,
+            &["ls-tree", "-r", "--format=%(objectname)", notes_ref],
+        );
+        for blob in blobs.lines() {
+            let text = test_box.git_ok(repo, &["cat-file", "blob", blob]);
+            for line in text.lines() {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
+                    walk(&value, &mut lists);
+                }
+            }
+        }
+    }
+    lists
 }
 
 /// The store in the executor's `HOME`, with one file the check reads.
@@ -134,6 +186,38 @@ fn a_configured_read_path_is_readable_and_never_writable() {
         records.contains("\"sandbox_read\"") && records.contains(&listed),
         "the record does not list the read path {listed}: {records}"
     );
+}
+
+#[test]
+fn a_read_path_named_twice_is_bound_and_listed_once() {
+    let Some(_sandbox) = support::sandbox() else {
+        eprintln!("no check sandbox on this machine; G1107 cannot run");
+        return;
+    };
+    // GIVEN a box that names its store twice: as `~/.store` and as its absolute path
+    let test_box = TestBox::new();
+    let store = store(&test_box);
+    add_read_path(&test_box, "~/.store");
+    add_read_path(&test_box, &store.display().to_string());
+    // WHEN a change whose check reads the store merges
+    let (repo, view) = submitted(&test_box, &store);
+    let (code, landed) = result_json(test_box.bay(&view).args(["merge", "--wait"]));
+    assert_eq!(
+        code, 0,
+        "the check could not read the store named twice: {landed}"
+    );
+    assert_eq!(landed["decision"], "merged", "{landed}");
+    // THEN every record lists the store in sandbox_read once
+    let listed = store.display().to_string();
+    let lists = read_lists(&test_box, &repo);
+    assert!(!lists.is_empty(), "no record lists sandbox_read");
+    for list in &lists {
+        let times = list.iter().filter(|path| **path == listed).count();
+        assert_eq!(
+            times, 1,
+            "sandbox_read lists {listed} {times} times: {list:?}"
+        );
+    }
 }
 
 #[test]
