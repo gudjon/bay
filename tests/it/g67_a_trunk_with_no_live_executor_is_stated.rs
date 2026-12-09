@@ -96,6 +96,18 @@ fn an_executor_pass_publishes_its_presence_and_replaces_the_last_one() {
     );
     assert_eq!(code, 0, "{queued}");
     let op_id = queued["op_id"].as_str().unwrap().to_owned();
+    // A presence says its time to the second, and its commit is made to the second: a pass that
+    // writes the same record in the same second makes the same commit (a dev run, 2026-12-09: the
+    // second pass pushed the first one's commit). The next pass begins in a later second.
+    let first_at = bay::clock::unix_of(record["at"].as_str().unwrap_or_default()).unwrap();
+    while std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        <= first_at
+    {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     let again = once(&test_box, &executor);
     let (second, record) = presence(&test_box, &remote, "local");
     // A pass whose presence did not move says why: its result carries its presence write's outcome.

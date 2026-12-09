@@ -94,16 +94,20 @@ fn a_pinned_runner_moves_to_the_release_bay_update_version_installed() {
     // THEN the pinned runner moves to it in the pass its binary changes
     let ran = test_box.home.join(format!("ran-{NEWER}"));
     let start = Instant::now();
+    // What the runner said, so a runner that stays says why.
+    let mut said = Vec::new();
     while !std::fs::read_to_string(&ran).is_ok_and(|args| args.contains("runner run")) {
         assert!(
             start.elapsed() < Duration::from_secs(60),
-            "the pinned runner never moved to the release bay update installed"
+            "the pinned runner never moved to the release bay update installed; it said:\n{}",
+            said.join("\n")
         );
         if let Ok(line) = receive.recv_timeout(Duration::from_millis(200)) {
             assert!(
                 !line.contains("keeps running bay"),
                 "the pinned runner waits for its own check: {line}"
             );
+            said.push(line);
         }
     }
 

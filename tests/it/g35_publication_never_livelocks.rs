@@ -918,6 +918,21 @@ fn setup_outage() -> (Queued, PathBuf) {
     (queued, marker)
 }
 
+/// Each queue ref on the remote with its commit time (Unix seconds) and subject, oldest first:
+/// when each place was taken and given back, so a failure shows the gaps between rejoins.
+fn timeline(queued: &Queued) -> String {
+    queued.test_box.git_bare(
+        &queued.remote,
+        &[
+            "for-each-ref",
+            "--sort=committerdate",
+            "--format=%(committerdate:unix) %(refname) %(contents:subject)",
+            "refs/bay/queue/",
+            "refs/bay/queue-done/",
+        ],
+    )
+}
+
 /// The queue refs on the remote, and the reason of each release among them.
 fn release_reasons(queued: &Queued) -> (String, Vec<String>) {
     let refs = queue_refs(&queued.test_box, &queued.remote);
@@ -985,6 +1000,10 @@ fn a_worker_outage_with_three_queued_operations_ends_with_all_three_landed() {
     // The outage lasts at least three progress deadlines, and until each head was released
     // three times: as many releases as `QUEUE_DEADLINE_EXCEEDED` counts.
     let began = std::time::Instant::now();
+    let began_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
     let (refs, reasons) = loop {
         let (refs, reasons) = release_reasons(&queued);
         let long_enough = began.elapsed() >= span && reasons.len() >= 9;
@@ -1016,7 +1035,8 @@ fn a_worker_outage_with_three_queued_operations_ends_with_all_three_landed() {
     let reservations = refs.lines().count() - reasons.len();
     assert!(
         reservations <= 3 * places_within(outage),
-        "{reservations} reservations in {outage:?}: {refs}"
+        "{reservations} reservations in {outage:?} from {began_at}: {refs}\n{}",
+        timeline(&queued)
     );
     assert_eq!(
         runs(&queued),
