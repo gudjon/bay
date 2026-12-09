@@ -10,6 +10,10 @@
 //! held, every pass, on all three runners. Now a fetch that brings blobs may fetch the delta
 //! bases its pack names; every other call still fetches nothing on its own.
 //!
+//! The change waits for its check, so the runner fetches it before trunk holds it: a change with
+//! no check lands at the merge, and the runner then reads trunk's new commit without its blobs
+//! and needs no base.
+//!
 //! The guard to mutate: `fetches_blobs` in `Git::output` (`src/git.rs`); run the fetch with
 //! lazy fetch off and the change is never read.
 
@@ -17,7 +21,7 @@ use crate::support;
 
 use std::path::{Path, PathBuf};
 
-use support::{TestBox, result_json, unchecked_files};
+use support::{TestBox, check_files, passing_result, result_json};
 
 /// A file large enough that an edit to one line travels as a delta against its old version.
 fn big(edited: usize) -> String {
@@ -53,7 +57,7 @@ fn a_change_whose_blob_is_a_delta_against_one_the_runner_lacks_lands() {
     test_box.seed_with_check(
         &repo,
         &[("data/big.txt", &big(usize::MAX))],
-        &unchecked_files(),
+        &check_files("true", &passing_result(1), 1, 60),
     );
     let executor = test_box.path().join("executor");
     test_box.git_ok(
@@ -76,7 +80,7 @@ fn a_change_whose_blob_is_a_delta_against_one_the_runner_lacks_lands() {
         !holds(&test_box, &executor, on_trunk.trim()),
         "the store holds trunk's blob, so nothing comes as a delta against a missing one"
     );
-    // A change edits another line of it and is submitted.
+    // A change edits another line of it and is submitted; it waits for its check.
     let started = test_box.bay_ok(&repo, &["start", "edit-big", "--paths", "data"]);
     let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());
     std::fs::write(view.join("data/big.txt"), big(1500)).unwrap();
