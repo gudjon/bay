@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.94
+
+- A machine can run named checks on a view of the candidate, in place of a made tree.
+- Name them with `git config bay.viewRun <checks>`. A fault of the view makes the check an infra_failure, never a pass.
+- A glob in a check's `paths` now makes the policy invalid. Before, it kept nothing and bay said nothing.
+- Name the directory, ending in `/`, or each file. `when_paths` and `[[access]]` paths still take globs.
+- `bay status` no longer says no live runner serves a change when its copy of the runners is too old.
+- It says the answer is unknown, and it does not tell the agent to tell the user.
+- In mirror mode, an origin takes in a commit another writer put on the hosted trunk, when that loses nothing.
+- A rewrite of the hosted trunk, or a commit that conflicts, stays a stray and is never written over.
+- A runner's pass runs far fewer Git processes: shard tips, fixed names and note paths are read in batches.
+- A fetch in a partial clone that would change no ref is answered by a listing and does not run.
+- A runner no longer fetches old history again on each pass after gc pruned it from its store.
+- A Git call that may fetch an absent object writes no commit-graph, so its write fetches nothing.
+- A post run that answered nothing no longer narrows what the next run on main is asked to test.
+- A check in a view is told so: its request carries candidate.listing.view = true.
+- Its adapter can then take the tree's files from the listing and walk nothing.
+
 ## 0.7.93
 
 - An origin no longer keeps a hosted value as a stray when its own ref already holds that value.
