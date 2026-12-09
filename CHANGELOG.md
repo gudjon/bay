@@ -14,6 +14,7 @@
 - A fetch in a partial clone that would change no ref is answered by a listing and does not run.
 - A runner no longer fetches old history again on each pass after gc pruned it from its store.
 - A Git call that may fetch an absent object writes no commit-graph, so its write fetches nothing.
+- The fetches Git starts for such a call run no auto maintenance, whose commit-graph write fetched old history.
 - A post run that answered nothing no longer narrows what the next run on main is asked to test.
 - A check in a view is told so: its request carries candidate.listing.view = true.
 - Its adapter can then take the tree's files from the listing and walk nothing.

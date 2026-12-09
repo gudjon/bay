@@ -9,11 +9,18 @@
 //! graph, and no fetch that Git starts for such a call does. A call that fetches nothing on its
 //! own still writes the graph, and drops a pruned commit from it.
 //!
+//! The same runner, 2026-12-09, with `fetch.writeCommitGraph` off in its store: its disk still
+//! filled at about 11 GB an hour. A fetch that Git starts for a lazy read runs Git's auto
+//! maintenance (only bay's own fetches say `--no-auto-maintenance`, G685), and the maintenance's
+//! commit-graph task wrote the graph from a Git that may fetch lazily. Now no fetch that Git
+//! starts for such a call runs auto maintenance.
+//!
 //! Read from Git's own event trace (`GIT_TRACE2_EVENT`), with the `GIT_NO_LAZY_FETCH` of each
 //! Git process (`GIT_TRACE2_ENV_VARS`).
 //!
 //! The guard to mutate: `NO_GRAPH_WRITE` in `Git::command` and `Git::output_of`
-//! (`src/git.rs`); drop it and the runner's records fetch writes the graph.
+//! (`src/git.rs`); drop it and the runner's records fetch writes the graph. Drop only its
+//! `maintenance.auto=false` and a fetch Git starts for the runner runs auto maintenance.
 
 use crate::support;
 
@@ -72,65 +79,24 @@ fn prune_a_graphed_commit(test_box: &TestBox, store: &Path, remote: &Path) -> St
     pruned
 }
 
-/// The Gits in the event trace at `events` that may fetch lazily: the command line of each
-/// that fetched with `--no-filter`, and of each that wrote the commit-graph. A Git given no
-/// `GIT_NO_LAZY_FETCH` may fetch lazily: that is Git's default.
-fn lazy_gits(events: &Path) -> (Vec<String>, Vec<String>) {
-    let text = std::fs::read_to_string(events).unwrap();
-    let mut argv_by_sid: BTreeMap<String, String> = BTreeMap::new();
-    let mut lazy_by_sid: BTreeMap<String, bool> = BTreeMap::new();
-    let mut graph_writers: Vec<String> = Vec::new();
-    for event in text
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-    {
-        let sid = event["sid"].as_str().unwrap_or_default().to_owned();
-        match event["event"].as_str() {
-            Some("start") => {
-                let words: Vec<&str> = event["argv"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect();
-                argv_by_sid.insert(sid, words.join(" "));
-            }
-            Some("def_param") if event["param"] == "GIT_NO_LAZY_FETCH" => {
-                lazy_by_sid.insert(sid, event["value"] != "1");
-            }
-            Some("region_enter")
-                if event["category"] == "fetch" && event["label"] == "write-commit-graph" =>
-            {
-                graph_writers.push(sid);
-            }
-            _ => {}
-        }
-    }
-    let lazy = |sid: &str| lazy_by_sid.get(sid).copied().unwrap_or(true);
-    let fetchers = argv_by_sid
-        .iter()
-        .filter(|(sid, words)| {
-            lazy(sid) && words.contains(" fetch ") && words.contains("--no-filter")
-        })
-        .map(|(_, words)| words.clone())
-        .collect();
-    let writers = graph_writers
-        .iter()
-        .filter(|sid| lazy(sid))
-        .map(|sid| argv_by_sid.get(sid).cloned().unwrap_or_default())
-        .collect();
-    (fetchers, writers)
+/// A runner's store, its remote, the commit gc pruned from the store, and the change in line.
+struct Runner {
+    test_box: TestBox,
+    executor: PathBuf,
+    remote: PathBuf,
+    pruned: String,
+    change: String,
 }
 
-#[test]
-fn a_runner_pass_never_fetches_back_a_commit_its_store_pruned() {
+/// A blob-less runner store that writes the commit-graph on fetch, with `settings` set in it,
+/// whose graph names a commit gc pruned from it; and a change in line, whose records the
+/// runner fetches with their blobs and whose files it checks out.
+fn a_runner_whose_graph_names_a_pruned_commit(settings: &[(&str, &str)]) -> Runner {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let remote = test_box.path().join("repo-remote.git");
     test_box.git_bare(&remote, &["config", "uploadpack.allowFilter", "true"]);
     test_box.seed_with_check(&repo, &[("data/a.txt", "a\n")], &unchecked_files());
-    // GIVEN a blob-less runner store that writes the commit-graph on fetch, whose graph names a
-    // commit gc pruned from it
     let executor = test_box.path().join("executor");
     test_box.git_ok(
         test_box.path(),
@@ -143,41 +109,167 @@ fn a_runner_pass_never_fetches_back_a_commit_its_store_pruned() {
         ],
     );
     test_box.git_ok(&executor, &["config", "fetch.writeCommitGraph", "true"]);
-    test_box.git_ok(&executor, &["config", "maintenance.auto", "false"]);
+    for (key, value) in settings {
+        test_box.git_ok(&executor, &["config", key, value]);
+    }
     let pruned = prune_a_graphed_commit(&test_box, &executor, &remote);
-    // AND a change in line, whose records the runner fetches with their blobs
     let started = test_box.bay_ok(&repo, &["start", "edit-a", "--paths", "data"]);
     let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());
     std::fs::write(view.join("data/a.txt"), "edited\n").unwrap();
     let (code, queued) = result_json(test_box.bay(&view).arg("merge"));
     assert_eq!(code, 0, "{queued}");
-    let id = queued["change"].as_str().unwrap().to_owned();
+    let change = queued["change"].as_str().unwrap().to_owned();
+    Runner {
+        test_box,
+        executor,
+        remote,
+        pruned,
+        change,
+    }
+}
+
+/// One Git process of an event trace.
+struct Traced {
+    /// Its command line.
+    argv: String,
+    /// It may fetch lazily: it was given no `GIT_NO_LAZY_FETCH=1` (Git's default is to fetch).
+    lazy: bool,
+    /// It wrote the commit-graph at the end of a fetch.
+    fetch_wrote_graph: bool,
+}
+
+impl Runner {
+    /// Makes one pass of the runner with Git's event trace on, and checks that it landed the
+    /// change. The Git processes of the pass.
+    fn traced_pass(&self) -> Vec<Traced> {
+        let events = self.test_box.path().join("trace2.jsonl");
+        let (code, ran) = result_json(
+            self.test_box
+                .bay(&self.executor)
+                .args(["runner", "run", "--once"])
+                .env("GIT_TRACE2_EVENT", &events)
+                .env("GIT_TRACE2_ENV_VARS", "GIT_NO_LAZY_FETCH"),
+        );
+        assert_eq!(code, 0, "{ran}");
+        assert!(
+            self.test_box
+                .trunk_change_ids(&self.remote)
+                .contains(&self.change),
+            "the runner never landed the change: {ran}"
+        );
+        let text = std::fs::read_to_string(&events).unwrap();
+        let mut by_sid: BTreeMap<String, Traced> = BTreeMap::new();
+        for event in text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        {
+            let sid = event["sid"].as_str().unwrap_or_default().to_owned();
+            let process = by_sid.entry(sid).or_insert_with(|| Traced {
+                argv: String::new(),
+                lazy: true,
+                fetch_wrote_graph: false,
+            });
+            match event["event"].as_str() {
+                Some("start") => {
+                    let words: Vec<&str> = event["argv"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    process.argv = words.join(" ");
+                }
+                Some("def_param") if event["param"] == "GIT_NO_LAZY_FETCH" => {
+                    process.lazy = event["value"] != "1";
+                }
+                Some("region_enter")
+                    if event["category"] == "fetch" && event["label"] == "write-commit-graph" =>
+                {
+                    process.fetch_wrote_graph = true;
+                }
+                _ => {}
+            }
+        }
+        by_sid.into_values().collect()
+    }
+
+    /// Whether the store still lacks the commit gc pruned.
+    fn pruned_stays_pruned(&self) -> bool {
+        !holds(&self.test_box, &self.executor, &self.pruned)
+    }
+}
+
+/// The command lines of the processes in `processes` that may fetch lazily and that
+/// `matching` holds for.
+fn lazy(processes: &[Traced], matching: impl Fn(&Traced) -> bool) -> Vec<&str> {
+    processes
+        .iter()
+        .filter(|process| process.lazy && matching(process))
+        .map(|process| process.argv.as_str())
+        .collect()
+}
+
+#[test]
+fn a_runner_pass_never_fetches_back_a_commit_its_store_pruned() {
+    // GIVEN a blob-less runner store that writes the commit-graph on fetch, whose graph names a
+    // commit gc pruned from it, and runs no auto maintenance; AND a change in line, whose
+    // records the runner fetches with their blobs
+    let runner = a_runner_whose_graph_names_a_pruned_commit(&[("maintenance.auto", "false")]);
 
     // WHEN the runner makes a pass
-    let events = test_box.path().join("trace2.jsonl");
-    let (code, ran) = result_json(
-        test_box
-            .bay(&executor)
-            .args(["runner", "run", "--once"])
-            .env("GIT_TRACE2_EVENT", &events)
-            .env("GIT_TRACE2_ENV_VARS", "GIT_NO_LAZY_FETCH"),
-    );
-    assert_eq!(code, 0, "{ran}");
-    assert!(
-        test_box.trunk_change_ids(&remote).contains(&id),
-        "the runner never landed the change: {ran}"
-    );
+    let processes = runner.traced_pass();
 
     // THEN a Git that may fetch lazily fetched the records, and none wrote the commit-graph
-    let (fetchers, graph_writers) = lazy_gits(&events);
+    let fetchers = lazy(&processes, |process| {
+        process.argv.contains(" fetch ") && process.argv.contains("--no-filter")
+    });
     assert!(
         !fetchers.is_empty(),
         "no fetch that may fetch lazily ran, so nothing was tested"
     );
+    let graph_writers = lazy(&processes, |process| process.fetch_wrote_graph);
     assert!(graph_writers.is_empty(), "{}", graph_writers.join("\n"));
     // AND the commit gc pruned stays pruned
     assert!(
-        !holds(&test_box, &executor, &pruned),
+        runner.pruned_stays_pruned(),
+        "the runner fetched back a commit its store had pruned"
+    );
+}
+
+#[test]
+fn a_fetch_git_starts_for_a_runner_runs_no_auto_maintenance() {
+    // GIVEN such a store whose auto maintenance runs after each command that asks for it, in
+    // the foreground, and writes the commit-graph each time
+    let runner = a_runner_whose_graph_names_a_pruned_commit(&[
+        ("maintenance.auto", "true"),
+        ("maintenance.autoDetach", "false"),
+        ("maintenance.gc.enabled", "false"),
+        ("maintenance.commit-graph.enabled", "true"),
+        ("maintenance.commit-graph.auto", "-1"),
+    ]);
+
+    // WHEN the runner makes a pass, and checks out the change's files
+    let processes = runner.traced_pass();
+
+    // THEN Git started a fetch of its own for an object the store lacked (bay's own fetches say
+    // `--no-auto-maintenance`)
+    let own_fetches = lazy(&processes, |process| {
+        process.argv.contains(" fetch ") && !process.argv.contains("--no-auto-maintenance")
+    });
+    assert!(
+        !own_fetches.is_empty(),
+        "Git fetched nothing of its own, so nothing was tested"
+    );
+    // AND no Git that may fetch lazily ran maintenance or wrote the commit-graph
+    let maintainers = lazy(&processes, |process| {
+        process.argv.contains(" maintenance ")
+            || process.argv.contains(" commit-graph write")
+            || process.fetch_wrote_graph
+    });
+    assert!(maintainers.is_empty(), "{}", maintainers.join("\n"));
+    // AND the commit gc pruned stays pruned
+    assert!(
+        runner.pruned_stays_pruned(),
         "the runner fetched back a commit its store had pruned"
     );
 }

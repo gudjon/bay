@@ -27,9 +27,9 @@
 //! reads again once. A handle made by [`Git::fetching`] lets Git fetch what it writes or
 //! merges: a view's declared files, a merge, a materialized tree. A fetch that brings blobs may
 //! fetch the delta bases its thin pack names (G432). No call that may fetch writes the
-//! commit-graph (`NO_GRAPH_WRITE`, G1102). Git before 2.45 ignores the variable; the shared
-//! cache needs 2.48 (`GIT-FEATURES` § 1), so below it no store should have a promisor remote,
-//! and one that does fetches lazily as before.
+//! commit-graph or starts Git's auto maintenance (`NO_GRAPH_WRITE`, G1102). Git before 2.45
+//! ignores the variable; the shared cache needs 2.48 (`GIT-FEATURES` § 1), so below it no store
+//! should have a promisor remote, and one that does fetches lazily as before.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -49,12 +49,19 @@ use crate::result::{GIT_CALL_TIMEOUT, GIT_NETWORK_TIMEOUT};
 pub const TREE_WRITES: [&str; 4] = ["-c", "core.autocrlf=false", "-c", "core.longpaths=true"];
 
 /// G1102: the options before a call that may fetch an object the store lacks. A fetch writes
-/// the commit-graph when `fetch.writeCommitGraph` is set, as G193 sets it in a clone. The
-/// write looks up each commit of the layers it merges, and Git fetches a commit that gc pruned
-/// from the promisor remote, with the history it reaches. Given as `-c`, the setting holds for
-/// the fetches Git starts for the call too. A call that fetches nothing on its own still writes
-/// the graph, and drops a pruned commit from it.
-const NO_GRAPH_WRITE: [&str; 2] = ["-c", "fetch.writeCommitGraph=false"];
+/// the commit-graph when `fetch.writeCommitGraph` is set, as G193 sets it in a clone. A fetch
+/// that Git starts for a lazy read also runs Git's auto maintenance (only bay's own fetches say
+/// `--no-auto-maintenance`, G685), and its commit-graph task writes the graph too. The write
+/// looks up each commit of the layers it merges, and Git fetches a commit that gc pruned from
+/// the promisor remote, with the history it reaches. Given as `-c`, the settings hold for the
+/// fetches Git starts for the call, and for what they start. A call that fetches nothing on its
+/// own still writes the graph, and drops a pruned commit from it.
+const NO_GRAPH_WRITE: [&str; 4] = [
+    "-c",
+    "fetch.writeCommitGraph=false",
+    "-c",
+    "maintenance.auto=false",
+];
 
 pub struct Git {
     dir: PathBuf,
@@ -1693,7 +1700,7 @@ impl Git {
         let run = |routed: Option<&Route>, timeout: std::time::Duration| {
             let mut cmd = self.command();
             // G432: a fetch that brings blobs may fetch the delta bases its pack names, so it
-            // writes no commit-graph (G1102).
+            // writes no commit-graph and the fetches it starts run no maintenance (G1102).
             if fetches_blobs(args) && !self.lazy_fetch {
                 cmd.args(NO_GRAPH_WRITE).env("GIT_NO_LAZY_FETCH", "0");
             }
@@ -5041,7 +5048,11 @@ mod tests {
                 .map(|arg| arg.to_string_lossy().into_owned())
                 .collect()
         };
-        let carries = |words: &[String]| words.windows(2).any(|pair| pair == super::NO_GRAPH_WRITE);
+        let carries = |words: &[String]| {
+            words
+                .windows(super::NO_GRAPH_WRITE.len())
+                .any(|run| run == super::NO_GRAPH_WRITE)
+        };
         assert!(carries(&args(&git.fetching())));
         assert!(carries(&args(&git.fetching().writing_tree())));
         assert!(!carries(&args(&git)));
