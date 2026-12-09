@@ -3731,7 +3731,8 @@ fn batch_missing(out: &[u8], contents: bool) -> Vec<String> {
 /// `log.showSignature` would print each signature's verification among the lines bay parses.
 /// And `--no-verify` after a `push` of bay's records alone (G376): a repository's `pre-push`
 /// hook guards its branches, and run on bay's own refs it only delays or breaks bay's records,
-/// so a push of main still runs it. And `--no-auto-maintenance` after every `fetch` (G685).
+/// so a push of main still runs it. And `--no-auto-maintenance` right after the word `fetch`,
+/// whatever options come before it (G685).
 fn as_formatted<'a>(args: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
     let first = args.first().copied();
     // G685 (a fleet finding, 2026-11-09: 556 git processes and 20 GB of memory on a box whose
@@ -3739,7 +3740,10 @@ fn as_formatted<'a>(args: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
     // `git maintenance run --auto` whose cruft repack outlived the next fetch): bay fetches far
     // more often than a person, so none of its fetches starts Git's auto maintenance. The store
     // is kept by scheduled maintenance, one run at a time (`bay runner install`, `bay doctor`).
-    let unmaintained = (first == Some("fetch")).then_some("--no-auto-maintenance");
+    // G1102: a fetch by object id gives its `-c` options before the word `fetch`
+    // (`Git::fetch_named`, the materialize prefetch, the talk compaction), so the option goes
+    // after the command word wherever it stands.
+    let unmaintained = (command_of(args) == Some("fetch")).then_some("--no-auto-maintenance");
     let quiet = match first {
         Some("log" | "show") => Some("--no-show-signature"),
         Some("push") if records_only(&args[1..]) => Some("--no-verify"),
@@ -3757,11 +3761,14 @@ fn as_formatted<'a>(args: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
         }
         _ => None,
     };
-    first
-        .into_iter()
+    // `quiet` follows a command word that comes first, so it goes where `unmaintained` does.
+    let split = command_at(args).map_or(args.len(), |at| at + 1);
+    args[..split]
+        .iter()
+        .copied()
         .chain(unmaintained)
         .chain(quiet)
-        .chain(args.iter().skip(1).copied())
+        .chain(args[split..].iter().copied())
 }
 
 /// G432 (a fleet finding, 2026-10-28): whether `args` is a fetch that brings blobs, as bay's
@@ -5056,6 +5063,35 @@ mod tests {
         assert!(carries(&args(&git.fetching())));
         assert!(carries(&args(&git.fetching().writing_tree())));
         assert!(!carries(&args(&git)));
+    }
+
+    /// G685, G1102: every fetch bay runs says `--no-auto-maintenance` right after the word
+    /// `fetch`, a fetch by object id whose `-c` options come first too; no other command does.
+    #[test]
+    fn a_fetch_starts_no_auto_maintenance_wherever_its_command_word_stands() {
+        let unmaintained = |args: &[&str]| {
+            let words: Vec<&str> = super::as_formatted(args).collect();
+            words
+                .windows(2)
+                .any(|pair| pair == ["fetch", "--no-auto-maintenance"])
+        };
+        assert!(unmaintained(&["fetch", "-q", "origin", "refs/heads/main"]));
+        assert!(unmaintained(&[
+            "-c",
+            "fetch.negotiationAlgorithm=noop",
+            "fetch",
+            "--no-tags",
+            "--filter=blob:none",
+            "--stdin",
+            "origin",
+        ]));
+        assert!(!unmaintained(&["-c", "fetch.x=1", "ls-remote", "origin"]));
+        // The options before the command word stay before it.
+        let words: Vec<&str> = super::as_formatted(&["-c", "a.b=c", "fetch", "origin"]).collect();
+        assert_eq!(
+            words,
+            ["-c", "a.b=c", "fetch", "--no-auto-maintenance", "origin"]
+        );
     }
 
     /// G376: only a push whose every destination is one of bay's refs skips the hook.
