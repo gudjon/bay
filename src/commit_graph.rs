@@ -6,7 +6,8 @@
 //! source of truth: a missing or stale graph only makes a walk slower, never its answer
 //! different. bay runs no maintenance (G172). A host's graph is refreshed by Git's own
 //! maintenance after a push (the commit-graph task `bay host` enables), and a clone's by
-//! `fetch.writeCommitGraph`.
+//! `fetch.writeCommitGraph`, on each fetch that fetches no object on its own. A fetch that may
+//! fetch one writes no graph (G1102): its write would fetch each commit gc pruned.
 //!
 //! Git versions: changed-path filters 2.27; corrected commit dates (generation v2) 2.31, the
 //! default since; version 2 filters (`commitGraph.changedPathsVersion`) 2.46;

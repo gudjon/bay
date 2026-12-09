@@ -1475,10 +1475,8 @@ pub fn warm_history(view: &Path, paths: &[String]) -> serde_json::Value {
     };
     if !before.is_empty() {
         // The intended fetch: a store whose reads never fetch lazily still lets this one fetch.
-        let mut cmd = git.command();
-        cmd.env_remove("GIT_NO_LAZY_FETCH")
-            .args(["backfill", "--no-sparse", "--"])
-            .args(&pathspec);
+        let mut cmd = git.fetching().command();
+        cmd.args(["backfill", "--no-sparse", "--"]).args(&pathspec);
         let ran = crate::git::run_bounded_for(cmd, "backfill", None, WARM_TIMEOUT);
         match ran {
             Ok(output) if output.status.success() => {}

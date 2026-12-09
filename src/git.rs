@@ -26,9 +26,10 @@
 //! `git fetch --stdin` from the promisor remote, the form Git's own promisor code uses, and
 //! reads again once. A handle made by [`Git::fetching`] lets Git fetch what it writes or
 //! merges: a view's declared files, a merge, a materialized tree. A fetch that brings blobs may
-//! fetch the delta bases its thin pack names (G432). Git before 2.45 ignores the
-//! variable; the shared cache needs 2.48 (`GIT-FEATURES` § 1), so below it no store should
-//! have a promisor remote, and one that does fetches lazily as before.
+//! fetch the delta bases its thin pack names (G432). No call that may fetch writes the
+//! commit-graph (`NO_GRAPH_WRITE`, G1102). Git before 2.45 ignores the variable; the shared
+//! cache needs 2.48 (`GIT-FEATURES` § 1), so below it no store should have a promisor remote,
+//! and one that does fetches lazily as before.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -46,6 +47,14 @@ use crate::result::{GIT_CALL_TIMEOUT, GIT_NETWORK_TIMEOUT};
 /// conversion of the box's `core.autocrlf`, and long paths on Git for Windows (a key other Gits
 /// do not read).
 pub const TREE_WRITES: [&str; 4] = ["-c", "core.autocrlf=false", "-c", "core.longpaths=true"];
+
+/// G1102: the options before a call that may fetch an object the store lacks. A fetch writes
+/// the commit-graph when `fetch.writeCommitGraph` is set, as G193 sets it in a clone. The
+/// write looks up each commit of the layers it merges, and Git fetches a commit that gc pruned
+/// from the promisor remote, with the history it reaches. Given as `-c`, the setting holds for
+/// the fetches Git starts for the call too. A call that fetches nothing on its own still writes
+/// the graph, and drops a pruned commit from it.
+const NO_GRAPH_WRITE: [&str; 2] = ["-c", "fetch.writeCommitGraph=false"];
 
 pub struct Git {
     dir: PathBuf,
@@ -1683,10 +1692,12 @@ impl Git {
         };
         let run = |routed: Option<&Route>, timeout: std::time::Duration| {
             let mut cmd = self.command();
-            cmd.args(as_formatted(args));
-            if fetches_blobs(args) {
-                cmd.env("GIT_NO_LAZY_FETCH", "0");
+            // G432: a fetch that brings blobs may fetch the delta bases its pack names, so it
+            // writes no commit-graph (G1102).
+            if fetches_blobs(args) && !self.lazy_fetch {
+                cmd.args(NO_GRAPH_WRITE).env("GIT_NO_LAZY_FETCH", "0");
             }
+            cmd.args(as_formatted(args));
             for (key, value) in envs {
                 cmd.env(key, value);
             }
@@ -2365,6 +2376,9 @@ impl Git {
             cmd.arg(format!("--git-dir={}", self.dir.display()));
         } else {
             cmd.arg("-C").arg(&self.dir);
+        }
+        if self.lazy_fetch {
+            cmd.args(NO_GRAPH_WRITE);
         }
         if self.writes_tree {
             cmd.args(TREE_WRITES);
@@ -5013,6 +5027,24 @@ mod tests {
             .map(ToOwned::to_owned)
             .collect();
         assert!(args.ends_with(&super::TREE_WRITES.map(std::ffi::OsString::from)));
+    }
+
+    /// G1102: a call that may fetch an object the store lacks writes no commit-graph, and
+    /// neither does a fetch Git starts for it.
+    #[test]
+    fn a_call_that_may_fetch_writes_no_commit_graph() {
+        let git = Git::new(std::env::temp_dir());
+        let args = |handle: &Git| -> Vec<String> {
+            handle
+                .command()
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        let carries = |words: &[String]| words.windows(2).any(|pair| pair == super::NO_GRAPH_WRITE);
+        assert!(carries(&args(&git.fetching())));
+        assert!(carries(&args(&git.fetching().writing_tree())));
+        assert!(!carries(&args(&git)));
     }
 
     /// G376: only a push whose every destination is one of bay's refs skips the hook.
