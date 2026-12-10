@@ -4,11 +4,14 @@
 //! into its shard, and its chain on a later pass, as a store reads a change from its chain; a claim
 //! a chain left behind, as runners before G1110 left them, moves on a later pass that compacts; and
 //! the host's hook takes the delete of a claim with no landed claim only once its change was
-//! abandoned and retention cut it.
+//! abandoned and retention cut it. G1112 (g925 on a dev run: a runner that first read the change
+//! once it was cut held no commit its claim names, as the cut chain links none, and moved the
+//! chain first): such a store fetches that commit, and so moves the claim first too.
 //!
 //! Guards to mutate: in `src/compact.rs`, `names_of` leaving out an abandoned change's claim (the
 //! claim stays on the host), `candidates` moving a chain with the claim it holds (the chain goes
-//! first) and `orphaned` answering none (the claim left behind stays); in
+//! first), `orphaned` answering none (the claim left behind stays) and `fetch_claims` fetching
+//! nothing (a store that first read the change once it was cut moves its chain first); in
 //! `src/hook.rs`, `Judge::cut_unlanded` answering `Ok` (the claims of an open change and of an
 //! uncut one are deleted).
 
@@ -155,6 +158,42 @@ fn a_claim_its_chain_left_behind_moves_on_a_later_pass() {
     compact_away(&test_box, &host, &executor, &names);
 
     // THEN the claim left behind moved too, and its shard records it
+    recorded(&test_box, &host, &intent, &claimed);
+}
+
+#[test]
+fn a_store_that_first_reads_a_cut_change_moves_its_claim_then_its_chain() {
+    let test_box = TestBox::new();
+    let (host, repo, keys) = host_and_repo(&test_box);
+    // GIVEN an abandoned change a runner's pass cut, its chain and its claim still on the host
+    let (id, intent) = abandoned(&test_box, &repo, "CLAIM-6");
+    let chain = format!("refs/bay/changes/{id}");
+    let names = [chain.clone(), intent.clone()];
+    let claimed = test_box.git_bare(&host, &["rev-parse", &intent]);
+    let first = test_box.clone_of(&host, "first");
+    test_box.use_keys(&first, &keys);
+    test_box.bay_ok(&first, &["runner", "run", "--once"]);
+    let cut = test_box.git_bare(&host, &["log", "-1", "--format=%s", &chain]);
+    assert!(cut.starts_with("retention cut"), "{cut}");
+    assert_eq!(held(&test_box, &host, &names), names);
+    // AND a store made since, whose runner reads the change only as cut, which links no commit its
+    // claim names
+    let late = test_box.clone_of(&host, "late");
+    test_box.use_keys(&late, &keys);
+    let holds = test_box
+        .git(&late)
+        .args(["cat-file", "-e", &claimed])
+        .status()
+        .unwrap();
+    assert!(!holds.success(), "{claimed}");
+
+    // WHEN that store's runner passes
+    compact_away(&test_box, &host, &late, std::slice::from_ref(&intent));
+    // THEN the claim moves first, and its chain waits for a later pass
+    assert_eq!(held(&test_box, &host, &names), vec![chain]);
+    compact_away(&test_box, &host, &late, &names);
+
+    // AND the claim's shard records it at the commit it named
     recorded(&test_box, &host, &intent, &claimed);
 }
 

@@ -565,7 +565,7 @@ fn listed_movable(cut: &[&HeldChain], remote: &HashMap<String, String>) -> Vec<S
         let refs = names_of(&held.id, &held.record);
         // G1110: an abandoned change's chain does not wait here on its claim, which may be another
         // change's (a start that lost the race for a generation names it in its record):
-        // [`candidates`] holds the chain back while the claim it holds moves.
+        // [`candidates`] holds the chain back while the claim it holds moves, or cannot be read.
         let rest = refs.iter().any(|name| {
             *name != chain
                 && remote.contains_key(name)
@@ -585,10 +585,11 @@ fn listed_movable(cut: &[&HeldChain], remote: &HashMap<String, String>) -> Vec<S
 /// change once the claim's own commit is gone, is on the remote or recorded in its shard, as the
 /// host judges it. G1110: an abandoned change's claim moves when the commit the remote's claim
 /// names is its change's (a start that lost the race for a generation names it in its record and
-/// does not hold it). A chain moves last, once the remote holds no other ref of its change but a
-/// claim its change does not hold: a store reads a change from its chain, and under no budget it
-/// compacts only on a pass that holds a cut chain, so a ref left after its chain moved waits for
-/// another change's cut ([`orphaned`]).
+/// does not hold it); G1112: while this store cannot read that commit, the claim waits, and so
+/// does each chain that names it. A chain moves last, once the remote holds no other ref of its
+/// change but a claim its change does not hold: a store reads a change from its chain, and under
+/// no budget it compacts only on a pass that holds a cut chain, so a ref left after its chain
+/// moved waits for another change's cut ([`orphaned`]).
 fn candidates(
     git: &Git,
     cut: &[&HeldChain],
@@ -639,10 +640,17 @@ fn candidates(
     let records = Chain::new(git)
         .records_at(&targets)
         .map_err(|error| error.message())?;
-    // G1110: the chain of a change whose claim moves now waits for a later pass.
+    // G1110: the chain of a change whose claim moves now waits for a later pass. G1112: so does
+    // the chain of each change that names a claim whose commit this store cannot read.
     let mut waiting = HashSet::new();
     for ((claim, target), record) in unlanded.into_iter().zip(records) {
         let Some(record) = record else {
+            waiting.extend(
+                abandoned
+                    .iter()
+                    .filter(|(named, _)| *named == claim)
+                    .map(|(_, id)| format!("{CHANGES}{id}")),
+            );
             continue;
         };
         if abandoned.contains(&(claim.clone(), record.id.as_str())) {
@@ -654,17 +662,22 @@ fn candidates(
     Ok(names)
 }
 
+/// A claim the remote lists with no landed claim, its target, and the change the commit it names
+/// records: none while this store holds no such commit (G1112).
+type Unlanded = (String, String, Option<String>);
+
 /// G1110 (a fleet finding, 2026-12-10: one remote held 739 claims of abandoned changes whose
 /// chains had moved into their shards, half its intent claims, and more each day, as a claim
 /// moved only with a landed claim): the claims the remote lists with no landed claim and that no
 /// change of `chains` holds, each with its target and the change the commit it names records,
-/// where this store holds that commit and the remote no longer lists that change's chain. An
-/// upper bound of [`orphaned`], read before this store reads its shards; one `cat-file --batch`.
+/// where the remote no longer lists that change's chain; G1112: and each whose commit this store
+/// does not hold, which [`fetch_claims`] brings in. An upper bound of [`orphaned`], read before
+/// this store reads its shards; one `cat-file --batch`.
 fn unlanded_claims(
     git: &Git,
     chains: &[HeldChain],
     remote: &HashMap<String, String>,
-) -> Result<Vec<(String, String, String)>, String> {
+) -> Result<Vec<Unlanded>, String> {
     let held: HashSet<String> = chains
         .iter()
         .filter_map(|held| Some(held.record.claim.as_ref()?.intent_ref()))
@@ -684,15 +697,97 @@ fn unlanded_claims(
     Ok(claims
         .into_iter()
         .zip(records)
-        .filter_map(|((name, target), record)| {
-            let id = record?.id;
-            (!remote.contains_key(&format!("{CHANGES}{id}")))
-                .then(|| (name.clone(), target.clone(), id))
+        .filter_map(|((name, target), record)| match record {
+            Some(record) => (!remote.contains_key(&format!("{CHANGES}{}", record.id)))
+                .then(|| (name.clone(), target.clone(), Some(record.id))),
+            None => Some((name.clone(), target.clone(), None)),
         })
         .collect())
 }
 
-/// G1110: the claims of `unlanded` ([`unlanded_claims`]) that may move now, with their targets:
+/// G1112: brings in, by one fetch that writes no ref, the commits the claims `claims` name on the
+/// remote (`remote`) where this store holds none. A cut chain links no commit its claim names, so
+/// a store that first read an abandoned change after its cut, or that let those commits go, could
+/// not tell the claim its change's own: the chain moved first and the claim stayed (g925, a dev
+/// run). A fetch that fails leaves those claims unread, says why, and a later pass tries again.
+///
+/// # Errors
+///
+/// A git fault reading this store.
+fn fetch_claims(
+    repo: &Repo,
+    claims: &BTreeSet<String>,
+    remote: &HashMap<String, String>,
+) -> Result<(), String> {
+    let listed: Vec<(&str, String)> = claims
+        .iter()
+        .filter_map(|name| Some((name.as_str(), remote.get(name)?.clone())))
+        .collect();
+    let targets: Vec<String> = listed.iter().map(|(_, target)| target.clone()).collect();
+    let held = repo
+        .git
+        .object_ids(&targets)
+        .map_err(|error| error.message())?;
+    let lacking: Vec<&str> = listed
+        .iter()
+        .zip(held)
+        .filter(|(_, held)| held.is_none())
+        .map(|((name, _), _)| *name)
+        .collect();
+    if lacking.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec![
+        "fetch",
+        "-q",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--refmap=",
+        repo.remote(),
+    ];
+    args.extend(&lacking);
+    if let Err(error) = repo.git.run(&args) {
+        let why = error.message();
+        let why = why.lines().map(str::trim).collect::<Vec<_>>().join("; ");
+        crate::stderr_line!(
+            "bay runner: the commits of {} claims could not be fetched, and they wait: {why}",
+            lacking.len()
+        );
+    }
+    Ok(())
+}
+
+/// G1112: the claims of `unlanded` ([`unlanded_claims`]) once this store read what
+/// [`fetch_claims`] brought in, each with the change its commit records, where the remote no
+/// longer lists that change's chain; one whose commit this store still does not hold waits for a
+/// later pass. One `cat-file --batch`.
+fn read_unlanded(
+    git: &Git,
+    unlanded: Vec<Unlanded>,
+    remote: &HashMap<String, String>,
+) -> Result<Vec<(String, String, String)>, String> {
+    let unread: Vec<&str> = unlanded
+        .iter()
+        .filter(|(_, _, id)| id.is_none())
+        .map(|(_, target, _)| target.as_str())
+        .collect();
+    let mut records = Chain::new(git)
+        .records_at(&unread)
+        .map_err(|error| error.message())?
+        .into_iter();
+    Ok(unlanded
+        .into_iter()
+        .filter_map(|(name, target, id)| {
+            let id = match id {
+                Some(id) => id,
+                None => records.next().flatten()?.id,
+            };
+            (!remote.contains_key(&format!("{CHANGES}{id}"))).then_some((name, target, id))
+        })
+        .collect())
+}
+
+/// G1110: the claims of `unlanded` ([`read_unlanded`]) that may move now, with their targets:
 /// each whose change this store's copy of its chain's shard keeps as abandoned, cut by retention
 /// and holding that claim, as the host judges it (`crate::hook`). Its chain moved before it, so
 /// no pass of its change moves it ([`candidates`]). One listing of the shard tips and two batch
@@ -1495,6 +1590,20 @@ pub fn run(
     }
     // What the shards already record is read from this repository's copy of them.
     fetch(repo)?;
+    // G1112: the commits this store does not hold of the claims this pass may move.
+    let claims: BTreeSet<String> = cut
+        .iter()
+        .filter(|held| held.record.state == ChangeState::Abandoned)
+        .filter_map(|held| Some(held.record.claim.as_ref()?.intent_ref()))
+        .chain(
+            unlanded
+                .iter()
+                .filter(|(_, _, id)| id.is_none())
+                .map(|(name, _, _)| name.clone()),
+        )
+        .collect();
+    fetch_claims(repo, &claims, remote)?;
+    let unlanded = read_unlanded(&repo.git, unlanded, remote)?;
     let stored = settle_held(&repo.git, &names, remote)?;
     let orphans = orphaned(&repo.git, unlanded)?;
     // BACKLOG 366: a name the host could not lock stays where it is, and its shard moves on.
