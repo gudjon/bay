@@ -7,8 +7,13 @@
 //! sends two runners to one shard: two runners that each read the other as gone pass at once while
 //! each holds, each moves names of its own shards, and neither loses its lease.
 //!
-//! Guard to mutate, in `src/compact.rs`: `owned` answering every shard, as for a runner that reads
-//! no other: a runner whose own names do not fill its batch pushes inside its hold.
+//! G1113 (g939 on a dev run: a runner pushed 14 names of its own shards inside its hold, its batch
+//! 15, as the listing counted an abandoned change's chain that waits on its claim): the hold is
+//! decided again on the names a runner's reads let it take.
+//!
+//! Guards to mutate, in `src/compact.rs`: `owned` answering every shard, as for a runner that
+//! reads no other, and `run` pushing what it took inside its hold however few: a runner whose own
+//! names do not fill its batch pushes inside its hold.
 
 #![cfg(unix)]
 

@@ -1613,7 +1613,11 @@ pub fn run(
         .chain(orphans)
         .filter(|(name, _)| !held_out.contains_key(name));
     let taken = take(movable, (me, &listed_runners), &mine, (size, hold_over));
-    if taken.is_empty() {
+    // G1113: inside its hold a store pushes only a full batch. `own` counts what the listing alone
+    // lets move, and the reads since may let fewer (a chain that waits on its claim, a record this
+    // store does not hold), so the hold is decided again on the names taken.
+    let filled: usize = taken.iter().map(|(_, names)| names.len()).sum();
+    if filled == 0 || (!hold_over && filled < size) {
         return unmoved(unread);
     }
     let began = std::time::Instant::now();
