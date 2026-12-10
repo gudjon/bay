@@ -705,20 +705,33 @@ fn unlanded_claims(
         .collect())
 }
 
-/// G1112: brings in, by one fetch that writes no ref, the commits the claims `claims` name on the
-/// remote (`remote`) where this store holds none. A cut chain links no commit its claim names, so
-/// a store that first read an abandoned change after its cut, or that let those commits go, could
-/// not tell the claim its change's own: the chain moved first and the claim stayed (g925, a dev
-/// run). A fetch that fails leaves those claims unread, says why, and a later pass tries again.
+/// G1112: brings in, by one fetch that writes no ref, the commits the claims this pass may move
+/// name on the remote (`remote`) where this store holds none: the claim of each abandoned change of
+/// `cut`, and each claim of `unlanded` whose commit it could not read. A cut chain links no commit
+/// its claim names, so a store that first read an abandoned change after its cut, or that let
+/// those commits go, could not tell the claim its change's own: the chain moved first and the claim
+/// stayed (g925, a dev run). A fetch that fails leaves those claims unread, says why, and a later
+/// pass tries again.
 ///
 /// # Errors
 ///
 /// A git fault reading this store.
 fn fetch_claims(
     repo: &Repo,
-    claims: &BTreeSet<String>,
+    (cut, unlanded): (&[&HeldChain], &[Unlanded]),
     remote: &HashMap<String, String>,
 ) -> Result<(), String> {
+    let claims: BTreeSet<String> = cut
+        .iter()
+        .filter(|held| held.record.state == ChangeState::Abandoned)
+        .filter_map(|held| Some(held.record.claim.as_ref()?.intent_ref()))
+        .chain(
+            unlanded
+                .iter()
+                .filter(|(_, _, id)| id.is_none())
+                .map(|(name, _, _)| name.clone()),
+        )
+        .collect();
     let listed: Vec<(&str, String)> = claims
         .iter()
         .filter_map(|name| Some((name.as_str(), remote.get(name)?.clone())))
@@ -1591,18 +1604,7 @@ pub fn run(
     // What the shards already record is read from this repository's copy of them.
     fetch(repo)?;
     // G1112: the commits this store does not hold of the claims this pass may move.
-    let claims: BTreeSet<String> = cut
-        .iter()
-        .filter(|held| held.record.state == ChangeState::Abandoned)
-        .filter_map(|held| Some(held.record.claim.as_ref()?.intent_ref()))
-        .chain(
-            unlanded
-                .iter()
-                .filter(|(_, _, id)| id.is_none())
-                .map(|(name, _, _)| name.clone()),
-        )
-        .collect();
-    fetch_claims(repo, &claims, remote)?;
+    fetch_claims(repo, (cut.as_slice(), unlanded.as_slice()), remote)?;
     let unlanded = read_unlanded(&repo.git, unlanded, remote)?;
     let stored = settle_held(&repo.git, &names, remote)?;
     let orphans = orphaned(&repo.git, unlanded)?;
