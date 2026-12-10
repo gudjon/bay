@@ -39,7 +39,8 @@ bay is free and MIT-licensed. It is 0.x, so a minor release can still change a c
 
 ## Quick start
 
-**1. Install bay.** On macOS and Linux, ARM and Intel. On Windows, run it inside WSL.
+**1. Install bay.** On macOS and Linux, ARM and Intel. On Windows, run it inside WSL for now: a native port is
+close, and Windows developers can help finish it ([Windows](#windows-help-finish-the-port)).
 
 ```sh
 curl -fsSL https://getbay.io/install.sh | sh
@@ -208,7 +209,7 @@ that passed. A check with `footprint = true` may also cover a later tree that re
 | A server or an account | None | A forge that has a merge queue | None |
 
 <details>
-<summary>The problem, as one team measured it, and what bay aims for</summary>
+<summary>The problem, as one team measured it, and what bay changed</summary>
 
 One team of about twenty agents on one repository measured this before bay:
 
@@ -219,8 +220,18 @@ One team of about twenty agents on one repository measured this before bay:
 - 73 GB in per-agent folders. Five of them held 64 GB of captures and corpora.
 - 27 seconds and 3.4–4.0 GiB of disk for each new agent workspace.
 
-bay aims for 1,000× less network to start work, on a warm cache, and to be 50× faster to the first check
-that can run. These are targets, not results.
+The same team, now about 80 agents, measured this on bay 0.7 in December 2026:
+
+- 1,543 merges into main in 7 days, each one through bay.
+- With an origin on the local network (`bay host --upstream`), at the median: `bay start` in 1.4 s (was
+  9.0 s), an agent's push of bay's refs in 0.42 s (was 4.3 s), and a merge's network time 4.2 s (was 14.6 s).
+- bay's refs on the hosted remote: from 59,967 to under 5,000, once runners moved the refs of ended changes
+  into index refs.
+- A check on a read-only view of the candidate: 1.5 s at the median, against 6 s with a checked-out tree.
+  The view was ready in 12 ms. In 142 runs side by side, the view and the tree gave the same verdict each time.
+
+bay still aims for 1,000× less network to start work, on a warm cache, and to be 50× faster to the first
+check that can run. These two are targets, not results.
 
 </details>
 
@@ -234,11 +245,11 @@ history is rewritten. `bay status --lineage` lists the `Reverts:`, `Supersedes:`
 **Repair a red main, or undo its culprit.** A post check (`stage = "post"`) runs after a merge and never
 blocks it. When one turns main red, `bay status` names the check, and its culprit once the evidence names
 one merge. `[runner] bisect_post = true` has a runner find the culprit by bisection. `bay start <intent> --fixes <check>`
-opens a fix that goes ahead of the line. New in 0.7.29: `[red] undo_after_s = 3600` in `.bay/config.toml` has a
+opens a fix that goes ahead of the line. `[red] undo_after_s = 3600` in `.bay/config.toml` has a
 runner undo the culprit an hour after its owner was told. No undo happens while a fix or an undo of it is in line,
 and `bay status` names the undo, or when it is due, on the red's row. The key is off when absent, and the most is 30 days. [Results and refusals](https://getbay.io/docs/results).
 
-**Expedite one change.** New in 0.7.32: `bay merge --expedite <why>` runs a change next, right behind the
+**Expedite one change.** `bay merge --expedite <why>` runs a change next, right behind the
 change that merges now, alone. `[expedite] per_day = 2` in `.bay/config.toml` turns it on, for any actor, with
 that many a UTC day and one at a time. bay decides at submit: when it grants the ask, the reason is kept in the
 signed request and in bay's log. An ask bay cannot grant at submit waits its turn as usual, and its result says
@@ -274,7 +285,7 @@ says `[talk] enabled = true`. [Talk](https://getbay.io/docs/talk).
 main. One machine edits a `lockable` path at a time, and a change that did not hold the lock never merges
 (`LOCK_NOT_HELD`). With `[plugin.assets]` in `.bay/config.toml`, a `bay-offload` file goes to the remote's
 own store, and `.bay-assets` records its SHA-256, size and path. A change merges it only when the store holds
-it. New in 0.7.27: a machine keeps fetched large files for a day. [Configuration](https://getbay.io/docs/configuration).
+it. A machine keeps fetched large files for a day. [Configuration](https://getbay.io/docs/configuration).
 
 ```text
 # .gitattributes on main
@@ -282,12 +293,33 @@ it. New in 0.7.27: a machine keeps fetched large files for a day. [Configuration
 *.pdf bay-offload               # every new .pdf goes to the store, whatever its size
 ```
 
+**Run checks on a view, not a checkout (Linux).** `git config bay.viewRun <checks>` runs the named checks on a
+read-only view of the candidate, served from the Git store, in place of a checked-out tree. bay mounts the view
+over FUSE in a user namespace of its own, so it needs no FUSE library and no root. A fault of the view makes the
+check an `infra_failure`, never a pass. To try it first, `bay.viewShadow` runs a check again on a view after
+each real run and logs whether the two runs agree.
+
+**Run again only what changed.** A check with `reuse = "units"` reports its units in groups, each with a key
+over what the group read. The next run can skip each group that passed on the base and whose key did not
+change; bay copies those units from the base's record.
+
+**Ask a person only where it matters.** `[[access]]` rules in the policy name who may change which paths
+(`PATH_NOT_WRITABLE`). An approval check with `logic_only = true` asks no yes for a change that touches only
+comments. [Require a person's approval](https://getbay.io/docs/approvals).
+
+**Keep bay's refs few.** A change is a few refs on your remote while it lives. After it ends and its retention
+window passes, a runner moves its refs into a small set of index refs, which ordinary Git still reads.
+
 **Host main, with or without a forge.** `bay host <path>` creates a bare Git repository to serve as your
 remote. Its main is append-only, and Git on the host enforces that on every push. With a key registry,
-the host also refuses any main commit that is not a runner's merge. New in 0.7.0: `bay host <path>
---upstream <url>` makes an origin, which takes a push only after the hosted remote takes it. `bay host
-serve <path>` keeps it current, and `[origin] url` sends bay's refs and main through it.
-[Host main](https://getbay.io/docs/host).
+the host also refuses any main commit that is not a runner's merge. [Host main](https://getbay.io/docs/host).
+
+**Put an origin on your local network.** `bay host <path> --upstream <url>` makes an origin in front of the
+hosted remote, and `[origin] url` in `.bay/config.toml` sends bay's refs and main through it. `bay host serve
+<path>` keeps it current with what other writers push to the hosted remote. In `through` mode each write waits
+for the hosted remote; in `tail` mode only a write of main waits; in `mirror` mode no write waits, and the serve
+sends main on in its next pass. A machine that cannot reach the origin sends its refs through the hosted remote
+as a relay request. `bay status` shows how far the hosted main lags (`detail.origin.main`).
 
 ## Results an agent can read
 
@@ -329,8 +361,9 @@ that hangs or fails lets the call through within its deadline. [Agents and hooks
   or `BAY_DISABLE_AUTOUPDATE=1`.
 - **Checks in a sandbox.** `bwrap` on Linux and `sandbox-exec` on macOS. A check sees only its
   candidate, its own files and system files. It has no network unless its entry says `network = true`.
-- **Windows.** There is no Windows build; use WSL. On a machine with no check sandbox, no check runs
-  unless the machine's owner sets `git config --global bay.runnerSandbox none`.
+- **Windows.** There is no Windows build yet; use WSL, or [help finish the port](#windows-help-finish-the-port).
+  On a machine with no check sandbox, no check runs unless the machine's owner sets
+  `git config --global bay.runnerSandbox none`.
 - **Signed releases.** `install.sh` and `bay update` refuse a release whose `SHA256SUMS` does not
   verify against a bay release key. While bay is 0.x, a build key signs each release.
   [Verify a release yourself](SECURITY.md#verify-a-release-yourself).
@@ -372,8 +405,8 @@ hook, the `hooks` row of `bay doctor` reads `off`. [Security and privacy](https:
 ## Verify it yourself
 
 bay has no hosted CI. Every commit pushed to bay's own main carries producer-signed `bay.evidence/1`
-records in Git notes. There is one per check: fmt, clippy, and the tests under SHA-1 with files and under
-SHA-256 with reftable. The evidence is pushed before main. To check a commit yourself, you need Rust and `ssh-keygen`:
+records in Git notes. There is one per check: fmt, clippy, the tests under SHA-1 with files and under
+SHA-256 with reftable, and a compile check for Windows. The evidence is pushed before main. To check a commit yourself, you need Rust and `ssh-keygen`:
 
 ```sh
 git clone https://github.com/gudjon/bay && cd bay
@@ -406,6 +439,24 @@ cargo build --release
   [Build on bay](https://getbay.io/docs/build-on-bay) · [Changelog](https://getbay.io/docs/changelog)
 
 For agents, each docs page is also at its own `.md` address, and the index is at `https://getbay.io/llms.txt`.
+
+## Windows: help finish the port
+
+bay is open source, and a native Windows port is close. Windows developers are welcome to join and make it a
+proper one. The code already compiles for Windows: each release's gate checks the Windows build, with no
+warning allowed. bay already handles what differs there, such as replacing a running `bay.exe` and ending a
+check's process tree on a timeout. One fork has ported more, and we have asked to bring it in. What a native
+port still needs:
+
+- **A check sandbox.** bay runs checks under `bwrap` on Linux and `sandbox-exec` on macOS. Windows has none
+  yet, so a check runs there only with `bay.runnerSandbox none`.
+- **Views for checks.** `bay.viewRun` and `bay.viewShadow` serve their view over FUSE, on Linux only.
+- **A runner service.** `bay runner install` writes a launchd agent or a systemd user unit. Windows needs its own.
+- **Releases and an installer.** Releases carry macOS and Linux builds, and `install.sh` is a shell script.
+- **Tests on Windows.** The gate compiles bay for Windows, but it does not run the tests there.
+
+Take one, and send a pull request: [CONTRIBUTING.md](CONTRIBUTING.md) has the commands. Or write to
+[hello@getbay.io](mailto:hello@getbay.io).
 
 ## Contributing
 
