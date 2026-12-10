@@ -1,8 +1,9 @@
 //! Marker and record compaction (`DESIGN` § 10a ref-growth budget; ruling R11).
 //!
 //! A change leaves refs for the life of the repository: its chain (`refs/bay/changes/<id>`), its
-//! latest request (`refs/bay/requests/<id>`) and, once it landed, its marker (`refs/bay/landed/<id>`)
-//! and its claims (`refs/bay/intent/<hash>/<gen>`, `refs/bay/landed-intent/<hash>/<gen>`). Once retention
+//! latest request (`refs/bay/requests/<id>`), its claim (`refs/bay/intent/<hash>/<gen>`) and, once
+//! it landed, its marker (`refs/bay/landed/<id>`) and its landed claim
+//! (`refs/bay/landed-intent/<hash>/<gen>`). Once retention
 //! cut its chain, an executor moves them into `refs/bay/landed-index/<shard>`: the shard is the first
 //! byte of sha256(ref name) in decimal, 0–255, and each shard is a chain of executor-signed commits.
 //! G923: a shard's tree has two levels, a name at `<hh>/<name>` ([`path`]), so an append rewrites
@@ -516,14 +517,19 @@ fn moves(record: &ChangeRecord) -> bool {
 }
 
 /// The refs the change `id` of `record` leaves that move once retention cut it: its chain and its
-/// latest request, and a landed change's marker, claim and landed claim.
+/// latest request, a landed change's marker, claim and landed claim, and (G1110) an abandoned
+/// change's claim.
 fn names_of(id: &str, record: &ChangeRecord) -> Vec<String> {
     let mut names = vec![format!("{CHANGES}{id}"), format!("{REQUESTS}{id}")];
-    if record.state == ChangeState::Landed {
-        names.push(format!("{LANDED}{id}"));
-        if let Some(claim) = &record.claim {
-            names.extend([claim.intent_ref(), claim.landed_ref()]);
+    match (&record.state, &record.claim) {
+        (ChangeState::Landed, claim) => {
+            names.push(format!("{LANDED}{id}"));
+            if let Some(claim) = claim {
+                names.extend([claim.intent_ref(), claim.landed_ref()]);
+            }
         }
+        (ChangeState::Abandoned, Some(claim)) => names.push(claim.intent_ref()),
+        _ => {}
     }
     names
 }
@@ -557,9 +563,14 @@ fn listed_movable(cut: &[&HeldChain], remote: &HashMap<String, String>) -> Vec<S
             continue;
         }
         let refs = names_of(&held.id, &held.record);
-        let rest = refs
-            .iter()
-            .any(|name| *name != chain && remote.contains_key(name));
+        // G1110: an abandoned change's chain does not wait here on its claim, which may be another
+        // change's (a start that lost the race for a generation names it in its record):
+        // [`candidates`] holds the chain back while the claim it holds moves.
+        let rest = refs.iter().any(|name| {
+            *name != chain
+                && remote.contains_key(name)
+                && !(held.record.state == ChangeState::Abandoned && name.starts_with(INTENT))
+        });
         names.extend(
             refs.into_iter()
                 .filter(|name| remote.contains_key(name) && !(rest && *name == chain)),
@@ -570,23 +581,40 @@ fn listed_movable(cut: &[&HeldChain], remote: &HashMap<String, String>) -> Vec<S
 
 /// The refs of the changes in `cut` the remote still holds and may move now, with their targets:
 /// a chain or a request only at a target this store holds (`stored`), whose record it writes,
-/// and a claim only once its landed claim, which names the publication and so the change once the
-/// claim's own commit is gone, is on the remote or recorded in its shard, as the host judges it.
-/// The chain moves last, once the remote holds no other ref of its change: a store reads a change
-/// from its chain, so a ref left after its chain moved would be left for good.
+/// and a landed change's claim only once its landed claim, which names the publication and so the
+/// change once the claim's own commit is gone, is on the remote or recorded in its shard, as the
+/// host judges it. G1110: an abandoned change's claim moves when the commit the remote's claim
+/// names is its change's (a start that lost the race for a generation names it in its record and
+/// does not hold it). A chain moves last, once the remote holds no other ref of its change but a
+/// claim its change does not hold: a store reads a change from its chain, and under no budget it
+/// compacts only on a pass that holds a cut chain, so a ref left after its chain moved waits for
+/// another change's cut ([`orphaned`]).
 fn candidates(
     git: &Git,
     cut: &[&HeldChain],
     remote: &HashMap<String, String>,
     stored: &HashSet<String>,
 ) -> Result<Vec<(String, String)>, String> {
+    // Two abandoned changes may name one claim: the one that holds it and one that lost it.
+    let abandoned: HashSet<(String, &str)> = cut
+        .iter()
+        .filter(|held| held.record.state == ChangeState::Abandoned)
+        .filter_map(|held| Some((held.record.claim.as_ref()?.intent_ref(), held.id.as_str())))
+        .collect();
+    let abandoned_claims: HashSet<&str> =
+        abandoned.iter().map(|(claim, _)| claim.as_str()).collect();
     let mut names = Vec::new();
     let mut claims = Vec::new();
+    let mut unlanded = Vec::new();
     for name in listed_movable(cut, remote) {
         let Some(target) = remote.get(&name) else {
             continue;
         };
         if record_file(&name).is_some() && !stored.contains(target) {
+            continue;
+        }
+        if abandoned_claims.contains(name.as_str()) {
+            unlanded.push((name.clone(), target.clone()));
             continue;
         }
         match name.strip_prefix(INTENT) {
@@ -607,7 +635,115 @@ fn candidates(
             .filter(|(_, _, landed)| recorded.contains_key(landed))
             .map(|(claim, target, _)| (claim, target)),
     );
+    let targets: Vec<&str> = unlanded.iter().map(|(_, target)| target.as_str()).collect();
+    let records = Chain::new(git)
+        .records_at(&targets)
+        .map_err(|error| error.message())?;
+    // G1110: the chain of a change whose claim moves now waits for a later pass.
+    let mut waiting = HashSet::new();
+    for ((claim, target), record) in unlanded.into_iter().zip(records) {
+        let Some(record) = record else {
+            continue;
+        };
+        if abandoned.contains(&(claim.clone(), record.id.as_str())) {
+            waiting.insert(format!("{CHANGES}{}", record.id));
+            names.push((claim, target));
+        }
+    }
+    names.retain(|(name, _)| !waiting.contains(name));
     Ok(names)
+}
+
+/// G1110 (a fleet finding, 2026-12-10: one remote held 739 claims of abandoned changes whose
+/// chains had moved into their shards, half its intent claims, and more each day, as a claim
+/// moved only with a landed claim): the claims the remote lists with no landed claim and that no
+/// change of `chains` holds, each with its target and the change the commit it names records,
+/// where this store holds that commit and the remote no longer lists that change's chain. An
+/// upper bound of [`orphaned`], read before this store reads its shards; one `cat-file --batch`.
+fn unlanded_claims(
+    git: &Git,
+    chains: &[HeldChain],
+    remote: &HashMap<String, String>,
+) -> Result<Vec<(String, String, String)>, String> {
+    let held: HashSet<String> = chains
+        .iter()
+        .filter_map(|held| Some(held.record.claim.as_ref()?.intent_ref()))
+        .collect();
+    let claims: Vec<(&String, &String)> = remote
+        .iter()
+        .filter(|(name, _)| {
+            name.strip_prefix(INTENT).is_some_and(|claim| {
+                !held.contains(*name) && !remote.contains_key(&format!("{LANDED_INTENT}{claim}"))
+            })
+        })
+        .collect();
+    let targets: Vec<&str> = claims.iter().map(|(_, target)| target.as_str()).collect();
+    let records = Chain::new(git)
+        .records_at(&targets)
+        .map_err(|error| error.message())?;
+    Ok(claims
+        .into_iter()
+        .zip(records)
+        .filter_map(|((name, target), record)| {
+            let id = record?.id;
+            (!remote.contains_key(&format!("{CHANGES}{id}")))
+                .then(|| (name.clone(), target.clone(), id))
+        })
+        .collect())
+}
+
+/// G1110: the claims of `unlanded` ([`unlanded_claims`]) that may move now, with their targets:
+/// each whose change this store's copy of its chain's shard keeps as abandoned, cut by retention
+/// and holding that claim, as the host judges it (`crate::hook`). Its chain moved before it, so
+/// no pass of its change moves it ([`candidates`]). One listing of the shard tips and two batch
+/// reads.
+fn orphaned(
+    git: &Git,
+    unlanded: Vec<(String, String, String)>,
+) -> Result<Vec<(String, String)>, String> {
+    if unlanded.is_empty() {
+        return Ok(Vec::new());
+    }
+    let chains: Vec<String> = unlanded
+        .iter()
+        .map(|(_, _, id)| format!("{CHANGES}{id}"))
+        .collect();
+    let indexes: Vec<String> = chains.iter().map(|chain| index_ref(chain)).collect();
+    let listed: Vec<&str> = indexes.iter().map(String::as_str).collect();
+    let tips = git.ref_targets(&listed).map_err(|error| error.message())?;
+    let (kept, entries): (Vec<_>, Vec<String>) = unlanded
+        .into_iter()
+        .zip(chains.iter().zip(&indexes))
+        .filter_map(|(claim, (chain, index))| {
+            Some((claim, format!("{}:{}", tips.get(index)?, path(chain))))
+        })
+        .unzip();
+    let trees = git.object_ids(&entries).map_err(|error| error.message())?;
+    let (kept, trees): (Vec<_>, Vec<String>) = kept
+        .into_iter()
+        .zip(trees)
+        .filter_map(|(claim, tree)| Some((claim, tree?)))
+        .unzip();
+    let heads: Vec<&str> = trees.iter().map(String::as_str).collect();
+    let records = Chain::new(git)
+        .records_at(&heads)
+        .map_err(|error| error.message())?;
+    Ok(kept
+        .into_iter()
+        .zip(records)
+        .filter_map(|((claim, target, id), record)| {
+            let record = record?;
+            let holds = record
+                .claim
+                .as_ref()
+                .is_some_and(|held| held.intent_ref() == claim);
+            (record.id == id
+                && record.state == ChangeState::Abandoned
+                && record.retention_cut
+                && holds)
+                .then_some((claim, target))
+        })
+        .collect())
 }
 
 /// G921: deletes from this store each of `held` (a ref and its target here) that this store's copy
@@ -1285,8 +1421,9 @@ fn settle_held(
 }
 
 /// One executor pass of compaction, `over` the budget: moves the refs of the changes in `chains`
-/// that ended and that retention cut, and the talks closed for longer than their window (G1034,
-/// [`crate::talk::compact::movable`]), into their shard indexes, at most [`sized`] names in one
+/// that ended and that retention cut, the talks closed for longer than their window (G1034,
+/// [`crate::talk::compact::movable`]), and the claims abandoned changes left when their chains
+/// moved (G1110, [`orphaned`]), into their shard indexes, at most [`sized`] names in one
 /// atomic push that appends each shard it moves under a lease on its tip and deletes each moved
 /// ref. BACKLOG 397 (a fleet finding, 2026-11-28: 357 compaction pushes in 3 h on two runners
 /// moved 574 names, 1.6 a push, as one landing's names fall in as many shards and a push moved
@@ -1325,7 +1462,8 @@ pub fn run(
     let remote = &over.remote;
     let now = crate::live::unix_now();
     let (talks, unread) = movable_talks(repo, remote);
-    if cut.is_empty() && talks.is_empty() {
+    let unlanded = unlanded_claims(&repo.git, chains, remote)?;
+    if cut.is_empty() && talks.is_empty() && unlanded.is_empty() {
         return unmoved(unread);
     }
     let record = state_file(repo, "compaction-push");
@@ -1349,6 +1487,7 @@ pub fn run(
     let own = listed_movable(&cut, remote)
         .iter()
         .chain(talks.iter().map(|(name, _)| name))
+        .chain(unlanded.iter().map(|(name, _, _)| name))
         .filter(|name| !held_out.contains_key(*name) && mine[usize::from(shard(name))])
         .count();
     if !hold_over && own < size {
@@ -1357,10 +1496,12 @@ pub fn run(
     // What the shards already record is read from this repository's copy of them.
     fetch(repo)?;
     let stored = settle_held(&repo.git, &names, remote)?;
+    let orphans = orphaned(&repo.git, unlanded)?;
     // BACKLOG 366: a name the host could not lock stays where it is, and its shard moves on.
     let movable = candidates(&repo.git, &cut, remote, &stored)?
         .into_iter()
         .chain(talks)
+        .chain(orphans)
         .filter(|(name, _)| !held_out.contains_key(name));
     let taken = take(movable, (me, &listed_runners), &mine, (size, hold_over));
     if taken.is_empty() {

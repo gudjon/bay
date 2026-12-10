@@ -35,12 +35,12 @@ pub fn path(name: &str) -> String {
     format!("{:02x}/{}", digest[1], name.replace('/', "%2F"))
 }
 
-/// The refs of one change that move once retention cut it, its chain first: its chain and its
-/// request, and a landed change's marker, claim and landed claim.
+/// The refs of one change that move once retention cut it, its chain first: its chain, a
+/// submitted change's request, its claim, and a landed change's marker and landed claim.
 pub type Change = Vec<String>;
 
 /// The names of `changes` the host still holds (`left`) that a runner may move now: a chain only
-/// once the host holds no other ref of its change (G921).
+/// once the host holds no other ref of its change (G921), its claim among them (G1110).
 #[must_use]
 pub fn movable(changes: &[Change], left: &BTreeSet<String>) -> Vec<String> {
     let mut names = Vec::new();
@@ -287,11 +287,12 @@ pub fn two_runners_under(
             format!("fn n{n}() {{}}\n"),
         )
         .unwrap();
+        let intent = started["detail"]["intent"].as_str().unwrap().to_owned();
         if n > landed {
-            // Never submitted, an abandoned change has a chain and no request.
+            // Never submitted, an abandoned change has a chain and a claim, and no request.
             let (code, ended) = result_json(test_box.bay(&view).arg("abandon"));
             assert_eq!(code, 0, "{ended}");
-            changes.push(vec![format!("refs/bay/changes/{id}")]);
+            changes.push(vec![format!("refs/bay/changes/{id}"), intent]);
             continue;
         }
         let mut change = vec![
@@ -300,7 +301,6 @@ pub fn two_runners_under(
         ];
         let (code, merged) = result_json(test_box.bay(&view).args(["merge", "--wait"]));
         assert_eq!(code, 0, "{merged}");
-        let intent = started["detail"]["intent"].as_str().unwrap().to_owned();
         let landed_intent = intent.replace("refs/bay/intent/", "refs/bay/landed-intent/");
         for name in [format!("refs/bay/landed/{id}"), intent, landed_intent] {
             let target = test_box.git_bare(&host, &["rev-parse", &name]);

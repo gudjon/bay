@@ -758,7 +758,9 @@ fn open(repo: &Repo, request: &StartRequest) -> Result<BayResult, String> {
         let claims = remote_claims(repo, &hash)?;
         let (generation, supersedes) = match claims.last_key_value() {
             None => (1, None),
-            Some((generation, change)) => {
+            // G1110: a compacted claim whose change this store cannot name closed its generation.
+            Some((generation, None)) => (generation + 1, None),
+            Some((generation, Some(change))) => {
                 let merged = claim_merged(repo, &hash, *generation, change)?;
                 // The record is read only when the claims do not say the change merged.
                 let fetched = if merged {
@@ -1051,10 +1053,13 @@ fn claims_refspec(hash: &str) -> String {
     format!("+{prefix}*:{prefix}*")
 }
 
+/// The claims on the intent of `hash`, by generation: each with the change that holds it, or
+/// `None` for a compacted claim whose change this store cannot name, a closed generation
+/// ([`compacted_claims`]).
 fn remote_claims(
     repo: &Repo,
     hash: &str,
-) -> Result<std::collections::BTreeMap<u64, String>, String> {
+) -> Result<std::collections::BTreeMap<u64, Option<String>>, String> {
     let prefix = format!("{}{hash}/", crate::names::INTENT);
     let refspec = claims_refspec(hash);
     if !repo.take_prefetched(&refspec) {
@@ -1079,7 +1084,7 @@ fn remote_claims(
             continue;
         };
         let record = chain.record_at(commit).map_err(|error| error.message())?;
-        claims.insert(generation, record.id);
+        claims.insert(generation, Some(record.id));
     }
     compacted_claims(repo, hash, &mut claims)?;
     Ok(claims)
@@ -1151,7 +1156,10 @@ fn published_on(
 /// G272: the newer generation of `record`'s intent that the remote claims, when `record` ended
 /// without landing: generation and change id. Re-opening such a change would put two live
 /// changes on one intent, so adoption and resume refuse it.
-fn newer_generation(repo: &Repo, record: &ChangeRecord) -> Result<Option<(u64, String)>, String> {
+fn newer_generation(
+    repo: &Repo,
+    record: &ChangeRecord,
+) -> Result<Option<(u64, Option<String>)>, String> {
     let Some(claim) = &record.claim else {
         return Ok(None);
     };
@@ -1166,9 +1174,21 @@ fn newer_generation(repo: &Repo, record: &ChangeRecord) -> Result<Option<(u64, S
 }
 
 /// `CHANGE_SUPERSEDED` for change `id`, which ended without landing behind the newer
-/// generation `newer` of its intent (G272).
-fn superseded_by_newer(id: &str, record: &ChangeRecord, newer: &(u64, String)) -> BayResult {
+/// generation `newer` of its intent (G272), whose change is `None` when its claim was
+/// compacted and this store cannot name it (G1110).
+fn superseded_by_newer(
+    id: &str,
+    record: &ChangeRecord,
+    newer: &(u64, Option<String>),
+) -> BayResult {
     let (generation, change) = newer;
+    let (holder, next) = match change {
+        Some(change) => (format!("change {change}"), change.as_str()),
+        None => (
+            "a change that ended".to_owned(),
+            record.intent.reference.as_str(),
+        ),
+    };
     BayResult::blocked(Reason::ChangeSuperseded)
         .with_change(id)
         .with_detail(json!({
@@ -1177,8 +1197,8 @@ fn superseded_by_newer(id: &str, record: &ChangeRecord, newer: &(u64, String)) -
             "superseded_by": change,
             "generation": generation,
             "why": format!("change {id} ended without merging and generation {generation} of \
-                its intent is change {change}"),
-            "recovery": format!("bay start {change} continues the intent"),
+                its intent is {holder}"),
+            "recovery": format!("bay start {next} continues the intent"),
         }))
 }
 
@@ -1212,7 +1232,7 @@ fn claim_unwon(
             return Ok(None);
         };
         let claims = remote_claims(repo, &claim.hash)?;
-        let held_by = claims.get(&claim.generation).cloned();
+        let held_by = claims.get(&claim.generation).cloned().flatten();
         let merged_by = match crate::compact::remote_marker(repo, &claim.landed_ref())? {
             Some(landed) => Some(merged_change(repo, &landed, &claim.landed_ref())?),
             None => None,
@@ -1231,7 +1251,7 @@ fn claim_unwon(
                 )
             })
             .clone();
-        if let Some((newest, change)) = claims.last_key_value()
+        if let Some((newest, Some(change))) = claims.last_key_value()
             && *change != id
             && !remote_has(repo, &claim_of(&claim.hash, *newest).landed_ref())?
             && fetched_record(repo, change)?.record().state.is_live()
@@ -1417,12 +1437,13 @@ fn remote_has(repo: &Repo, name: &str) -> Result<bool, String> {
 
 /// The claims on `hash` the shard indexes record, beyond `claims` (§ 10a): generations run
 /// from 1 without a gap, so each missing one is looked up until one is recorded nowhere. A
-/// claim was compacted only with its landed claim, whose publication names the change; a claim
-/// whose landed claim the remote lost unrecorded is read here ([`unrecorded_merge`]).
+/// claim was compacted with its landed claim, whose publication names the change, or (G1110)
+/// alone, once its change was abandoned and cut; one with no landed claim is read here
+/// ([`unrecorded_merge`]).
 fn compacted_claims(
     repo: &Repo,
     hash: &str,
-    claims: &mut std::collections::BTreeMap<u64, String>,
+    claims: &mut std::collections::BTreeMap<u64, Option<String>>,
 ) -> Result<(), String> {
     crate::compact::fetch(repo)?;
     for generation in 1.. {
@@ -1442,7 +1463,7 @@ fn compacted_claims(
             None => crate::compact::remote_marker(repo, &claim.landed_ref())?,
         };
         let change = match landed {
-            Some(landed) => merged_change(repo, &landed, &claim.landed_ref())?,
+            Some(landed) => Some(merged_change(repo, &landed, &claim.landed_ref())?),
             None => unrecorded_merge(repo, &claim)?,
         };
         claims.insert(generation, change);
@@ -1450,39 +1471,36 @@ fn compacted_claims(
     Ok(())
 }
 
+/// The change of the compacted claim `claim`, which has no landed claim, as this store holds it:
 /// G1068 (a fleet finding, 2026-12-06: on one remote 34 claims were recorded in their shards
 /// while their landed claims were neither on the remote nor in a shard, so each start of their
-/// intents was refused): the change of the compacted claim `claim` whose landed claim the
-/// remote lost, as this store holds it. Its own copy of the landed claim first: a landed claim
-/// is created once and never moved, so the copy is the one the remote held. Else the commit the
-/// claim records, a commit of the claiming change's chain, read as a claim on the remote is
-/// read ([`remote_claims`]).
+/// intents was refused), its own copy of the landed claim first: a landed claim is created once
+/// and never moved, so the copy is the one the remote held. Else the commit the claim records, a
+/// commit of the claiming change's chain, read as a claim on the remote is read
+/// ([`remote_claims`]). G1110: `None` when this store holds neither, as a store that never read
+/// an abandoned change's chain: a claim is compacted only from a closed generation.
 ///
 /// # Errors
 ///
-/// This store holds neither, or a git fault.
-fn unrecorded_merge(repo: &Repo, claim: &IntentClaim) -> Result<String, String> {
+/// A git fault.
+fn unrecorded_merge(repo: &Repo, claim: &IntentClaim) -> Result<Option<String>, String> {
     let landed_ref = claim.landed_ref();
     if let Some(landed) = repo
         .git
         .ref_target(&landed_ref)
         .map_err(|error| error.message())?
     {
-        return merged_change(repo, &landed, &landed_ref);
+        return merged_change(repo, &landed, &landed_ref).map(Some);
     }
-    let intent_ref = claim.intent_ref();
-    if let Some(claimed) = crate::compact::recorded(&repo.git, &intent_ref)?
+    if let Some(claimed) = crate::compact::recorded(&repo.git, &claim.intent_ref())?
         && repo.git.exists(&format!("{claimed}^{{commit}}"))
     {
         return Chain::new(&repo.git)
             .record_at(&claimed)
-            .map(|record| record.id)
+            .map(|record| Some(record.id))
             .map_err(|error| error.message());
     }
-    Err(format!(
-        "{intent_ref} is compacted, and its landed claim {landed_ref} is in no shard, not on \
-         the remote and not in this store"
-    ))
+    Ok(None)
 }
 
 /// The change the merge `landed`, which the merged claim `marker` names, carries in its

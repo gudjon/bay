@@ -591,8 +591,9 @@ impl Judge<'_> {
     /// landed or abandoned, and retention cut it; a request once its change's record, as this
     /// push leaves it, says the same. A claim and a landed claim go only when the landed claim's
     /// publication is the landing of a change that held that claim, so the landed claim still
-    /// names it. G1034: a talk goes once it is closed and its tip is older than its window
-    /// ([`Judge::talk_ended`]).
+    /// names it; a claim with no landed claim once its change was abandoned and cut (G1110,
+    /// [`Judge::cut_unlanded`]). G1034: a talk goes once it is closed and its tip is older than
+    /// its window ([`Judge::talk_ended`]).
     fn compacted_delete(&self, update: &Update) -> Result<(), String> {
         let index = compact::index_ref(&update.name);
         let records = match self.by_name.get(index.as_str()) {
@@ -630,10 +631,10 @@ impl Judge<'_> {
         }
         let (claim, publication) =
             if let Some(claim) = update.name.strip_prefix(crate::names::INTENT) {
-                let publication = self
-                    .marker(&format!("{}{claim}", crate::names::LANDED_INTENT))?
-                    .ok_or("a claim is compacted only once its generation merged")?;
-                (claim, publication)
+                match self.marker(&format!("{}{claim}", crate::names::LANDED_INTENT))? {
+                    Some(publication) => (claim, publication),
+                    None => return self.cut_unlanded(claim, &update.old),
+                }
             } else if let Some(claim) = update.name.strip_prefix(crate::names::LANDED_INTENT) {
                 (claim, update.old.clone())
             } else {
@@ -665,6 +666,34 @@ impl Judge<'_> {
                 "a closed talk is compacted only {} days after its last entry",
                 window / 86_400
             ));
+        }
+        Ok(())
+    }
+
+    /// G1110: a claim (`<hash>/<generation>`) with no landed claim is compacted only once the
+    /// change whose chain commit `claimed` is, the commit it records, was abandoned, retention cut
+    /// it and it holds the claim. Its generation is closed, and stays closed once the claim is gone
+    /// ([`Judge::generation_closed`]).
+    fn cut_unlanded(&self, claim: &str, claimed: &str) -> Result<(), String> {
+        let refused = || {
+            "a claim is compacted only once its generation merged, or once its change was \
+             abandoned and cut by retention"
+                .to_owned()
+        };
+        let id = Chain::new(self.git)
+            .record_at(claimed)
+            .map_err(|error| error.message())?
+            .id;
+        crate::names::bay_ref(&format!("{}{id}", crate::names::CHANGES)).map_err(|_| refused())?;
+        let record = self.change_record(&id)?.ok_or_else(refused)?;
+        if record.id != id
+            || !record.retention_cut
+            || record.state != crate::change::ChangeState::Abandoned
+        {
+            return Err(refused());
+        }
+        if !holds_claim(&record, claim) {
+            return Err(format!("change {id} never held the claim {claim}"));
         }
         Ok(())
     }
@@ -2386,10 +2415,10 @@ impl Judge<'_> {
 
     /// Whether generation `generation` of the intent `hash` is closed: its change landed, or
     /// its chain's current record ended it without a landing (abandoned, superseded or no
-    /// effect, G272). A compacted claim was compacted only with its landed claim
-    /// (`compacted_delete`), so its landed claim's publication names the change, which carries
-    /// its landed marker (§ 10a); one whose landed claim this host lost is read from the commit
-    /// it records ([`Judge::claimant_landed`]).
+    /// effect, G272). A compacted claim was compacted with its landed claim (`compacted_delete`),
+    /// so its landed claim's publication names the change, which carries its landed marker
+    /// (§ 10a), or (G1110) alone, once its change was abandoned and cut; one with no landed claim
+    /// is read from the commit it records ([`Judge::claimant_closed`]).
     fn generation_closed(&self, hash: &str, generation: u64) -> Result<bool, String> {
         let claim = format!("{}{hash}/{generation}", crate::names::INTENT);
         if let Some(previous) = self.after(&claim)? {
@@ -2420,7 +2449,7 @@ impl Judge<'_> {
             crate::names::LANDED_INTENT
         ))?
         else {
-            return self.claimant_landed(&claimed);
+            return self.claimant_closed(&claimed);
         };
         let change = self.trailer(&publication, "Change-Id")?;
         if crate::names::bay_ref(&format!("{}{change}", crate::names::LANDED)).is_err() {
@@ -2431,20 +2460,30 @@ impl Judge<'_> {
             .is_some())
     }
 
-    /// G1068 (a fleet finding, 2026-12-06: 34 claims were recorded in their shards while their
-    /// landed claims were neither here nor in a shard): whether the change whose chain commit
-    /// `claimed` is, the commit a compacted claim records, landed, as a claim this host holds is
-    /// read. Not when this host lacks the commit.
-    fn claimant_landed(&self, claimed: &str) -> Result<bool, String> {
+    /// Whether the change whose chain commit `claimed` is, the commit a compacted claim with no
+    /// landed claim records, closed its generation: it landed (G1068, a fleet finding,
+    /// 2026-12-06: 34 claims were recorded in their shards while their landed claims were neither
+    /// here nor in a shard), or (G1110) it was abandoned and retention cut it, so its claim moved
+    /// without one. A claim leaves this host only by a compaction this hook takes, and only from a
+    /// closed generation: once this host no longer holds the commit, as one that is no ref's is
+    /// pruned, the generation is closed.
+    fn claimant_closed(&self, claimed: &str) -> Result<bool, String> {
         if !self.git.exists(&format!("{claimed}^{{commit}}")) {
-            return Ok(false);
+            return Ok(true);
         }
-        let record = Chain::new(self.git)
+        let id = Chain::new(self.git)
             .record_at(claimed)
-            .map_err(|error| error.message())?;
+            .map_err(|error| error.message())?
+            .id;
+        if self
+            .marker(&format!("{}{id}", crate::names::LANDED))?
+            .is_some()
+        {
+            return Ok(true);
+        }
         Ok(self
-            .marker(&format!("{}{}", crate::names::LANDED, record.id))?
-            .is_some())
+            .change_record(&id)?
+            .is_some_and(|current| current.id == id && ended_unlanded(current.state)))
     }
 
     /// Whether generation `generation` of the intent `hash` is claimed after this push: by its
