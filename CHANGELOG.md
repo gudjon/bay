@@ -9,8 +9,15 @@
 - The remote's hook takes such a move only when the change was abandoned and retention cut it.
 - A start no longer fails when a compacted claim's landed claim and commit are both gone.
 - Inside its compaction hold, a runner now pushes only a full batch of its own shards.
+- A runner now deletes a request or landed marker left on the remote after its chain moved into its shard.
+- An idle runner also releases the leases those changes left behind.
 - Checks now run at the lowest CPU priority, and in the idle disk class where the box has ionice.
 - On an idle box a check runs as fast as before.
+- An origin's tail now splits a push the hosted remote refuses whole, so one bad ref holds back no other.
+- Before, GitHub refused a 200-ref push on each pass, and its copy lagged the origin by days.
+- An origin's sweep no longer takes back a ref that its tail has just deleted or moved.
+- Before, GitHub listed old values for some seconds, so compacted refs came back and moved refs became strays.
+- A compacted ref that GitHub lists again at its recorded target is deleted there.
 - The README now describes bay as it runs today, and asks Windows developers to help finish the port.
 
 ## 0.7.95
