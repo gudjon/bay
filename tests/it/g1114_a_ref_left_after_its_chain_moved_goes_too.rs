@@ -24,25 +24,8 @@ use std::path::Path;
 use serde_json::Value;
 use support::TestBox;
 use support::shards::{
-    TwoRunners, index, listed_runners, moved, owner, pass, path, remaining, shard, two_runners,
+    TwoRunners, compacted, index, listed, listed_runners, moved, owner, pass, recorded, shard,
 };
-
-/// A host whose first runner moved every ref the cut changes left into the shards.
-fn compacted(test_box: &TestBox) -> TwoRunners {
-    let runners = two_runners(test_box, 2, 1);
-    for _ in 0..40 {
-        if remaining(test_box, &runners.host, &runners.changes).is_empty() {
-            break;
-        }
-        let (_, errors) = moved(&pass(test_box, &runners.runners[0]));
-        assert!(errors.is_empty(), "{errors:?}");
-    }
-    assert_eq!(
-        remaining(test_box, &runners.host, &runners.changes),
-        BTreeSet::new()
-    );
-    runners
-}
 
 /// The ref of the first change under `prefix`.
 fn of(runners: &TwoRunners, prefix: &str) -> String {
@@ -51,23 +34,6 @@ fn of(runners: &TwoRunners, prefix: &str) -> String {
         .find(|name| name.starts_with(prefix))
         .unwrap()
         .clone()
-}
-
-/// The target the host's shard of `name` records for it: a marker's blob, a request's record.
-fn recorded(test_box: &TestBox, host: &Path, name: &str) -> String {
-    let entry = format!("{}:{}", index(name), path(name));
-    if name.starts_with("refs/bay/requests/") {
-        test_box.git_bare(host, &["cat-file", "-p", &format!("{entry}/target")])
-    } else {
-        test_box.git_bare(host, &["cat-file", "-p", &entry])
-    }
-}
-
-/// Whether the host lists `name`.
-fn listed(test_box: &TestBox, host: &Path, name: &str) -> bool {
-    !test_box
-        .git_bare(host, &["for-each-ref", "--format=%(refname)", name])
-        .is_empty()
 }
 
 /// The leases a pass released.
@@ -97,7 +63,7 @@ fn owner_of<'a>(test_box: &TestBox, runners: &'a TwoRunners, chain: &str) -> &'a
 #[test]
 fn a_request_a_marker_and_a_lease_left_after_their_chain_moved_go() {
     let test_box = TestBox::new();
-    let runners = compacted(&test_box);
+    let runners = compacted(&test_box, 2, 1);
     let (host, first) = (&runners.host, &runners.runners[0]);
     let chain = runners.changes[0][0].clone();
     let names = [
@@ -152,7 +118,7 @@ fn a_request_a_marker_and_a_lease_left_after_their_chain_moved_go() {
 #[test]
 fn a_request_at_a_target_its_shard_does_not_record_and_a_lease_no_shard_keeps_stay() {
     let test_box = TestBox::new();
-    let runners = compacted(&test_box);
+    let runners = compacted(&test_box, 2, 1);
     let host = &runners.host;
     let request = of(&runners, "refs/bay/requests/");
     // GIVEN the request of a change whose chain moved is on the host again, at a commit its shard

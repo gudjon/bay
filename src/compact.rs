@@ -872,10 +872,12 @@ pub(crate) fn kept_records(git: &Git, ids: &[&str]) -> Result<Vec<Option<ChangeR
 }
 
 /// G1114: what the remote lists that no cut chain this store holds moves: the claims of
-/// [`unlanded_claims`], and the requests and markers of [`loose`].
+/// [`unlanded_claims`], the requests and markers of [`loose`], and (G1117) the landed claims and
+/// claims of [`landed_claims`].
 struct Strays {
     unlanded: Vec<Unlanded>,
     loose: Vec<(String, String)>,
+    landed: Vec<Claimed>,
 }
 
 /// [`Strays`] by the listing `remote` alone, read before this store reads its shards.
@@ -887,23 +889,27 @@ fn strays(
     Ok(Strays {
         unlanded: unlanded_claims(git, chains, remote)?,
         loose: loose(chains, remote),
+        landed: landed_claims(git, chains, remote)?,
     })
 }
 
 impl Strays {
     fn is_empty(&self) -> bool {
-        self.unlanded.is_empty() && self.loose.is_empty()
+        self.unlanded.is_empty() && self.loose.is_empty() && self.landed.is_empty()
     }
 
     /// Their names: an upper bound of what [`Self::movable`] moves.
     fn names(&self) -> impl Iterator<Item = &String> {
         let claims = self.unlanded.iter().map(|(name, _, _)| name);
-        claims.chain(self.loose.iter().map(|(name, _)| name))
+        let landed = self.landed.iter().map(|(name, _, _)| name);
+        claims
+            .chain(self.loose.iter().map(|(name, _)| name))
+            .chain(landed)
     }
 
     /// Those that may move now, with their targets, once this store read its shards and the
-    /// commits [`fetch_claims`] brought in: the claims of [`orphaned`] and the names of
-    /// [`loose_movable`].
+    /// commits [`fetch_claims`] brought in: the claims of [`orphaned`], and the names of
+    /// [`loose_movable`] and of [`landed_movable`].
     fn movable(
         self,
         git: &Git,
@@ -912,6 +918,7 @@ impl Strays {
         let unlanded = read_unlanded(git, self.unlanded, remote)?;
         let mut movable = orphaned(git, &unlanded)?;
         movable.extend(loose_movable(git, self.loose)?);
+        movable.extend(landed_movable(git, self.landed, remote)?);
         Ok(movable)
     }
 }
@@ -968,6 +975,190 @@ fn loose_movable(git: &Git, loose: Vec<(String, String)>) -> Result<Vec<(String,
             let record = record?;
             let landed = name.starts_with(REQUESTS) || record.state == ChangeState::Landed;
             (record.id == *id && moves(&record) && landed).then(|| (name.clone(), target.clone()))
+        })
+        .collect())
+}
+
+/// A claim or a landed claim the remote lists, its target, and the change that held it (G1117).
+type Claimed = (String, String, String);
+
+/// G1117 (a fleet finding, 2026-12-10: one remote listed 6 landed claims and 4 claims of landed
+/// changes whose chains had moved into their shards, each at the target its shard records, and no
+/// pass moved them): the landed claims and claims of [`landed_of`], read from the listing and the
+/// publications this store holds. A change's claims move with its cut chain ([`candidates`]), and
+/// no store holds that chain once it moved. A publication this store does not hold waits for a
+/// later pass. An upper bound of [`landed_movable`]: one `cat-file --batch-check` and one `log`.
+///
+/// # Errors
+///
+/// A git fault reading this store.
+fn landed_claims(
+    git: &Git,
+    chains: &[HeldChain],
+    remote: &HashMap<String, String>,
+) -> Result<Vec<Claimed>, String> {
+    let unheld = unheld_landed(chains, remote);
+    let targets: Vec<String> = unheld
+        .iter()
+        .map(|(_, target)| (*target).to_owned())
+        .collect();
+    let present = git.object_ids(&targets).map_err(|error| error.message())?;
+    let publications: Vec<&str> = targets
+        .iter()
+        .zip(present)
+        .filter(|(_, present)| present.is_some())
+        .map(|(target, _)| target.as_str())
+        .collect();
+    let changes = publication_changes(git, &publications);
+    Ok(landed_of(chains, remote, &unheld, &changes))
+}
+
+/// G1117: the landed claims `remote` lists whose claim no change of `chains` holds, each as its
+/// claim (`<hash>/<generation>`) and its target, in claim order.
+fn unheld_landed<'a>(
+    chains: &[HeldChain],
+    remote: &'a HashMap<String, String>,
+) -> Vec<(&'a str, &'a str)> {
+    let held: HashSet<String> = chains
+        .iter()
+        .filter_map(|held| Some(held.record.claim.as_ref()?.intent_ref()))
+        .collect();
+    let mut unheld: Vec<(&str, &str)> = remote
+        .iter()
+        .filter_map(|(name, target)| {
+            let claim = name.strip_prefix(LANDED_INTENT)?;
+            (!held.contains(&format!("{INTENT}{claim}"))).then_some((claim, target.as_str()))
+        })
+        .collect();
+    unheld.sort_unstable();
+    unheld
+}
+
+/// G1117: of `unheld` ([`unheld_landed`]), each landed claim whose publication names a change
+/// (`changes`, by commit) whose chain `remote` does not list and none of `chains` is, with its
+/// target and that change, and then its claim with the same change, where the remote lists it.
+fn landed_of(
+    chains: &[HeldChain],
+    remote: &HashMap<String, String>,
+    unheld: &[(&str, &str)],
+    changes: &HashMap<String, String>,
+) -> Vec<Claimed> {
+    let ids: HashSet<&str> = chains.iter().map(|held| held.id.as_str()).collect();
+    let mut landed = Vec::new();
+    for (claim, target) in unheld {
+        let Some(id) = changes.get(*target) else {
+            continue;
+        };
+        if ids.contains(id.as_str()) || remote.contains_key(&format!("{CHANGES}{id}")) {
+            continue;
+        }
+        landed.push((
+            format!("{LANDED_INTENT}{claim}"),
+            (*target).to_owned(),
+            id.clone(),
+        ));
+        let intent = format!("{INTENT}{claim}");
+        if let Some(at) = remote.get(&intent) {
+            landed.push((intent, at.clone(), id.clone()));
+        }
+    }
+    landed
+}
+
+/// G1117: the change the `Change-Id` trailer of each commit of `commits` names, by commit, as the
+/// host reads a publication (`crate::hook`): none for a commit with none or with several. One
+/// `log`; a read that fails says why and names none, and a later pass reads again.
+fn publication_changes(git: &Git, commits: &[&str]) -> HashMap<String, String> {
+    if commits.is_empty() {
+        return HashMap::new();
+    }
+    let input = commits.iter().fold(String::new(), |mut out, oid| {
+        let _ = writeln!(out, "{oid}");
+        out
+    });
+    let read = git.run_with(
+        &[
+            "log",
+            "--no-walk=unsorted",
+            "--stdin",
+            "--format=%H%x1f%(trailers:key=Change-Id,valueonly,separator=%x2c)",
+        ],
+        &[],
+        Some(input.as_bytes()),
+    );
+    match read {
+        Ok(text) => text
+            .lines()
+            .filter_map(|line| {
+                let (oid, change) = line.split_once('\x1f')?;
+                let change = change.trim();
+                (!change.is_empty() && !change.contains(','))
+                    .then(|| (oid.to_owned(), change.to_owned()))
+            })
+            .collect(),
+        Err(error) => {
+            let why = error.message();
+            let why = why.lines().map(str::trim).collect::<Vec<_>>().join("; ");
+            crate::stderr_line!(
+                "bay runner: {} publications of landed claims went unread, and they wait: {why}",
+                commits.len()
+            );
+            HashMap::new()
+        }
+    }
+}
+
+/// G1117: the names of `landed` ([`landed_claims`]) that may move now, with their targets, as the
+/// host judges them (`crate::hook`): each its shard records at the target the remote lists, so the
+/// push only deletes it (G966), of a change whose marker the remote lists or its shard records,
+/// and that this store's copy of its chain's shard keeps as landed, cut by retention and holding
+/// the claim.
+///
+/// # Errors
+///
+/// A git fault reading the shards, or a malformed record.
+fn landed_movable(
+    git: &Git,
+    landed: Vec<Claimed>,
+    remote: &HashMap<String, String>,
+) -> Result<Vec<(String, String)>, String> {
+    if landed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let markers: Vec<String> = landed
+        .iter()
+        .map(|(_, _, id)| format!("{LANDED}{id}"))
+        .collect();
+    let names = landed.iter().map(|(name, _, _)| name.as_str());
+    let recorded = recorded_all(git, names.chain(markers.iter().map(String::as_str)))?;
+    let landed: Vec<Claimed> = landed
+        .into_iter()
+        .zip(&markers)
+        .filter(|((name, target, _), marker)| {
+            recorded.get(name) == Some(target)
+                && (remote.contains_key(*marker) || recorded.contains_key(*marker))
+        })
+        .map(|(claimed, _)| claimed)
+        .collect();
+    let ids: Vec<&str> = landed.iter().map(|(_, _, id)| id.as_str()).collect();
+    let records = kept_records(git, &ids)?;
+    Ok(landed
+        .iter()
+        .zip(records)
+        .filter_map(|((name, target, id), record)| {
+            let record = record?;
+            let claim = name
+                .strip_prefix(LANDED_INTENT)
+                .map_or_else(|| name.clone(), |claim| format!("{INTENT}{claim}"));
+            let holds = record
+                .claim
+                .as_ref()
+                .is_some_and(|held| held.intent_ref() == claim);
+            (record.id == *id
+                && record.state == ChangeState::Landed
+                && record.retention_cut
+                && holds)
+                .then(|| (name.clone(), target.clone()))
         })
         .collect())
 }
@@ -2343,10 +2534,10 @@ mod tests {
     use super::{
         ASKS, FIRST, HOLD, KEPT, Over, PUSH_MAX, PUSH_MIN, REFUSED_STANDS, TARGET, Timed,
         UNGIVEN_FOR, Ungiven, absent_of, batch, compactable, cost, counted, forgotten, index_ref,
-        keep, lifted, loose, name_of, order, owned, path, pushes, record_file, refuse, refused,
-        runners, shard, sized, target_of, to_cut, unlockable,
+        keep, landed_of, lifted, loose, name_of, order, owned, path, pushes, record_file, refuse,
+        refused, runners, shard, sized, target_of, to_cut, unheld_landed, unlockable,
     };
-    use crate::change::HeldChain;
+    use crate::change::{HeldChain, IntentClaim};
     use crate::git::{Git, take_times};
     use crate::names::{CHANGES, LANDED, REQUESTS};
 
@@ -2371,6 +2562,67 @@ mod tests {
             vec![
                 ("refs/bay/landed/aaaa".to_owned(), "2".to_owned()),
                 ("refs/bay/requests/aaaa".to_owned(), "1".to_owned()),
+            ]
+        );
+    }
+
+    /// G1117: a landed claim the remote lists whose publication names a change whose chain it does
+    /// not list goes, and its claim with it; not one of a listed chain or of a chain this store
+    /// holds, one whose claim a chain here holds, or one whose publication this store did not read.
+    #[test]
+    fn a_landed_claim_of_an_unlisted_chain_goes_with_its_claim() {
+        let remote: HashMap<String, String> = [
+            ("refs/bay/landed-intent/aa/1", "p1"),
+            ("refs/bay/intent/aa/1", "c1"),
+            ("refs/bay/landed-intent/bb/1", "p2"),
+            ("refs/bay/intent/bb/1", "c2"),
+            ("refs/bay/changes/bbbb", "4"),
+            ("refs/bay/landed-intent/cc/1", "p3"),
+            ("refs/bay/landed-intent/dd/2", "p4"),
+            ("refs/bay/landed-intent/ee/1", "p5"),
+            ("refs/bay/landed-intent/ff/1", "p6"),
+            ("refs/bay/intent/gg/1", "c7"),
+        ]
+        .into_iter()
+        .map(|(name, target)| (name.to_owned(), target.to_owned()))
+        .collect();
+        let changes: HashMap<String, String> = [
+            ("p1", "aaaa"),
+            ("p2", "bbbb"),
+            ("p4", "dddd"),
+            ("p5", "eeee"),
+            ("p6", "ffff"),
+        ]
+        .into_iter()
+        .map(|(commit, id)| (commit.to_owned(), id.to_owned()))
+        .collect();
+        // A chain here holds the claim ff/1, which the change ffff of its publication never held.
+        let mut claimed = held("gggg", "landed", false);
+        claimed.record.claim = Some(IntentClaim {
+            hash: "ff".to_owned(),
+            generation: 1,
+        });
+        let chains = [held("eeee", "landed", false), claimed];
+        let unheld = unheld_landed(&chains, &remote);
+        assert_eq!(
+            unheld,
+            [
+                ("aa/1", "p1"),
+                ("bb/1", "p2"),
+                ("cc/1", "p3"),
+                ("dd/2", "p4"),
+                ("ee/1", "p5"),
+            ]
+        );
+        let claim = |name: &str, target: &str, id: &str| {
+            (name.to_owned(), target.to_owned(), id.to_owned())
+        };
+        assert_eq!(
+            landed_of(&chains, &remote, &unheld, &changes),
+            [
+                claim("refs/bay/landed-intent/aa/1", "p1", "aaaa"),
+                claim("refs/bay/intent/aa/1", "c1", "aaaa"),
+                claim("refs/bay/landed-intent/dd/2", "p4", "dddd"),
             ]
         );
     }

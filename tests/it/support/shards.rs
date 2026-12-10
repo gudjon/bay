@@ -331,6 +331,42 @@ pub fn two_runners_under(
     }
 }
 
+/// [`two_runners`] once its first runner moved every ref the cut changes left into the shards.
+pub fn compacted(test_box: &TestBox, landed: usize, abandoned: usize) -> TwoRunners {
+    let runners = two_runners(test_box, landed, abandoned);
+    for _ in 0..40 {
+        if remaining(test_box, &runners.host, &runners.changes).is_empty() {
+            break;
+        }
+        let (_, errors) = moved(&pass(test_box, &runners.runners[0]));
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+    assert_eq!(
+        remaining(test_box, &runners.host, &runners.changes),
+        BTreeSet::new()
+    );
+    runners
+}
+
+/// The target the shard of `name` on `host` records for it: a marker's blob, a request's record.
+#[must_use]
+pub fn recorded(test_box: &TestBox, host: &Path, name: &str) -> String {
+    let entry = format!("{}:{}", index(name), path(name));
+    if name.starts_with("refs/bay/requests/") {
+        test_box.git_bare(host, &["cat-file", "-p", &format!("{entry}/target")])
+    } else {
+        test_box.git_bare(host, &["cat-file", "-p", &entry])
+    }
+}
+
+/// Whether `host` lists `name`.
+#[must_use]
+pub fn listed(test_box: &TestBox, host: &Path, name: &str) -> bool {
+    !test_box
+        .git_bare(host, &["for-each-ref", "--format=%(refname)", name])
+        .is_empty()
+}
+
 /// A git command on the bare `host`, through the index file `index`, given `input`: its output.
 fn on_host(test_box: &TestBox, host: &Path, index: &Path, args: &[&str], input: &str) -> String {
     let mut child = test_box
