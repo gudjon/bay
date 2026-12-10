@@ -214,6 +214,9 @@ fn a_policy_with_no_check_above_zero_is_policy_invalid() {
 
 /// A required check that is missing: its adapter never starts (its interpreter does not
 /// exist, so the process cannot be spawned). There is no result, and no result is never pass.
+/// G1111: where `nice` is on bay's `PATH`, bay starts `nice`, and the program that cannot run
+/// the adapter (`nice`, or `ionice` under it) exits 127 and says why on stderr, which the record
+/// keeps (G979). Spawned by bay itself, the check did not start, and the error says why the same.
 #[test]
 fn a_check_that_never_starts_is_unknown() {
     let test_box = TestBox::new();
@@ -243,7 +246,10 @@ fn a_check_that_never_starts_is_unknown() {
         "{result}"
     );
     if cfg!(target_os = "linux") {
-        assert!(result.to_string().contains("did not start"), "{result}");
+        assert!(
+            result.to_string().contains("No such file or directory"),
+            "{result}"
+        );
     }
     assert_eq!(
         test_box.git_bare(&remote, &["rev-parse", "main"]),
