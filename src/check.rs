@@ -984,6 +984,28 @@ fn pinned(cmd: Command, cpus: Option<&str>) -> Command {
     pinned
 }
 
+/// G1111 (a fleet finding, 2026-12-10: on a box whose job lanes share the runner host, three
+/// runners' checks at nice 0 put load1 at 52 to 83 and the lane jobs waited): `cmd` started under
+/// `nice -n 19`, and `ionice -c3` (the idle I/O class) where the system has it, so the check and
+/// every process it starts take only the time the box's other work leaves. A priority is no wait:
+/// on an idle box the check runs as fast. Called on a command before it has an environment or a
+/// working directory, as [`pinned`] is; `cmd` as it is on a system with no `nice` on bay's `PATH`.
+fn lowered(cmd: Command) -> Command {
+    if !cfg!(unix) {
+        return cmd;
+    }
+    let Some(nice) = found("nice") else {
+        return cmd;
+    };
+    let mut lowered = Command::new(nice);
+    lowered.args(["-n", "19"]);
+    if let Some(ionice) = found("ionice") {
+        lowered.arg(ionice).arg("-c3");
+    }
+    lowered.arg(cmd.get_program()).args(cmd.get_args());
+    lowered
+}
+
 /// G1002: why a sandbox of `kind` refuses every check for the read paths `read`, with
 /// `hidden` the paths a check never reads ([`hidden_for`]), or `None`. The runner refuses each
 /// check with it ([`refused_before_run`]), and `bay doctor` reads it for the box's read paths, so
@@ -1170,13 +1192,16 @@ pub fn unserved(
 
 /// `program` as found on this process's `PATH`, or the bare name when it is not there.
 fn on_path(program: &str) -> PathBuf {
-    std::env::var_os("PATH")
-        .and_then(|path| {
-            std::env::split_paths(&path)
-                .map(|dir| dir.join(program))
-                .find(|candidate| candidate.is_file())
-        })
-        .unwrap_or_else(|| PathBuf::from(program))
+    found(program).unwrap_or_else(|| PathBuf::from(program))
+}
+
+/// `program` as found on this process's `PATH`; `None` when it is not there.
+fn found(program: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(program))
+            .find(|candidate| candidate.is_file())
+    })
 }
 
 fn real(path: &Path) -> PathBuf {
@@ -2975,8 +3000,9 @@ fn run_one(
         Some(view) => view.wrap(&cmd),
         None => cmd,
     };
-    // G955: the box's CPUs, for the check and every process it starts.
-    let mut cmd = pinned(cmd, place.cpus);
+    // G955: the box's CPUs, for the check and every process it starts; G1111: at the lowest
+    // priority.
+    let mut cmd = lowered(pinned(cmd, place.cpus));
     // `INTERFACES` § 7: the check starts from a fixed baseline and nothing else, so evidence
     // names everything it could read: `PATH` from the policy, `HOME` and `TMPDIR` inside the
     // sandbox's scratch (`TMPDIR` at a short path under `bwrap`, G948), `LANG=C.UTF-8`, bay's
