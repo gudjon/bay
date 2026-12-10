@@ -106,6 +106,9 @@ const AGAIN_WAITS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(
 const TAIL_BATCH: usize = 200;
 /// How long the tail leaves a ref the hosted remote refused for a reason other than a move.
 const REFUSED_BACKOFF: Duration = Duration::from_secs(600);
+/// G1115: the most pushes of halves one tail pass sends after the hosted remote refused a whole
+/// batch.
+const SPLIT_PUSHES: usize = 24;
 /// The tail's tick.
 const TICK: Duration = Duration::from_secs(1);
 /// A fetch of more refs than this may bring a whole store, the first sweep's.
@@ -1096,6 +1099,9 @@ struct Tailed {
     quarantined: usize,
     /// Refs the hosted remote refused for another reason, left for [`REFUSED_BACKOFF`].
     refused: usize,
+    /// G1115: pushes of the halves of batches the hosted remote refused whole, at most
+    /// [`SPLIT_PUSHES`] a pass.
+    split: usize,
     /// G1079: refs another writer created or moved forward on the hosted remote alone, which the
     /// origin took in a sweep ([`adopted`]).
     adopted: usize,
@@ -1342,8 +1348,18 @@ impl Tail {
     ) -> Result<(), String> {
         let now = Instant::now();
         let mut moved = Vec::new();
-        for batch in due.chunks(TAIL_BATCH) {
+        // G1115: a batch the hosted remote refused whole goes again as two halves, so a ref it
+        // cannot take keeps back no other ref. The last batch is at the end, so the first pops.
+        let mut batches: Vec<&[Update]> = due.chunks(TAIL_BATCH).rev().collect();
+        while let Some(batch) = batches.pop() {
             let pushed = push(git, url, batch, false, GIT_NETWORK_TIMEOUT)?;
+            if batch.len() > 1 && tailed.split + 2 <= SPLIT_PUSHES && refused_whole(batch, &pushed)
+            {
+                let (first, second) = batch.split_at(batch.len() / 2);
+                batches.extend([second, first]);
+                tailed.split += 2;
+                continue;
+            }
             let sent: HashSet<&String> = pushed.taken.iter().collect();
             for update in batch.iter().filter(|update| sent.contains(&update.name)) {
                 if absent(&update.new) {
@@ -1632,6 +1648,20 @@ impl Tail {
     }
 }
 
+/// G1115 (a fleet origin, 2026-12-08 to 12-10: 57,158 refusals; a batch of 200 refs failed whole on
+/// each pass, `Internal Server Error`, while each ref but a few went in a smaller push): whether
+/// the hosted remote refused every ref of `batch` and took none, and no ref had moved there. That
+/// answers the push as a whole, as a fault of the hosted remote or a hook that declines the push
+/// for one of its refs does, not each ref.
+fn refused_whole(batch: &[Update], pushed: &Pushed) -> bool {
+    pushed.taken.is_empty()
+        && pushed.rejected.len() == batch.len()
+        && !pushed
+            .rejected
+            .iter()
+            .any(|(_, why)| crate::git::ref_moved(why))
+}
+
 /// The updates that bring `state` to `origin`, leaving the refs in `refused`.
 fn differences(
     origin: &BTreeMap<String, String>,
@@ -1904,6 +1934,7 @@ impl Pass {
                 "strays": t.strays,
                 "quarantined": t.quarantined,
                 "refused": t.refused,
+                "split": t.split,
                 "adopted": t.adopted,
                 "pending": t.pending,
                 "trunk_taken": t.trunk_taken,
@@ -2314,6 +2345,24 @@ mod tests {
             Some("could not check the push")
         );
         assert_eq!(Pushed::default().again(), None);
+    }
+
+    #[test]
+    fn a_batch_refused_whole_reads_as_one_answer_to_the_push() {
+        let update = |name: &str| Update {
+            name: name.to_owned(),
+            old: String::new(),
+            new: "abc".to_owned(),
+        };
+        let batch = [update("refs/bay/changes/a"), update("refs/bay/intent/i/1")];
+        let failed = "!\tabc:refs/bay/changes/a\t[remote rejected] (Internal Server Error)\n!\tabc:refs/bay/intent/i/1\t[remote rejected] (Internal Server Error)\n";
+        assert!(refused_whole(&batch, &Pushed::read(failed)));
+        // A push the hosted remote took in part answered each ref.
+        let part = "*\tabc:refs/bay/changes/a\t[new reference]\n!\tabc:refs/bay/intent/i/1\t[remote rejected] (Internal Server Error)\n";
+        assert!(!refused_whole(&batch, &Pushed::read(part)));
+        // A ref that moved there is read again, never split.
+        let moved = "!\tabc:refs/bay/changes/a\t[rejected] (stale info)\n!\tabc:refs/bay/intent/i/1\t[remote rejected] (Internal Server Error)\n";
+        assert!(!refused_whole(&batch, &Pushed::read(moved)));
     }
 
     #[test]
