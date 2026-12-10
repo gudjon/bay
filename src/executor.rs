@@ -1249,6 +1249,7 @@ fn pass(
         let keys = Keys::load(&repo.git);
         ran.extend(compaction(repo, &keys, &chains, over));
         ran.extend(lapse(repo, &keys, over));
+        ran.extend(release_ended(repo, &keys, over));
         budget_cut =
             crate::compact::to_cut(over, &chains, &closed.within, &closed.due, || owed(repo));
     }
@@ -2949,6 +2950,29 @@ fn lapse(repo: &Repo, keys: &Keys, over: &crate::compact::Over) -> Option<Value>
         Err(error) => {
             crate::stderr_line!("bay runner: lapse: {error}");
             Some(json!({"lapsed": null, "error": error}))
+        }
+    }
+}
+
+/// G1114: after the pass's compaction, the leases of ended changes whose chains moved, in the
+/// shards this runner owns, are released (`crate::lease::ended_leases`). `None` when none went;
+/// a failure is reported and the next pass tries again.
+fn release_ended(repo: &Repo, keys: &Keys, over: &crate::compact::Over) -> Option<Value> {
+    let me = crate::presence::presence_ref(&keys.executor_name);
+    let released = crate::lease::ended_leases(repo, &over.remote, &me)
+        .and_then(|ended| crate::lease::release_ended(repo, &ended));
+    match released {
+        Ok(released) if released.is_empty() => None,
+        Ok(released) => {
+            crate::stderr_line!(
+                "bay runner: released {} leases of ended changes",
+                released.len()
+            );
+            Some(json!({"released": released}))
+        }
+        Err(error) => {
+            crate::stderr_line!("bay runner: lease release: {error}");
+            Some(json!({"released": null, "error": error}))
         }
     }
 }

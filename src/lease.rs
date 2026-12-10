@@ -19,7 +19,9 @@
 //!
 //! The holder releases its lease when its visit of the operation ends (`crate::publish`): the ref
 //! is deleted, as a lock is. A claimer that never beat deletes an older holder's lease it finds,
-//! so a holder that died mid-check leaves its lease only until the next claim of the change.
+//! so a holder that died mid-check leaves its lease only until the next claim of the change. G1114:
+//! once its change ended and its chain moved into its shard no claim comes, and a runner's idle
+//! pass releases it ([`ended_leases`]).
 //!
 //! G845 (a fleet finding, 2026-11-21: a head was checked alone for 954 s while nine changes
 //! joined the line behind it, and the line's other runner checked nothing): a holder's lease also
@@ -39,6 +41,7 @@
 //! signed by the holder's runner key, and the host takes it only from the runner the history names
 //! as the holder (`crate::hook`).
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -578,6 +581,79 @@ impl Drop for Holding {
     fn drop(&mut self) {
         self.unlist();
     }
+}
+
+/// G1114 (a fleet finding, 2026-12-10: one remote listed 8 leases of changes that had landed 15
+/// to 21 days before and whose chains had moved into their shards, each left by a holder whose
+/// visit ended with no release): the leases `remote` lists, each with its target, of changes whose
+/// chain it no longer lists, in the shards `me`, a runner's presence ref, owns
+/// (`crate::compact::owned_by`), that the chain's shard keeps as ended and cut by retention, as
+/// this store fetches the shards then. No claim of an ended change comes to delete one.
+///
+/// # Errors
+///
+/// The shards cannot be fetched, a git fault reading them, or a record that does not parse.
+pub fn ended_leases(
+    repo: &Repo,
+    remote: &HashMap<String, String>,
+    me: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let git = &repo.git;
+    let mut leases: Vec<(&str, &String)> = remote
+        .iter()
+        .filter_map(|(name, target)| {
+            let change = name.strip_prefix(LEASE_PREFIX)?;
+            (!remote.contains_key(&format!("{}{change}", crate::names::CHANGES)))
+                .then_some((change, target))
+        })
+        .collect();
+    if leases.is_empty() {
+        return Ok(Vec::new());
+    }
+    let owned = crate::compact::owned_by(git, remote, me);
+    leases.retain(|(change, _)| crate::compact::chain_owned(&owned, change));
+    if leases.is_empty() {
+        return Ok(Vec::new());
+    }
+    crate::compact::fetch(repo)?;
+    leases.sort_unstable();
+    let changes: Vec<&str> = leases.iter().map(|(change, _)| *change).collect();
+    let records = crate::compact::kept_records(git, &changes)?;
+    Ok(leases
+        .into_iter()
+        .zip(records)
+        .filter_map(|((change, target), record)| {
+            let record = record?;
+            (record.id == change && crate::compact::moves(&record))
+                .then(|| (lease_ref(change), target.clone()))
+        })
+        .collect())
+}
+
+/// G1114: releases each lease of `ended` ([`ended_leases`]) from the remote by compare-and-swap,
+/// all in one push, and then from this store. Returns their names.
+///
+/// # Errors
+///
+/// The push was refused.
+pub fn release_ended(repo: &Repo, ended: &[(String, String)]) -> Result<Vec<String>, String> {
+    if ended.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec!["push".to_owned(), "-q".to_owned(), "--atomic".to_owned()];
+    args.extend(
+        ended
+            .iter()
+            .map(|(name, seen)| format!("--force-with-lease={name}:{seen}")),
+    );
+    args.push(repo.remote().to_owned());
+    args.extend(ended.iter().map(|(name, _)| format!(":{name}")));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    repo.git.run(&args).map_err(|error| error.message())?;
+    for (name, seen) in ended {
+        let _ = repo.git.run(&["update-ref", "-d", name, seen]);
+    }
+    Ok(ended.iter().map(|(name, _)| name.clone()).collect())
 }
 
 #[cfg(test)]
