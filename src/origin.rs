@@ -106,6 +106,11 @@ const AGAIN_WAITS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(
 const TAIL_BATCH: usize = 200;
 /// How long the tail leaves a ref the hosted remote refused for a reason other than a move.
 const REFUSED_BACKOFF: Duration = Duration::from_secs(600);
+/// G1116 (a fleet finding, 2026-12-10: seconds after tail passes the hosted remote took whole,
+/// its listing still showed the values those passes replaced, so a sweep took 69 refs they had
+/// deleted, compacted ones among them, as creates, and named 62 refs they had moved strays): how
+/// long a sweep leaves a ref whose hosted value is the one the tail's own write replaced there.
+const LISTING_LAG: Duration = Duration::from_secs(600);
 /// G1115: the most pushes of halves one tail pass sends after the hosted remote refused a whole
 /// batch.
 const SPLIT_PUSHES: usize = 24;
@@ -1105,6 +1110,12 @@ struct Tailed {
     /// G1079: refs another writer created or moved forward on the hosted remote alone, which the
     /// origin took in a sweep ([`adopted`]).
     adopted: usize,
+    /// G1116: refs the hosted remote listed again after their compaction, at the target their
+    /// shard records, which the tail deletes there ([`adopted`]).
+    compacted: usize,
+    /// G1116: refs a sweep left because their hosted value was the one the tail's own write
+    /// replaced there less than [`LISTING_LAG`] before.
+    lagged: usize,
     /// Refs whose value the hosted remote does not yet hold.
     pending: usize,
     /// G1099: in `mirror` mode, writes another writer put on the hosted trunk that the origin's
@@ -1124,9 +1135,15 @@ struct Tail {
     seen: Option<String>,
     /// Each ref left after a refusal, with when it is due again.
     refused: HashMap<String, Instant>,
+    /// G1116: each ref the hosted remote took from the tail, with the value that write replaced
+    /// there (`None` for a create) and when ([`LISTING_LAG`]).
+    replaced: Replaced,
     /// G1003: what the tail knows of the hosted trunk in `mirror` mode.
     trunk: TrunkTail,
 }
+
+/// G1116: [`Tail::replaced`].
+type Replaced = HashMap<String, (Option<String>, Instant)>;
 
 /// G1003: what the tail knows of the hosted trunk, kept across passes and in [`MIRROR_LAG`].
 #[derive(Default)]
@@ -1271,12 +1288,22 @@ impl Tail {
             .filter(|(name, _)| sends(name))
             .collect();
         self.refused.retain(|_, due| now < *due);
+        self.replaced
+            .retain(|_, (_, at)| now.duration_since(*at) < LISTING_LAG);
         let mut tailed = Tailed::default();
         // G1079: the sweep goes first, so the origin's value goes over a stray it finds this pass.
         let mut hosted_trunk = None;
         let mut sent = if sweep {
-            adopted::sweep(git, url, trunk, &mut origin, &mut state, &mut tailed)
-                .map(|found| hosted_trunk = found)
+            adopted::sweep(
+                git,
+                url,
+                trunk,
+                &self.replaced,
+                &mut origin,
+                &mut state,
+                &mut tailed,
+            )
+            .map(|found| hosted_trunk = found)
         } else {
             Ok(())
         };
@@ -1362,6 +1389,8 @@ impl Tail {
             }
             let sent: HashSet<&String> = pushed.taken.iter().collect();
             for update in batch.iter().filter(|update| sent.contains(&update.name)) {
+                let was = (!absent(&update.old)).then(|| update.old.clone());
+                self.replaced.insert(update.name.clone(), (was, now));
                 if absent(&update.new) {
                     state.remove(&update.name);
                 } else {
@@ -1909,7 +1938,15 @@ impl Pass {
                 .as_ref()
                 .is_none_or(|m| m.taken + m.deleted + m.left == 0)
             && self.tailed.is_none_or(|t| {
-                t.sent + t.strays + t.refused + t.adopted + t.trunk_taken + t.trunk_merged == 0
+                t.sent
+                    + t.strays
+                    + t.refused
+                    + t.adopted
+                    + t.compacted
+                    + t.lagged
+                    + t.trunk_taken
+                    + t.trunk_merged
+                    == 0
             })
     }
 
@@ -1936,6 +1973,8 @@ impl Pass {
                 "refused": t.refused,
                 "split": t.split,
                 "adopted": t.adopted,
+                "compacted": t.compacted,
+                "lagged": t.lagged,
                 "pending": t.pending,
                 "trunk_taken": t.trunk_taken,
                 "trunk_merged": t.trunk_merged,

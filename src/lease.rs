@@ -593,7 +593,7 @@ impl Drop for Holding {
 /// # Errors
 ///
 /// The shards cannot be fetched, a git fault reading them, or a record that does not parse.
-pub fn ended_leases(
+pub(crate) fn ended_leases(
     repo: &Repo,
     remote: &HashMap<String, String>,
     me: &str,

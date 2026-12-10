@@ -259,7 +259,11 @@ pub fn recorded(git: &Git, name: &str) -> Result<Option<String>, String> {
 
 /// What this repository's copy of the shard indexes records for each of `names`: one listing of
 /// the tips of the shards that would hold any of them (G1098), and one `ls-tree` per shard.
-fn recorded_all<'a>(
+///
+/// # Errors
+///
+/// A git fault reading the shards, or a malformed record.
+pub(crate) fn recorded_all<'a>(
     git: &Git,
     names: impl Iterator<Item = &'a str>,
 ) -> Result<HashMap<String, String>, String> {

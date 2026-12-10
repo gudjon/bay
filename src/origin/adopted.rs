@@ -16,14 +16,24 @@
 //!   [`super::is_stray`]).
 //!
 //! A ref the origin moved too is the tail's to send, and a refusal there is judged the same way
-//! ([`super::Tail::send_refs`]). G1099: in `mirror` mode the sweep also reads the hosted trunk:
+//! ([`super::Tail::send_refs`]).
+//!
+//! G1116: a create of a name its shard records ([`crate::compact`]) is none, as the origin's hook
+//! judges a push (§ 10a: a compacted name is never created again). At the target its shard
+//! records the hosted remote only lists it again: the tail state takes that value, so the tail
+//! deletes it there; at another target it is a stray. And a sweep leaves a ref whose hosted value
+//! is the one the tail's own write replaced there less than [`super::LISTING_LAG`] before: the
+//! listing is older than that write, which the hosted remote took.
+//!
+//! G1099: in `mirror` mode the sweep also reads the hosted trunk:
 //! a value there that only another writer put goes to the trunk's intake ([`super::intake`]). As a sweep in `through` mode does, the origin takes the
 //! hosted value as the hosted remote holds it: its hook judged no write that never reached it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
-use super::{Tailed, fetch_by_id, listing, rejected, tailed, take_hosted};
+use super::{Replaced, Tailed, fetch_by_id, listing, rejected, tailed, take_hosted};
+use crate::compact;
 use crate::git::Git;
 use crate::names;
 use crate::result::GIT_CALL_TIMEOUT;
@@ -49,6 +59,9 @@ enum Found {
     Moved,
     /// A move of a claim, or a delete: a stray.
     Stray,
+    /// G1116: a name its shard records at the target the hosted remote lists: the tail deletes it
+    /// there.
+    Compacted,
 }
 
 /// What the sweep makes of `name`, which the origin holds at `origin`, the tail last saw the
@@ -70,11 +83,31 @@ fn found(
     })
 }
 
+/// G1116: what the sweep makes of `found`, of a name the hosted remote holds at `hosted` and
+/// its shard records at `recorded`: a create of a name its shard records is no create.
+fn relisted(found: Found, recorded: Option<&String>, hosted: Option<&String>) -> Found {
+    match (found, recorded) {
+        (Found::Created, Some(recorded)) if Some(recorded) == hosted => Found::Compacted,
+        (Found::Created, Some(_)) => Found::Stray,
+        (found, _) => found,
+    }
+}
+
+/// G1116: whether `hosted`, the hosted value of `name`, is the one the tail's own write
+/// replaced there, of those `replaced` keeps: the listing is older than that write.
+fn lags(replaced: &Replaced, name: &str, hosted: Option<&String>) -> bool {
+    replaced
+        .get(name)
+        .is_some_and(|(was, _)| was.as_ref() == hosted)
+}
+
 /// Sweeps the hosted remote at `url` (module docs). The origin takes each create and
 /// fast-forward only the hosted remote holds, and `origin` and `state` take it too; each other
 /// write is kept apart, and `state` takes its hosted value, so the tail sends the origin's value
-/// over it. G1099: with `trunk`, the trunk of an origin in `mirror` mode, it returns the hosted
-/// trunk's value.
+/// over it. G1116: a ref whose hosted value `replaced` keeps it leaves, and a compacted name
+/// listed again at the target its shard records `state` takes, so the tail deletes it there.
+/// G1099: with `trunk`, the trunk of an origin in `mirror` mode, it returns the hosted trunk's
+/// value.
 ///
 /// # Errors
 ///
@@ -84,6 +117,7 @@ pub(super) fn sweep(
     git: &Git,
     url: &str,
     trunk: Option<&str>,
+    replaced: &Replaced,
     origin: &mut BTreeMap<String, String>,
     state: &mut BTreeMap<String, String>,
     tailed_now: &mut Tailed,
@@ -100,18 +134,42 @@ pub(super) fn sweep(
         .filter(|name| tailed(name))
         .cloned()
         .collect();
-    let mut taking = Vec::new();
-    let mut strays = Vec::new();
+    let mut seen_now = Vec::new();
     for name in names {
-        match found(
+        let Some(found) = found(
             &name,
             origin.get(&name),
             state.get(&name),
             hosted.get(&name),
-        ) {
-            None => {}
-            Some(Found::Stray) => strays.push(name),
-            Some(Found::Created | Found::Moved) => taking.push(name),
+        ) else {
+            continue;
+        };
+        if lags(replaced, &name, hosted.get(&name)) {
+            tailed_now.lagged += 1;
+        } else {
+            seen_now.push((name, found));
+        }
+    }
+    let created: Vec<&str> = seen_now
+        .iter()
+        .filter(|(name, found)| *found == Found::Created && compact::compactable(name))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let recorded: HashMap<String, String> = if created.is_empty() {
+        HashMap::new()
+    } else {
+        compact::recorded_all(git, created.into_iter())?
+    };
+    let mut taking = Vec::new();
+    let mut strays = Vec::new();
+    for (name, found) in seen_now {
+        match relisted(found, recorded.get(&name), hosted.get(&name)) {
+            Found::Stray => strays.push(name),
+            Found::Created | Found::Moved => taking.push(name),
+            Found::Compacted => {
+                state.insert(name.clone(), hosted[&name].clone());
+                tailed_now.compacted += 1;
+            }
         }
     }
     if !taking.is_empty() {
@@ -181,7 +239,9 @@ fn take(
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, found};
+    use std::time::Instant;
+
+    use super::{Found, Replaced, found, lags, relisted};
 
     #[test]
     fn a_write_only_the_hosted_remote_holds_is_taken_when_it_loses_nothing() {
@@ -221,5 +281,42 @@ mod tests {
         assert_eq!(found(chain, b.as_ref(), None, c.as_ref()), None);
         assert_eq!(found(chain, None, a.as_ref(), None), None);
         assert_eq!(found(chain, a.as_ref(), a.as_ref(), a.as_ref()), None);
+    }
+
+    #[test]
+    fn a_create_of_a_name_its_shard_records_is_deleted_there_or_a_stray() {
+        let (a, b) = (Some("a".to_owned()), Some("b".to_owned()));
+        // Listed again at the target its shard records: the tail deletes it there.
+        assert_eq!(
+            relisted(Found::Created, a.as_ref(), a.as_ref()),
+            Found::Compacted
+        );
+        // At another target: a stray.
+        assert_eq!(
+            relisted(Found::Created, a.as_ref(), b.as_ref()),
+            Found::Stray
+        );
+        // A name no shard records is a create, and a move stays a move.
+        assert_eq!(relisted(Found::Created, None, b.as_ref()), Found::Created);
+        assert_eq!(relisted(Found::Moved, a.as_ref(), b.as_ref()), Found::Moved);
+    }
+
+    #[test]
+    fn a_listing_that_shows_what_the_tails_own_write_replaced_lags() {
+        let (a, b) = (Some("a".to_owned()), Some("b".to_owned()));
+        let now = Instant::now();
+        let replaced: Replaced = [
+            ("refs/bay/x".to_owned(), (a.clone(), now)),
+            ("refs/bay/made".to_owned(), (None, now)),
+        ]
+        .into_iter()
+        .collect();
+        // The value the tail replaced, a delete or a move, and a create not yet listed: it lags.
+        assert!(lags(&replaced, "refs/bay/x", a.as_ref()));
+        assert!(lags(&replaced, "refs/bay/made", None));
+        // Another value, or a ref the tail did not write: the sweep judges it.
+        assert!(!lags(&replaced, "refs/bay/x", b.as_ref()));
+        assert!(!lags(&replaced, "refs/bay/x", None));
+        assert!(!lags(&replaced, "refs/bay/y", a.as_ref()));
     }
 }

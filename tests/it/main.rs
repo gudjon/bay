@@ -102,6 +102,7 @@ mod g1110_an_abandoned_changes_claim_moves_with_it;
 mod g1111_a_check_runs_at_the_lowest_priority;
 mod g1114_a_ref_left_after_its_chain_moved_goes_too;
 mod g1115_a_tail_push_refused_whole_goes_again_in_halves;
+mod g1116_a_sweep_never_takes_back_a_ref_its_shard_records;
 mod g11_a_view_is_never_half_made;
 mod g128_a_held_ref_lock_is_retried_and_never_unlinked;
 mod g12_failures_record_themselves;
