@@ -542,17 +542,81 @@ fn prefetch(git: &Git, commit: &str, blobs: &[Entry], deadline: Instant) -> Resu
         .and_then(|text| Version::find(&text))
         .is_some_and(|version| version >= Version::parse(NO_LAZY_FETCH_SINCE));
     let missing = absent(git, commit, &wanted, no_lazy, deadline)?;
+    let fetched: BTreeSet<&str> = missing.iter().map(String::as_str).collect();
+    fetch_blobs(git, &remote, &missing, deadline, || {
+        absent(git, commit, &fetched, no_lazy, deadline)
+    })
+}
+
+/// G1118 (a fleet finding, 2026-12-10: one run in 69 of a check a box runs on a view was an
+/// `infra_failure`, its view lacking a blob that the other runner's merge wrote and this
+/// runner's blob-less fetch of the trunk left out): in a partial clone, fetches every blob of
+/// `commit`'s tree the store lacks, in one batched fetch per [`FETCH_CHUNK`] from the promisor
+/// remote, before a check runs on a view of the commit. A made tree fetches them first
+/// ([`prefetch`]); the view reads the store with lazy fetching off
+/// (`crate::check::virtual_tree`). The absent blobs are found by a walk of the commit alone that
+/// fetches nothing (0.22 s for a tree of 61,000 objects). A store with no promisor remote is
+/// asked nothing. Returns how many blobs it fetched.
+///
+/// # Errors
+///
+/// [`Unmade::TimedOut`] at `deadline`; [`Unmade::Failed`], naming how many blobs are absent,
+/// when the walk or the fetch fails or leaves one absent.
+pub fn prefetch_tree(git: &Git, commit: &str, deadline: Instant) -> Result<usize, Unmade> {
+    let Some(remote) = promisor_remote(git)? else {
+        return Ok(0);
+    };
+    let missing = absent_of_tree(git, commit, deadline)?;
+    fetch_blobs(git, &remote, &missing, deadline, || {
+        absent_of_tree(git, commit, deadline)
+    })?;
+    Ok(missing.len())
+}
+
+/// G1118: the objects of `commit`'s tree the store lacks, by a missing-object walk of the
+/// commit alone, which fetches nothing.
+fn absent_of_tree(git: &Git, commit: &str, deadline: Instant) -> Result<Vec<String>, Unmade> {
+    let out = git
+        .run_bytes_for(
+            &[
+                "rev-list",
+                "--objects",
+                "--missing=print",
+                "--no-walk",
+                commit,
+            ],
+            &[NO_REPLACE, ("GIT_NO_LAZY_FETCH", "1")],
+            None,
+            remaining(deadline)?,
+        )
+        .map_err(|error| from_git(&error))?;
+    Ok(String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|line| line.strip_prefix('?'))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Fetches `missing`, the blobs of a tree the store lacks, from `remote` within `deadline`;
+/// then `left` names those the store still lacks, which is a fault. Nothing missing fetches
+/// nothing.
+fn fetch_blobs(
+    git: &Git,
+    remote: &str,
+    missing: &[String],
+    deadline: Instant,
+    left: impl FnOnce() -> Result<Vec<String>, Unmade>,
+) -> Result<(), Unmade> {
     if missing.is_empty() {
         return Ok(());
     }
-    fetch_ids(git, &remote, &missing, deadline, |error| {
+    fetch_ids(git, remote, missing, deadline, |error| {
         format!(
             "{} blobs of the tree are absent from this partial clone, and fetching them from its promisor remote {remote} failed: {error}",
             missing.len()
         )
     })?;
-    let fetched: BTreeSet<&str> = missing.iter().map(String::as_str).collect();
-    let left = absent(git, commit, &fetched, no_lazy, deadline)?;
+    let left = left()?;
     if left.is_empty() {
         Ok(())
     } else {

@@ -28,6 +28,10 @@
 //! ready <ms> ms; read <r> listed <l> absent <a> present <p>`. A fault of the view, or a view that
 //! wrote no read set, makes the run `infra_failure`, whatever the check answered ([`judge`]): an
 //! answer read through a failed view is not the candidate's. Such a check is not shadowed too.
+//!
+//! G1118: the view reads the store with lazy fetching off. In a partial clone, bay first fetches
+//! the candidate's blobs the store lacks, in one batched fetch, as for a made tree; the runner's
+//! log then says `bay: check <id> on <commit> fetched <n> blobs its view lacked`.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -515,9 +519,18 @@ impl Shadow {
         }
         let _ = super::remove_tree(&self.dir);
         let (tree, adapter) = (self.dir.join("candidate"), self.dir.join("adapter"));
-        let view = View::at(&git, candidate.commit, &self.dir, &tree)?;
         let making = Instant::now();
         let (deadline, _) = super::materialize_deadline(self.entry.materialize_timeout_s.0, None);
+        // G1118: the view reads the store with lazy fetching off, as on a view run.
+        crate::materialize::prefetch_tree(&git, candidate.commit, deadline).map_err(|unmade| {
+            match unmade {
+                Unmade::Refused(why) | Unmade::Failed(why) => {
+                    format!("the blobs its view lacks cannot be fetched: {why}")
+                }
+                _ => "the blobs its view lacks cannot be fetched".to_owned(),
+            }
+        })?;
+        let view = View::at(&git, candidate.commit, &self.dir, &tree)?;
         super::materialize(
             &git,
             candidate.base,

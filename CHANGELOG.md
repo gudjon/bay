@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.97
+
+- A check on a view now first fetches the candidate's blobs its store lacks, as a made tree does.
+- Before, a blob that another runner's merge wrote made the check an infrastructure failure.
+
 ## 0.7.96
 
 - A runner now moves an abandoned change's claim into its shard, then its chain on a later pass.

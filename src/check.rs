@@ -3627,16 +3627,31 @@ fn prepare(
         materialize
     };
     let made = tree_dir
-        .map_or(Ok(()), |tree_dir| {
-            candidate_tree(
-                git,
-                candidate.commit,
-                kept.as_deref(),
-                tree_dir,
-                deadline,
-                &mut tick,
-            )
-        })
+        .map_or_else(
+            // G1118: a check on a view gets no made tree, and its view reads the store with lazy
+            // fetching off; in a partial clone the candidate's blobs the store lacks come first.
+            || {
+                crate::materialize::prefetch_tree(git, candidate.commit, deadline).map(|fetched| {
+                    if fetched > 0 {
+                        crate::stderr_line!(
+                            "bay: check {} on {} fetched {fetched} blobs its view lacked",
+                            entry.id,
+                            short(candidate.commit)
+                        );
+                    }
+                })
+            },
+            |tree_dir| {
+                candidate_tree(
+                    git,
+                    candidate.commit,
+                    kept.as_deref(),
+                    tree_dir,
+                    deadline,
+                    &mut tick,
+                )
+            },
+        )
         .and_then(|()| {
             materialize(
                 git,
@@ -3676,8 +3691,8 @@ fn prepare(
     let made_of = match (tree_dir.is_some(), entry.reads_history()) {
         (true, true) => "the candidate, the plugin and the history the check reads",
         (true, false) => "the candidate and the plugin",
-        (false, true) => "the plugin and the history the check reads",
-        (false, false) => "the plugin",
+        (false, true) => "the candidate's absent blobs, the plugin and the history the check reads",
+        (false, false) => "the candidate's absent blobs and the plugin",
     };
     match made {
         Ok(Err(why)) => Ok(Some(Judged::without_units(
