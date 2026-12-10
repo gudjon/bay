@@ -4,6 +4,8 @@
 
 - A check on a view now first fetches the candidate's blobs its store lacks, as a made tree does.
 - Before, a blob that another runner's merge wrote made the check an infrastructure failure.
+- A runner now deletes a landed claim and its claim left on the remote after their chain moved.
+- Before, they stayed there for good once an origin's sweep had taken them back.
 
 ## 0.7.96
 
@@ -23,8 +25,6 @@
 - An origin's sweep no longer takes back a ref that its tail has just deleted or moved.
 - Before, GitHub listed old values for some seconds, so compacted refs came back and moved refs became strays.
 - A compacted ref that GitHub lists again at its recorded target is deleted there.
-- A runner now deletes a landed claim and its claim left on the remote after their chain moved.
-- Before, they stayed there for good once an origin's sweep had taken them back.
 - The README now describes bay as it runs today, and asks Windows developers to help finish the port.
 
 ## 0.7.95
