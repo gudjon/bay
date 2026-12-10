@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.96
+
+- A runner now moves an abandoned change's claim into its shard, then its chain on a later pass.
+- Before, only a merged change's claim moved, so the claims of abandoned changes stayed on the remote.
+- A runner also moves the claims that earlier runners left behind, once their chains are in their shards.
+- A runner that read an abandoned change only after its cut fetches the claim's commit, so the claim still moves.
+- The remote's hook takes such a move only when the change was abandoned and retention cut it.
+- A start no longer fails when a compacted claim's landed claim and commit are both gone.
+- Inside its compaction hold, a runner now pushes only a full batch of its own shards.
+- Checks now run at the lowest CPU priority, and in the idle disk class where the box has ionice.
+- On an idle box a check runs as fast as before.
+- The README now describes bay as it runs today, and asks Windows developers to help finish the port.
+
 ## 0.7.95
 
 - A runner whose file an update replaced before it first looked now moves to the new release.
