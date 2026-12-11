@@ -324,12 +324,9 @@ pub fn copy_too_old(rows: &[Value]) -> bool {
         .any(|row| row["readable"] == true && row["stale"].is_null())
 }
 
-/// Whether runner row `row` serves `environment`: it declares it, or declares none.
+/// Whether runner row `row` serves `environment` ([`crate::presence::environments_serve`]).
 fn serves(row: &Value, environment: &str) -> bool {
-    row["environments"]["source"] == "default"
-        || row["environments"]["declared"]
-            .as_array()
-            .is_some_and(|declared| declared.iter().any(|served| served == environment))
+    crate::presence::environments_serve(&row["environments"], environment)
 }
 
 /// `by_actor` of [`flow`]: each actor's live changes, in name order, beside the WIP limit of the

@@ -10512,7 +10512,10 @@ fn run_policy(
     // A fleet finding, 2026-11-22: a batch's culprit, refused on the bisection's carried record,
     // held the head of the line 19 minutes while the checks after it ran.
     let known = known_failures(policy, &reused, &changed, (commit, &base_tree));
-    let missing = check::unserved(policy, &changed, &finished, &check::Served::read(git));
+    // G1139: a box that declares nothing serves no environment where a check names a variable
+    // it does not set.
+    let served = check::Served::read(git).for_policy(policy);
+    let missing = check::unserved(policy, &changed, &finished, &served);
     if !missing.is_empty() && known.is_empty() {
         return Ok(("unknown", Some(unavailable(ctx, op_id, &missing, None))));
     }
@@ -11401,7 +11404,10 @@ fn served_elsewhere(
     if let Some(at_trunk) = policies.first_mut() {
         *at_trunk = at_trunk.judging_red(&ctx.red_ids());
     }
-    let served = check::Served::read(git);
+    // G1139: under the policies that judge it.
+    let served = policies
+        .iter()
+        .fold(check::Served::read(git), check::Served::for_policy);
     let Ok(base) = git.run(&["merge-base", trunk, revision]) else {
         return Ok(None);
     };
@@ -11558,7 +11564,14 @@ fn waits_for_worker(ctx: &Ctx, op_id: &str, revision: &str, trunk: &str) -> Opti
         }
         return Some(waiting);
     };
-    let served = check::Served::read(&ctx.repo.git);
+    // G1139: under the policies that judge the change.
+    let served = judging_policies(&ctx.repo.git, revision, trunk)
+        .unwrap_or_default()
+        .iter()
+        .fold(
+            check::Served::read(&ctx.repo.git),
+            check::Served::for_policy,
+        );
     // G431 (a fleet finding, 2026-10-28): a wait recorded under an older policy named an
     // environment the policy at trunk no longer requires of this change, and every runner that
     // did not serve it passed the change over for hours. Only an environment still required

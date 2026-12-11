@@ -1461,11 +1461,16 @@ fn custody_row(git: &Git, config: &Config, info: Option<&RepoInfo>, report: &mut
 /// executor (G63) a declaration that names none is red with `CHECK_UNAVAILABLE`: it would run no
 /// check. An agent view only reports it.
 fn environments_row(git: &Git, config: &Config, executor: bool, report: &mut Report) {
-    let served = crate::check::Served::read(git);
     let trunk = format!("refs/remotes/{}/{}", config.remote(), config.trunk());
-    let mut needed: Vec<String> = crate::policy::load_at(git, &trunk)
-        .ok()
-        .flatten()
+    let policy = crate::policy::load_at(git, &trunk).ok().flatten();
+    // G1139: a box that declares nothing serves no environment where a check names a variable
+    // this process does not set.
+    let served = policy.iter().fold(
+        crate::check::Served::read(git),
+        crate::check::Served::for_policy,
+    );
+    let mut needed: Vec<String> = policy
+        .as_ref()
         .map(|policy| {
             policy
                 .checks
@@ -1478,17 +1483,29 @@ fn environments_row(git: &Git, config: &Config, executor: bool, report: &mut Rep
     needed.sort();
     needed.dedup();
     let listed: Vec<String> = match &served {
-        crate::check::Served::Every => needed.clone(),
+        crate::check::Served::Every { .. } => needed
+            .iter()
+            .filter(|environment| served.serves(environment))
+            .cloned()
+            .collect(),
         crate::check::Served::Declared(declared) => declared.clone(),
     };
     let none = matches!(&served, crate::check::Served::Declared(declared) if declared.is_empty());
     let mut row = json!({"name": "environments", "declared": served.declared(),
         "source": served.source(), "serves": listed, "required": executor,
         "state": if !executor { "informational" } else if none { "red" } else { "green" }});
-    if served == crate::check::Served::Every {
+    if matches!(served, crate::check::Served::Every { .. }) {
         row["note"] = json!(format!(
             "{} is not set: this box serves every environment; declare one value per environment to serve only those",
             crate::check::ENVIRONMENT_KEY
+        ));
+    }
+    if !served.lacking().is_empty() {
+        row["lacking"] = json!(served.lacking());
+        row["note"] = json!(format!(
+            "{} is not set: this box serves every environment but {}, where a check names a variable this process does not set; declare one value per environment to serve only those",
+            crate::check::ENVIRONMENT_KEY,
+            served.lacking().join(", ")
         ));
     }
     // G974: the environments this box says no other machine can serve.

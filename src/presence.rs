@@ -272,7 +272,21 @@ impl Beat {
     /// G1030: `stale_after_s` is the bar [`age`] applies to this record under this runner's
     /// config. bay's own readers judge by their own config; a reader outside bay reads the field.
     fn record(&self, repo: &Repo, keys: &Keys, holding: Option<&str>, queue_depth: usize) -> Value {
-        let served = crate::check::Served::read(&repo.git);
+        // G1139: under the policy at trunk, so a reader leaves this runner no environment it
+        // cannot set up.
+        let trunk = format!(
+            "refs/remotes/{}/{}",
+            repo.config.remote(),
+            repo.config.trunk()
+        );
+        let served = crate::policy::load_at(&repo.git, &trunk)
+            .ok()
+            .flatten()
+            .iter()
+            .fold(
+                crate::check::Served::read(&repo.git),
+                crate::check::Served::for_policy,
+            );
         let mut record = json!({
             "schema": PRESENCE_SCHEMA,
             "executor": keys.executor_name,
@@ -291,6 +305,9 @@ impl Beat {
             "queue_depth": queue_depth,
             "posting": self.pieces(),
         });
+        if !served.lacking().is_empty() {
+            record["environments"]["lacking"] = json!(served.lacking());
+        }
         record["stale_after_s"] = json!(stale_after_s(
             &record,
             repo.config.takeover().as_secs(),
@@ -473,14 +490,22 @@ pub fn serving_until(git: &Git, me: &str, environments: &[String]) -> Option<u64
         .max()
 }
 
-/// Whether presence `record` serves `environment`: it declares it, or declares none and so serves
-/// every one.
+/// Whether presence `record` serves `environment` ([`environments_serve`]).
 #[must_use]
 pub fn serves(record: &Value, environment: &str) -> bool {
-    record["environments"]["source"] == "default"
-        || record["environments"]["declared"]
+    environments_serve(&record["environments"], environment)
+}
+
+/// Whether a presence's `environments` serve `environment`: they declare it, or declare none
+/// and so serve every one but those the runner named `lacking` (G1139).
+#[must_use]
+pub fn environments_serve(environments: &Value, environment: &str) -> bool {
+    let named = |key: &str| {
+        environments[key]
             .as_array()
             .is_some_and(|all| all.iter().any(|it| it == environment))
+    };
+    (environments["source"] == "default" && !named("lacking")) || named("declared")
 }
 
 /// G822: every presence this store holds that reads live now by [`serving_until`]'s strict rule,
@@ -945,12 +970,7 @@ pub fn single_machine_environments(repo: &Repo, queued: usize, trunk: &str) -> O
     if machines.len() < 2 {
         return None;
     }
-    let serves = |environments: &Value, environment: &str| {
-        environments["source"] == "default"
-            || environments["declared"]
-                .as_array()
-                .is_some_and(|declared| declared.iter().any(|served| served == environment))
-    };
+    let serves = environments_serve;
     let single_here = |environments: &Value, environment: &str| {
         environments["single_machine"]
             .as_array()

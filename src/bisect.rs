@@ -313,7 +313,8 @@ fn post_checks<'a>(
 pub(crate) fn serves_post_work(git: &Git, commit: &str) -> bool {
     match crate::policy::load_at(git, commit) {
         Ok(Some(policy)) => {
-            serves_a_post_check(&policy, &check::Served::read(git), &BTreeSet::new())
+            let served = check::Served::read(git).for_policy(&policy);
+            serves_a_post_check(&policy, &served, &BTreeSet::new())
         }
         Ok(None) | Err(_) => false,
     }
@@ -342,7 +343,9 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
     let Some(policy) = crate::policy::load_at(git, &base).map_err(String::from)? else {
         return Ok((Vec::new(), Vec::new()));
     };
-    let served = check::Served::read(git);
+    // G1139: a box that declares nothing serves no environment where a check names a variable
+    // it does not set.
+    let served = check::Served::read(git).for_policy(&policy);
     // BACKLOG 113 (a fleet finding, 2026-10-28: runners that serve no post check's environment
     // spent 140-166 s of every pass here, fetching evidence and judging main in full, and a new
     // change waited for that pass to end before any runner visited it): a box that can run none
@@ -1382,7 +1385,7 @@ fn warm(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
     let Some(policy) = crate::policy::load_at(git, &tip).map_err(String::from)? else {
         return Ok((Vec::new(), Vec::new()));
     };
-    let served = check::Served::read(git);
+    let served = check::Served::read(git).for_policy(&policy);
     let warmed = |entry: &&crate::policy::CheckEntry| {
         entry.stage == crate::policy::Stage::Pre
             && entry.footprint == crate::policy::FootprintMode::Observed
@@ -1445,7 +1448,6 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
     }
     let git = &repo.git;
     let trunk = fresh.tip(repo)?;
-    let served = check::Served::read(git);
     // BACKLOG 113: a box that can run none of the policy's post checks finds no culprit, so it
     // judges nothing for them.
     let policy = match crate::policy::load_at(git, &trunk) {
@@ -1456,6 +1458,7 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
         }
         Err(crate::policy::LoadError::Git(why)) => return Err(why),
     };
+    let served = check::Served::read(git).for_policy(&policy);
     if !serves_a_post_check(&policy, &served, taken) {
         return Ok((Vec::new(), Vec::new()));
     }
