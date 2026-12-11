@@ -24,6 +24,48 @@ use crate::result::GIT_NETWORK_TIMEOUT;
 /// How long an origin keeps an answer whose request is gone, unless [`KEEP_KEY`] says: a week.
 const KEEP_S: u64 = 604_800;
 
+/// G1121 (a fleet origin, 2026-12-11 from 02:32Z: the hosted remote answered no push of 103
+/// answers or more within [`GIT_NETWORK_TIMEOUT`] and refused smaller ones whole, naming only
+/// their first answers, so no answer went, and each round waited out the push before its tail
+/// went again): the most answers one push sends.
+const ANSWER_BATCH: usize = 16;
+/// G1121: the most time one pass gives its pushes of answers. The answers left go the next pass.
+const ANSWER_TIME: Duration = GIT_NETWORK_TIMEOUT;
+
+/// G1121: the time one pass has for its pushes of answers.
+struct Clock {
+    /// When the pass began: an answer the hosted remote refused waits from then.
+    now: Instant,
+    /// When the pass's pushes of answers end.
+    until: Instant,
+    /// The least time a push of answers is given, a sixth of the pass's: with less left, the pass
+    /// sends no more.
+    least: Duration,
+}
+
+impl Clock {
+    /// The clock of the pass that began at `now`. A test build takes its time from
+    /// `BAY_TEST_RELAY_ANSWER_S`.
+    fn new(now: Instant) -> Self {
+        let time = std::env::var("BAY_TEST_RELAY_ANSWER_S")
+            .ok()
+            .filter(|_| crate::version::TEST_HOOKS)
+            .and_then(|seconds| seconds.parse().ok())
+            .map_or(ANSWER_TIME, Duration::from_secs);
+        Self {
+            now,
+            until: Instant::now() + time,
+            least: time / 6,
+        }
+    }
+
+    /// The time the next push of answers may take: none when too little is left.
+    fn left(&self) -> Option<Duration> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        (left >= self.least).then_some(left)
+    }
+}
+
 /// G1120: the answers the hosted remote refused, each with when it may go again and how long it
 /// waited last. An origin's serve keeps them from one round to the next.
 #[derive(Debug, Default)]
@@ -77,6 +119,8 @@ pub(super) struct Relayed {
     waiting: usize,
     /// G1120: pushes of answers made by halving a push the hosted remote refused whole.
     split: usize,
+    /// G1121: answers the pass had no time left to send: they go the next pass.
+    unsent: usize,
 }
 
 impl Relayed {
@@ -96,6 +140,7 @@ impl Relayed {
             "declined": self.declined,
             "waiting": self.waiting,
             "split": self.split,
+            "unsent": self.unsent,
         })
     }
 }
@@ -294,11 +339,18 @@ pub(super) fn answer(
             }
         }
     }
-    // An answer the hosted remote refused before goes in a push of its own, so it keeps back no
-    // fresh answer.
-    for sends in [fresh, again] {
-        send_answers(git, url, &sends, &mut hosted, declined, relayed, now)?;
-    }
+    // G1121: fresh answers go in pushes of at most ANSWER_BATCH, so the hosted remote answers each
+    // in time; an answer it refused before goes in a push of its own, so it keeps back no other.
+    let batches: Vec<&[Update]> = fresh.chunks(ANSWER_BATCH).chain(again.chunks(1)).collect();
+    send_answers(
+        git,
+        url,
+        batches,
+        &Clock::new(now),
+        &mut hosted,
+        declined,
+        relayed,
+    );
     declined.0.retain(|name, _| {
         answers
             .get(name)
@@ -353,30 +405,44 @@ pub(super) fn answer(
 }
 
 /// G1120 (a fleet origin, 2026-12-11 from 00:15Z: the hosted remote refused whole each push of
-/// the ready answers, for two answers its push rules refused, so it took none, and each machine
-/// that wrote through the relay read UNKNOWN though the origin took its writes): sends `sends` to
-/// the hosted remote at `url`. A push it refuses whole goes again in halves while the pass has
-/// pushes left, as the tail's does (G1115). Each answer it takes goes into `hosted`; each it
-/// refuses, but for a ref that moved there, into `declined`.
-///
-/// # Errors
-///
-/// The hosted remote did not answer.
+/// the ready answers, so it took none, and each machine that wrote through the relay read
+/// UNKNOWN though the origin took its writes): sends each of `batches` to the hosted remote at
+/// `url`, in order, while `clock` leaves time; the answers left go the next pass. A push it
+/// refuses whole goes again in halves while the pass has pushes left, as the tail's does (G1115).
+/// Each answer it takes goes into `hosted`; each it refuses, but for a ref that moved there, into
+/// `declined`. G1121: a push it does not answer in time ends the pass's pushes, and each of its
+/// answers waits as one it refused.
 fn send_answers(
     git: &Git,
     url: &str,
-    sends: &[Update],
+    mut batches: Vec<&[Update]>,
+    clock: &Clock,
     hosted: &mut BTreeMap<String, String>,
     declined: &mut Declined,
     relayed: &mut Relayed,
-    now: Instant,
-) -> Result<(), String> {
-    let mut batches: Vec<&[Update]> = Vec::new();
-    if !sends.is_empty() {
-        batches.push(sends);
-    }
+) {
+    // The first batch is at the end, so it pops first.
+    batches.reverse();
     while let Some(batch) = batches.pop() {
-        let pushed = push(git, url, batch, false, GIT_NETWORK_TIMEOUT)?;
+        let Some(within) = clock.left() else {
+            relayed.unsent += batch.len() + batches.iter().copied().flatten().count();
+            return;
+        };
+        let pushed = match push(git, url, batch, false, within) {
+            Ok(pushed) => pushed,
+            Err(why) => {
+                crate::stderr_line!(
+                    "bay origin: the hosted remote did not answer a push of {} answers: {why}",
+                    batch.len()
+                );
+                for send in batch {
+                    declined.refuse(&send.name, batch.len() == 1, clock.now);
+                }
+                relayed.declined += batch.len();
+                relayed.unsent += batches.iter().copied().flatten().count();
+                return;
+            }
+        };
         if batch.len() > 1 && relayed.split + 2 <= SPLIT_PUSHES && refused_whole(batch, &pushed) {
             let (first, second) = batch.split_at(batch.len() / 2);
             batches.extend([second, first]);
@@ -392,7 +458,7 @@ fn send_answers(
         }
         for (name, why) in &pushed.rejected {
             if !crate::git::ref_moved(why) {
-                declined.refuse(name, batch.len() == 1, now);
+                declined.refuse(name, batch.len() == 1, clock.now);
                 relayed.declined += 1;
             }
         }
@@ -403,7 +469,6 @@ fn send_answers(
             );
         }
     }
-    Ok(())
 }
 
 /// Whether the answer `answer` may go to the hosted remote: a refusal goes at once, as does any

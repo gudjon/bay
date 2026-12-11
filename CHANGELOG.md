@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.99
+
+- An origin now sends at most 16 relay answers a push, and gives them at most three minutes a pass.
+- Answers left when that time runs out go the next pass.
+- Before, GitHub took no push of about a hundred answers, and each pass waited three minutes for it.
+- A push of answers GitHub does not answer in time now makes those answers wait, as refused ones do.
+- An answer GitHub refused before now goes in a push of its own.
+- 0.7.98 said two answers kept back every answer: GitHub names only the first answers of a push it refuses.
+
 ## 0.7.98
 
 - An origin now splits a push of relay answers that the hosted remote refuses whole, as its tail does.

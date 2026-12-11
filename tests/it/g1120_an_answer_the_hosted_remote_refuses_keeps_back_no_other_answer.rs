@@ -1,6 +1,6 @@
 //! G1120 (a fleet origin, 2026-12-11 from 00:15Z: the hosted remote refused whole each push of
-//! the ready answers, for two answers its push rules refused, so it took no answer, and each
-//! machine that wrote through the relay read UNKNOWN though the origin took its writes). A push of
+//! the ready answers, so it took no answer, and each machine that wrote through the relay read
+//! UNKNOWN though the origin took its writes). A push of
 //! answers the hosted remote refuses whole goes again in halves, so an answer it cannot take keeps
 //! back no other answer.
 //!
@@ -26,8 +26,7 @@ fn an_answer_the_hosted_remote_refuses_keeps_back_no_other_answer() {
     let (hosted, origin, repo) = fleet(&test_box);
     let trunk = value(&test_box, &origin, "refs/heads/main").unwrap();
 
-    // The hosted remote declines each push that holds an answer to one machine, as GitHub's push
-    // rules refused each push that held one of two answers.
+    // The hosted remote declines each push that holds an answer to one machine.
     let hook = hosted.join("hooks/pre-receive");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
     std::fs::write(
