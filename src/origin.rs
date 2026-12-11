@@ -583,14 +583,20 @@ impl Pushed {
     /// G929 (a fleet measurement, 2026-11-27: of 16 refused landing pushes in 12 h, the runner's
     /// journal named the cause of none past "pre-receive hook declined", since the origin kept
     /// only each ref's summary): keeps up to three distinct `remote:` lines of `err`, the push's
-    /// stderr, each cut to 160 characters.
+    /// stderr, each cut to 160 characters. G1120 (a fleet origin, 2026-12-11: the hosted remote
+    /// said its rule refused each of several refs, in two lines for each ref, so the three lines
+    /// kept named refs and none named the rule): a line that differs from one kept only in the
+    /// refs it names is not kept.
     fn heard(mut self, err: &str) -> Self {
+        let mut kept: Vec<String> = self.said.iter().map(String::as_str).map(ref_free).collect();
         for line in err.lines() {
             let Some(said) = line.trim().strip_prefix("remote:") else {
                 continue;
             };
             let said: String = said.trim().chars().take(160).collect();
-            if !said.is_empty() && !self.said.contains(&said) && self.said.len() < 3 {
+            let form = ref_free(&said);
+            if !said.is_empty() && !kept.contains(&form) && self.said.len() < 3 {
+                kept.push(form);
                 self.said.push(said);
             }
         }
@@ -629,6 +635,21 @@ impl Pushed {
             format!("it said: {}; {}", said.join(" / "), shown.join(", "))
         }
     }
+}
+
+/// G1120: `line` with each word that names a ref, as `refs/` or, in a URL, `refs%2F` does, as
+/// `<ref>`.
+fn ref_free(line: &str) -> String {
+    line.split(' ')
+        .map(|word| {
+            if word.contains("refs/") || word.contains("refs%2F") {
+                "<ref>"
+            } else {
+                word
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Whether `why`, a refused ref's summary, says it was refused for another ref's refusal.
@@ -2099,6 +2120,8 @@ struct Due {
     relay_mark: Option<bool>,
     /// G1073: when the relay pass last ran.
     relay: Option<Instant>,
+    /// G1120: the answers the hosted remote refused, each waiting before it goes again.
+    declined: relayed::Declined,
 }
 
 fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
@@ -2223,7 +2246,15 @@ fn serve_round(
         tail.pass(git, path, &upstream.url, mirrored, sweep)
     });
     if let Some(mut applied) = relaying {
-        if let Err(why) = relayed::answer(git, path, &upstream.url, mode, &trunk, &mut applied) {
+        if let Err(why) = relayed::answer(
+            git,
+            path,
+            &upstream.url,
+            mode,
+            &trunk,
+            &mut due.declined,
+            &mut applied,
+        ) {
             crate::stderr_line!("bay origin: the relay answered not every request: {why}");
         }
         pass.relay = Some(applied);
@@ -2323,6 +2354,21 @@ mod tests {
         assert_eq!(
             pushed.refusals(),
             "it said: fatal: did not receive expected object def; refs/heads/main [remote rejected] (missing necessary objects), refs/bay/changes/a [remote rejected] (failed)"
+        );
+    }
+
+    #[test]
+    fn the_words_kept_of_a_refusal_name_the_rule_once_and_not_each_ref_it_refused() {
+        let out = "!\tabc:refs/bay-relay-done/a/1\t[remote rejected] (pre-receive hook declined)\n!\tdef:refs/bay-relay-done/b/2\t[remote rejected] (pre-receive hook declined)\n";
+        let err = "remote: error: GH013: Repository rule violations found for refs/bay-relay-done/a/1.\nremote: Review all repository rules at https://example.test/rules?ref=refs%2Fbay-relay-done%2Fa%2F1\nremote: error: GH013: Repository rule violations found for refs/bay-relay-done/b/2.\nremote: Review all repository rules at https://example.test/rules?ref=refs%2Fbay-relay-done%2Fb%2F2\nremote: \nremote: - Cannot push this file path.\n";
+        let pushed = Pushed::read(out).heard(err);
+        assert_eq!(
+            pushed.said,
+            [
+                "error: GH013: Repository rule violations found for refs/bay-relay-done/a/1.",
+                "Review all repository rules at https://example.test/rules?ref=refs%2Fbay-relay-done%2Fa%2F1",
+                "- Cannot push this file path.",
+            ]
         );
     }
 

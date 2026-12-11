@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.98
+
+- An origin now splits a push of relay answers that the hosted remote refuses whole, as its tail does.
+- Before, two answers GitHub refused kept back every answer, so each push through the relay read UNKNOWN.
+- An answer refused alone waits ten minutes, then twice as long each time, up to a day.
+- The words kept of a refusal now include the rule's own line, not one line for each refused ref.
+
 ## 0.7.97
 
 - A check on a view now first fetches the candidate's blobs its store lacks, as a made tree does.

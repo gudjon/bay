@@ -5,21 +5,54 @@
 //! holds what the request wrote. A request is applied once: the origin holds its answer from the
 //! push that applied it, and a request whose answer it holds is never applied again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::{
-    Mode, TAIL_STATE, Update, absent, held, mark_commit, push, read_state, seconds, send, tailed,
+    Mode, REFUSED_BACKOFF, SPLIT_PUSHES, TAIL_STATE, Update, absent, held, mark_commit, push,
+    read_state, refused_whole, seconds, send, tailed,
 };
 use crate::git::Git;
 use crate::names;
+use crate::relay::client::PENDING_FOR;
 use crate::relay::{Answer, KEEP_KEY, Request};
 use crate::result::GIT_NETWORK_TIMEOUT;
 
 /// How long an origin keeps an answer whose request is gone, unless [`KEEP_KEY`] says: a week.
 const KEEP_S: u64 = 604_800;
+
+/// G1120: the answers the hosted remote refused, each with when it may go again and how long it
+/// waited last. An origin's serve keeps them from one round to the next.
+#[derive(Debug, Default)]
+pub(super) struct Declined(HashMap<String, (Instant, Duration)>);
+
+impl Declined {
+    /// Whether the answer `name` waits out a refusal at `now`.
+    fn waits(&self, name: &str, now: Instant) -> bool {
+        self.0.get(name).is_some_and(|(until, _)| *until > now)
+    }
+
+    /// Whether the hosted remote refused the answer `name` before.
+    fn before(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
+    /// Notes that the hosted remote refused the answer `name` at `now`. Refused in a push of its
+    /// own, it waits twice as long as it waited last, from [`REFUSED_BACKOFF`] up to
+    /// [`PENDING_FOR`], the time a machine waits on its request; refused with other answers, it
+    /// waits as long as it waited last, since another answer may be the one refused.
+    fn refuse(&mut self, name: &str, alone: bool, now: Instant) {
+        let wait = match self.0.get(name) {
+            Some((_, last)) if alone => last.saturating_mul(2).min(PENDING_FOR),
+            Some((_, last)) => *last,
+            None => REFUSED_BACKOFF,
+        };
+        self.0.insert(name.to_owned(), (now + wait, wait));
+    }
+}
 
 /// What one relay pass did.
 #[derive(Clone, Copy, Debug, Default)]
@@ -38,11 +71,17 @@ pub(super) struct Relayed {
     deleted: usize,
     /// Answers removed past [`KEEP_KEY`] once their request was gone.
     expired: usize,
+    /// G1120: answers the hosted remote refused.
+    declined: usize,
+    /// G1120: answers that wait out an earlier refusal.
+    waiting: usize,
+    /// G1120: pushes of answers made by halving a push the hosted remote refused whole.
+    split: usize,
 }
 
 impl Relayed {
     pub(super) fn quiet(self) -> bool {
-        self.requests + self.answered + self.deleted + self.expired == 0
+        self.requests + self.answered + self.deleted + self.expired + self.declined == 0
     }
 
     pub(super) fn detail(self) -> Value {
@@ -54,6 +93,9 @@ impl Relayed {
             "answered": self.answered,
             "deleted": self.deleted,
             "expired": self.expired,
+            "declined": self.declined,
+            "waiting": self.waiting,
+            "split": self.split,
         })
     }
 }
@@ -216,6 +258,7 @@ pub(super) fn answer(
     url: &str,
     mode: Mode,
     trunk: &str,
+    declined: &mut Declined,
     relayed: &mut Relayed,
 ) -> Result<(), String> {
     let answers = dated(git)?;
@@ -227,32 +270,40 @@ pub(super) fn answer(
         })
         .collect();
     let state = read_state(&dir.join(TAIL_STATE));
-    let mut sends = Vec::new();
+    let now = Instant::now();
+    let mut fresh = Vec::new();
+    let mut again = Vec::new();
     for (name, (value, _)) in &answers {
-        if hosted.get(name) != Some(value) && ready(git, value, mode, trunk, state.as_ref())? {
-            sends.push(Update {
+        if hosted.get(name) == Some(value) {
+            continue;
+        }
+        if declined.waits(name, now) {
+            relayed.waiting += 1;
+            continue;
+        }
+        if ready(git, value, mode, trunk, state.as_ref())? {
+            let send = Update {
                 name: name.clone(),
                 old: hosted.get(name).cloned().unwrap_or_default(),
                 new: value.clone(),
-            });
+            };
+            if declined.before(name) {
+                again.push(send);
+            } else {
+                fresh.push(send);
+            }
         }
     }
-    if !sends.is_empty() {
-        let pushed = push(git, url, &sends, false, GIT_NETWORK_TIMEOUT)?;
-        for send in sends
-            .iter()
-            .filter(|send| pushed.taken.contains(&send.name))
-        {
-            hosted.insert(send.name.clone(), send.new.clone());
-            relayed.answered += 1;
-        }
-        if !pushed.rejected.is_empty() {
-            crate::stderr_line!(
-                "bay origin: the hosted remote did not take every answer: {}",
-                pushed.refusals()
-            );
-        }
+    // An answer the hosted remote refused before goes in a push of its own, so it keeps back no
+    // fresh answer.
+    for sends in [fresh, again] {
+        send_answers(git, url, &sends, &mut hosted, declined, relayed, now)?;
     }
+    declined.0.retain(|name, _| {
+        answers
+            .get(name)
+            .is_some_and(|(value, _)| hosted.get(name) != Some(value))
+    });
     let requests = held(git, &[names::RELAY])?;
     let mut deletes: Vec<Update> = requests
         .iter()
@@ -297,6 +348,60 @@ pub(super) fn answer(
         git.run(&["update-ref", "-d", name, value])
             .map_err(|error| error.message())?;
         relayed.expired += 1;
+    }
+    Ok(())
+}
+
+/// G1120 (a fleet origin, 2026-12-11 from 00:15Z: the hosted remote refused whole each push of
+/// the ready answers, for two answers its push rules refused, so it took none, and each machine
+/// that wrote through the relay read UNKNOWN though the origin took its writes): sends `sends` to
+/// the hosted remote at `url`. A push it refuses whole goes again in halves while the pass has
+/// pushes left, as the tail's does (G1115). Each answer it takes goes into `hosted`; each it
+/// refuses, but for a ref that moved there, into `declined`.
+///
+/// # Errors
+///
+/// The hosted remote did not answer.
+fn send_answers(
+    git: &Git,
+    url: &str,
+    sends: &[Update],
+    hosted: &mut BTreeMap<String, String>,
+    declined: &mut Declined,
+    relayed: &mut Relayed,
+    now: Instant,
+) -> Result<(), String> {
+    let mut batches: Vec<&[Update]> = Vec::new();
+    if !sends.is_empty() {
+        batches.push(sends);
+    }
+    while let Some(batch) = batches.pop() {
+        let pushed = push(git, url, batch, false, GIT_NETWORK_TIMEOUT)?;
+        if batch.len() > 1 && relayed.split + 2 <= SPLIT_PUSHES && refused_whole(batch, &pushed) {
+            let (first, second) = batch.split_at(batch.len() / 2);
+            batches.extend([second, first]);
+            relayed.split += 2;
+            continue;
+        }
+        for send in batch
+            .iter()
+            .filter(|send| pushed.taken.contains(&send.name))
+        {
+            hosted.insert(send.name.clone(), send.new.clone());
+            relayed.answered += 1;
+        }
+        for (name, why) in &pushed.rejected {
+            if !crate::git::ref_moved(why) {
+                declined.refuse(name, batch.len() == 1, now);
+                relayed.declined += 1;
+            }
+        }
+        if !pushed.rejected.is_empty() {
+            crate::stderr_line!(
+                "bay origin: the hosted remote did not take every answer: {}",
+                pushed.refusals()
+            );
+        }
     }
     Ok(())
 }
@@ -417,7 +522,32 @@ fn request_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{answer_name, request_name};
+    use std::time::{Duration, Instant};
+
+    use super::{Declined, PENDING_FOR, REFUSED_BACKOFF, answer_name, request_name};
+
+    #[test]
+    fn an_answer_refused_alone_waits_twice_as_long_each_time_up_to_a_day() {
+        let mut declined = Declined::default();
+        let now = Instant::now();
+        let name = "refs/bay-relay-done/laptop-a/0123abcd";
+        assert!(!declined.before(name));
+        declined.refuse(name, true, now);
+        assert!(declined.before(name));
+        assert!(declined.waits(name, now));
+        assert!(!declined.waits(name, now + REFUSED_BACKOFF));
+        declined.refuse(name, true, now);
+        assert!(declined.waits(name, now + REFUSED_BACKOFF));
+        assert!(!declined.waits(name, now + REFUSED_BACKOFF * 2));
+        // Refused with other answers, it waits as long as it waited last.
+        declined.refuse(name, false, now);
+        assert!(!declined.waits(name, now + REFUSED_BACKOFF * 2));
+        for _ in 0..12 {
+            declined.refuse(name, true, now);
+        }
+        assert!(declined.waits(name, now + PENDING_FOR - Duration::from_secs(1)));
+        assert!(!declined.waits(name, now + PENDING_FOR));
+    }
 
     #[test]
     fn a_request_and_its_answer_name_each_other() {

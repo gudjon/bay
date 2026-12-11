@@ -17,7 +17,7 @@ use crate::git::{Git, GitError, Route};
 use crate::names;
 
 /// How long a pending request is kept for the same push to wait on: a day.
-const PENDING_FOR: Duration = Duration::from_hours(24);
+pub(crate) const PENDING_FOR: Duration = Duration::from_hours(24);
 /// The first wait between two reads of the answer; each wait doubles, up to [`LONGEST_WAIT`].
 const FIRST_WAIT: Duration = Duration::from_millis(250);
 /// The longest wait between two reads of the answer.

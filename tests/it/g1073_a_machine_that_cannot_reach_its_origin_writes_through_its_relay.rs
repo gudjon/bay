@@ -48,7 +48,7 @@ fn request_of(
 }
 
 /// [`request_of`] for `writes`, each (name, old, new) with an empty id for no ref.
-fn request(
+pub fn request(
     test_box: &TestBox,
     repo: &Path,
     hosted: &Path,
@@ -72,7 +72,7 @@ fn request(
 
 /// What the answer in `bare` to the request `id` from `machine` says, `None` while it has
 /// none. An answer's first parent is its request.
-fn answer(test_box: &TestBox, bare: &Path, machine: &str, id: &str) -> Option<Value> {
+pub fn answer(test_box: &TestBox, bare: &Path, machine: &str, id: &str) -> Option<Value> {
     let at = value(
         test_box,
         bare,
