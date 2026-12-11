@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.106
+
+- `[red] never_undo = ["<check id>", …]` in `.bay/config.toml` names checks whose red no runner undoes.
+- Such a red is still told to its culprit's session, and its `bay status` row names no undo.
+- A post check can now set `holds = false`: while it is red, it holds no change on its paths.
+- Its red is told to its owner, and `bay status` shows it with `holds: false` and a sentence.
+- No runner undoes its culprit; a runner still runs it on each new tip, so a fix clears it.
+- `bay abandon <change> --adopt --why <reason>` now gives up a change another actor left, in one step.
+- It makes no view, and the change's actor limit does not refuse it; the result names the actor before.
+- `[runner] abandon_idle_days = N` has a runner give up each change never submitted and idle for N days.
+- Idle means no new work and no heartbeat of its actor; the record names the runner and why.
+- A runner looks once an hour and gives up at most 5 changes a pass; N is 1 to 365.
+- A run on the base that stops because main moved now keeps no record, and the change is built again.
+- Before, its `unknown` answer refused the change `CHECK_UNKNOWN`, and its author had to send it again.
+
 ## 0.7.105
 
 - A machine can now refuse every program a repository names: `git config --global bay.repoPrograms none`.
