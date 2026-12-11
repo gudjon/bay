@@ -204,7 +204,7 @@ impl SignedBy {
 
 /// G1135: a talk's standing answer as bay judges it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Answer {
+pub struct AnswerVerdict {
     /// The answer's `value`, as it was written.
     pub value: Value,
     /// The name the answer gives (`actor.name`), as it was written.
@@ -216,7 +216,7 @@ pub struct Answer {
     pub signer: Option<SignedBy>,
 }
 
-impl Answer {
+impl AnswerVerdict {
     /// The answer as `bay talk --show` gives it: `value`, `by`, `verified` and `signer`.
     #[must_use]
     pub fn to_json(&self) -> Value {
@@ -235,9 +235,9 @@ impl Answer {
 /// its own actor may be answered by any session of that actor. `trust` `None`: no talk can be
 /// judged here, and the answer does not count. `None` with no answer.
 #[must_use]
-pub fn answer_verdict(git: &Git, trust: Option<&Trust>, talk: &Talk) -> Option<Answer> {
+pub fn answer_verdict(git: &Git, trust: Option<&Trust>, talk: &Talk) -> Option<AnswerVerdict> {
     let (commit, entry) = talk.standing_answer(git).ok()??;
-    let mut answer = Answer {
+    let mut answer = AnswerVerdict {
         value: entry["value"].clone(),
         by: entry["actor"]["name"].clone(),
         verified: false,
