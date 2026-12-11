@@ -1257,6 +1257,9 @@ fn pass(
     // ago, where no start may come to free them.
     if idle {
         ran.extend(free_views(repo));
+        // G1143: and, with `[runner] abandon_idle_days`, gives up the changes never submitted
+        // whose actors left them.
+        ran.extend(crate::idle_abandon::sweep(repo, &chains));
     }
     ran.extend(recovered.take());
     // BACKLOG 280: a box at or above a check-start load limit starts no post piece.

@@ -46,7 +46,9 @@ What you do decides the speed for every agent:
   so in place, keeping its id: `bay start <change> --fixes <check|change>`.
 - **Give up dead work.** `bay abandon <change> --why <reason>`: a runner frees its place at its next pass.
   Work whose actor is gone: `bay start <change> --adopt` (at once when it was idle past the takeover window),
-  then merge or abandon it.
+  then merge it, or give it up in one step: `bay abandon <change> --adopt --why <reason>`. With
+  `[runner] abandon_idle_days = 14` in `.bay/config.toml`, a runner gives up each change never submitted, with no
+  new revision and no heartbeat of its actor for 14 days.
 - **Name `--input` only when the work relies on that version**; such a change is checked on its own.
 - **Move a tree in three changes.** A check runs as main has it, so first merge a change that teaches the checks
   both the old and the new path; then the pure move, no rewrites; then drop the old path. Before each submit, take

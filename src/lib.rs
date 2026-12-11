@@ -50,6 +50,7 @@ pub mod hold;
 pub mod hook;
 pub mod hook_poll;
 pub mod host;
+pub mod idle_abandon;
 pub mod ids;
 pub mod inputs;
 pub mod install;

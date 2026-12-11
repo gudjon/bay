@@ -1013,6 +1013,34 @@ pub fn heartbeat_of(
     Ok(signer_of(git, commit, agents)?.as_deref() == Some(actor))
 }
 
+/// Whether a live tip of `tips` written within `window` seconds is a heartbeat of `change` by
+/// `actor` ([`heartbeat_of`]): its actor shows itself at work on it (G697, G1143).
+///
+/// # Errors
+///
+/// A git fault other than a failed verification.
+pub fn beating(
+    git: &Git,
+    tips: &std::collections::BTreeMap<String, String>,
+    change: &str,
+    actor: &str,
+    agents: Option<&Path>,
+    window: u64,
+) -> Result<bool, String> {
+    let now = unix_now();
+    for tip in tips.values() {
+        let fresh = git
+            .run(&["log", "-1", "--format=%ct", tip])
+            .ok()
+            .and_then(|at| at.trim().parse::<u64>().ok())
+            .is_some_and(|at| now.saturating_sub(at) < window);
+        if fresh && heartbeat_of(git, tip, change, actor, agents, window)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Who signed live commit `commit`: the actor whose key in `agents` verifies it (without a
 /// registry, the committer's name); `None` when it does not verify.
 fn signer_of(git: &Git, commit: &str, agents: Option<&Path>) -> Result<Option<String>, String> {

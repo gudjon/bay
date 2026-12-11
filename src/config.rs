@@ -399,6 +399,9 @@ pub const MAX_RED_WINDOW: usize = 10_000;
 /// The longest `[red] undo_after_s`: 30 days. A longer wait is no safety net.
 pub const MAX_RED_UNDO_AFTER_S: u64 = 30 * 86_400;
 
+/// The longest `[runner] abandon_idle_days` (G1143): a year. Work left longer is no one's.
+pub const MAX_ABANDON_IDLE_DAYS: u64 = 365;
+
 /// The longest `[plugin.hold] timeout_s` (N-8): the hold adapter is asked before each publication.
 pub const MAX_HOLD_TIMEOUT_S: u64 = 120;
 
@@ -456,6 +459,10 @@ pub struct Executor {
     pub takeover_s: Option<u64>,
     /// The publish window added to the execution budget for a queue head's progress deadline.
     pub publish_window_s: Option<u64>,
+    /// G1143 (a fleet ask, 2026-12-11): after how many days a runner gives up an open change
+    /// that was never submitted, with no new revision and no heartbeat of its actor in that
+    /// time (`crate::idle_abandon`). Off when absent; 1 to [`MAX_ABANDON_IDLE_DAYS`].
+    pub abandon_idle_days: Option<u64>,
     /// Culprit finding (`crate::bisect`): when a post check is red over more than one landing,
     /// an executor that serves its environment runs it on the range's midpoints. Default off.
     pub bisect_post: Option<bool>,
@@ -794,6 +801,14 @@ impl Config {
         {
             return Err(format!(
                 "[runner] author = {author:?}: the author is \"Name <email>\", a name and an email"
+            ));
+        }
+        // G1143: a give-up waits one day at least, and at most a year.
+        if let Some(days) = config.abandon_idle_days()
+            && !(1..=MAX_ABANDON_IDLE_DAYS).contains(&days)
+        {
+            return Err(format!(
+                "[runner] abandon_idle_days = {days}: the wait is 1 to {MAX_ABANDON_IDLE_DAYS} days"
             ));
         }
         // § 4: the takeover window is longer than the executor lease.
@@ -1145,6 +1160,15 @@ impl Config {
             .as_ref()
             .and_then(|red| red.window)
             .unwrap_or(crate::red::DEFAULT_WINDOW)
+    }
+
+    /// G1143: after how many days a runner gives up an open change that was never submitted and
+    /// shows no work (`[runner] abandon_idle_days`); `None`, the default: never.
+    #[must_use]
+    pub fn abandon_idle_days(&self) -> Option<u64> {
+        self.executor
+            .as_ref()
+            .and_then(|executor| executor.abandon_idle_days)
     }
 
     /// Item 98: how long after its owner was told a red's culprit is undone by a runner
@@ -1721,6 +1745,24 @@ product = "claude"                 # leave this table out when the box does not 
         // A misspelled value never loads as a silent default, on or off.
         let error = Config::parse("[policy]\nevidence_reuse = \"exact\"\n").unwrap_err();
         assert!(error.contains("\"exact\""), "{error}");
+    }
+
+    #[test]
+    fn an_idle_give_up_is_off_unless_configured_and_waits_a_day_to_a_year() {
+        // G1143.
+        assert_eq!(Config::default().abandon_idle_days(), None);
+        let days = |text: &str| Config::parse(text).unwrap().abandon_idle_days();
+        assert_eq!(days("[runner]\nabandon_idle_days = 14\n"), Some(14));
+        assert_eq!(days("[runner]\nabandon_idle_days = 1\n"), Some(1));
+        assert_eq!(days("[runner]\nabandon_idle_days = 365\n"), Some(365));
+        for text in [
+            "[runner]\nabandon_idle_days = 0\n",
+            "[runner]\nabandon_idle_days = 366\n",
+            "[runner]\nabandon_idle_days = -1\n",
+            "[runner]\nabandon_idle_days = \"14\"\n",
+        ] {
+            assert!(Config::parse(text).is_err(), "{text}");
+        }
     }
 
     #[test]

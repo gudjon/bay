@@ -2027,7 +2027,7 @@ fn add_dependencies(
 const ADOPT_ATTEMPTS: usize = 3;
 
 /// G1142: the `event` of a give-up of a change that had already ended: nothing was written.
-const ALREADY_ENDED: &str = "already_ended";
+pub(crate) const ALREADY_ENDED: &str = "already_ended";
 
 /// G1142 (a fleet ask, 2026-12-11: giving up a change its actor left took `bay start <CHANGE>
 /// --adopt`, which made a view, then `bay abandon`): `bay abandon <CHANGE> --adopt --why`.
@@ -2421,39 +2421,23 @@ fn holder_works(
     // was written longer than the window ago, with no heartbeat of its actor naming it written
     // within the window, already shows its actor idle for the window: it is taken at once.
     let now = crate::live::unix_now();
-    let age = |commit: &str| {
-        repo.git
-            .run(&["log", "-1", "--format=%ct", commit])
-            .ok()
-            .and_then(|at| at.trim().parse::<u64>().ok())
-            .map(|at| now.saturating_sub(at))
-    };
     // G994 (a fleet finding, 2026-11-30: another actor's refused `bay abandon` wrote its receipt
     // on the chain, and the `--adopt` after it watched the full window, saying nothing, until the
     // caller's timeout ended it): a receipt is no work of the change's actor, so the chain's quiet
     // is read from its newest state that is not one.
     let work = crate::publish::last_work(&repo.git, head);
     let quiet = work.as_ref().map(|(_, at)| now.saturating_sub(*at));
-    if quiet.is_some_and(|quiet| quiet >= window.as_secs()) {
-        let mut beating = false;
-        for tip in tips.values() {
-            if age(tip).is_some_and(|quiet| quiet < window.as_secs())
-                && crate::live::heartbeat_of(
-                    &repo.git,
-                    tip,
-                    change,
-                    actor,
-                    agents.as_deref(),
-                    window.as_secs(),
-                )?
-            {
-                beating = true;
-                break;
-            }
-        }
-        if !beating {
-            return Ok(None);
-        }
+    if quiet.is_some_and(|quiet| quiet >= window.as_secs())
+        && !crate::live::beating(
+            &repo.git,
+            &tips,
+            change,
+            actor,
+            agents.as_deref(),
+            window.as_secs(),
+        )?
+    {
+        return Ok(None);
     }
     // G994: a watch of the whole window says so before it starts, so a caller's timeout is never
     // read as a hang.

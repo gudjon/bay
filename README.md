@@ -312,6 +312,8 @@ comments. [Require a person's approval](https://getbay.io/docs/approvals).
 
 **Keep bay's refs few.** A change is a few refs on your remote while it lives. After it ends and its retention
 window passes, a runner moves its refs into a small set of index refs, which ordinary Git still reads.
+`[runner] abandon_idle_days = 14` in `.bay/config.toml` has a runner give up each change that was never submitted,
+with no new work and no heartbeat of its actor for 14 days. The change's record names the runner and the reason.
 
 **Host main, with or without a forge.** `bay host <path>` creates a bare Git repository to serve as your
 remote. Its main is append-only, and Git on the host enforces that on every push. With a key registry,

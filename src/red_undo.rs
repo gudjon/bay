@@ -395,9 +395,22 @@ fn opened(repo: &Repo, runner: &str, culprit: &str) -> Result<Undone, String> {
     }
 }
 
-/// Runs this bay with `args` in the runner's checkout as the runner (`BAY_ACTOR`), and reads its
-/// `bay.result/1` document.
+/// Runs this bay with `args` in the runner's checkout as the runner, and reads its
+/// `bay.result/1` document ([`as_runner`]).
 fn bay(repo: &Repo, runner: &str, args: &[&str]) -> Result<Value, String> {
+    as_runner(repo, runner, "red-undo", args, UNDO_BOUND)
+}
+
+/// Runs this bay with `args` in the runner's checkout as the runner (`BAY_ACTOR`), in session
+/// `<runner>-<purpose>`, for at most `bound`, and reads its `bay.result/1` document. G1143
+/// gives up idle changes through it too (`crate::idle_abandon`).
+pub(crate) fn as_runner(
+    repo: &Repo,
+    runner: &str,
+    purpose: &str,
+    args: &[&str],
+    bound: Duration,
+) -> Result<Value, String> {
     let program =
         std::env::current_exe().map_err(|error| format!("bay cannot find its program: {error}"))?;
     let mut cmd = Command::new(program);
@@ -406,8 +419,8 @@ fn bay(repo: &Repo, runner: &str, args: &[&str]) -> Result<Value, String> {
         .arg("--json")
         .args(args)
         .env("BAY_ACTOR", runner)
-        .env("BAY_SESSION", format!("{runner}-red-undo"));
-    let ran = crate::run::captured(cmd, None, UNDO_BOUND)
+        .env("BAY_SESSION", format!("{runner}-{purpose}"));
+    let ran = crate::run::captured(cmd, None, bound)
         .map_err(|fault| format!("bay {}: {fault}", args.join(" ")))?;
     serde_json::from_slice(&ran.stdout)
         .map_err(|error| format!("bay {} answered no result: {error}", args.join(" ")))
