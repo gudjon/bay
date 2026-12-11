@@ -98,8 +98,11 @@ use support::TestBox;
 ///   edits as commits, with no checkout to save from, opened a change, copied each commit into
 ///   its view and merged it; now one command lands the commit with no view, and `--no-wait`
 ///   answers once it is in line.
+/// - 0.7.102, two flags (`talk --option`, its `--multi-select`, G1130): a question asked with
+///   no question tool held no choices, so the person read them in the text and typed an answer
+///   back; now the talk holds the same choices the question tool shows.
 const COMMANDS: usize = 33;
-const FLAGS: usize = 108;
+const FLAGS: usize = 110;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,
