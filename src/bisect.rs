@@ -368,7 +368,7 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
     // asked about one landing alone and named no failed unit, so five known failing units went
     // unrun): a check whose fix waits for its run (`pending_fix`) is asked what a red check is
     // asked, so the run that answers the fix runs the failing units.
-    let reds = crate::red::holding(git, &tip, registry.as_ref()).unwrap_or_default();
+    let reds = crate::red::standing(git, &tip, registry.as_ref()).unwrap_or_default();
     let red_of = |entry: &crate::policy::CheckEntry| {
         reds.iter()
             .find(|red| red.check == entry.id && red.environment == entry.environment)
@@ -598,7 +598,7 @@ pub fn named(repo: &Repo, check: &str, tip: Option<&str>) -> Result<Piece, Strin
     repo.fetch_evidence_with(&keys, &[]);
     let registry = Registry::current(git)?;
     let writer = Writer::of(git, &keys, registry.as_ref())?;
-    let reds = crate::red::holding(git, &tip, registry.as_ref()).unwrap_or_default();
+    let reds = crate::red::standing(git, &tip, registry.as_ref()).unwrap_or_default();
     let red = reds
         .iter()
         .find(|red| red.check == entry.id && red.environment == entry.environment);

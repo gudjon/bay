@@ -171,6 +171,8 @@ fn bounds(git: &Git, trunk: &str) -> Result<(usize, usize), String> {
 
 /// Trunk red on one post-publication check. A `bay status --since` cursor carries the red checks it saw
 /// in this shape (G244b).
+// Each bool is a fact judged on its own read; one enum would not hold two at once.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Red {
@@ -206,6 +208,11 @@ pub struct Red {
     /// the old check (G91). Judged on each read, never carried in a cursor.
     #[serde(skip)]
     pub fix_changed_check: bool,
+    /// G1145: the check says `holds = false`: the red is told and shown, holds no change
+    /// ([`holding`]), and no runner undoes its culprit (`crate::red_undo`). Judged on each
+    /// read, never carried in a cursor.
+    #[serde(skip)]
+    pub told_only: bool,
 }
 
 /// NEW-6: the landings one of which broke a red post check, so an operator can bisect.
@@ -412,6 +419,7 @@ impl Red {
             "fixes": self.fixes(),
             "fix": self.fix.as_ref().map(Mark::to_json),
             "changed_check": self.changed_check,
+            "holds": !self.told_only,
             "say": self.say()})
     }
 
@@ -421,8 +429,21 @@ impl Red {
     /// Without one, the owner and the first failure are only where the check was seen failing,
     /// and the cause is any merge of the range, on the check's paths or not. `None` for a red a
     /// cursor carries, which holds no range.
+    /// G1145: a red that holds no change says so last.
     #[must_use]
     pub fn say(&self) -> Option<String> {
+        let said = self.said()?;
+        Some(if self.told_only {
+            format!(
+                "{said} Its check says holds = false: it holds no change, and no runner undoes it."
+            )
+        } else {
+            said
+        })
+    }
+
+    /// [`Red::say`], before G1145's sentence.
+    fn said(&self) -> Option<String> {
         let suspect = self.suspect.as_ref()?;
         let check = &self.check;
         if let Some(fix) = &self.fix {
@@ -824,11 +845,25 @@ pub fn red(git: &Git, trunk: &str, registry: Option<&Registry>) -> Result<Vec<Re
 /// paths: the red ones, and those a fix answers whose run has not passed yet ([`PENDING_FIX`]).
 /// Before, a fix's landing let every change on the check's paths land unchecked until the next
 /// run, though the fix answered one failure of seven. A change that names the red still runs.
+/// G1145: a check that says `holds = false` holds none ([`Red::told_only`]).
 ///
 /// # Errors
 ///
 /// A git fault, or a committed config bay cannot read.
 pub fn holding(git: &Git, trunk: &str, registry: Option<&Registry>) -> Result<Vec<Red>, String> {
+    let mut reds = standing(git, trunk, registry)?;
+    reds.retain(|red| !red.told_only);
+    Ok(reds)
+}
+
+/// The red checks of `trunk` and those a fix answers whose run has not passed yet, whether they
+/// hold changes or not ([`holding`]): what a runner runs first on each new tip, and asks the
+/// failing units of, so a fix of any of them clears it (G1145).
+///
+/// # Errors
+///
+/// A git fault, or a committed config bay cannot read.
+pub fn standing(git: &Git, trunk: &str, registry: Option<&Registry>) -> Result<Vec<Red>, String> {
     let judgement = judged(git, trunk, registry)?;
     Ok(judgement.red.into_iter().chain(judgement.fixing).collect())
 }
@@ -1449,6 +1484,7 @@ fn decide<'a>(
             changed_check: new_check != NewCheck::Same,
             new_check_failed: new_check == NewCheck::Ran(true),
             fix_changed_check: false,
+            told_only: !entry.holds_changes(),
         };
         // G568: only a landing newer than the newest failure answers it, and the check is
         // pending until a run at or after that landing answers, never green before.

@@ -20,8 +20,8 @@
 //!   queued; and no undo of it is claimed;
 //! - it is not an undo itself: no undo is ever undone automatically;
 //! - G1144 (a fleet ask, 2026-12-11: a records check's red is fixed by its owner, never by
-//!   taking a change's work out of main): `[red] never_undo` does not name its check. Such a
-//!   red is told as before;
+//!   taking a change's work out of main): `[red] never_undo` does not name its check, and
+//!   its check does not say `holds = false` (G1145). Such a red is told as before;
 //! - main has not moved since the decision read it: the remote's main, read again before the
 //!   first undo. A fix the pass itself merged, or another runner's, is not in that read and
 //!   answers the red, so when main moved the pass decides again on main as it read it now, at
@@ -318,9 +318,9 @@ enum Undone {
 /// The change `red`'s evidence pins as the one that broke it, when its own runs answered only
 /// `product_failure` and no fix landed for the red: never one a flaky or unknown run leaves, nor
 /// a landing that names no change, nor one of a red whose newest failure changed the check before
-/// a run of the new check on it failed (G1060).
+/// a run of the new check on it failed (G1060), nor one of a check that holds no change (G1145).
 fn pinned(red: &Red) -> Option<&str> {
-    if red.fix.is_some() || (red.changed_check && !red.new_check_failed) {
+    if red.told_only || red.fix.is_some() || (red.changed_check && !red.new_check_failed) {
         return None;
     }
     let culprit = red.culprit()?;
@@ -572,6 +572,7 @@ mod tests {
             changed_check: false,
             new_check_failed: false,
             fix_changed_check: false,
+            told_only: false,
         }
     }
 
@@ -603,6 +604,16 @@ mod tests {
         assert_eq!(pinned(&changed), None);
         changed.new_check_failed = true;
         assert_eq!(pinned(&changed), Some("cl3"));
+    }
+
+    /// G1145: the culprit of a check that says `holds = false` is never due.
+    #[test]
+    fn a_red_that_holds_no_change_is_never_due() {
+        let failed = [("l2", "pass"), ("l3", PRODUCT_FAILURE)];
+        let mut told = red(&failed, false);
+        assert_eq!(pinned(&told), Some("cl3"));
+        told.told_only = true;
+        assert_eq!(pinned(&told), None);
     }
 
     /// Item 98: one decision per culprit, whatever runner sees it; another culprit or check is

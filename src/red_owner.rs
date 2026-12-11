@@ -651,6 +651,7 @@ mod tests {
             changed_check: false,
             new_check_failed: false,
             fix_changed_check: false,
+            told_only: false,
         };
         let marks = [mark("a"), mark("b"), mark("c")];
         let changed = [
@@ -686,6 +687,7 @@ mod tests {
             changed_check: false,
             new_check_failed: false,
             fix_changed_check: false,
+            told_only: false,
         };
         let added = mark("a");
         let after = [mark("b"), mark("c")];
@@ -752,6 +754,7 @@ mod tests {
             changed_check: false,
             new_check_failed: false,
             fix_changed_check: false,
+            told_only: false,
         };
         let weight = |runner: &str| crate::bisect::rendezvous("suite", "local", runner);
         let heavier = ["b", "c", "d", "e", "f", "g", "h", "i"]

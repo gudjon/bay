@@ -31,7 +31,8 @@ Read with `SKILL.md`, whose "Read the result" names the fields every result carr
   before it merges, judged against main, and merges unless it adds a failure; its result names it in
   `detail.red_checked`. A change that fixes it goes ahead of the line: `bay start <intent> --fixes <check>`, the check
   `detail.red[].check` names (the one name that never moves). Main is then `pending_fix` in `detail.red_pending` until
-  a run of the check on the fix answers it.
+  a run of the check on the fix answers it. A red whose row says `holds: false` (its check says `holds = false`) holds
+  no change: no change runs it first, and its fix waits its turn.
 - A change that no check covers, such as a document no check reads, is on main when `bay merge` returns, unless this
   machine has no runner key where the repository signs everything. `bay start` says
   beforehand, in `detail.pre_merge`: `at_once`, and in `checks` each pre-merge check a file under your declared

@@ -248,7 +248,9 @@ one merge. `[runner] bisect_post = true` has a runner find the culprit by bisect
 opens a fix that goes ahead of the line. `[red] undo_after_s = 3600` in `.bay/config.toml` has a
 runner undo the culprit an hour after its owner was told. No undo happens while a fix or an undo of it is in line,
 and `bay status` names the undo, or when it is due, on the red's row. The key is off when absent, and the most is 30 days.
-`[red] never_undo = ["records"]` names checks whose red is told to its owner and never undone. [Results and refusals](https://getbay.io/docs/results).
+`[red] never_undo = ["records"]` names checks whose red is told to its owner and never undone.
+A post check with `holds = false` holds no change while it is red: its owner is told and `bay status` names it,
+but no change runs it before it merges, and no runner undoes its culprit. [Results and refusals](https://getbay.io/docs/results).
 
 **Expedite one change.** `bay merge --expedite <why>` runs a change next, right behind the
 change that merges now, alone. `[expedite] per_day = 2` in `.bay/config.toml` turns it on, for any actor, with

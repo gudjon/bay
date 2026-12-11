@@ -671,6 +671,15 @@ pub struct CheckEntry {
     /// computes, so it is in no digest.
     #[serde(default, skip_serializing)]
     pub every_s: Option<u64>,
+    /// G1145 (a fleet ask, 2026-12-11: a check of the wording of records is its owner's to fix,
+    /// and no reason to hold the other changes on its paths): with `holds = false`, a red of this
+    /// post check is told to its owner and shown by `bay status`, as every red is, and holds no
+    /// change: no change on its paths runs it before the merge ([`crate::red::holding`]), and
+    /// no runner undoes its culprit (`crate::red_undo`). Absent, or `true`, its red holds them.
+    /// Only a post check names it. It decides what a red does and changes nothing a check
+    /// computes, so it is in no digest.
+    #[serde(default, skip_serializing)]
+    pub holds: Option<bool>,
     /// Whether a `flaky` verdict of this check (a pass and a `product_failure` on one tree) lets
     /// the landing proceed. False, the default, refuses it `CHECK_FLAKY`. A flaky landing is
     /// named in the land result's `coverage_gaps` with every run, never as a plain pass. Judged
@@ -787,6 +796,13 @@ impl Stage {
 }
 
 impl CheckEntry {
+    /// G1145: whether a red of this post check holds the changes on its paths: false only when
+    /// it says `holds = false`.
+    #[must_use]
+    pub fn holds_changes(&self) -> bool {
+        self.holds != Some(false)
+    }
+
     /// The minimum number of tests the check must collect: its `expected_minimum`, which a valid
     /// run check always states; zero for an approval, which runs nothing.
     #[must_use]
@@ -2132,6 +2148,7 @@ fn read_at(git: &Git, commit: &str, ran_git: &mut bool) -> Result<Option<Policy>
             .and_then(|()| validate_footprint(entry))
             .and_then(|()| validate_retry(entry))
             .and_then(|()| validate_every(entry))
+            .and_then(|()| validate_holds(entry))
             .map_err(invalid)?;
         // G245: an approval runs nothing, so it names no executable and no adapter.
         if !entry.is_approval() && !entry.adapter.iter().any(|path| covers(path, executable)) {
@@ -2948,6 +2965,19 @@ fn validate_every(entry: &CheckEntry) -> Result<(), String> {
         )),
         _ => Ok(()),
     }
+}
+
+/// G1145: `holds` of one `[[check]]`: only on a post check, whose red holds the changes on its
+/// paths. A check before the merge decides its own candidate, so the key there would change
+/// nothing, and a typo is never silent.
+fn validate_holds(entry: &CheckEntry) -> Result<(), String> {
+    if entry.holds.is_some() && entry.stage != Stage::Post {
+        return Err(format!(
+            "check {} names holds, which only a post check names; a check before the merge decides its own candidate",
+            entry.id
+        ));
+    }
+    Ok(())
 }
 
 /// G641: a path a change declares. `is_file` when it is a file on main, so nothing can sit under
@@ -3791,6 +3821,31 @@ mod tests {
         let pre = post.replace("stage = \"post\"\n", "");
         let before = super::validate_every(&entry(&pre, "every_s = 7200\n")).unwrap_err();
         assert!(before.contains("only a post check"), "{before}");
+    }
+
+    /// G1145: `holds` is in no digest; only a post check names it, and only `false` lets its red
+    /// hold no change.
+    #[test]
+    fn holds_is_in_no_digest_and_only_a_post_check_names_it() {
+        let post = "id = \"terms\"\nenvironment = \"local\"\ncommand = \"x\"\nadapter = [\"x\"]\nexpected_minimum = 1\nstage = \"post\"\n";
+        let ids = BTreeMap::new();
+        let entry = |base: &str, extra: &str| -> CheckEntry {
+            toml::from_str(&format!("{base}{extra}")).unwrap()
+        };
+        let digest_of = |extra: &str| {
+            manifest_entry(&entry(post, extra), &ids)
+                .unwrap()
+                .definition_digest
+        };
+        assert_eq!(digest_of(""), digest_of("holds = false\n"));
+        assert!(entry(post, "").holds_changes());
+        assert!(entry(post, "holds = true\n").holds_changes());
+        assert!(!entry(post, "holds = false\n").holds_changes());
+        assert!(super::validate_holds(&entry(post, "holds = false\n")).is_ok());
+        let pre = post.replace("stage = \"post\"\n", "");
+        let before = super::validate_holds(&entry(&pre, "holds = false\n")).unwrap_err();
+        assert!(before.contains("only a post check"), "{before}");
+        assert!(toml::from_str::<CheckEntry>(&format!("{post}holds = \"no\"\n")).is_err());
     }
 
     /// S9: `logic_only` enters the definition digest only when set and only an approval check

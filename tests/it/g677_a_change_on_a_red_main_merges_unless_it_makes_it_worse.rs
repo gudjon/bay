@@ -7,7 +7,8 @@
 //! `check_candidate` judging with the policy as loaded, not `judging_red` (the second case merges).
 //! In `src/policy.rs` `judging_red`: no baseline on the moved check (the first case fails on main's
 //! own failure). In `src/publish.rs` `answers_of`: a run that passed against its base read as a
-//! pass (main reads green after the first case's merge).
+//! pass (main reads green after the first case's merge). In `src/red.rs` `holding`: keeping a red
+//! whose check says `holds = false` (G1145: the third case runs the check and is refused).
 
 // Each case runs a shell script (the check's adapter), so these run on Unix only.
 #![cfg(unix)]
@@ -22,6 +23,11 @@ const POST: &str = "\n[[check]]\nid = \"suite\"\nenvironment = \"local\"\nstage 
 
 /// Main red on `suite` (it fails one unit while `src/bad.rs` exists, two while `src/worse.rs` does).
 fn red_main() -> (TestBox, PathBuf) {
+    red_main_with(POST)
+}
+
+/// [`red_main`], with `post` as its post check.
+fn red_main_with(post: &str) -> (TestBox, PathBuf) {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let fail = |units| passing_result(units).replace("\\\"pass\\\"", "\\\"product_failure\\\"");
@@ -38,7 +44,7 @@ fn red_main() -> (TestBox, PathBuf) {
     for (path, text) in &mut files {
         if path == ".bay/policy.toml" {
             *text = text.replacen("timeout_s", "when_paths = [\"src/**\"]\ntimeout_s", 1);
-            text.push_str(POST);
+            text.push_str(post);
         }
     }
     files.push((
@@ -103,5 +109,36 @@ fn a_change_that_adds_a_failure_to_a_red_check_is_refused() {
         check["baseline_failures"],
         serde_json::json!(["t1"]),
         "{refused}"
+    );
+}
+
+/// G1145 (a fleet ask, 2026-12-11): the red of a post check that says `holds = false` holds no
+/// change. A change on its paths merges without running it, even one that makes it worse, and
+/// `bay status` still names the red, and says it holds no change.
+#[test]
+fn a_red_check_that_says_holds_false_runs_on_no_change_before_it_merges() {
+    let (test_box, repo) =
+        red_main_with(&POST.replace("stage = \"post\"\n", "stage = \"post\"\nholds = false\n"));
+    let view = edited(&test_box, &repo, "WORSE", "src/worse.rs");
+
+    let (code, merged) = result_json(test_box.bay(&view).args(["merge", "--wait"]));
+
+    assert_eq!(code, 0, "{merged}");
+    assert_eq!(merged["decision"], "merged", "{merged}");
+    assert!(
+        merged["detail"]["red_checked"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "{merged}"
+    );
+    let red = test_box.bay_ok(&repo, &["status"])["detail"]["red"].clone();
+    assert_eq!(red[0]["check"], "suite", "{red}");
+    assert_eq!(red[0]["holds"], false, "{red}");
+    assert!(
+        red[0]["say"]
+            .as_str()
+            .unwrap()
+            .contains("it holds no change"),
+        "{red}"
     );
 }
