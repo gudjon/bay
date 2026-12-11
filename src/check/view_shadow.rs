@@ -64,6 +64,9 @@ const WHY_MAX: usize = 200;
 /// The shadow that runs now, if one does.
 static RUNNING: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
+/// The checks [`can_stand_in`] named in this process, by key.
+static TOLD: Mutex<BTreeSet<(&str, String)>> = Mutex::new(BTreeSet::new());
+
 /// The check ids of `value`, a comma list ([`KEY`]): each trimmed, the empty ones left out.
 #[must_use]
 pub fn ids(value: &str) -> Vec<String> {
@@ -118,7 +121,8 @@ pub(super) fn applies(
 ) -> bool {
     limits.sandbox.view_shadow.contains(&entry.id)
         && !limits.sandbox.view_run.contains(&entry.id)
-        && stands_in(entry, limits, candidate, offered)
+        && can_stand_in(KEY, entry, limits)
+        && stands_in(candidate, offered)
 }
 
 /// G1094: whether `entry` runs on a view of `candidate` in place of a made tree: the box names
@@ -132,22 +136,54 @@ pub(super) fn runs(
     offered: bool,
 ) -> bool {
     limits.sandbox.view_run.contains(&entry.id)
-        && stands_in(entry, limits, candidate, offered)
+        && can_stand_in(RUN_KEY, entry, limits)
+        && stands_in(candidate, offered)
         && !keeps_outside_git(git, candidate.commit)
 }
 
-/// Whether a view can stand in for the tree of `entry` on `candidate`: Linux, `bwrap` as the
-/// sandbox, the whole candidate as the tree, and a check that reads no history, observes no
-/// footprint, is offered no units (`offered`) and is no rerun.
-fn stands_in(entry: &CheckEntry, limits: &Limits, candidate: &Candidate, offered: bool) -> bool {
-    cfg!(target_os = "linux")
-        && limits.sandbox.kind == "bwrap"
-        && entry.materialized(candidate.changed_paths).is_none()
-        && !entry.reads_history()
-        && entry.footprint != crate::policy::FootprintMode::Observed
-        && !offered
-        && candidate.retry == 0
-        && candidate.rerun.is_empty()
+/// Whether a view can stand in for the tree of this run of a check one can stand in for
+/// ([`can_stand_in`]): the run is offered no units (`offered`) and is no retry or rerun.
+fn stands_in(candidate: &Candidate, offered: bool) -> bool {
+    !offered && candidate.retry == 0 && candidate.rerun.is_empty()
+}
+
+/// Whether a view can stand in for the tree of some run of `entry` on this box, which `key`
+/// names it in. A check it never can stand in for ([`never_stands_in`]) is named once in a
+/// process, with why, so the key does not silently do nothing (BL 2353).
+fn can_stand_in(key: &'static str, entry: &CheckEntry, limits: &Limits) -> bool {
+    let Some(why) = never_stands_in(entry, limits.sandbox.kind) else {
+        return true;
+    };
+    let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+    if told.insert((key, entry.id.clone())) {
+        crate::stderr_line!(
+            "bay: check {}: {key} names it, and no view can stand in for its tree: {why}",
+            entry.id
+        );
+    }
+    false
+}
+
+/// Why no view can stand in for the tree of any run of `entry` on a box whose sandbox is
+/// `kind`: the check reads history, its tree is not the whole candidate (it names `paths` or
+/// materializes the changed ones), it observes its footprint, the box is not Linux or its
+/// sandbox is not `bwrap`. `None` when a view can stand in for some run of it.
+fn never_stands_in(entry: &CheckEntry, kind: &str) -> Option<&'static str> {
+    if entry.reads_history() {
+        Some("it reads history")
+    } else if entry.materialized(&[]).is_some() {
+        Some(
+            "its tree is not the whole candidate (it names paths or materializes the changed ones)",
+        )
+    } else if entry.footprint == crate::policy::FootprintMode::Observed {
+        Some("it observes its footprint")
+    } else if !cfg!(target_os = "linux") {
+        Some("this box is not Linux")
+    } else if kind == "bwrap" {
+        None
+    } else {
+        Some("the box's sandbox is not bwrap")
+    }
 }
 
 /// Whether `commit` keeps files outside Git (its [`crate::assets::MANIFEST`]), which a view does
@@ -857,6 +893,28 @@ mod tests {
             "id = \"tests\"\nenvironment = \"local\"\ncommand = \"c\"\nadapter = [\"c\"]\nexpected_minimum = 1\n",
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_check_no_view_can_stand_in_for_says_why() {
+        // GIVEN a check that reads history, one that names paths, and a plain one
+        let mut history = entry();
+        history.inputs = vec!["history".to_owned()];
+        let mut paths = entry();
+        paths.paths = Some(vec!["src".to_owned()]);
+        // WHEN bay asks whether a view can ever stand in for their trees
+        // THEN the first two say why not on any box, and the plain one can on a Linux box whose
+        // sandbox is bwrap
+        assert_eq!(never_stands_in(&history, "bwrap"), Some("it reads history"));
+        assert!(
+            never_stands_in(&paths, "bwrap")
+                .is_some_and(|why| why.starts_with("its tree is not the whole candidate")),
+        );
+        assert_eq!(
+            never_stands_in(&entry(), "bwrap"),
+            (!cfg!(target_os = "linux")).then_some("this box is not Linux")
+        );
+        assert!(never_stands_in(&entry(), "none").is_some());
     }
 
     #[test]
