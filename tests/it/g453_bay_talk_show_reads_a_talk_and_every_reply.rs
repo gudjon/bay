@@ -103,7 +103,9 @@ fn show_lists_the_talk_and_each_entry_in_order() {
         "{text}"
     );
     assert!(text.contains("\n  0002 answer by agent-b at "), "{text}");
-    assert!(text.trim_end().ends_with(": json"), "{text}");
+    // G1135: the standing answer's line says it counts; no key is read under `signing =
+    // "approvals"`, so no signer is named.
+    assert!(text.trim_end().ends_with(": json (verified)"), "{text}");
 
     // It wrote nothing: the remote's chain is where the answer left it.
     assert_eq!(remote_tip(&case, &name), tip);
