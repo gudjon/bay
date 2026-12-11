@@ -14046,10 +14046,10 @@ pub const ANSWERED_ON: &str = "answered_on";
 /// 2026-11-14: four landings showed their post checks `pending` for hours, each answered by a run
 /// on a newer tip). A runner runs a post check on main's newest tip only, and that run answers
 /// every landing since the check's previous run (G439), so the first record at or after a landing
-/// is its answer. A row still `pending`, or `unknown` (G953: its run answered nothing), reads
-/// forward along main's first-parent line, the oldest landing first, to the first landing with an
-/// answer of the check: when that answer is a pass, the row passes and names the landing in
-/// [`ANSWERED_ON`]. Any other answer leaves it as it was:
+/// is its answer. A row still [`unanswered`] reads forward along main's first-parent line, the
+/// oldest landing first, to the first landing with an answer of the check, past each landing that
+/// did not require it and holds no run of it (G1132): when that answer is a pass, the row passes
+/// and names the landing in [`ANSWERED_ON`]. Any other answer leaves it as it was:
 /// a red names its range, never one landing in it, and only a run narrowed to this one (G495,
 /// `[runner] bisect_post`) can say it failed. At most [`crate::red::DEFAULT_REACH`] newer
 /// landings are read, a few at first, as the first record is near.
@@ -14064,11 +14064,6 @@ pub fn post_checks_on_trunk(
     registry: Option<&crate::registry::Registry>,
 ) -> Result<Vec<serde_json::Value>, String> {
     let mut rows = post_checks(git, commit, registry)?;
-    // G953: an `unknown` row is a run that answered nothing (a unit its machine could not run),
-    // so a newer pass answers it as it answers a pending one.
-    let unanswered = |row: &serde_json::Value| {
-        (row["state"] == "pending" && row[RERUN_DUE].is_null()) || row["state"] == "unknown"
-    };
     let mut open: Vec<usize> = (0..rows.len())
         .filter(|at| unanswered(&rows[*at]))
         .collect();
@@ -14114,7 +14109,7 @@ pub fn post_checks_on_trunk(
                     // The policy there lists it no more, so no run after it answers it.
                     return false;
                 };
-                if unanswered(theirs) {
+                if unanswered(theirs) || theirs["state"] == NOT_REQUIRED {
                     return true;
                 }
                 if theirs["state"] == "pass" {
@@ -14128,6 +14123,18 @@ pub fn post_checks_on_trunk(
         take *= 2;
     }
     Ok(rows)
+}
+
+/// The `state` of a post answer row whose landing's diff did not require the check and whose
+/// tree holds no run of it.
+pub const NOT_REQUIRED: &str = "not_required";
+
+/// BACKLOG 237: whether a newer landing's run answers a post answer row: `pending` with no
+/// rerun due, or `unknown` (G953: a run that answered nothing, a unit its machine could not
+/// run), which a newer pass answers as it answers a pending one.
+#[must_use]
+pub fn unanswered(row: &serde_json::Value) -> bool {
+    (row["state"] == "pending" && row[RERUN_DUE].is_null()) || row["state"] == "unknown"
 }
 
 /// The post answers of landed `commit` ([`post_answers`]), from its base's `policy`, the paths
@@ -14163,7 +14170,7 @@ fn answers_of(
             // NEW-6: whether this landing requires the check, which no answer may yet say.
             row["required"] = json!(skipped.is_none());
         } else if let Some(skipped) = skipped {
-            row["state"] = json!("not_required");
+            row["state"] = json!(NOT_REQUIRED);
             row["reason"] = json!(skipped.reason);
             out.push(row);
             continue;

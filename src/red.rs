@@ -1271,7 +1271,8 @@ impl GreenTip {
 /// it never picks a red tip): the newest landing of `trunk`'s window at which every post check
 /// of the policy at `trunk` is green ([`Answers::green_at`]), or `None` when no landing of the
 /// window is. A red, a pending or a flaky answer, or a landing that requires a check it has not
-/// answered, is never green. A quarantined check is not judged.
+/// answered, is never green, unless a newer landing's run answers that check with a pass, as
+/// `bay status` reads it (G1132, [`Answers::carried`]). A quarantined check is not judged.
 ///
 /// # Errors
 ///
@@ -1910,7 +1911,8 @@ impl<'a> Answers<'a> {
     }
 
     /// G926: whether `post` is green at landing `at`: read from it down the line, the first
-    /// landing that answers it passed, before any landing that requires it unanswered. Past the
+    /// landing that answers it passed, before any landing that requires it unanswered, unless a
+    /// newer landing's run answers that one with a pass ([`Self::carried`]). Past the
     /// window it reads down to the reach (B5). The landing that added the check owes nothing
     /// below it (G584). A line that ends with neither is green only when it holds all of trunk,
     /// so nothing was ever owed (NEW-6).
@@ -1926,11 +1928,35 @@ impl<'a> Answers<'a> {
                     return Ok(true);
                 }
                 Some(failed) => return Ok(!failed),
-                None if self.requires(below, post)? => return Ok(false),
+                None if self.requires(below, post)? => return self.carried(below, post),
                 None if self.unlisted(below, post)? => return Ok(true),
                 None => below += 1,
             }
         }
+    }
+
+    /// G1132 (a fleet finding, 2026-12-11: `--green-tip` named no tip for an hour while `bay
+    /// status` showed every post check of a landing in the window passed): whether a run on a
+    /// newer landing answers `post` for landing `at`, which requires it and holds no answer of
+    /// its own. A runner runs a post check on main's newest tip, and that run answers every
+    /// landing since the check's previous run (G439), as `bay status` reads it
+    /// ([`crate::publish::post_checks_on_trunk`]): the first newer landing with an answer
+    /// decides, past each landing that did not require the check, and only a pass answers.
+    fn carried(&mut self, at: usize, post: &crate::policy::ManifestEntry) -> Result<bool, String> {
+        if !self.row(at, post)?.is_some_and(crate::publish::unanswered) {
+            return Ok(false);
+        }
+        for newer in (0..at).rev() {
+            match self.row(newer, post)? {
+                // The policy there lists it no more, so no run after it answers it.
+                None => return Ok(false),
+                Some(row)
+                    if crate::publish::unanswered(row)
+                        || row["state"] == crate::publish::NOT_REQUIRED => {}
+                Some(row) => return Ok(row["state"] == "pass"),
+            }
+        }
+        Ok(false)
     }
 
     /// G598: whether the landings past a full window, none of which requires `post`, leave
