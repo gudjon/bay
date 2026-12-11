@@ -11,14 +11,11 @@
 - A status sweep no longer pushes compacted chains back when the remote lacks one of their shards.
 - `bay talk --show` now says whose key signed the standing answer: a person's or an agent's.
 - A skill bay line: read a merged change's commit from the result, not from GitHub's copy of main.
-
-## 0.7.102
-
 - `bay status --green-tip` now reads a post check as `bay status` does.
 - A landing with no answer of its own is green when a newer landing's run of the check passed.
 - Before, such a landing was never green, so the read could name no tip for hours.
 - That newer run also answers past landings that did not need the check.
-- A failed newer run still answers nothing.
+- A failed newer run leaves such a landing not green.
 - `bay talk` now sends a question's choices: `--option <label>=<description>`, once each, and `--multi-select`.
 - Such a question talk holds the same choices as one the question tool asks.
 - A question talk's close now says if the question tool took its answer.
