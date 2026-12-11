@@ -78,7 +78,7 @@ fn os(text: &str) -> OsString {
 /// The `bwrap` arguments of the system part of the sandbox: everything but the scratch and
 /// the hidden paths. A private `/proc` (of a new PID namespace, so no other process of the
 /// box and its root are visible), a minimal `/dev` and an empty `/tmp`, never `--dev-bind /`.
-/// G1140: run by root, the check gets no capability ([`system_args`]).
+/// G1140: run by root, the check gets no capability (`system_args`).
 #[must_use]
 pub fn bwrap_system_args(network: bool) -> Vec<OsString> {
     system_args(network, run_by_root())
@@ -577,7 +577,7 @@ mod tests {
         }
         // WHEN a program in the sandbox reads its own status
         let out = std::process::Command::new("bwrap")
-            .args(bwrap_system_args(false))
+            .args(super::bwrap_system_args(false))
             .args(["cat", "/proc/self/status"])
             .output()
             .unwrap();
