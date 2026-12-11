@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.103
+
+- A post check can now name `every_s`: it runs on main's tip at most once in that many seconds.
+- A landing inside that interval is green when the check passed on the landing it last ran on.
+- So `bay status --green-tip` no longer waits for each landing's own run of such a check.
+- A red check still runs on each new tip, so a fix clears it at once.
+- A host whose registry signs only approvals no longer takes back a chain the origin compacted.
+- A status sweep no longer pushes compacted chains back when the remote lacks one of their shards.
+- `bay talk --show` now says whose key signed the standing answer: a person's or an agent's.
+- A skill bay line: read a merged change's commit from the result, not from GitHub's copy of main.
+
 ## 0.7.102
 
 - `bay status --green-tip` now reads a post check as `bay status` does.
