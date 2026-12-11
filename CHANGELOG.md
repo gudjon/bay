@@ -6,6 +6,7 @@
 - A landing inside that interval is green when the check passed on the landing it last ran on.
 - So `bay status --green-tip` no longer waits for each landing's own run of such a check.
 - A red check still runs on each new tip, so a fix clears it at once.
+- A newer failed run of the check ends that cover for the landings below it.
 - A host whose registry signs only approvals no longer takes back a chain the origin compacted.
 - A status sweep no longer pushes compacted chains back when the remote lacks one of their shards.
 - `bay talk --show` now says whose key signed the standing answer: a person's or an agent's.

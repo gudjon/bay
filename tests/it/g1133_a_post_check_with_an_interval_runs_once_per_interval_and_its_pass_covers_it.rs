@@ -6,7 +6,8 @@
 //!
 //! Guards to mutate: in `src/bisect.rs` `tips`, run a check inside its interval, or skip a red
 //! one; in `src/red.rs` `Answers::green_at` and `covers`, judge a landing past the interval by
-//! the older pass, or read no landing past at all.
+//! the older pass, or read no landing past at all; in `Answers::newer_answer`, let an older pass
+//! cover a landing that a newer failed run answers.
 
 // Each case runs a shell adapter, so these run on Unix only.
 #![cfg(unix)]
@@ -197,4 +198,28 @@ fn a_red_check_runs_on_each_new_tip_inside_its_interval() {
     assert_eq!(a["state"], "pass", "{a}");
     let tip = green_tip(&test_box, &line.repo);
     assert_eq!(tip["commit"], y.as_str(), "{tip}");
+}
+
+#[test]
+fn a_newer_failure_ends_the_cover_of_an_interval() {
+    let test_box = TestBox::new();
+    // GIVEN a runs at most once an hour, passed on x, and y landed inside the hour
+    let line = Line::new(&test_box, 3600);
+    let (x, _) = line.submit(&test_box, "x", &["src/x.rs"]);
+    run(&test_box, &line.repo, 0);
+    let (y, _) = line.submit(&test_box, "y", &["src/y.rs"]);
+    // WHEN z lands, and a fails on z after the hour
+    let (z, _) = line.submit(&test_box, "z", &["src/z.rs", "conf/a-bad"]);
+    assert!(x != y && y != z, "three landings");
+    run(&test_box, &line.repo, 7200);
+    let status = test_box.bay_ok(&line.repo, &["status"]);
+    assert_eq!(
+        status["detail"]["red"][0]["check"], "a",
+        "a is red: {status}"
+    );
+
+    // THEN x's pass no longer covers y, which z's run answers: the green tip is x
+    let tip = green_tip(&test_box, &line.repo);
+    assert_eq!(tip["commit"], x.as_str(), "{tip}");
+    assert_eq!(tip["above"], 2, "{tip}");
 }

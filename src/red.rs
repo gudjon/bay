@@ -1272,7 +1272,7 @@ impl GreenTip {
 /// of the policy at `trunk` is green ([`Answers::green_at`]), or `None` when no landing of the
 /// window is. A red, a pending or a flaky answer, or a landing that requires a check it has not
 /// answered, is never green, unless a newer landing's run answers that check with a pass, as
-/// `bay status` reads it (G1132, [`Answers::carried`]). A quarantined check is not judged.
+/// `bay status` reads it (G1132, [`Answers::newer_answer`]). A quarantined check is not judged.
 ///
 /// # Errors
 ///
@@ -1931,7 +1931,8 @@ impl<'a> Answers<'a> {
     /// after the landing it last answered on (`crate::bisect`), so the landings in between hold
     /// no answer of their own. Such a landing is read past, and the answer below decides: it is
     /// green only when it passed and the newest landing read past landed less than `every`
-    /// after it. A landing bay cannot read the time of is never read past.
+    /// after it, and no newer run of the check failed. A landing bay cannot read the time of is
+    /// never read past.
     fn green_at(
         &mut self,
         at: usize,
@@ -1953,13 +1954,16 @@ impl<'a> Answers<'a> {
                 Some(true) => return Ok(false),
                 Some(false) => return Ok(self.covers(below, owed, every)),
                 None if self.requires(below, post)? => {
-                    if owed.is_none() && self.carried(below, post)? {
-                        return Ok(true);
-                    }
-                    if every.is_none() {
-                        return Ok(false);
-                    }
+                    // Once a landing owes it, `every` is set and the answer below decides.
                     if owed.is_none() {
+                        // G1133: a newer run's failure answers this landing too, so no older
+                        // pass covers it.
+                        if let Some(passed) = self.newer_answer(below, post)? {
+                            return Ok(passed);
+                        }
+                        if every.is_none() {
+                            return Ok(false);
+                        }
                         let commit = &self.line.landings[below].commit;
                         let Some(landed) = landed_at(self.git, commit) else {
                             return Ok(false);
@@ -1986,27 +1990,33 @@ impl<'a> Answers<'a> {
     }
 
     /// G1132 (a fleet finding, 2026-12-11: `--green-tip` named no tip for an hour while `bay
-    /// status` showed every post check of a landing in the window passed): whether a run on a
-    /// newer landing answers `post` for landing `at`, which requires it and holds no answer of
-    /// its own. A runner runs a post check on main's newest tip, and that run answers every
-    /// landing since the check's previous run (G439), as `bay status` reads it
+    /// status` showed every post check of a landing in the window passed): how a run on a newer
+    /// landing answers `post` for landing `at`, which requires it and holds no answer of its
+    /// own. A runner runs a post check on main's newest tip, and that run answers every landing
+    /// since the check's previous run (G439), as `bay status` reads it
     /// ([`crate::publish::post_checks_on_trunk`]): the first newer landing with an answer
-    /// decides, past each landing that did not require the check, and only a pass answers.
-    fn carried(&mut self, at: usize, post: &crate::policy::ManifestEntry) -> Result<bool, String> {
+    /// decides, past each landing that did not require the check. `Some(true)` when it passed,
+    /// `Some(false)` when it answered otherwise (G1133: that ends the cover of an interval), and
+    /// `None` when no newer landing answers it, or landing `at` is not unanswered.
+    fn newer_answer(
+        &mut self,
+        at: usize,
+        post: &crate::policy::ManifestEntry,
+    ) -> Result<Option<bool>, String> {
         if !self.row(at, post)?.is_some_and(crate::publish::unanswered) {
-            return Ok(false);
+            return Ok(None);
         }
         for newer in (0..at).rev() {
             match self.row(newer, post)? {
                 // The policy there lists it no more, so no run after it answers it.
-                None => return Ok(false),
+                None => return Ok(None),
                 Some(row)
                     if crate::publish::unanswered(row)
                         || row["state"] == crate::publish::NOT_REQUIRED => {}
-                Some(row) => return Ok(row["state"] == "pass"),
+                Some(row) => return Ok(Some(row["state"] == "pass")),
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
     /// G598: whether the landings past a full window, none of which requires `post`, leave
