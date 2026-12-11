@@ -78,12 +78,36 @@ fn os(text: &str) -> OsString {
 /// The `bwrap` arguments of the system part of the sandbox: everything but the scratch and
 /// the hidden paths. A private `/proc` (of a new PID namespace, so no other process of the
 /// box and its root are visible), a minimal `/dev` and an empty `/tmp`, never `--dev-bind /`.
+/// G1140: run by root, the check gets no capability ([`system_args`]).
 #[must_use]
 pub fn bwrap_system_args(network: bool) -> Vec<OsString> {
+    system_args(network, run_by_root())
+}
+
+/// G1140: whether this process's real user is root, as `/proc/self/status` says: the uid
+/// `bwrap` reads to decide that the sandbox keeps the caller's capabilities.
+fn run_by_root() -> bool {
+    std::fs::read_to_string("/proc/self/status").is_ok_and(|status| {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("Uid:"))
+            .and_then(|ids| ids.split_whitespace().next())
+            .is_some_and(|uid| uid == "0")
+    })
+}
+
+/// [`bwrap_system_args`] for a caller that is root (`root`) or not. `bwrap` run by root keeps
+/// every capability in the sandbox and makes no user namespace, so a check could mount its way
+/// to a path the sandbox hides; `--cap-drop ALL` takes them all. A caller that is not root has
+/// none in the sandbox already, so it gets no flag an older `bwrap` may refuse from it.
+fn system_args(network: bool, root: bool) -> Vec<OsString> {
     let mut args: Vec<OsString> = ["--unshare-pid", "--die-with-parent"]
         .into_iter()
         .map(os)
         .collect();
+    if root {
+        args.extend([os("--cap-drop"), os("ALL")]);
+    }
     if !network {
         args.push(os("--unshare-net"));
     }
@@ -525,6 +549,45 @@ mod tests {
         let absent = vec![home.path().join("absent").display().to_string()];
         assert_eq!(unseen_on_path("bwrap", &absent, (&[], &[]), false), None);
         assert_eq!(unseen_on_path("none", &path, (&[], &[]), false), None);
+    }
+
+    /// G1140: `bwrap` run by root keeps every capability unless it is told to drop them, so
+    /// the system part drops them all for a root caller; a caller that is not root has none.
+    #[test]
+    fn a_root_caller_drops_every_capability_in_the_sandbox() {
+        // GIVEN the system part for a root caller and for one that is not root
+        let root = super::system_args(false, true);
+        let user = super::system_args(false, false);
+        // THEN only the root caller's names --cap-drop ALL
+        assert!(
+            root.windows(2)
+                .any(|pair| pair[0] == "--cap-drop" && pair[1] == "ALL"),
+            "{root:?}"
+        );
+        assert!(!user.contains(&OsString::from("--cap-drop")), "{user:?}");
+    }
+
+    /// G1140, run: a check in the `bwrap` sandbox has no effective capability, whoever runs
+    /// bay; run by root, this is the case the flag is for.
+    #[test]
+    fn a_check_in_the_bwrap_sandbox_has_no_capability() {
+        // GIVEN a box whose checks run in bwrap
+        if crate::check::sandbox_kind() != "bwrap" {
+            return;
+        }
+        // WHEN a program in the sandbox reads its own status
+        let out = std::process::Command::new("bwrap")
+            .args(bwrap_system_args(false))
+            .args(["cat", "/proc/self/status"])
+            .output()
+            .unwrap();
+        // THEN its effective capability set is empty
+        let status = String::from_utf8_lossy(&out.stdout);
+        let effective = status
+            .lines()
+            .find_map(|line| line.strip_prefix("CapEff:"))
+            .map(str::trim);
+        assert_eq!(effective, Some("0000000000000000"), "{status}");
     }
 
     /// G62 on Linux, as arguments: `/` is never bound, the network is unshared unless the
