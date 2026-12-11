@@ -145,9 +145,21 @@ pub struct Observed {
     pub refused: Vec<Value>,
 }
 
+/// What became of one ask of the runtime adapter.
+#[derive(Debug)]
+pub enum Asked {
+    /// No `[plugin.runtime] command` is configured.
+    Unconfigured,
+    /// G1141: the box starts no program a repository names (`bay.repoPrograms = none`); why.
+    Skipped(String),
+    /// The adapter ran, and this is what it said.
+    Ran(Observed),
+}
+
 /// Asks the runtime adapter about landed `commit` of `change`, with
 /// `{"change", "commit", "tree"}` on stdin, and reads the JSON list of `bay.evidence/1`
-/// records it prints. Nothing is written. `Ok(None)` when no adapter is configured.
+/// records it prints. Nothing is written. [`Asked::Unconfigured`] when no adapter is
+/// configured; [`Asked::Skipped`] when the box starts no program a repository names.
 ///
 /// # Errors
 ///
@@ -160,13 +172,16 @@ pub fn observe(
     commit: &str,
     tree: &str,
     registry: Option<&Registry>,
-) -> Result<Option<Observed>, String> {
+) -> Result<Asked, String> {
     let Some(plugin) = repo.config.plugin.runtime.as_ref() else {
-        return Ok(None);
+        return Ok(Asked::Unconfigured);
     };
     let Some(command) = plugin.command.as_deref() else {
-        return Ok(None);
+        return Ok(Asked::Unconfigured);
     };
+    if let Some(why) = crate::run::repo_programs_refused() {
+        return Ok(Asked::Skipped(why));
+    }
     let timeout = plugin.timeout(RUNTIME_TIMEOUT);
     // A program path relative to the main work tree, then its arguments, with only `PATH` and
     // `HOME` from bay's environment, as the notify adapter has (`crate::run`).
@@ -196,7 +211,7 @@ pub fn observe(
             None => observed.kept.push(record),
         }
     }
-    Ok(Some(observed))
+    Ok(Asked::Ran(observed))
 }
 
 /// The adapter's stdout as a list of records, within the bounds of one read.

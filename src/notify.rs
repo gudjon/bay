@@ -26,6 +26,9 @@ pub enum Delivery {
     Delivered,
     /// The adapter could not start, exited non-zero, or ran past [`NOTIFY_TIMEOUT`].
     Lost,
+    /// G1141: the box starts no program a repository names (`bay.repoPrograms = none`), so the
+    /// adapter is not started. The box chose it: not a loss.
+    Skipped,
 }
 
 /// Calls the configured notify adapter once with `event` on stdin. The command is a program
@@ -38,9 +41,18 @@ pub fn notify(repo: &Repo, event: &Value) -> Delivery {
     };
     let timeout = plugin.timeout(NOTIFY_TIMEOUT);
     let deadline = std::time::Instant::now() + timeout;
-    let Some(made) = plugin.command.as_deref().and_then(|command| {
-        crate::run::at_trunk(repo, "notify adapter", command, "notify", deadline)
-    }) else {
+    let Some(command) = plugin
+        .command
+        .as_deref()
+        .filter(|command| !command.trim().is_empty())
+    else {
+        return Delivery::Unconfigured;
+    };
+    if crate::run::repo_programs_refused().is_some() {
+        return Delivery::Skipped;
+    }
+    let Some(made) = crate::run::at_trunk(repo, "notify adapter", command, "notify", deadline)
+    else {
         return Delivery::Unconfigured;
     };
     // A script not on main, or one bay cannot start here (a `#!` script on Windows), is lost

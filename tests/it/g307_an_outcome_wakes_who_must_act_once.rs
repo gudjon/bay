@@ -8,7 +8,9 @@
 //! reached wakes its author once, and a later pass over the same outcome never wakes again. A
 //! landing the executor reached wakes its author once too. An outcome the author's own
 //! `bay merge --wait` reached returns to that session, so nothing wakes it. Without a `[plugin.wake]`
-//! table nothing is run, and the event records `not_attempted`.
+//! table nothing is run, and the event records `not_attempted`. On a box that set
+//! `bay.repoPrograms` to `none` (G1141) nothing is run either, and the event records
+//! `not_attempted`, `REPO_PROGRAMS_NONE` and why.
 //!
 //! Guards to mutate (each makes a case here fail):
 //! - `src/publish.rs` line 1129, `if !reason.transient() {` around the blocked event's wake: make
@@ -311,4 +313,26 @@ fn without_a_wake_table_nothing_is_run() {
         json!({"result": "not_attempted", "reason": "NO_WAKE_ADAPTER"}),
         "{blocked}"
     );
+}
+
+/// G1141: on a box that starts no program a repository names, the adapter is never run, and the
+/// outcome event records `not_attempted` with `REPO_PROGRAMS_NONE` and a `why` naming the
+/// setting. The box chose it, so it is not a failed wake.
+///
+/// Guard to mutate, in `src/talk/wake.rs`: the `repo_programs_refused` block in `asked`.
+#[test]
+fn a_box_that_starts_no_repo_program_wakes_no_one() {
+    let (test_box, repo, remote, woken) = trunk(&failing(), true);
+    test_box.git_ok(
+        test_box.path(),
+        &["config", "--global", "bay.repoPrograms", "none"],
+    );
+    let (id, _, ran, view) = submitted_and_run(&test_box, &repo, &remote);
+    assert_eq!(ran["detail"]["ran"][0]["reason"], "CHECK_FAILED", "{ran}");
+    assert!(!woken.exists(), "no adapter ran");
+    let blocked = event(&test_box, &view, &id, "check_failed");
+    assert_eq!(blocked["wake"]["result"], "not_attempted", "{blocked}");
+    assert_eq!(blocked["wake"]["reason"], "REPO_PROGRAMS_NONE", "{blocked}");
+    let why = blocked["wake"]["why"].as_str().unwrap_or_default();
+    assert!(why.contains("bay.repoPrograms = none"), "{blocked}");
 }

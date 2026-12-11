@@ -330,6 +330,9 @@ fn check_rows(
     let runs_checks = executor || keys.executor.is_some() || keys.producer.is_some();
     let sandbox = crate::check::Sandbox::here();
     sandbox_row(&sandbox, runs_checks, report);
+    if let Some(row) = repo_programs_row(crate::run::box_runs_no_repo_programs()) {
+        report.rows.push(row);
+    }
     let hidden = info
         .filter(|info| !info.bare)
         .and_then(|_| Repo::open_with(dir, Fetch::Never).ok())
@@ -1927,6 +1930,24 @@ fn sandbox_row(sandbox: &crate::check::Sandbox, runs_checks: bool, report: &mut 
     report.rows.push(row);
 }
 
+/// G1141: the box's choice to start no program a repository names (`bay.repoPrograms`), read by
+/// [`crate::run::box_runs_no_repo_programs`]. No row when it is unset. With `none` the row names
+/// what bay does not start. A value bay does not know, or a Git that does not answer, starts none
+/// of them either: the row is degraded and names the fault.
+fn repo_programs_row(chose: Result<bool, String>) -> Option<Value> {
+    const SKIPPED: &str = "the hold plugin holds main; the notify, wake, prune and runtime plugins, a named assets command, the executor's command and bay plugin test of wake, notify and assets start nothing";
+    match chose {
+        Ok(false) => None,
+        Ok(true) => Some(json!({"name": "repo_programs", "state": "green",
+            "note": format!("this machine starts no program a repository names ({} = none): {SKIPPED}",
+                crate::run::REPO_PROGRAMS_KEY)})),
+        Err(why) => Some(json!({"name": "repo_programs", "state": "degraded",
+            "note": format!("{why}, so {SKIPPED}"),
+            "recovery": format!("git config --global {} none, or git config --global --unset {}",
+                crate::run::REPO_PROGRAMS_KEY, crate::run::REPO_PROGRAMS_KEY)})),
+    }
+}
+
 /// G285, G955: the rows of what the box sets for its checks: its read paths and its CPU list.
 /// `sandbox` is the check sandbox's kind, and `hidden` what a check here never reads (G1002).
 fn box_check_rows(
@@ -2369,6 +2390,30 @@ mod tests {
         assert!(
             row.get("runners").is_none() && row.get("note").is_none(),
             "{row}"
+        );
+    }
+    /// G1141: no row while the box leaves `bay.repoPrograms` unset; with `none` a green row
+    /// naming what bay does not start; for a value bay does not know, a degraded row naming the
+    /// fault and the way out.
+    #[test]
+    fn the_repo_programs_row_names_the_boxs_choice() {
+        assert_eq!(super::repo_programs_row(Ok(false)), None);
+        let none = super::repo_programs_row(Ok(true)).unwrap();
+        assert_eq!(none["state"], "green");
+        let note = none["note"].as_str().unwrap();
+        assert!(note.contains("bay.repoPrograms = none"), "{none}");
+        assert!(note.contains("the hold plugin holds main"), "{none}");
+        let bad = super::repo_programs_row(Err(
+            "bay.repoPrograms = \"some\" is not a choice bay knows".to_owned(),
+        ))
+        .unwrap();
+        assert_eq!(bad["state"], "degraded");
+        assert!(
+            bad["recovery"]
+                .as_str()
+                .unwrap()
+                .contains("git config --global bay.repoPrograms none"),
+            "{bad}"
         );
     }
 }

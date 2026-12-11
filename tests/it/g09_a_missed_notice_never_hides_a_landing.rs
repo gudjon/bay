@@ -225,6 +225,37 @@ fn a_check_that_fails_after_the_agent_left_is_an_event() {
     assert_eq!(seen["detail"]["merges"], serde_json::json!([]), "{seen}");
 }
 
+/// G1141: on a box that set `bay.repoPrograms` to `none`, the notify adapter never starts, and
+/// the event is on the executor's log as before: a notice is a convenience, never the record.
+///
+/// Guard to mutate, in `src/notify.rs`: the `repo_programs_refused` check in `notify`.
+#[test]
+fn a_box_that_starts_no_repo_program_tells_no_one_and_keeps_the_event() {
+    let failing = passing_result(1).replace("\\\"pass\\\"", "\\\"product_failure\\\"");
+    let (test_box, repo, remote, notified) = trunk(0, &failing);
+    test_box.git_ok(
+        test_box.path(),
+        &["config", "--global", "bay.repoPrograms", "none"],
+    );
+    let (_, view) = start(&test_box, &repo, &["start", "CARD-Z", "--paths", "src/"]);
+    std::fs::write(view.join("src/feature.rs"), "fn feature() {}\n").unwrap();
+    let cursor = watch(&test_box, &view, None)["detail"]["cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (code, _) = result_json(test_box.bay(&view).arg("merge"));
+    assert_eq!(code, 0);
+    let executor = test_box.clone_of(&remote, "executor");
+    let ran = test_box.bay_ok(&executor, &["runner", "run", "--once"]);
+    assert_eq!(ran["detail"]["ran"][0]["reason"], "CHECK_FAILED", "{ran}");
+    assert!(!notified.exists(), "the notify adapter never started");
+    let seen = watch(&test_box, &view, Some(&cursor));
+    assert_eq!(
+        seen["detail"]["events"][0]["kind"], "check_failed",
+        "{seen}"
+    );
+}
+
 #[test]
 fn a_malformed_cursor_is_a_usage_error() {
     let (test_box, repo, _remote, _notified) = trunk(0, &passing_result(1));

@@ -77,6 +77,13 @@ pub fn test(dir: &Path, test: &Test) -> BayResult {
     if command.trim().is_empty() {
         return refused(&test.kind, "name the plugin's command after --");
     }
+    // G1141: a box that starts no program a repository names runs none of these either. A
+    // check runs as checks run, so its kind is not refused here.
+    if matches!(test.kind.as_str(), "wake" | "notify" | "assets")
+        && let Some(why) = crate::run::repo_programs_refused()
+    {
+        return refused(&test.kind, &why);
+    }
     match test.kind.as_str() {
         "check" => test_check(&dir, &command, test),
         "wake" => test_wake(&dir, &command),

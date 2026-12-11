@@ -381,6 +381,13 @@ impl Plugin<'_> {
                 .current_dir(self.work_root);
             cmd
         } else {
+            // G1141: a named command is a program the repository names; bay's own store is not.
+            if let Some(why) = crate::run::repo_programs_refused() {
+                return Err(format!(
+                    "the assets plugin {:?} is not started: {why}",
+                    self.command
+                ));
+            }
             crate::run::command(self.work_root, self.command)
                 .ok_or("[plugin.assets] command is empty")??
         };

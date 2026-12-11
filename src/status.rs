@@ -2711,11 +2711,16 @@ fn runtime(
         crate::runtime::confirmed(&repo.git, records.to_vec(), registry, &found.commit)
     };
     let mut confirmed = count(&records)?;
-    let (mut adapter, mut error, mut refused) = ("not asked", None, Vec::new());
+    let (mut adapter, mut error, mut refused, mut skipped) = ("not asked", None, Vec::new(), None);
     if ask && (confirmed.running.is_empty() || confirmed.effective.is_empty()) {
         match crate::runtime::observe(repo, &record.id, &found.commit, &tree, registry) {
-            Ok(None) => adapter = "unconfigured",
-            Ok(Some(observed)) => {
+            Ok(crate::runtime::Asked::Unconfigured) => adapter = "unconfigured",
+            // G1141: the box's choice, never a failure.
+            Ok(crate::runtime::Asked::Skipped(why)) => {
+                adapter = "skipped";
+                skipped = Some(why);
+            }
+            Ok(crate::runtime::Asked::Ran(observed)) => {
                 adapter = "ran";
                 refused = observed.refused;
                 records.extend(observed.kept);
@@ -2734,6 +2739,7 @@ fn runtime(
             "effective": confirmed.effective,
             "adapter": adapter,
             "error": error,
+            "skipped": skipped,
             "refused": refused,
         }),
     ))

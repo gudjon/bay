@@ -16,7 +16,9 @@
 //!
 //! Unknown is never clear: a config at the trunk's tip bay cannot read, an adapter that does not
 //! start, exits non-zero, runs past its bound or prints anything but that answer each reads as
-//! held, with a reason that names the fault.
+//! held, with a reason that names the fault. So does a box that starts no program a repository
+//! names (`bay.repoPrograms = none`, G1141, `crate::run::repo_programs_refused`): the plugin is
+//! not asked, and main is held while the repository names one.
 
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
@@ -39,7 +41,7 @@ pub const RELEASE: &str = "trunk_held";
 /// A hold in force on trunk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hold {
-    /// `freeze` (a `[[hold]]` of the trunk), `adapter` (`[plugin.hold] command`), or `config` (the
+    /// `window` (a `[[hold]]` of the trunk), `plugin` (`[plugin.hold] command`), or `config` (the
     /// config at the trunk's tip could not be read).
     pub source: &'static str,
     pub reason: String,
@@ -85,6 +87,15 @@ pub fn held(repo: &Repo, trunk: &str) -> Option<Hold> {
     }
     let adapter = config.plugin.hold.as_ref()?;
     let command = adapter.command.as_deref()?;
+    // G1141: a box that starts no program a repository names cannot ask the plugin, and
+    // unknown is never clear.
+    if let Some(refused) = crate::run::repo_programs_refused() {
+        return Some(Hold {
+            source: "plugin",
+            reason: format!("the hold plugin {command:?} is not asked: {refused}"),
+            end: None,
+        });
+    }
     let timeout = adapter.timeout(Duration::from_secs(DEFAULT_TIMEOUT_S));
     match ask(repo, trunk, command, timeout) {
         Ok(answer) => answer,

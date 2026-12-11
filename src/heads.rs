@@ -54,7 +54,9 @@
 //!    never does. Its outcome is recorded on the branch's `pruned` row as `on_prune: {ok, why}`
 //!    (`why`: the exit status and the first line of its stderr, or why it did not run). A
 //!    failing adapter never undoes the delete and never stops the loop: the next branch is
-//!    judged and pruned as if it had passed.
+//!    judged and pruned as if it had passed. On a box that starts no program a repository names
+//!    (`bay.repoPrograms = none`, G1141) the adapter is not run, and the row says so:
+//!    `on_prune: {ok: null, skipped: "REPO_PROGRAMS_NONE", why}`. The delete is unchanged.
 //!
 //! Every branch not deleted is reported with its reason. A bay host accepts an archive ref as a
 //! creation only (`crate::hook`).
@@ -595,6 +597,8 @@ fn prune(
             prune.timeout(Duration::from_secs(DEFAULT_ON_PRUNE_TIMEOUT_S)),
         ))
     });
+    // G1141: read once, and only when the config names a prune plugin.
+    let refused = adapter.and_then(|_| crate::run::repo_programs_refused());
     let mut pruned = Vec::new();
     let mut skipped = Vec::new();
     let prunable = |row: &Head| row.class.kept().is_none() && row.proof != Some(Proof::Change);
@@ -672,13 +676,17 @@ fn prune(
                 // N-19: after the delete, never before; its outcome is recorded and never
                 // undoes the delete or stops the loop.
                 if let Some((command, timeout)) = adapter {
-                    done["on_prune"] = on_prune(
-                        repo,
-                        trunk_tip,
-                        command,
-                        timeout,
-                        [row.name.as_str(), row.sha.as_str(), archived.as_str()],
-                    );
+                    done["on_prune"] = match &refused {
+                        Some(why) => json!({"ok": null,
+                            "skipped": crate::run::REPO_PROGRAMS_NONE, "why": why}),
+                        None => on_prune(
+                            repo,
+                            trunk_tip,
+                            command,
+                            timeout,
+                            [row.name.as_str(), row.sha.as_str(), archived.as_str()],
+                        ),
+                    };
                 }
                 pruned.push(done);
             }

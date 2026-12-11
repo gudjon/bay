@@ -9,7 +9,9 @@
 //! the branch's `pruned` row as `on_prune: {ok, why}`, `why` naming the exit status and the
 //! first line of its stderr. A failing adapter never undoes the delete and never stops the
 //! loop: the next branch is pruned and its adapter runs. Without `[plugin.prune] command`, nothing
-//! runs and no row carries `on_prune`.
+//! runs and no row carries `on_prune`. G1141: on a box that set `bay.repoPrograms` to `none`
+//! the branches are deleted as before, the adapter never runs, and each row carries
+//! `on_prune: {ok: null, skipped: "REPO_PROGRAMS_NONE", why}`.
 //!
 //! Guards to mutate (each makes a case here fail), in `src/heads.rs`:
 //!
@@ -17,6 +19,8 @@
 //!   it, and the adapter never runs, so its log is empty and no row carries `on_prune`;
 //! - `Ok((status, _, _)) if status.success() => json!({"ok": true, "why": null})` in
 //!   `on_prune`: answer `"ok": false`, and the passing adapter of `b-second` reads as failed;
+//! - `let refused = adapter.and_then(|_| crate::run::repo_programs_refused());` in `prune`:
+//!   make it `None`, and the adapter runs on a box that chose `none`;
 //!
 //! and in `src/hold.rs`, `run_in`, which the hold adapter shares:
 //!
@@ -233,4 +237,28 @@ fn without_an_adapter_nothing_runs_and_a_missing_one_is_recorded() {
         let why = row["on_prune"]["why"].as_str().unwrap_or_default();
         assert!(why.contains("not in main"), "{row}");
     }
+}
+
+/// G1141: on a box that starts no program a repository names, the prune deletes as before and
+/// each row says the adapter was skipped, naming the setting; the adapter never runs.
+#[test]
+fn a_box_that_starts_no_repo_program_prunes_and_skips_the_adapter() {
+    let fixture = fixture(
+        "main = \"main\"\n\n[plugin.prune]\ncommand = \"scripts/on-prune\"\ntimeout_s = 20\n",
+        true,
+    );
+    fixture.test_box.git_ok(
+        fixture.test_box.path(),
+        &["config", "--global", "bay.repoPrograms", "none"],
+    );
+    let result = fixture.prune();
+    assert_eq!(fixture.remote_heads(), ["main"], "{result}");
+    for name in ["a-first", "b-second"] {
+        let row = pruned(&result, name);
+        assert_eq!(row["on_prune"]["ok"], serde_json::Value::Null, "{row}");
+        assert_eq!(row["on_prune"]["skipped"], "REPO_PROGRAMS_NONE", "{row}");
+        let why = row["on_prune"]["why"].as_str().unwrap_or_default();
+        assert!(why.contains("bay.repoPrograms = none"), "{row}");
+    }
+    assert_eq!(fixture.calls(), "", "the adapter never ran");
 }

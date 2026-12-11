@@ -7,6 +7,9 @@
 //! sees it after a fetch. The adapter's word is recorded as the adapter's, never as bay's proof.
 //!
 //! - No `[plugin.wake]` table: `not_attempted`, `NO_WAKE_ADAPTER`.
+//! - A box that starts no program a repository names (`bay.repoPrograms = none`, G1141):
+//!   `not_attempted`, `REPO_PROGRAMS_NONE`, and on an outcome's or a red's record a `why`
+//!   naming the setting. The box chose it: not a miss.
 //! - An exit other than 0, no valid document, or no answer within the bound: `uncertain`,
 //!   `WAKE_ADAPTER_FAILED`. bay never calls `wake` twice for one talk: an ack is written once.
 //!
@@ -125,10 +128,21 @@ fn asked(repo: &Repo, request: &Value, with_why: bool) -> Value {
     let plugin = repo.config.plugin.wake.as_ref();
     let timeout = plugin.map_or(WAKE_TIMEOUT, |plugin| plugin.timeout(WAKE_TIMEOUT));
     let deadline = Instant::now() + timeout;
-    let Some(made) = plugin
+    let Some(command) = plugin
         .and_then(|wake| wake.command.as_deref())
-        .and_then(|command| crate::run::at_trunk(repo, "wake adapter", command, "wake", deadline))
+        .filter(|command| !command.trim().is_empty())
     else {
+        return json!({"result": "not_attempted", "reason": "NO_WAKE_ADAPTER"});
+    };
+    if let Some(why) = crate::run::repo_programs_refused() {
+        let mut skipped =
+            json!({"result": "not_attempted", "reason": crate::run::REPO_PROGRAMS_NONE});
+        if with_why {
+            skipped["why"] = json!(why);
+        }
+        return skipped;
+    }
+    let Some(made) = crate::run::at_trunk(repo, "wake adapter", command, "wake", deadline) else {
         return json!({"result": "not_attempted", "reason": "NO_WAKE_ADAPTER"});
     };
     // A script not on main, or one bay cannot start here (a `#!` script on Windows), fails as

@@ -7,7 +7,9 @@
 //! queued with `MAIN_HELD`, naming the hold, and trunk does not move. A `--fixes` change lands
 //! through the hold. Once the hold clears, the queued change lands. An adapter that answers
 //! anything but its JSON is never read as clear: unknown is held, and the reason names the
-//! fault. `bay status` names the hold under `detail.hold`.
+//! fault. `bay status` names the hold under `detail.hold`. G1141: on a box that set
+//! `bay.repoPrograms` to `none` the adapter is never asked, so a trunk that names one is held,
+//! and the reason names the setting; a trunk that names none is not held by it.
 //!
 //! The guards to mutate, each of which turns a case red:
 //!
@@ -16,6 +18,8 @@
 //! - `crate::hold::passes` in `src/hold.rs`: answer `false`, and the `--fixes` change is held;
 //! - `crate::hold::held`, `Err(fault) => Some(Hold { .. })`: answer `None` on a fault, and the
 //!   change lands on the adapter's garbage;
+//! - `crate::hold::held`, `if let Some(refused) = crate::run::repo_programs_refused()`: drop
+//!   the block, and the plugin runs and the change lands on a box that chose `none`;
 //! - `Config::validate_targets` in `src/config.rs`, `freeze.target != trunk &&`: drop it, and a
 //!   freeze of the trunk is refused as naming no `[[target]]`, so bay cannot read the config.
 
@@ -195,4 +199,54 @@ fn the_hold_adapter_holds_trunk_and_an_unreadable_answer_is_held() {
     let landed = trunk.land(&view);
     assert_eq!(landed["decision"], "merged", "{landed}");
     assert_eq!(trunk.tip(), landed["detail"]["commit"].as_str().unwrap());
+}
+
+/// G1141: a box that starts no program a repository names never asks the hold plugin, and
+/// unknown is never clear: trunk is held, the reason names the setting, and the plugin never
+/// starts. With the choice taken back, the plugin is asked and the change lands.
+#[test]
+fn a_box_that_starts_no_repo_program_holds_a_trunk_whose_plugin_it_cannot_ask() {
+    let test_box = TestBox::new();
+    let asked = test_box.path().join("hold-asked");
+    let script = format!(
+        "#!/bin/sh\necho asked >> '{}'\necho '{{\"held\": false}}'\n",
+        asked.display()
+    );
+    let config =
+        format!("{CONFIG}\n[plugin.hold]\ncommand = \"scripts/bay-hold\"\ntimeout_s = 10\n");
+    let trunk = trunk(test_box, &config, Some(&script));
+    let before = trunk.tip();
+    let global = |args: &[&str]| {
+        let mut all = vec!["config", "--global"];
+        all.extend_from_slice(args);
+        trunk.test_box.git_ok(trunk.test_box.path(), &all);
+    };
+    global(&["bay.repoPrograms", "none"]);
+
+    let (_, view) = trunk.start("src/plain.rs", None);
+    let waiting = trunk.land(&view);
+    let hold = held(&waiting);
+    assert_eq!(hold["source"], "plugin", "{waiting}");
+    let reason = hold["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("bay.repoPrograms = none"), "{waiting}");
+    assert_eq!(trunk.tip(), before);
+    assert!(!asked.exists(), "the hold plugin never started");
+
+    global(&["--unset", "bay.repoPrograms"]);
+    let landed = trunk.land(&view);
+    assert_eq!(landed["decision"], "merged", "{landed}");
+    assert!(asked.exists(), "the hold plugin was asked");
+}
+
+/// G1141: the choice changes nothing for a trunk that names no hold plugin.
+#[test]
+fn a_box_that_starts_no_repo_program_lands_on_a_trunk_with_no_hold_plugin() {
+    let trunk = trunk(TestBox::new(), CONFIG, None);
+    trunk.test_box.git_ok(
+        trunk.test_box.path(),
+        &["config", "--global", "bay.repoPrograms", "none"],
+    );
+    let (_, view) = trunk.start("src/plain.rs", None);
+    let landed = trunk.land(&view);
+    assert_eq!(landed["decision"], "merged", "{landed}");
 }

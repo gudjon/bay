@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use support::{TestBox, write_executable};
+use support::{TestBox, result_json, row, write_executable};
 
 const WAKE_ANSWER: &str = r#"{"schema":"bay.wake-result/1","result":"skipped","reason":"SESSION_BLOCKED","at":"2026-10-20T00:00:00Z"}"#;
 
@@ -406,4 +406,47 @@ fn the_kit_changes_nothing_where_it_runs() {
     assert_eq!(code, 0, "{result}");
     assert_eq!(refs(&repo), refs_before);
     assert_eq!(status(&repo), status_before);
+}
+
+/// G1141: on a box that set `bay.repoPrograms` to `none`, the kit runs no wake, notify or
+/// assets adapter: each is refused, naming the setting, and the adapter never starts. `bay
+/// doctor` names the choice on its `repo_programs` row; with the setting unset there is no row.
+///
+/// Guard to mutate, in `src/adapter.rs`: the `repo_programs_refused` check in `test`.
+#[test]
+fn a_box_that_starts_no_repo_program_tests_no_adapter_and_doctor_says_so() {
+    let test_box = TestBox::new();
+    let ran = test_box.path().join("adapter-ran");
+    let dir = adapter_dir(
+        &test_box,
+        "bay-wake",
+        &wake_script(&format!("echo ran >> '{}'", ran.display()), WAKE_ANSWER, 0),
+    );
+    let (_, before) = result_json(test_box.bay(&dir).args(["doctor"]));
+    let rows = before["detail"]["rows"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        rows.iter().all(|row| row["name"] != "repo_programs"),
+        "{before}"
+    );
+
+    test_box.git_ok(
+        test_box.path(),
+        &["config", "--global", "bay.repoPrograms", "none"],
+    );
+    for kind in ["wake", "notify", "assets"] {
+        let (code, result) = kit(&test_box, &dir, kind, &[], "bay-wake", &[]);
+        assert_ne!(code, 0, "{result}");
+        let why = result["detail"]["why"].as_str().unwrap_or_default();
+        assert!(why.contains("bay.repoPrograms = none"), "{result}");
+    }
+    assert!(!ran.exists(), "no adapter started");
+
+    let (_, after) = result_json(test_box.bay(&dir).args(["doctor"]));
+    let chose = row(&after, "repo_programs");
+    assert_eq!(chose["state"], "green", "{after}");
+    let note = chose["note"].as_str().unwrap_or_default();
+    assert!(note.contains("bay.repoPrograms = none"), "{after}");
 }

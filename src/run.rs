@@ -129,6 +129,60 @@ pub fn command(work_root: &Path, command: &str) -> Option<Result<Command, String
     }))
 }
 
+/// G1141: the box's choice to start no program a repository names: `bay.repoPrograms` in global
+/// Git config, whose one value is `none`. A repository's own config never sets it or lifts it.
+/// The hold plugin then holds main, and the notify, wake, prune and runtime plugins, a named
+/// assets command, the executor's command and `bay plugin test` of those kinds start nothing.
+pub const REPO_PROGRAMS_KEY: &str = "bay.repoPrograms";
+
+/// G1141: the reason a skipped plugin names when the box set [`REPO_PROGRAMS_KEY`].
+pub const REPO_PROGRAMS_NONE: &str = "REPO_PROGRAMS_NONE";
+
+/// G1141: whether this box chose to start no program a repository names: `true` for
+/// [`REPO_PROGRAMS_KEY`] = `none`, `false` when it is unset.
+///
+/// # Errors
+///
+/// A value other than `none`, or a `git config` that fails.
+pub fn box_runs_no_repo_programs() -> Result<bool, String> {
+    let mut cmd = Command::new("git");
+    cmd.args(["config", "--global", "--get", REPO_PROGRAMS_KEY]);
+    let output = crate::git::run_bounded(cmd, "git config --global")
+        .map_err(|error| format!("{REPO_PROGRAMS_KEY} could not be read: {}", error.message()))?;
+    match output.status.code() {
+        // `git config --get` exits 1 for a key that is not set.
+        Some(1) => Ok(false),
+        Some(0) => match String::from_utf8_lossy(&output.stdout).trim() {
+            "none" => Ok(true),
+            other => Err(format!(
+                "{REPO_PROGRAMS_KEY} = \"{other}\" is not a choice bay knows; its one value is \"none\""
+            )),
+        },
+        _ => Err(format!(
+            "{REPO_PROGRAMS_KEY} could not be read: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )),
+    }
+}
+
+/// G1141: why this box starts no program a repository names, or `None` when it may. Unset is
+/// `None`. `none` is the box's choice. Any other value, or a Git that does not answer, also
+/// refuses, and the reason names the fault: an unknown setting is never read as consent. A
+/// caller asks only once it has a configured program to run, so a repository with no plugin
+/// pays for no read.
+#[must_use]
+pub fn repo_programs_refused() -> Option<String> {
+    match box_runs_no_repo_programs() {
+        Ok(false) => None,
+        Ok(true) => Some(format!(
+            "this machine starts no program a repository names ({REPO_PROGRAMS_KEY} = none in its global Git config)"
+        )),
+        Err(why) => Some(format!(
+            "{why}, so bay starts no program a repository names"
+        )),
+    }
+}
+
 /// An adapter named in the config at trunk, as trunk holds it: its program is materialized
 /// from the trunk tip into a scratch directory of its own, removed when this is dropped, and
 /// the command runs there (a fleet finding, 2026-10-26: 0 of 102 wakes reached a seat, since
