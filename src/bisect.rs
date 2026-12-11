@@ -1845,6 +1845,16 @@ fn bisect(
             apart,
         );
     }
+    let run = |mark: &Mark| {
+        run_at(
+            repo,
+            keys,
+            writer,
+            (&id, ("bisect", window.clone())),
+            (&mark.landing, None, &asked),
+            Under::FirstParent,
+        )
+    };
     let mut range: Vec<Mark> = suspect.landings.clone();
     let bound = bound(range.len());
     let probes = probes(range.len());
@@ -1858,14 +1868,7 @@ fn bisect(
             break;
         };
         let mark = range[at].clone();
-        let verdict = match run_at(
-            repo,
-            keys,
-            writer,
-            (&id, ("bisect", window.clone())),
-            (&mark.landing, None, &asked),
-            Under::FirstParent,
-        )? {
+        let verdict = match run(&mark)? {
             Ok(answer) => answer.verdict,
             Err(why) => return Ok(not_run(red, &why, &tested)),
         };
@@ -1883,14 +1886,7 @@ fn bisect(
         None => {
             // One rerun at the suspect rules out a flake before it is named.
             let mark = range[0].clone();
-            let verdict = match run_at(
-                repo,
-                keys,
-                writer,
-                (&id, ("bisect", window.clone())),
-                (&mark.landing, None, &asked),
-                Under::FirstParent,
-            )? {
+            let verdict = match run(&mark)? {
                 Ok(answer) => answer.verdict,
                 Err(why) => return Ok(not_run(red, &why, &tested)),
             };

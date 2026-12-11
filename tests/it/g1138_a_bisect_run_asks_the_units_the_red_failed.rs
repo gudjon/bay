@@ -1,7 +1,7 @@
 //! G1138 (a fleet finding, 2026-12-11: a red post check had no pass below its first failure, so
 //! its bisect ran the check once on its range's base, as a change of nothing on it. The adapter
 //! picks units by the changed paths, the run changed none, and it ran no unit: `unknown`,
-//! "collected 0 of the policy's expected_minimum 1". The runner read that run as one that decided
+//! "collected 0 of the policy's `expected_minimum` 1". The runner read that run as one that decided
 //! nothing and never ran there again, so the red stood with no culprit). Each run of a bisect asks
 //! again the units the red failed (the request's `rerun`, as a post run on main's tip does,
 //! G540), and its record names them (`bisect.rerun`). A run that asked no unit and ran none, as
