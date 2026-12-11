@@ -1,6 +1,6 @@
 ## What and why
 
-<!-- One change, one reason. Link the issue it closes. -->
+<!-- One change, one reason. A bug fix: the command, its bay.result/1 and bay doctor's output. -->
 
 ## Checklist
 

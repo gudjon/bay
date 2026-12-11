@@ -5,7 +5,7 @@ of that seriously.
 
 ## Report a vulnerability
 
-Please do not open a public issue. Report it privately:
+Please do not report it in public. Report it privately:
 
 - through [GitHub's private vulnerability reporting](https://github.com/gudjon/bay/security/advisories/new), or
 - by email to [hello@getbay.io](mailto:hello@getbay.io), with "security" in the subject.

@@ -1,14 +1,15 @@
 # Contributing to bay
 
-Thanks for helping. bay is built in the open, and issues, ideas and pull requests are all welcome.
+Thanks for helping. bay is built in the open, and ideas and pull requests are all welcome.
 
 ## Before you start
 
-- **A bug?** Open an [issue](https://github.com/gudjon/bay/issues/new/choose) with the command you
-  ran, the `bay.result/1` it printed, and the output of `bay doctor`.
-- **A feature or a new promise?** Open an issue first, so we can agree on the contract before you
-  write code. bay's contracts change slowly on purpose.
-- **A security problem?** Do not open an issue. See [SECURITY.md](SECURITY.md).
+- **A bug?** Send a pull request with a test that fails because of it, and say in it the command you
+  ran, the `bay.result/1` it printed, and the output of `bay doctor`. The fix may follow from a
+  maintainer.
+- **A feature or a new promise?** Write to [hello@getbay.io](mailto:hello@getbay.io) first, so we can
+  agree on the contract before you write code. bay's contracts change slowly on purpose.
+- **A security problem?** Do not make it public. See [SECURITY.md](SECURITY.md).
 
 ## Build and test
 
