@@ -684,7 +684,7 @@ mod tests {
             of_box(&handle),
             ["secret-scan", "records-cards", "records-tree"]
         );
-        assert!(runs_of_box(&handle).is_empty());
+        assert_eq!(runs_of_box(&handle), Vec::<String>::new());
     }
 
     #[test]

@@ -1175,14 +1175,14 @@ impl Git {
         let Some(snapshot) = slot.as_ref() else {
             return ask_git();
         };
-        let matching = snapshot
+        let mut matching = snapshot
             .entries
             .iter()
             .filter(|entry| entry.key == wanted && (entry.local || !local));
         let chosen: Vec<&ConfigEntry> = if all {
             matching.collect()
         } else {
-            matching.last().into_iter().collect()
+            matching.next_back().into_iter().collect()
         };
         chosen
             .into_iter()
