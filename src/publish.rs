@@ -10512,15 +10512,19 @@ fn run_policy(
     // A fleet finding, 2026-11-22: a batch's culprit, refused on the bisection's carried record,
     // held the head of the line 19 minutes while the checks after it ran.
     let known = known_failures(policy, &reused, &changed, (commit, &base_tree));
-    // G1139: a box that declares nothing serves no environment where a check names a variable
-    // it does not set.
-    let served = check::Served::read(git).for_policy(policy);
+    // G1139: a box that declares nothing runs no check that names a variable it does not set.
+    let served = check::Served::read(git);
     let missing = check::unserved(policy, &changed, &finished, &served);
+    let required: Vec<&policy::CheckEntry> = policy
+        .checks
+        .iter()
+        .filter(|entry| policy.runs(entry, &changed))
+        .collect();
     if !missing.is_empty() && known.is_empty() {
         let waiting = unavailable(ctx, op_id, &missing, None);
         return Ok((
             "unknown",
-            Some(naming_unset(waiting, &[policy], &served, &missing)),
+            Some(naming_unset(waiting, &required, &served, &missing)),
         ));
     }
     let mut keep = |record: &mut evidence::EvidenceRecord| -> Result<(), String> {
@@ -10712,7 +10716,7 @@ fn run_policy(
                 let waiting = unavailable(ctx, op_id, &missing, None);
                 return Ok((
                     "unknown",
-                    Some(naming_unset(waiting, &[policy], &served, &missing)),
+                    Some(naming_unset(waiting, &required, &served, &missing)),
                 ));
             }
             let mut done = finished;
@@ -11076,19 +11080,21 @@ fn unavailable(
     result
 }
 
-/// G1139: `waiting`, naming in `unset` each variable that a check of `environments` names in
-/// `env` and this process does not set, where the box serves those environments only by default
-/// ([`check::Served::lacking`]). Setting them here serves the check, as a worker's box does.
+/// G1139: `waiting`, naming in `unset` each variable that a check of `required` in
+/// `environments` names in `env` and this process does not set, where the box serves the
+/// environment and does not run that check ([`check::Served::runs`]). Setting them here runs
+/// the check, as a worker's box does.
 fn naming_unset(
     mut waiting: BayResult,
-    policies: &[&policy::Policy],
+    required: &[&policy::CheckEntry],
     served: &check::Served,
     environments: &[String],
 ) -> BayResult {
     let mut unset: Vec<serde_json::Value> = Vec::new();
-    for entry in policies.iter().flat_map(|policy| policy.checks.iter()) {
+    for entry in required {
         if !environments.contains(&entry.environment)
-            || !served.lacking().contains(&entry.environment)
+            || !served.serves(&entry.environment)
+            || served.runs(entry)
         {
             continue;
         }
@@ -11442,58 +11448,41 @@ fn served_elsewhere(
     trunk: &str,
 ) -> Result<Option<BayResult>, String> {
     let git = &ctx.repo.git;
-    let Some(mut policies) = judging_policies(git, revision, trunk) else {
+    let Some((policies, changed)) = judged_by(ctx, revision, trunk)? else {
         return Ok(None);
     };
-    // The policy at trunk is the one a candidate's red checks run under (`check_candidate`).
-    if let Some(at_trunk) = policies.first_mut() {
-        *at_trunk = at_trunk.judging_red(&ctx.red_ids());
-    }
-    // G1139: under the policies that judge it.
-    let served = policies
+    let served = check::Served::read(git);
+    let required = required_of(&policies, &changed);
+    let mut whole: Vec<String> = required
         .iter()
-        .fold(check::Served::read(git), check::Served::for_policy);
-    let Ok(base) = git.run(&["merge-base", trunk, revision]) else {
-        return Ok(None);
-    };
-    let changed = check::changed_paths(git, &base, revision)?;
-    let mut required: Vec<&str> = policies
-        .iter()
-        .flat_map(|policy| {
-            policy
-                .checks
-                .iter()
-                .filter(|entry| !entry.is_approval() && policy.requires(entry, &changed))
-        })
-        .map(|entry| entry.environment.as_str())
+        .map(|entry| entry.environment.clone())
         .collect();
-    required.sort_unstable();
-    required.dedup();
-    let whole: Vec<String> = required
-        .iter()
-        .map(|environment| (*environment).to_owned())
-        .collect();
+    whole.sort();
+    whole.dedup();
     // The sandbox is probed only when this box would run a check here.
     let unsandboxed = required
         .iter()
-        .any(|environment| served.serves(environment))
+        .any(|entry| served.runs(entry))
         .then(|| check::Sandbox::here().refusal)
         .flatten();
-    let missing: Vec<String> = required
-        .into_iter()
-        .filter(|environment| unsandboxed.is_some() || !served.serves(environment))
-        .map(str::to_owned)
+    // G1139: an environment where this box does not run one check of the candidate is missing as
+    // a whole, since one runner runs them all.
+    let mut missing: Vec<String> = required
+        .iter()
+        .filter(|entry| unsandboxed.is_some() || !served.runs(entry))
+        .map(|entry| entry.environment.clone())
         .collect();
+    missing.sort();
+    missing.dedup();
     if missing.is_empty() {
         return Ok(None);
     }
     if !live_runner_serving(ctx, &whole) {
         return Ok(None);
     }
-    let judging: Vec<&policy::Policy> = policies.iter().collect();
     let mut waiting = naming_unset(
         unavailable(ctx, op_id, &missing, None),
-        &judging,
+        &required,
         &served,
         &missing,
     );
@@ -11501,6 +11490,65 @@ fn served_elsewhere(
         detail["sandbox"] = json!(why);
     }
     Ok(Some(waiting))
+}
+
+/// What judges `revision` on `trunk` ([`served_elsewhere`], [`waits_for_worker`]): the
+/// policies that judge it, the one at trunk with the red post checks it runs before its merge
+/// (G677), and the paths it changes since its merge base. `None` when a policy or the base
+/// cannot be read.
+fn judged_by(
+    ctx: &Ctx,
+    revision: &str,
+    trunk: &str,
+) -> Result<Option<(Vec<policy::Policy>, Vec<String>)>, String> {
+    let git = &ctx.repo.git;
+    let Some(mut policies) = judging_policies(git, revision, trunk) else {
+        return Ok(None);
+    };
+    // The policy at trunk is the one a candidate's red checks run under (`check_candidate`).
+    if let Some(at_trunk) = policies.first_mut() {
+        *at_trunk = at_trunk.judging_red(&ctx.red_ids());
+    }
+    let Ok(base) = git.run(&["merge-base", trunk, revision]) else {
+        return Ok(None);
+    };
+    Ok(Some((
+        policies,
+        check::changed_paths(git, &base, revision)?,
+    )))
+}
+
+/// The checks of `policies` that bay runs for a candidate that changes `changed`
+/// ([`policy::Policy::runs`]).
+fn required_of<'a>(
+    policies: &'a [policy::Policy],
+    changed: &[String],
+) -> Vec<&'a policy::CheckEntry> {
+    policies
+        .iter()
+        .flat_map(|policy| {
+            policy
+                .checks
+                .iter()
+                .filter(move |entry| policy.runs(entry, changed))
+        })
+        .collect()
+}
+
+/// G1139: the environments of the checks the policies that judge `revision` require of it that
+/// this box does not run ([`check::Served::runs`]): each once. None when those cannot be read.
+fn not_run_here(ctx: &Ctx, served: &check::Served, revision: &str, trunk: &str) -> Vec<String> {
+    let Ok(Some((policies, changed))) = judged_by(ctx, revision, trunk) else {
+        return Vec::new();
+    };
+    let mut environments: Vec<String> = required_of(&policies, &changed)
+        .into_iter()
+        .filter(|entry| !served.runs(entry))
+        .map(|entry| entry.environment.clone())
+        .collect();
+    environments.sort();
+    environments.dedup();
+    environments
 }
 
 /// Whether another runner's presence on the remote is live and declares every one of
@@ -11615,21 +11663,19 @@ fn waits_for_worker(ctx: &Ctx, op_id: &str, revision: &str, trunk: &str) -> Opti
         }
         return Some(waiting);
     };
-    // G1139: under the policies that judge the change.
-    let served = judging_policies(&ctx.repo.git, revision, trunk)
-        .unwrap_or_default()
-        .iter()
-        .fold(
-            check::Served::read(&ctx.repo.git),
-            check::Served::for_policy,
-        );
+    let served = check::Served::read(&ctx.repo.git);
+    // G1139: an environment of a check the change needs that this box does not run is one it does
+    // not serve for this change.
+    let not_run = not_run_here(ctx, &served, revision, trunk);
+    let unserves =
+        |environment: &String| !served.serves(environment) || not_run.contains(environment);
     // G431 (a fleet finding, 2026-10-28): a wait recorded under an older policy named an
     // environment the policy at trunk no longer requires of this change, and every runner that
     // did not serve it passed the change over for hours. Only an environment still required
     // keeps the wait; a policy that cannot be read keeps every one.
     let still = required_environments(ctx, revision, trunk);
     let unserved = waiting.environments.iter().any(|environment| {
-        !served.serves(environment)
+        unserves(environment)
             && still
                 .as_ref()
                 .is_none_or(|still| still.contains(environment))
@@ -11641,7 +11687,7 @@ fn waits_for_worker(ctx: &Ctx, op_id: &str, revision: &str, trunk: &str) -> Opti
     // every environment the change still needs passes over the wait too.
     let partial = still
         .as_ref()
-        .is_some_and(|still| still.iter().any(|environment| !served.serves(environment)));
+        .is_some_and(|still| still.iter().any(unserves));
     let answered_here = op.owner.as_deref() == Some(ctx.executor_name().as_str());
     let early = waiting.adapter.is_some() && answered_here && {
         let gap = rejoin_gap(

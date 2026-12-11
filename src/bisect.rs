@@ -291,7 +291,8 @@ fn serves_a_post_check(
     !post_checks(policy, served, taken).is_empty()
 }
 
-/// `policy`'s post checks whose environment this box serves and none of `taken` names.
+/// `policy`'s post checks this box runs ([`check::Served::runs`]) whose environment none of
+/// `taken` names.
 fn post_checks<'a>(
     policy: &'a crate::policy::Policy,
     served: &check::Served,
@@ -302,7 +303,7 @@ fn post_checks<'a>(
         .iter()
         .filter(|entry| {
             entry.stage == crate::policy::Stage::Post
-                && served.serves(&entry.environment)
+                && served.runs(entry)
                 && !taken.contains(&entry.environment)
         })
         .collect()
@@ -313,8 +314,7 @@ fn post_checks<'a>(
 pub(crate) fn serves_post_work(git: &Git, commit: &str) -> bool {
     match crate::policy::load_at(git, commit) {
         Ok(Some(policy)) => {
-            let served = check::Served::read(git).for_policy(&policy);
-            serves_a_post_check(&policy, &served, &BTreeSet::new())
+            serves_a_post_check(&policy, &check::Served::read(git), &BTreeSet::new())
         }
         Ok(None) | Err(_) => false,
     }
@@ -343,9 +343,7 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
     let Some(policy) = crate::policy::load_at(git, &base).map_err(String::from)? else {
         return Ok((Vec::new(), Vec::new()));
     };
-    // G1139: a box that declares nothing serves no environment where a check names a variable
-    // it does not set.
-    let served = check::Served::read(git).for_policy(&policy);
+    let served = check::Served::read(git);
     // BACKLOG 113 (a fleet finding, 2026-10-28: runners that serve no post check's environment
     // spent 140-166 s of every pass here, fetching evidence and judging main in full, and a new
     // change waited for that pass to end before any runner visited it): a box that can run none
@@ -1091,7 +1089,7 @@ fn owner_of<'a>(entry: &crate::policy::CheckEntry, me: &'a str, live: &'a [Value
         .iter()
         .filter(|record| {
             record["executor"].as_str() != Some(me)
-                && crate::presence::serves(record, &entry.environment)
+                && crate::presence::runs(record, &entry.id, &entry.environment)
                 && lists(entry, record)
         })
         .collect();
@@ -1284,9 +1282,9 @@ fn electors(
         return Some(able);
     }
     // `able` holds no runner on this machine, which is in `unable`.
-    let elsewhere = able
-        .iter()
-        .any(|record| crate::presence::serves(record, &entry.environment) && lists(entry, record));
+    let elsewhere = able.iter().any(|record| {
+        crate::presence::runs(record, &entry.id, &entry.environment) && lists(entry, record)
+    });
     (!elsewhere).then(|| live.to_vec())
 }
 
@@ -1385,11 +1383,11 @@ fn warm(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
     let Some(policy) = crate::policy::load_at(git, &tip).map_err(String::from)? else {
         return Ok((Vec::new(), Vec::new()));
     };
-    let served = check::Served::read(git).for_policy(&policy);
+    let served = check::Served::read(git);
     let warmed = |entry: &&crate::policy::CheckEntry| {
         entry.stage == crate::policy::Stage::Pre
             && entry.footprint == crate::policy::FootprintMode::Observed
-            && served.serves(&entry.environment)
+            && served.runs(entry)
             && !taken.contains(&entry.environment)
     };
     if !policy.checks.iter().any(|entry| warmed(&entry)) {
@@ -1458,7 +1456,18 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
         }
         Err(crate::policy::LoadError::Git(why)) => return Err(why),
     };
-    let served = check::Served::read(git).for_policy(&policy);
+    let served = check::Served::read(git);
+    // G1139: whether this box runs a red's check, as the policy names it.
+    let runs = |red: &Red| {
+        policy
+            .checks
+            .iter()
+            .find(|entry| entry.id == red.check && entry.environment == red.environment)
+            .map_or_else(
+                || served.serves(&red.environment),
+                |entry| served.runs(entry),
+            )
+    };
     if !serves_a_post_check(&policy, &served, taken) {
         return Ok((Vec::new(), Vec::new()));
     }
@@ -1487,7 +1496,7 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
         // new check runs on it first, whatever the range is.
         let new_check = red.changed_check
             && !red.new_check_failed
-            && served.serves(&red.environment)
+            && runs(&red)
             && !ran_on(
                 git,
                 &Writer::of(git, &keys, registry.as_ref())?,
@@ -1514,10 +1523,10 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
                 base.named()
             );
             rows.push(not_run(&red, &why, &[]));
-        } else if !served.serves(&red.environment) {
+        } else if !runs(&red) {
             rows.push(not_run(
                 &red,
-                "this box does not serve the check's environment",
+                "this box does not run the check: it does not serve its environment, or does not set a variable it names in env",
                 &[],
             ));
         } else if !new_check

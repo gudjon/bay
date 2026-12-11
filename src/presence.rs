@@ -272,21 +272,7 @@ impl Beat {
     /// G1030: `stale_after_s` is the bar [`age`] applies to this record under this runner's
     /// config. bay's own readers judge by their own config; a reader outside bay reads the field.
     fn record(&self, repo: &Repo, keys: &Keys, holding: Option<&str>, queue_depth: usize) -> Value {
-        // G1139: under the policy at trunk, so a reader leaves this runner no environment it
-        // cannot set up.
-        let trunk = format!(
-            "refs/remotes/{}/{}",
-            repo.config.remote(),
-            repo.config.trunk()
-        );
-        let served = crate::policy::load_at(&repo.git, &trunk)
-            .ok()
-            .flatten()
-            .iter()
-            .fold(
-                crate::check::Served::read(&repo.git),
-                crate::check::Served::for_policy,
-            );
+        let served = crate::check::Served::read(&repo.git);
         let mut record = json!({
             "schema": PRESENCE_SCHEMA,
             "executor": keys.executor_name,
@@ -305,8 +291,20 @@ impl Beat {
             "queue_depth": queue_depth,
             "posting": self.pieces(),
         });
-        if !served.lacking().is_empty() {
-            record["environments"]["lacking"] = json!(served.lacking());
+        // G1139: the checks of the policy at trunk this runner does not run, so an election
+        // leaves them to another runner.
+        let trunk = format!(
+            "refs/remotes/{}/{}",
+            repo.config.remote(),
+            repo.config.trunk()
+        );
+        let lacking = crate::policy::load_at(&repo.git, &trunk)
+            .ok()
+            .flatten()
+            .map(|policy| served.lacking(&policy))
+            .unwrap_or_default();
+        if !lacking.is_empty() {
+            record["environments"]["lacking"] = json!(lacking);
         }
         record["stale_after_s"] = json!(stale_after_s(
             &record,
@@ -496,16 +494,28 @@ pub fn serves(record: &Value, environment: &str) -> bool {
     environments_serve(&record["environments"], environment)
 }
 
+/// G1139: whether presence `record` runs the check `check` of `environment`: it serves the
+/// environment ([`serves`]) and does not name the check `lacking`.
+#[must_use]
+pub fn runs(record: &Value, check: &str, environment: &str) -> bool {
+    serves(record, environment)
+        && !record["environments"]["lacking"]
+            .as_array()
+            .is_some_and(|lacking| {
+                lacking
+                    .iter()
+                    .any(|row| row["check"] == check && row["environment"] == environment)
+            })
+}
+
 /// Whether a presence's `environments` serve `environment`: they declare it, or declare none
-/// and so serve every one but those the runner named `lacking` (G1139).
+/// and so serve every one.
 #[must_use]
 pub fn environments_serve(environments: &Value, environment: &str) -> bool {
-    let named = |key: &str| {
-        environments[key]
+    environments["source"] == "default"
+        || environments["declared"]
             .as_array()
-            .is_some_and(|all| all.iter().any(|it| it == environment))
-    };
-    (environments["source"] == "default" && !named("lacking")) || named("declared")
+            .is_some_and(|declared| declared.iter().any(|it| it == environment))
 }
 
 /// G822: every presence this store holds that reads live now by [`serving_until`]'s strict rule,

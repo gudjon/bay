@@ -142,16 +142,15 @@ impl Trunk {
             .collect()
     }
 
+    /// One runner pass on the trunk's box: its whole result.
+    fn pass(&self) -> Value {
+        self.test_box
+            .bay_ok(&self.repo, &["runner", "run", "--once"])
+    }
+
     /// One runner pass on the trunk's box; its `bisect` rows, when it made any.
     fn runner_pass(&self) -> Option<Value> {
-        let ran = self
-            .test_box
-            .bay_ok(&self.repo, &["runner", "run", "--once"]);
-        ran["detail"]["ran"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find_map(|entry| entry.get("bisect").cloned())
+        bisect_rows(&self.pass())
     }
 
     /// The `suite` records this box's producer (`local`) holds on `commit`'s tree, as the remote
@@ -184,12 +183,26 @@ impl Trunk {
             "break",
             &[("units/t1", "fail\n"), ("src/b.rs", "fn b() {}\n")],
         );
-        assert_eq!(self.runner_pass(), None, "the pass ran suite on the tip");
+        let pass = self.pass();
+        assert_eq!(
+            bisect_rows(&pass),
+            None,
+            "the pass ran suite on the tip: {pass}"
+        );
         let red = self.red();
-        assert_eq!(red.len(), 1, "{red:?}");
+        assert_eq!(red.len(), 1, "{red:?}; the pass: {pass}");
         assert_eq!(red[0]["suspect"]["last_passed"], Value::Null, "{red:?}");
         added
     }
+}
+
+/// The `bisect` rows of runner pass `ran`, when it made any.
+fn bisect_rows(ran: &Value) -> Option<Value> {
+    ran["detail"]["ran"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|entry| entry.get("bisect").cloned())
 }
 
 fn mark((change, commit): &(String, String)) -> Value {
@@ -289,7 +302,12 @@ fn a_bisect_step_on_a_landing_off_the_adapters_paths_asks_the_units_the_red_fail
     let trunk = trunk();
     trunk.add_suite();
     trunk.land("one", &[("src/one.rs", "fn one() {}\n")]);
-    assert_eq!(trunk.runner_pass(), None, "the pass ran suite on one");
+    let first = trunk.pass();
+    assert_eq!(
+        bisect_rows(&first),
+        None,
+        "the pass ran suite on one: {first}"
+    );
     let fail = trunk.land("t1", &[("units/t1", "fail\n")]);
     let doc = trunk.land("doc", &[("docs/x", "x\n")]);
     trunk.land("two", &[("src/two.rs", "fn two() {}\n")]);
@@ -300,7 +318,10 @@ fn a_bisect_step_on_a_landing_off_the_adapters_paths_asks_the_units_the_red_fail
     // WHEN a runner pass bisects THEN each step asks t1, though no landing it runs changed src/,
     // and the bisect names the landing that set t1 to fail
     let report = trunk.runner_pass().expect("the runner bisects");
-    assert_eq!(report[0]["outcome"], "culprit", "{report}");
+    assert_eq!(
+        report[0]["outcome"], "culprit",
+        "{report}; the pass on one: {first}"
+    );
     assert_eq!(report[0]["culprit"], mark(&fail), "{report}");
     let records = trunk.recorded(&doc.1);
     assert_eq!(records.len(), 1, "{records:?}");

@@ -1091,13 +1091,10 @@ pub const ENVIRONMENT_KEY: &str = "bay.checkEnvironment";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Served {
     /// The box declares nothing: it serves every environment, as every box did before the
-    /// declaration existed, so an upgrade stops no executor from running the checks it ran;
-    /// all but `lacking` (G1139, [`Self::for_policy`]).
-    Every {
-        /// The environments of the policies read with [`Self::for_policy`] where a check names
-        /// in `env` a variable this process does not set: each once, sorted.
-        lacking: Vec<String>,
-    },
+    /// declaration existed, so an upgrade stops no executor from running the checks it ran. It
+    /// runs each check there but one that names in `env` a variable this process does not set
+    /// (G1139, [`Self::runs`]).
+    Every,
     /// The box declares these environments and serves exactly them. Empty values are left
     /// out, so a box under maintenance withdraws every environment with one empty value; a
     /// declaration Git cannot read serves nothing.
@@ -1110,9 +1107,7 @@ impl Served {
     pub fn read(git: &Git) -> Self {
         match git.run_status(&["config", "--get-all", ENVIRONMENT_KEY]) {
             // `git config --get-all` exits 1 for a key that is not set.
-            Ok((1, _, _)) => Self::Every {
-                lacking: Vec::new(),
-            },
+            Ok((1, _, _)) => Self::Every,
             Ok((0, values, _)) => Self::Declared(
                 values
                     .lines()
@@ -1129,7 +1124,7 @@ impl Served {
     #[must_use]
     pub fn serves(&self, environment: &str) -> bool {
         match self {
-            Self::Every { lacking } => !lacking.iter().any(|value| value == environment),
+            Self::Every => true,
             Self::Declared(declared) => declared.iter().any(|value| value == environment),
         }
     }
@@ -1138,7 +1133,7 @@ impl Served {
     #[must_use]
     pub const fn source(&self) -> &'static str {
         match self {
-            Self::Every { .. } => "default",
+            Self::Every => "default",
             Self::Declared(_) => "declared",
         }
     }
@@ -1147,50 +1142,43 @@ impl Served {
     #[must_use]
     pub fn declared(&self) -> &[String] {
         match self {
-            Self::Every { .. } => &[],
+            Self::Every => &[],
             Self::Declared(declared) => declared,
         }
     }
 
     /// G1139 (a fleet finding, 2026-12-11: a seat's clone declared nothing, so it served every
     /// environment; before a merge it ran a red post check whose `env` names a worker's
-    /// variables, set none of them, and the run ended `infra_failure` with no unit run): this
-    /// box's service under `policy` too. A box that declares nothing does not serve an
-    /// environment where a check of `policy` names in `env` a variable this process does not
-    /// set: the checks there wait for a worker that serves it. A box that declares the
-    /// environment serves it all the same, and such a check ends `infra_failure` there (ruling
-    /// 8b): the box said it sets the environment up.
+    /// variables, set none of them, and the run ended `infra_failure` with no unit run): whether
+    /// this box runs `entry`. A box that declares nothing runs a check only when this process sets
+    /// every variable the check names in `env`; the other checks of its environment it runs all
+    /// the same, and this one waits for a worker. A box that declares the environment runs it all
+    /// the same, and such a check ends `infra_failure` there (ruling 8b): the box said it sets
+    /// the environment up.
     #[must_use]
-    pub fn for_policy(self, policy: &Policy) -> Self {
+    pub fn runs(&self, entry: &CheckEntry) -> bool {
         match self {
-            Self::Every { mut lacking } => {
-                lacking.extend(
-                    policy
-                        .checks
-                        .iter()
-                        .filter(|entry| {
-                            entry
-                                .env
-                                .iter()
-                                .any(|name| std::env::var_os(name).is_none())
-                        })
-                        .map(|entry| entry.environment.clone()),
-                );
-                lacking.sort();
-                lacking.dedup();
-                Self::Every { lacking }
-            }
-            declared @ Self::Declared(_) => declared,
+            Self::Every => entry
+                .env
+                .iter()
+                .all(|name| std::env::var_os(name).is_some()),
+            Self::Declared(_) => self.serves(&entry.environment),
         }
     }
 
-    /// The environments a box that declares nothing does not serve under the policies read
-    /// ([`Self::for_policy`]); none for a box that declares.
+    /// G1139: the checks of `policy` that a box that declares nothing does not run
+    /// ([`Self::runs`]), as rows of `check` and `environment` in the policy's order; none for
+    /// a box that declares.
     #[must_use]
-    pub fn lacking(&self) -> &[String] {
+    pub fn lacking(&self, policy: &Policy) -> Vec<serde_json::Value> {
         match self {
-            Self::Every { lacking } => lacking,
-            Self::Declared(_) => &[],
+            Self::Every => policy
+                .checks
+                .iter()
+                .filter(|entry| !self.runs(entry))
+                .map(|entry| json!({"check": entry.id, "environment": entry.environment}))
+                .collect(),
+            Self::Declared(_) => Vec::new(),
         }
     }
 }
@@ -1217,7 +1205,7 @@ pub fn single_machine(git: &Git) -> Vec<String> {
 }
 
 /// The environments of `policy`'s checks required of a candidate that changes `changed`, outside
-/// `finished`, that `served` does not serve: sorted, each once. A pair with evidence already (a
+/// `finished`, that this box does not run ([`Served::runs`]): sorted, each once. A pair with evidence already (a
 /// resume, or reuse) needs no worker.
 #[must_use]
 pub fn unserved(
@@ -1232,7 +1220,7 @@ pub fn unserved(
         // G245: an approval runs on no worker; a person's record answers it.
         .filter(|entry| policy.runs(entry, changed))
         .filter(|entry| !finished.contains(&CheckId::new(&entry.id, &entry.environment)))
-        .filter(|entry| !served.serves(&entry.environment))
+        .filter(|entry| !served.runs(entry))
         .map(|entry| entry.environment.clone())
         .collect();
     missing.sort();
