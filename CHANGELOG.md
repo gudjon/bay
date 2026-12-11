@@ -1,15 +1,12 @@
 # Changelog
 
-## 0.7.103
+## 0.7.102
 
 - `bay status --green-tip` now reads a post check as `bay status` does.
 - A landing with no answer of its own is green when a newer landing's run of the check passed.
 - Before, such a landing was never green, so the read could name no tip for hours.
 - That newer run also answers past landings that did not need the check.
 - A failed newer run still answers nothing.
-
-## 0.7.102
-
 - `bay talk` now sends a question's choices: `--option <label>=<description>`, once each, and `--multi-select`.
 - Such a question talk holds the same choices as one the question tool asks.
 - A question talk's close now says if the question tool took its answer.
