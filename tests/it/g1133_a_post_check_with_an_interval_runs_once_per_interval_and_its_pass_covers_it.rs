@@ -196,10 +196,29 @@ fn a_red_check_runs_on_each_new_tip_inside_its_interval() {
     run(&test_box, &line.repo, 0);
     let status = test_box.bay_ok(&line.repo, &["status"]);
     assert_eq!(status["detail"]["red"], serde_json::json!([]), "{status}");
-    let a = post_row(&test_box, &line.repo, &y_change);
-    assert_eq!(a["state"], "pass", "{a}");
     let tip = green_tip(&test_box, &line.repo);
     assert_eq!(tip["commit"], y.as_str(), "{tip}");
+    // AND y's tree holds a's pass, while y's own row names a not required: y's diff changed no
+    // path of a's (G146), and the run that answered it was the red's
+    let tree = test_box.git_bare(&line.remote, &["rev-parse", &format!("{y}^{{tree}}")]);
+    let notes = test_box.git_bare(
+        &line.remote,
+        &[
+            "notes",
+            "--ref=refs/notes/bay/evidence/local",
+            "show",
+            tree.trim(),
+        ],
+    );
+    let records: Vec<Value> = serde_json::from_str(&notes).unwrap();
+    assert!(
+        records
+            .iter()
+            .any(|record| record["check"]["id"] == "a" && record["verdict"] == "pass"),
+        "{notes}"
+    );
+    let a = post_row(&test_box, &line.repo, &y_change);
+    assert_eq!(a["state"], "not_required", "{a}");
 }
 
 #[test]
