@@ -176,29 +176,114 @@ pub const PLAN: &str = "plan:";
 /// with no bay host, no hook judged the push. `None` with no answer, or one not so given.
 #[must_use]
 pub fn verified_answer(git: &Git, trust: &Trust, talk: &Talk) -> Option<String> {
+    let answer = answer_verdict(git, Some(trust), talk)?;
+    answer
+        .verified
+        .then(|| answer.value.as_str().map(str::to_owned))
+        .flatten()
+}
+
+/// Whose key signed a standing answer that counts (G1135): a person's (an approver or registry
+/// key) or a party's agent key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignedBy {
+    Person,
+    Agent,
+}
+
+impl SignedBy {
+    /// The word a reader reads: `person` or `agent`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Agent => "agent",
+        }
+    }
+}
+
+/// G1135: a talk's standing answer as bay judges it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    /// The answer's `value`, as it was written.
+    pub value: Value,
+    /// The name the answer gives (`actor.name`), as it was written.
+    pub by: Value,
+    /// Whether it counts: [`verified_answer`] gives its value.
+    pub verified: bool,
+    /// The class of the key that signed it, when a key was read and verified it. Under
+    /// `signing = "approvals"` a party's answer counts by its name, and no key is read.
+    pub signer: Option<SignedBy>,
+}
+
+impl Answer {
+    /// The answer as `bay talk --show` gives it: `value`, `by`, `verified` and `signer`.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        json!({
+            "value": self.value,
+            "by": self.by,
+            "verified": self.verified,
+            "signer": self.signer.map(SignedBy::as_str),
+        })
+    }
+}
+
+/// G1135 (dossier 63 item 4): `talk`'s standing answer as bay judges it ([`verified_answer`]),
+/// with the class of the key that signed it, so a reader that acts for a person can insist on a
+/// person's key: a party's answer counts by its agent key too, tried first, as an agent that asks
+/// its own actor may be answered by any session of that actor. `trust` `None`: no talk can be
+/// judged here, and the answer does not count. `None` with no answer.
+#[must_use]
+pub fn answer_verdict(git: &Git, trust: Option<&Trust>, talk: &Talk) -> Option<Answer> {
     let (commit, entry) = talk.standing_answer(git).ok()??;
-    let name = entry["actor"]["name"].as_str()?;
-    let value = entry["value"].as_str()?;
+    let mut answer = Answer {
+        value: entry["value"].clone(),
+        by: entry["actor"]["name"].clone(),
+        verified: false,
+        signer: None,
+    };
+    let (Some(name), Some(_), Some(trust)) = (
+        entry["actor"]["name"].as_str(),
+        entry["value"].as_str(),
+        trust,
+    ) else {
+        return Some(answer);
+    };
     let party = name == talk.who || talk.body["decides"].as_str() == Some(name);
     let held;
     let registry = match trust {
         Trust::Keys(registry) => registry,
-        Trust::Names if party => return Some(value.to_owned()),
-        Trust::Names => {
-            held = Registry::current(git).ok()??;
-            &held
+        Trust::Names if party => {
+            answer.verified = true;
+            return Some(answer);
         }
+        Trust::Names => match Registry::current(git).ok().flatten() {
+            Some(registry) => {
+                held = registry;
+                &held
+            }
+            None => return Some(answer),
+        },
     };
-    let classes: &[KeyClass] = if party {
-        &[KeyClass::Agent, KeyClass::Approver, KeyClass::Registry]
+    let classes: &[(KeyClass, SignedBy)] = if party {
+        &[
+            (KeyClass::Agent, SignedBy::Agent),
+            (KeyClass::Approver, SignedBy::Person),
+            (KeyClass::Registry, SignedBy::Person),
+        ]
     } else {
-        &[KeyClass::Approver, KeyClass::Registry]
+        &[
+            (KeyClass::Approver, SignedBy::Person),
+            (KeyClass::Registry, SignedBy::Person),
+        ]
     };
-    classes.iter().find_map(|class| {
+    answer.signer = classes.iter().find_map(|(class, signer)| {
         let allowed = registry.principal_file(git, *class, name).ok()?;
-        (crate::signing::verify_commit(git, &commit, &allowed).ok()?? == name)
-            .then(|| value.to_owned())
-    })
+        (crate::signing::verify_commit(git, &commit, &allowed).ok()?? == name).then_some(*signer)
+    });
+    answer.verified = answer.signer.is_some();
+    Some(answer)
 }
 
 /// Whether `body` asks a person (dossier 63): a discovery talk whose `decision` is a question

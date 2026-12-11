@@ -74,7 +74,9 @@ fn show_talk(dir: &Path, id: &str) -> Result<BayResult, Stop> {
     detail["kept"] = json!(talk.kept);
     detail["closed"] = json!(followed.closed);
     detail["body"] = talk.body.clone();
-    detail["entries"] = Value::from(entries(&repo.git, &talk)?);
+    let entries = entries(&repo.git, &talk)?;
+    detail["answer"] = answer(&repo, &talk, &entries);
+    detail["entries"] = Value::from(entries);
     if let Some(accept) = accept {
         detail["talk_accept"] = accept;
     }
@@ -83,6 +85,26 @@ fn show_talk(dir: &Path, id: &str) -> Result<BayResult, Stop> {
     result.state = Some("shown".to_owned());
     result.human = Some(human);
     Ok(result)
+}
+
+/// G1135: the talk's standing answer as bay judges it ([`super::answer_verdict`]): its `value`,
+/// `by`, `verified` (it counts), and `signer`: `person` for an approver or registry key, `agent`
+/// for a party's agent key, null where no key was read (a party's answer under `signing =
+/// "approvals"` counts by its name). Null with no answer. A compacted talk's record keeps no commit
+/// of the talk, so no key is read there: `verified` and `signer` are null, as `signed` is.
+fn answer(repo: &Repo, talk: &Talk, entries: &[Value]) -> Value {
+    if talk.kept.is_some() {
+        return entries
+            .iter()
+            .rev()
+            .find(|entry| entry["kind"] == "answer")
+            .map_or(Value::Null, |entry| {
+                json!({"value": entry["value"], "by": entry["by"], "verified": null, "signer": null})
+            });
+    }
+    let trust = super::Trust::current(&repo.git).ok().flatten();
+    super::answer_verdict(&repo.git, trust.as_ref(), talk)
+        .map_or(Value::Null, |answer| answer.to_json())
 }
 
 /// Each entry of `talk`, in order: its number, kind, writer and time, then its own fields.
@@ -146,7 +168,9 @@ fn text(detail: &Value) -> String {
         out.push_str(" (compacted)");
     }
     let _ = write!(out, "\n  {}", word(&detail["what"]));
-    for entry in detail["entries"].as_array().into_iter().flatten() {
+    let entries = detail["entries"].as_array().map_or(&[][..], Vec::as_slice);
+    let standing = entries.iter().rposition(|entry| entry["kind"] == "answer");
+    for (at, entry) in entries.iter().enumerate() {
         let _ = write!(
             out,
             "\n  {:04} {} by {} at {}",
@@ -170,8 +194,22 @@ fn text(detail: &Value) -> String {
         if let Some(said) = said {
             let _ = write!(out, ": {said}");
         }
+        if Some(at) == standing {
+            out.push_str(&verdict(&detail["answer"]));
+        }
     }
     out
+}
+
+/// G1135: how the standing answer's line ends: ` (verified, person)`, ` (verified, agent)`,
+/// ` (verified)` where no key was read, ` (not verified)`; nothing where it was not judged.
+fn verdict(answer: &Value) -> String {
+    match (answer["verified"].as_bool(), answer["signer"].as_str()) {
+        (Some(true), Some(signer)) => format!(" (verified, {signer})"),
+        (Some(true), None) => " (verified)".to_owned(),
+        (Some(false), _) => " (not verified)".to_owned(),
+        (None, _) => String::new(),
+    }
 }
 
 /// U5 (G454): the reader contract of a talk, `bay help --json`'s `talk`: its schema, where it
