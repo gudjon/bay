@@ -1472,6 +1472,14 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
         let Some(suspect) = red.suspect.as_ref() else {
             continue;
         };
+        // G1138: the units the red failed, which each bisect run asks again.
+        let asked = failing(
+            git,
+            registry.as_ref(),
+            &red,
+            &CheckId::new(&red.check, &red.environment),
+        )?
+        .units;
         // BACKLOG 402: a newest failure that changed the check was a run of the old check, so the
         // new check runs on it first, whatever the range is.
         let new_check = red.changed_check
@@ -1480,7 +1488,7 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
             && !ran_on(
                 git,
                 &Writer::of(git, &keys, registry.as_ref())?,
-                &red,
+                (&red, &asked),
                 &suspect.newest_failed,
             )?;
         // G1014: a pass and a first failure that share no producer run once at the pass, on a
@@ -1490,7 +1498,7 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
             && apart_here(
                 git,
                 &Writer::of(git, &keys, registry.as_ref())?,
-                &red,
+                (&red, &asked),
                 suspect,
             )?;
         if !new_check && !apart && suspect.landings.len() < 2 && !unconfirmed(git, &red, suspect)? {
@@ -1511,7 +1519,12 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
             ));
         } else if !new_check
             && let (None, Some(base)) = (&suspect.passed, suspect.landings.first())
-            && ran_on(git, &Writer::of(git, &keys, registry.as_ref())?, &red, base)?
+            && ran_on(
+                git,
+                &Writer::of(git, &keys, registry.as_ref())?,
+                (&red, &asked),
+                base,
+            )?
         {
             let why = format!(
                 "this box ran the check at {}, the base of its range, and the run decided nothing",
@@ -1525,7 +1538,7 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
             && probe(
                 git,
                 &Writer::of(git, &keys, registry.as_ref())?,
-                &CheckId::new(&red.check, &red.environment),
+                (&CheckId::new(&red.check, &red.environment), &asked),
                 &suspect.landings,
             )?
             .is_none()
@@ -1582,7 +1595,12 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
 /// G947: only a run under the base's own policy counts, as only it answers the judgement
 /// ([`crate::publish::own_answers`]): the post run of a merge that changed the check ran the old
 /// check, under its first parent's policy, and says nothing of the new one.
-fn ran_on(git: &Git, writer: &Writer, red: &Red, base: &Mark) -> Result<bool, String> {
+fn ran_on(
+    git: &Git,
+    writer: &Writer,
+    (red, asked): (&Red, &[String]),
+    base: &Mark,
+) -> Result<bool, String> {
     let id = CheckId::new(&red.check, &red.environment);
     let own = match crate::policy::load_at(git, &base.landing) {
         Ok(Some(policy)) => Some(policy.manifest_digest),
@@ -1598,6 +1616,7 @@ fn ran_on(git: &Git, writer: &Writer, red: &Red, base: &Mark) -> Result<bool, St
                     && own
                         .as_ref()
                         .is_none_or(|own| &record.manifest_digest == own)
+                    && asked_or_ran(record, asked)
             }),
     )
 }
@@ -1711,6 +1730,43 @@ impl Writer {
             .filter(|record| record.kind == evidence::KIND_CHECK && &record.check == check)
             .count())
     }
+
+    /// G1138: whether this producer ran `check` on `tree` for a red that failed the units
+    /// `asked`: a record of it that asked them or ran a unit ([`asked_or_ran`]).
+    fn ran(
+        &self,
+        git: &Git,
+        tree: &str,
+        (check, asked): (&CheckId, &[String]),
+    ) -> Result<bool, String> {
+        Ok(evidence::producer_records(git, &self.name, tree)?
+            .iter()
+            .any(|record| {
+                record.kind == evidence::KIND_CHECK
+                    && &record.check == check
+                    && asked_or_ran(record, asked)
+            }))
+    }
+}
+
+/// G1138 (a fleet finding, 2026-12-11: a red post check's range had no pass, the run on its base
+/// asked no unit, the adapter picked units by the changed paths of a run that changed none, ran
+/// none and decided nothing, and the bisect never ran again): whether `record` answers a red that
+/// failed the units `asked`. It does when the red named none, when it ran a unit, or when its run
+/// asked them, as a bisect step or a post run (its `rerun`). A run that asked no unit and ran none
+/// said nothing of the failure, so a bisect runs there again, and asks them.
+fn asked_or_ran(record: &EvidenceRecord, asked: &[String]) -> bool {
+    asked.is_empty()
+        || record.unit_count() > 0
+        || ["bisect", "post"].iter().any(|field| {
+            !strings(
+                record
+                    .unknown
+                    .get(*field)
+                    .and_then(|body| body.get("rerun")),
+            )
+            .is_empty()
+        })
 }
 
 /// G1020 (a fleet finding, 2026-12-02: a red post check's bisect ran one landing of twelve, the
@@ -1723,14 +1779,14 @@ impl Writer {
 fn probe(
     git: &Git,
     writer: &Writer,
-    id: &CheckId,
+    (id, asked): (&CheckId, &[String]),
     range: &[Mark],
 ) -> Result<Option<usize>, String> {
     let midpoint = range.len().saturating_sub(1) / 2;
     let mut order: Vec<usize> = (0..range.len().saturating_sub(1)).collect();
     order.sort_by_key(|at| (at.abs_diff(midpoint), *at > midpoint));
     for at in order {
-        if writer.records(git, &tree_of(git, &range[at].landing)?, id)? == 0 {
+        if !writer.ran(git, &tree_of(git, &range[at].landing)?, (id, asked))? {
             return Ok(Some(at));
         }
     }
@@ -1751,25 +1807,40 @@ fn bisect(
     });
     let git = &repo.git;
     let id = CheckId::new(&red.check, &red.environment);
+    // G1138: each run asks again the units the red failed, as a post run on main's tip does
+    // (G540): an adapter that picks units by the changed paths may otherwise run none of them.
+    let asked = failing(git, Registry::current(git)?.as_ref(), red, &id)?.units;
     if red.changed_check
         && !red.new_check_failed
-        && !ran_on(git, writer, red, &suspect.newest_failed)?
+        && !ran_on(git, writer, (red, &asked), &suspect.newest_failed)?
     {
         return on_itself(
             repo,
             (keys, writer),
-            (red, &id),
+            (red, &id, &asked),
             (window, &suspect.newest_failed),
             NEW_CHECK,
         );
     }
     if let (None, Some(base)) = (&suspect.passed, suspect.landings.first()) {
-        return on_itself(repo, (keys, writer), (red, &id), (window, base), ON_BASE);
+        return on_itself(
+            repo,
+            (keys, writer),
+            (red, &id, &asked),
+            (window, base),
+            ON_BASE,
+        );
     }
     if let (Some(apart), Some(passed)) = (&suspect.apart, &suspect.passed)
-        && apart_here(git, writer, red, suspect)?
+        && apart_here(git, writer, (red, &asked), suspect)?
     {
-        return at_pass(repo, (keys, writer), (red, &id), (window, passed), apart);
+        return at_pass(
+            repo,
+            (keys, writer),
+            (red, &id, &asked),
+            (window, passed),
+            apart,
+        );
     }
     let mut range: Vec<Mark> = suspect.landings.clone();
     let bound = bound(range.len());
@@ -1779,7 +1850,7 @@ fn bisect(
     while range.len() > 1 && tested.len() < probes {
         // The newest landing of the range already failed: the one nearest the midpoint of the
         // others that this box never ran.
-        let Some(at) = probe(git, writer, &id, &range)? else {
+        let Some(at) = probe(git, writer, (&id, &asked), &range)? else {
             stopped = Some("undecided");
             break;
         };
@@ -1789,7 +1860,7 @@ fn bisect(
             keys,
             writer,
             (&id, ("bisect", window.clone())),
-            (&mark.landing, None, &[]),
+            (&mark.landing, None, &asked),
             Under::FirstParent,
         )? {
             Ok(answer) => answer.verdict,
@@ -1814,7 +1885,7 @@ fn bisect(
                 keys,
                 writer,
                 (&id, ("bisect", window.clone())),
-                (&mark.landing, None, &[]),
+                (&mark.landing, None, &asked),
                 Under::FirstParent,
             )? {
                 Ok(answer) => answer.verdict,
@@ -1850,7 +1921,12 @@ pub(crate) const APART: &str = "apart";
 /// `suspect`, right above a pass no producer of the failure shares ([`crate::red::Apart`]), and
 /// has no record of the check at the pass yet. Its one run there tells its machine from the
 /// merge, and is never run twice.
-fn apart_here(git: &Git, writer: &Writer, red: &Red, suspect: &Suspect) -> Result<bool, String> {
+fn apart_here(
+    git: &Git,
+    writer: &Writer,
+    (red, asked): (&Red, &[String]),
+    suspect: &Suspect,
+) -> Result<bool, String> {
     let (Some(apart), Some(passed)) = (&suspect.apart, &suspect.passed) else {
         return Ok(false);
     };
@@ -1858,7 +1934,7 @@ fn apart_here(git: &Git, writer: &Writer, red: &Red, suspect: &Suspect) -> Resul
         return Ok(false);
     }
     let id = CheckId::new(&red.check, &red.environment);
-    Ok(writer.records(git, &tree_of(git, &passed.landing)?, &id)? == 0)
+    Ok(!writer.ran(git, &tree_of(git, &passed.landing)?, (&id, asked))?)
 }
 
 /// The outcomes of [`at_pass`]: a pass, and a failure that is the machine's (G1014).
@@ -1872,7 +1948,7 @@ const AT_PASS: (&str, &str) = ("apart_passed", "apart_failed");
 fn at_pass(
     repo: &Repo,
     (keys, writer): (&Keys, &Writer),
-    (red, id): (&Red, &CheckId),
+    (red, id, asked): (&Red, &CheckId, &[String]),
     (window, mark): (Value, &Mark),
     apart: &crate::red::Apart,
 ) -> Result<Value, String> {
@@ -1883,7 +1959,7 @@ fn at_pass(
         keys,
         writer,
         (id, ("bisect", window)),
-        (&mark.landing, None, &[]),
+        (&mark.landing, None, asked),
         Under::FirstParent,
     )? {
         Ok(answer) => answer,
@@ -1928,7 +2004,7 @@ const NEW_CHECK: (&str, &str) = ("new_check_passed", "new_check_failed");
 fn on_itself(
     repo: &Repo,
     (keys, writer): (&Keys, &Writer),
-    (red, id): (&Red, &CheckId),
+    (red, id, asked): (&Red, &CheckId, &[String]),
     (window, mark): (Value, &Mark),
     (passed, failed): (&str, &str),
 ) -> Result<Value, String> {
@@ -1937,7 +2013,7 @@ fn on_itself(
         keys,
         writer,
         (id, ("bisect", window)),
-        (&mark.landing, None, &[]),
+        (&mark.landing, None, asked),
         Under::Itself,
     )? {
         Ok(answer) => answer.verdict,
@@ -2090,7 +2166,12 @@ fn run_at(
     (commit, since, rerun): (&str, Option<&str>, &[String]),
     under: Under,
 ) -> Result<Result<Answer, String>, String> {
-    let (field, body) = why;
+    let (field, mut body) = why;
+    // G1138: a bisect step's record names the units it asked, so a run that asked them is told
+    // from one of an older bay that asked none ([`asked_or_ran`]).
+    if field == "bisect" && !rerun.is_empty() && body.is_object() {
+        body["rerun"] = json!(rerun);
+    }
     // A post run and a bisect step judge a red check (a post run of a green one passed the
     // longer wait in `tips`); a warm run holds nothing.
     if let Some(left) = waits_for_a_worker(repo, id, field != "warm") {

@@ -56,7 +56,8 @@ pub struct Candidate<'a> {
     /// newest failing record, sorted: the request's `rerun`. A retry's `rerun` is the units its
     /// previous run failed; a first run of a check main's red holds names the units the red
     /// failed (G815); a check's run on the base names those and each unit the candidate's run
-    /// failed (G1026). Empty for every other run, and the request then has no `rerun`.
+    /// failed (G1026); a bisect step names the units the red failed (G1138). Empty for every
+    /// other run, and the request then has no `rerun`.
     pub rerun: &'a [String],
     /// 0.6.6: 0 for a check's first run; for a rerun after a `product_failure` that named its
     /// failed units, the rerun's number (1 for the first): the request's `retry`. The adapter
