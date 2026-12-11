@@ -19,6 +19,9 @@
 //!   [`Red::answered_by`]): one with an operation that waits for a runner, submitted or
 //!   queued; and no undo of it is claimed;
 //! - it is not an undo itself: no undo is ever undone automatically;
+//! - G1144 (a fleet ask, 2026-12-11: a records check's red is fixed by its owner, never by
+//!   taking a change's work out of main): `[red] never_undo` does not name its check. Such a
+//!   red is told as before;
 //! - main has not moved since the decision read it: the remote's main, read again before the
 //!   first undo. A fix the pass itself merged, or another runner's, is not in that read and
 //!   answers the red, so when main moved the pass decides again on main as it read it now, at
@@ -123,6 +126,7 @@ fn undone(
     let reds = crate::red::judged(git, trunk, registry.as_ref())?.red;
     let due: Vec<(&Red, &str)> = reds
         .iter()
+        .filter(|red| !repo.config.never_undoes(&red.check))
         .filter_map(|red| pinned(red).map(|culprit| (red, culprit)))
         .collect();
     if due.is_empty() {
@@ -229,7 +233,8 @@ fn undone(
 /// holds the `culprit` and the undo `change` a runner opened, or the `reason` it opened none, or
 /// `due_at`, when a runner undoes it unless a fix comes first (`null` until its owner is told);
 /// the row's `say` adds the same in one sentence. A row whose red no automatic undo takes (no
-/// `[red] undo_after_s`, no pinned culprit, or a culprit that is itself an undo) is unchanged.
+/// `[red] undo_after_s`, a check `[red] never_undo` names, no pinned culprit, or a culprit that
+/// is itself an undo) is unchanged.
 pub fn name_in(repo: &Repo, red: &Red, row: &mut Value) {
     let named = match shown(repo, red) {
         Ok(Some(named)) => named,
@@ -269,6 +274,9 @@ fn shown(repo: &Repo, red: &Red) -> Result<Option<Value>, String> {
     let Some(after) = repo.config.red_undo_after() else {
         return Ok(None);
     };
+    if repo.config.never_undoes(&red.check) {
+        return Ok(None);
+    }
     let Some(culprit) = pinned(red) else {
         return Ok(None);
     };

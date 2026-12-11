@@ -10,7 +10,8 @@
 //! Guards to mutate, in `src/red_undo.rs` `undone`: the `held` test (a culprit is undone again),
 //! the `record.reverts` test (an undo is undone), the `answered_by` test (a culprit is undone
 //! while its fix is in line) and the wait (a culprit is undone at once). The `read_main` test,
-//! main moved under the decision, is G943's. In
+//! main moved under the decision, is G943's. The `never_undoes` filter (G1144: a check `[red]
+//! never_undo` names is undone). In
 //! `name_in`: a row that names no undo (BACKLOG 322: `bay status` names the undo, or when it is due).
 
 #![cfg(unix)]
@@ -169,6 +170,41 @@ fn without_the_key_no_culprit_is_undone() {
         trunk.executor_pass();
     }
     assert_eq!(undo_wakes(&trunk), Vec::<Value>::new());
+    let red = trunk.red();
+    assert_eq!(red[0]["culprit"]["change"], landings[3].0.as_str(), "{red}");
+    assert!(red[0].get("undo").is_none(), "{red}");
+    assert_eq!(
+        trunk.test_box.trunk_change_ids(&trunk.remote)[0],
+        landings[4].0
+    );
+}
+
+/// G1144 (a fleet ask, 2026-12-11): the culprit of a check `[red] never_undo` names is told it
+/// broke the check, and no runner undoes it, however long the red stands.
+#[test]
+fn a_check_never_undo_names_is_told_and_never_undone() {
+    // GIVEN no wait, and the red's check in never_undo.
+    let trunk = trunk_with(
+        "[runner]\nbisect_post = true\n\n[plugin.wake]\ncommand = \"scripts/bay-wake\"\n\n[red]\nundo_after_s = 0\nnever_undo = [\"suite\"]\n",
+        &[("scripts/bay-wake", WAKE)],
+    );
+    let landings = trunk.red_over_four();
+
+    // WHEN the runner passes.
+    for _ in 0..3 {
+        trunk.executor_pass();
+    }
+
+    // THEN the culprit was told it broke the check, and nothing was undone.
+    assert!(
+        red_wakes(&trunk)
+            .iter()
+            .any(|wake| wake["change"] == landings[3].0.as_str()
+                && wake["line"].as_str().unwrap().contains("broke it")),
+        "the culprit is told"
+    );
+    assert_eq!(undo_wakes(&trunk), Vec::<Value>::new());
+    // AND the red's status row names the culprit, and no undo.
     let red = trunk.red();
     assert_eq!(red[0]["culprit"]["change"], landings[3].0.as_str(), "{red}");
     assert!(red[0].get("undo").is_none(), "{red}");

@@ -367,12 +367,18 @@ pub struct View {
 /// its change broke it (`crate::red_owner`) a runner undoes that change on its own, when no fix
 /// or undo of it came in line (`crate::red_undo`). Off when absent; 0 to
 /// [`MAX_RED_UNDO_AFTER_S`].
+///
+/// `[red] never_undo` (G1144, a fleet ask, 2026-12-11: a records check's red is fixed by its
+/// owner, never by taking a change's work out of main): the post checks whose red a runner never
+/// undoes. Their owner is told, and `bay status` names the red, as for every other check. Each
+/// entry is a check id, named once; an empty list is refused, so leave the key out.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Red {
     pub window: Option<usize>,
     pub reach: Option<usize>,
     pub undo_after_s: Option<u64>,
+    pub never_undo: Option<Vec<String>>,
 }
 
 /// `[expedite] per_day` (BACKLOG 326): how many expedites the line grants in one UTC day,
@@ -740,6 +746,26 @@ impl Config {
             return Err(format!(
                 "[red] undo_after_s = {after}: the wait is 0 to {MAX_RED_UNDO_AFTER_S} seconds"
             ));
+        }
+        // G1144: each entry names one check, once; an empty list says nothing.
+        if let Some(checks) = config.red.as_ref().and_then(|red| red.never_undo.as_ref()) {
+            if checks.is_empty() {
+                return Err(
+                    "[red] never_undo = []: name one check or more, or leave the key out"
+                        .to_owned(),
+                );
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for check in checks {
+                if check.is_empty() || check.trim() != check {
+                    return Err(format!(
+                        "[red] never_undo names {check:?}, which is no check id"
+                    ));
+                }
+                if !seen.insert(check.as_str()) {
+                    return Err(format!("[red] never_undo names {check} twice"));
+                }
+            }
         }
         if let Some(per_day) = config.expedite.as_ref().map(|expedite| expedite.per_day)
             && !(1..=MAX_EXPEDITE_PER_DAY).contains(&per_day)
@@ -1129,6 +1155,15 @@ impl Config {
             .as_ref()
             .and_then(|red| red.undo_after_s)
             .map(std::time::Duration::from_secs)
+    }
+
+    /// G1144: whether `[red] never_undo` names check `check`: a runner never undoes its red.
+    #[must_use]
+    pub fn never_undoes(&self, check: &str) -> bool {
+        self.red
+            .as_ref()
+            .and_then(|red| red.never_undo.as_ref())
+            .is_some_and(|checks| checks.iter().any(|named| named == check))
     }
 
     /// BACKLOG 326: how many expedites one UTC day grants (`[expedite] per_day`); `None`, the
@@ -1576,6 +1611,32 @@ product = "claude"                 # leave this table out when the box does not 
             "[red]\nundo_after = 1800\n",
         ] {
             assert!(Config::parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn never_undo_names_each_check_once_and_is_off_when_absent() {
+        // G1144.
+        assert!(!Config::default().never_undoes("records"));
+        let config =
+            Config::parse("[red]\nnever_undo = [\"records\", \"records-terms\"]\n").unwrap();
+        assert!(config.never_undoes("records"));
+        assert!(config.never_undoes("records-terms"));
+        assert!(!config.never_undoes("tests"));
+        assert!(!config.never_undoes("record"));
+        for (text, says) in [
+            ("[red]\nnever_undo = []\n", "leave the key out"),
+            (
+                "[red]\nnever_undo = [\"records\", \"records\"]\n",
+                "records twice",
+            ),
+            ("[red]\nnever_undo = [\"\"]\n", "no check id"),
+            ("[red]\nnever_undo = [\" records\"]\n", "no check id"),
+            ("[red]\nnever_undo = \"records\"\n", ""),
+            ("[red]\nnever_undo = [1]\n", ""),
+        ] {
+            let error = Config::parse(text).unwrap_err();
+            assert!(error.contains(says), "{text}: {error}");
         }
     }
 

@@ -11,6 +11,7 @@ Read with `SKILL.md`, whose "Read the result" names the fields every result carr
   A merge where the check was flaky is that pass when no run there failed a unit the red fails; `suspect.passed_units` names them.
   With `[red] undo_after_s` in `.bay/config.toml`, a runner undoes that culprit that many seconds after its owner was told,
   unless a change in line fixes or undoes it; the owner is told the undo, or why bay could not make it.
+  A check `[red] never_undo` names is told and never undone.
 - While a change waits in the queue, `bay status <change>` may show `operation.conflict`: main
   moved into a `MERGE_CONFLICT` on the listed paths. It keeps its place; refresh and repair now.
   The agent hook also tells your session once.
