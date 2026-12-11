@@ -27,8 +27,10 @@ fn post(every: u64) -> String {
     )
 }
 
-/// `a` fails while `conf/a-bad` exists and `conf/a-fixed` does not; every other run passes.
-const BEFORE: &str = r"how=pass; [ -f conf/a-bad ] && [ ! -f conf/a-fixed ] && how=fail";
+/// `a` fails while `conf/a-bad` exists and `conf/a-fixed` does not; every other run passes,
+/// and so does each run of the merge check `tests`, which shares the adapter: the request names
+/// the check it runs in `plan.id`.
+const BEFORE: &str = r#"how=pass; case "$req" in *'"plan":{"id":"a"'*) [ -f conf/a-bad ] && [ ! -f conf/a-fixed ] && how=fail ;; esac"#;
 
 /// Main's tip on `remote`.
 fn main_tip(test_box: &TestBox, remote: &Path) -> String {
