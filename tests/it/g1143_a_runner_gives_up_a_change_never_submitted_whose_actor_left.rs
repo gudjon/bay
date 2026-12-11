@@ -73,7 +73,12 @@ fn a_runner_gives_up_a_change_never_submitted_and_idle_past_the_set_days() {
     assert_eq!(given[0]["from"], "agent", "{ran}");
     assert_eq!(state(&test_box, &repo, &idle_id), "abandoned", "{ran}");
     let request = request_of(&test_box, &remote, given[0]["request"].as_str().unwrap());
-    assert_eq!(request["actor"]["name"], "runner-1", "{request}");
+    // The runner signs as its clone's `bay.runnerName`; this clone names none, so `local`.
+    assert_eq!(request["actor"]["name"], "local", "{request}");
+    assert_eq!(
+        request["actor"]["session"], "local-idle-abandon",
+        "{request}"
+    );
     let why = request["why"].as_str().unwrap_or_default();
     assert!(why.contains("abandon_idle_days"), "{request}");
 
