@@ -1,6 +1,6 @@
 //! S7 step 2 (BACKLOG 449; the virtual checkouts design of 2026-12-04, its order item 2): the
 //! view shadow. A box names checks in `bay.viewShadow` ([`KEY`]), a comma list of check ids, in
-//! the Git config of the clone that runs them. After each run of such a check, bay runs it once
+//! the Git config of the clone that runs them (each value, when the key holds several: G1137). After each run of such a check, bay runs it once
 //! more on a view of the candidate ([`super::virtual_tree`]) in place of the tree it wrote. The
 //! check writes in the view as in a made tree: its writes go to a layer in the shadow's scratch
 //! (G1087), which goes with the scratch. Then bay writes one line to stderr (a runner's journal)
@@ -86,13 +86,23 @@ pub(super) fn runs_of_box(git: &Git) -> Vec<String> {
 }
 
 /// The check ids `key` names in `git`'s config ([`ids`]): none when it is unset or unreadable.
+/// G1137 (a fleet finding, 2026-12-11: a box whose key held 14 values, one added per
+/// `git config --add`, shadowed only the last one's check, silently, for six days): each value
+/// of the key is read, and an id named twice counts once.
 fn listed(git: &Git, key: &str) -> Vec<String> {
-    git.config_get(key)
-        .ok()
-        .flatten()
-        .as_deref()
-        .map(ids)
+    let mut listed: Vec<String> = Vec::new();
+    for id in git
+        .config_get_all(key)
         .unwrap_or_default()
+        .iter()
+        .map(String::as_str)
+        .flat_map(ids)
+    {
+        if !listed.contains(&id) {
+            listed.push(id);
+        }
+    }
+    listed
 }
 
 /// Whether the run of `entry` on `candidate` that just ended is shadowed: the box names it, does
@@ -621,8 +631,9 @@ fn owner(_: &Path) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::super::Judged;
-    use super::{Summary, View, Viewed, ids, judge, one_line};
+    use super::{KEY, Summary, View, Viewed, ids, judge, of_box, one_line, runs_of_box};
     use crate::evidence::Verdict;
+    use crate::git::Git;
     use crate::policy::CheckEntry;
     use std::collections::BTreeSet;
     use std::path::PathBuf;
@@ -647,6 +658,33 @@ mod tests {
         // THEN each id is named, trimmed, and the empty item is not
         assert_eq!(ids(" records , tests,,lint "), ["records", "tests", "lint"]);
         assert_eq!(ids(""), Vec::<String>::new());
+    }
+
+    #[test]
+    fn each_value_of_the_key_names_its_checks() {
+        // GIVEN a clone whose key holds three values, one added per `git config --add` (G1137)
+        let dir = tempfile::TempDir::new().unwrap();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["config", "--add", KEY, "secret-scan, records-cards"]);
+        git(&["config", "--add", KEY, "records-tree"]);
+        git(&["config", "--add", KEY, "secret-scan"]);
+        // WHEN bay reads the checks the box shadows
+        let handle = Git::new(dir.path());
+        // THEN each value's checks are named, and one named twice counts once
+        assert_eq!(
+            of_box(&handle),
+            ["secret-scan", "records-cards", "records-tree"]
+        );
+        assert!(runs_of_box(&handle).is_empty());
     }
 
     #[test]

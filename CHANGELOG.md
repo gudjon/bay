@@ -25,6 +25,8 @@
 - An origin now removes relay requests and answers at most 64 to a push.
 - A runner now takes the changes that can merge before one that waits for a person's approval.
 - Before, each move of main rebuilt and checked the waiting change first, and the changes behind it waited.
+- `bay.viewShadow` and `bay.viewRun` now read every value of the key, when it holds several.
+- Before, only the last value counted, and the checks the other values named were not shadowed.
 
 ## 0.7.101
 

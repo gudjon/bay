@@ -1109,17 +1109,44 @@ impl Git {
         self.config_value(key, true)
     }
 
+    /// G1137: `git config --get-all <key>`: every value of `key` in the config Git reads here,
+    /// in Git's order, none when it is unset; read as [`Git::config_get`] reads the last one.
+    ///
+    /// # Errors
+    ///
+    /// See [`Git::config_get`].
+    pub fn config_get_all(&self, key: &str) -> Result<Vec<String>, GitError> {
+        self.config_values(key, false, true)
+    }
+
     fn config_value(&self, key: &str, local: bool) -> Result<Option<String>, GitError> {
-        let ask_git = || -> Result<Option<String>, GitError> {
+        Ok(self.config_values(key, local, false)?.pop())
+    }
+
+    /// The values of `key`: every one when `all`, else the last alone; none when it is unset.
+    fn config_values(&self, key: &str, local: bool, all: bool) -> Result<Vec<String>, GitError> {
+        let get = if all { "--get-all" } else { "--get" };
+        let ask_git = || -> Result<Vec<String>, GitError> {
             let mut args = vec!["config"];
             if local {
                 args.push("--local");
             }
-            args.extend(["--get", key]);
+            if all {
+                // One value per NUL, as a value may hold a newline.
+                args.push("-z");
+            }
+            args.extend([get, key]);
             match self.run_status(&args)? {
-                (0, value, _) => Ok(Some(value)),
+                (0, values, _) if all => {
+                    let mut values: Vec<String> = values.split('\0').map(str::to_owned).collect();
+                    if values.last().is_some_and(String::is_empty) {
+                        values.pop();
+                    }
+                    Ok(values)
+                }
+                (0, value, _) => Ok(vec![value]),
                 // Exit 1 with nothing on stderr: the key is unset.
-                (1, _, stderr) if stderr.is_empty() => Ok(None),
+                (1, _, stderr) if stderr.is_empty() => Ok(Vec::new()),
                 (_, _, stderr) => Err(GitError::Failed {
                     args: args.join(" "),
                     stderr,
@@ -1148,20 +1175,25 @@ impl Git {
         let Some(snapshot) = slot.as_ref() else {
             return ask_git();
         };
-        let Some(entry) = snapshot
+        let matching = snapshot
             .entries
             .iter()
-            .rev()
-            .find(|entry| entry.key == wanted && (entry.local || !local))
-        else {
-            return Ok(None);
+            .filter(|entry| entry.key == wanted && (entry.local || !local));
+        let chosen: Vec<&ConfigEntry> = if all {
+            matching.collect()
+        } else {
+            matching.last().into_iter().collect()
         };
-        let value = String::from_utf8(entry.value.clone().unwrap_or_default()).map_err(|_| {
-            GitError::NotUtf8 {
-                args: format!("config --get {key}"),
-            }
-        })?;
-        Ok(Some(value.trim_end().to_owned()))
+        chosen
+            .into_iter()
+            .map(|entry| {
+                String::from_utf8(entry.value.clone().unwrap_or_default())
+                    .map(|value| value.trim_end().to_owned())
+                    .map_err(|_| GitError::NotUtf8 {
+                        args: format!("config {get} {key}"),
+                    })
+            })
+            .collect()
     }
 
     /// G810: each config file this handle's directory's config was read from, and the global
@@ -4415,10 +4447,19 @@ mod tests {
         }
     }
 
+    /// What `git config --get-all <key>` answers in `git`'s repository, spawned (G1137).
+    fn asked_all(git: &Git, key: &str) -> Vec<String> {
+        match git.run_status(&["config", "--get-all", key]).unwrap() {
+            (0, values, _) => values.split('\n').map(str::to_owned).collect(),
+            (1, _, stderr) if stderr.is_empty() => Vec::new(),
+            other => panic!("{key}: {other:?}"),
+        }
+    }
+
     /// G200: the snapshot answers every read of bay's keys as `git config --get` and
     /// `git config --local --get` do (the last value wins, a key with no value is empty, names
     /// are case-insensitive, `--local` follows no include), and a write through any handle is
-    /// seen by the next read.
+    /// seen by the next read. G1137: and `git config --get-all` (every value, in Git's order).
     #[test]
     fn the_config_snapshot_answers_as_git_does() {
         let dir = tempfile::TempDir::new().unwrap();
@@ -4464,6 +4505,11 @@ mod tests {
                         "{key} local={local}"
                     );
                 }
+                assert_eq!(
+                    handle.config_get_all(key).unwrap(),
+                    asked_all(&handle, key),
+                    "{key} --get-all"
+                );
             }
         }
 
