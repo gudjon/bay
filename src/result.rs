@@ -3226,9 +3226,8 @@ mod tests {
         // WHEN status speaks
         let said = read(json!(["suite"]));
         // THEN it names the start that makes the change the fix, in one plain sentence more
-        let fix = said
+        let (_, fix) = said
             .split_once("worse. ")
-            .map(|(_, fix)| fix)
             .unwrap_or_else(|| panic!("{said}"));
         assert_eq!(
             fix,
