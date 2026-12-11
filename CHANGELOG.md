@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.105
+
+- A machine can now refuse every program a repository names: `git config --global bay.repoPrograms none`.
+- Such programs run outside the check sandbox: the hold, notify, wake, prune, runtime and assets plugins, and the executor's command.
+- Under it, a trunk whose config names a hold plugin is held, and the reason names the setting.
+- A trunk with no hold plugin is not held by it, and a freeze or a person's hold is unchanged.
+- A wake records `not_attempted` with `REPO_PROGRAMS_NONE`; notify, prune and runtime skip, which is not an error.
+- A named assets command and the executor's submit fail, naming the setting; bay's own asset store still works.
+- `bay plugin test` of wake, notify and assets is refused, and `bay doctor` names the choice on a `repo_programs` row.
+- It is read by `bay merge`, `bay runner run`, `bay status`, `bay prune` and `bay doctor`.
+- Also `bay plugin test`, and each command that accepts a talk or moves an asset through a named command.
+- Any other value, or a Git that does not answer, refuses them too: an unknown setting is never consent.
+
 ## 0.7.104
 
 - A bisect run now asks again the units the red failed, so a path-picking adapter runs them.
