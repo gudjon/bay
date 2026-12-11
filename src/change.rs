@@ -316,6 +316,12 @@ pub struct ChangeRecord {
     /// that was never made.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub viewless: bool,
+    /// G1123 (BACKLOG 423, D2): the version of the bay that started the change, so which bays
+    /// the machines that start changes run is read from their records. Written once at start;
+    /// absent in a record a bay before 0.7.101 started, and a bay that does not know it drops it
+    /// when it writes the record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bay_version: Option<String>,
 }
 
 /// The branch made outside bay a change took in (`bay start --from`, G268): the ref as the

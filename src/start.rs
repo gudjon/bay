@@ -1879,6 +1879,7 @@ fn create(
         after: dedup(&request.after),
         started_at: Some(crate::live::unix_now()),
         viewless: viewless(request),
+        bay_version: Some(crate::version::BAY.to_owned()),
     };
     let draft = taken_in.map_or(base, |taken_in| taken_in.draft.as_str());
     // § 8: the view is of `base`, so what the actor reads there is what it observed.
