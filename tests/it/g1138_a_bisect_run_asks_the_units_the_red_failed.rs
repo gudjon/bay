@@ -274,9 +274,28 @@ fn the_run_on_a_reds_base_asks_the_units_the_red_failed() {
 fn a_base_run_that_asked_no_unit_and_ran_none_is_run_again() {
     // GIVEN a red with no pass below its first failure, and this box's record of an older bay's
     // run on its base: `unknown`, with no unit asked or run (the record command signs with a
-    // producer key, given to that command alone, so the runner's own records stay as they are)
+    // producer key, given to that command alone, so the runner's own records stay as they are).
+    // The record command judges a commit under its first parent's policy, and only a run under
+    // the base landing's own policy counts (G947), so it records a commit of nothing on the
+    // landing: the same tree, under the landing's policy, as the bisect's run there.
     let trunk = trunk();
     let added = trunk.broken();
+    let tree = format!("{}^{{tree}}", added.1);
+    let on_landing = trunk.test_box.git_ok(
+        &trunk.repo,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=x@bay.invalid",
+            "commit-tree",
+            &tree,
+            "-p",
+            &added.1,
+            "-m",
+            "an older bay's run on the landing",
+        ],
+    );
     let key = fresh_key(&trunk.test_box, "local");
     let (code, written) = result_json(
         trunk
@@ -297,7 +316,7 @@ fn a_base_run_that_asked_no_unit_and_ran_none_is_run_again() {
                 "--verdict",
                 "unknown",
                 "--commit",
-                &added.1,
+                &on_landing,
             ]),
     );
     assert_eq!(code, 0, "{written}");
