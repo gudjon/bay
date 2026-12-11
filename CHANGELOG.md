@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.104
+
+- A bisect run now asks again the units the red failed, so a path-picking adapter runs them.
+- Before, the run on a red's base ran no unit, read unknown, and the bisect named no culprit.
+- A box that declares no check environment no longer runs a check whose env variable it lacks.
+- Its other checks still run there; a wait for a worker, doctor and presence name each unset variable.
+- The view shadow line now ends with the CPU seconds of the real run and of the view run.
+- A check that `bay.viewShadow` or `bay.viewRun` names and no view can stand in for is now named, with why.
+- Under root, the bwrap check sandbox now drops every capability of the check.
+- Before, a check that root ran kept them, and could mount past what the sandbox hides.
+
 ## 0.7.103
 
 - A post check can now name `every_s`: it runs on main's tip at most once in that many seconds.
