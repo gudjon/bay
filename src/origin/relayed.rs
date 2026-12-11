@@ -21,8 +21,14 @@ use crate::relay::client::PENDING_FOR;
 use crate::relay::{Answer, KEEP_KEY, Request};
 use crate::result::GIT_NETWORK_TIMEOUT;
 
-/// How long an origin keeps an answer whose request is gone, unless [`KEEP_KEY`] says: a week.
-const KEEP_S: u64 = 604_800;
+/// G1129 (a fleet origin, 2026-12-11: the answers it kept a week stood as 2,751 refs on the hosted
+/// remote, while a machine waits on its request a day, [`PENDING_FOR`], so it reads no answer older
+/// than that): how long an origin keeps an answer whose request is gone, unless [`KEEP_KEY`] says:
+/// the day a machine waits, and an hour.
+const KEEP_S: u64 = PENDING_FOR.as_secs() + 3_600;
+/// G1129: the most deletes one push sends, as [`ANSWER_BATCH`] limits answers: a pass that removes
+/// a day of answers sends the hosted remote no push it takes too long to answer.
+const DELETE_BATCH: usize = 64;
 
 /// G1121 (a fleet origin, 2026-12-11 from 02:32Z: the hosted remote answered no push of 103
 /// answers or more within [`GIT_NETWORK_TIMEOUT`] and refused smaller ones whole, naming only
@@ -383,14 +389,14 @@ pub(super) fn answer(
         })
     }));
     let mut taken = Vec::new();
-    if !deletes.is_empty() {
-        let pushed = push(git, url, &deletes, false, GIT_NETWORK_TIMEOUT)?;
+    for batch in deletes.chunks(DELETE_BATCH) {
+        let pushed = push(git, url, batch, false, GIT_NETWORK_TIMEOUT)?;
         relayed.deleted += pushed
             .taken
             .iter()
             .filter(|name| name.starts_with(names::RELAY))
             .count();
-        taken = pushed.taken;
+        taken.extend(pushed.taken);
     }
     // An answer leaves the origin only once the hosted remote holds it no longer.
     for (name, value) in expiring {

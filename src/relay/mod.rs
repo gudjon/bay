@@ -28,7 +28,8 @@ pub const RELAY_KEY: &str = "bay.relay";
 pub const REQUEST_SCHEMA: &str = "bay.relay/1";
 /// The schema of an answer's message ([`Answer`]).
 pub const ANSWER_SCHEMA: &str = "bay.relay-answer/1";
-/// The config key for how long, in seconds, an origin keeps an answer: a week unless set.
+/// The config key for how long, in seconds, an origin keeps an answer whose request is gone: a
+/// day and an hour unless set (G1129).
 pub const KEEP_KEY: &str = "bay.relayKeepS";
 
 /// Whether the serve of the origin at `git` applies relay requests ([`RELAY_KEY`]).
