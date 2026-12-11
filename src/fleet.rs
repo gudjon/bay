@@ -512,6 +512,11 @@ fn verified(
 /// 8 h, and `--all` read every runner as stale while each pushed its presence every pass): a
 /// row is judged from the copy this store fetched, so once that copy is older than the row's
 /// `stale_after_s` its `stale` is unknown (null) and `stale_why` names the copy's age.
+///
+/// G1125 (a fleet finding, 2026-12-08: `bay status` said a change's lease looked expired and that
+/// no live runner served its environment, and to tell the user, while seven did): a row that
+/// reads stale now but was live when the copy was fetched is unknown too, since a pass after the
+/// fetch is not in the copy. Only a row already stale in the copy reads stale.
 fn executor_rows(repo: &Repo, fetched: &Fetched, now: u64) -> Result<Vec<Value>, String> {
     let held: Vec<crate::presence::Held> = fetched
         .executors
@@ -528,15 +533,38 @@ fn executor_rows(repo: &Repo, fetched: &Fetched, now: u64) -> Result<Vec<Value>,
         return Ok(rows);
     };
     for row in &mut rows {
-        if let Some(after) = row["stale_after_s"].as_u64().filter(|after| copy > *after) {
+        let Some(after) = row["stale_after_s"].as_u64() else {
+            continue;
+        };
+        if copy > after {
             row["stale"] = Value::Null;
             row["stale_why"] = json!(format!(
                 "this store's copy of the runners' presences was fetched {copy} s ago, more than \
                  the {after} s a presence stays live; a `bay status` without --all fetches it again"
             ));
+        } else if row["stale"] == true && live_in_copy(row, copy, after) {
+            row["stale"] = Value::Null;
+            row["stale_why"] = json!(format!(
+                "this runner was live when this store's copy of the runners' presences was fetched \
+                 {copy} s ago, and a pass since then is not in that copy; a `bay status` without \
+                 --all fetches it again"
+            ));
         }
     }
     Ok(rows)
+}
+
+/// G1125: whether runner row `row`, read stale now, was live when the copy of the presences it
+/// comes from was fetched, `copy` seconds ago: it has its own time (one without reads stale
+/// at any time) and its age then was under `after`, the age past which it is stale.
+fn live_in_copy(row: &Value, copy: u64, after: u64) -> bool {
+    row["last_pass"]
+        .as_str()
+        .and_then(crate::clock::unix_of)
+        .is_some()
+        && row["age_s"]
+            .as_u64()
+            .is_some_and(|age| age.saturating_sub(copy) < after)
 }
 
 /// G995: the rows of [`executor_rows`] for `bay status --all`, the live runners and, apart, the

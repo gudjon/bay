@@ -9,6 +9,8 @@
 - So which bays the machines that start changes run is read from their changes.
 - A process now ends its reader of a store that is gone when it opens a reader of another store.
 - Before, a long-running process kept each such reader, and the removed store's files, until it ended.
+- A runner that was live when the store's copy of the runners was fetched now reads unknown, not stale.
+- Before, a read of a copy some minutes old could say no live runner served a change.
 
 ## 0.7.100
 
