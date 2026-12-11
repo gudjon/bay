@@ -433,6 +433,8 @@ struct InstallArgs {
 }
 
 #[derive(Args)]
+// G1130: each bool is its own flag of the command; an enum would not read as one.
+#[allow(clippy::struct_excessive_bools)]
 struct TalkArgs {
     /// The agent who owes the reply (a person's name works too): lower-case letters, digits
     /// and -, never the name of an option that takes an id (show, round, answer, backbrief).
