@@ -2,11 +2,13 @@
 //! sibling check of its environment, elected to it, wrote no record for 110 min while the other
 //! runner of the environment ran nothing there). A runner's presence names the post pieces it
 //! runs. A runner busy in a check's environment does not stand in that check's election, so the
-//! check goes to a runner free there; the runner that runs a check keeps it.
+//! check goes to a runner free there; the runner that runs a check keeps it. G1122: a runner
+//! stands while its piece is younger than its live window, so the check waits that long first.
 //!
 //! Guards to mutate: in `bisect::owner_of` (`src/bisect.rs`), the `busy_in` filter (the other
 //! runner leaves `suite` to its busy owner) and the `runs` return (the other runner runs `slow`
-//! beside the owner that runs it).
+//! beside the owner that runs it); in `bisect::busy_in`, the live-window test (the other runner
+//! takes `suite` from an owner a few seconds into its piece).
 
 // Each case runs shell scripts (adapters), so these run on Unix only.
 #![cfg(unix)]
@@ -77,6 +79,26 @@ fn runs_of(runs: &Path, check: &str) -> usize {
         .count()
 }
 
+/// `files` with a post check of the environment `local` for each of `ids`, and the runner's post
+/// loop on.
+fn with_post_checks(mut files: Vec<(String, String)>, ids: &[&str]) -> Vec<(String, String)> {
+    for (path, text) in &mut files {
+        if path == ".bay/policy.toml" {
+            for id in ids {
+                let _ = write!(
+                    text,
+                    "\n[[check]]\nid = \"{id}\"\nenvironment = \"local\"\nstage = \"post\"\ncommand = \"scripts/bay-check {id}\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\ntimeout_s = 300\n"
+                );
+            }
+        }
+    }
+    files.push((
+        ".bay/config.toml".to_owned(),
+        "[runner]\npost = true\nbisect_post = false\n".to_owned(),
+    ));
+    files
+}
+
 #[test]
 fn a_check_elected_to_a_runner_busy_in_its_environment_runs_on_a_free_one() {
     // GIVEN two runners of one environment and two post checks there, `suite` and a slow one,
@@ -95,34 +117,23 @@ fn a_check_elected_to_a_runner_busy_in_its_environment_runs_on_a_free_one() {
     let suite_log = test_box.relay(&format!("echo suite >> '{}'", runs.display()));
     let slow_log = test_box.relay(&format!(
         "echo {slow} >> '{runs}'; if [ -e '{hold}' ]; then i=0; until [ -e '{go}' ] || \
-         [ ! -e '{runs}' ] || [ $i -ge 2000 ]; do sleep 0.05; i=$((i+1)); done; fi",
+         [ ! -e '{runs}' ] || [ $i -ge 6000 ]; do sleep 0.05; i=$((i+1)); done; fi",
         runs = runs.display(),
         hold = hold.display(),
         go = go.display()
     ));
-    let mut files = check_files(
-        // A relay call ends in its here-document, so each `fi` starts a line of its own.
-        &format!(
-            "if [ \"$1\" = suite ]; then\n{suite_log}fi\nif [ \"$1\" = {slow} ]; then\n{slow_log}fi"
+    let files = with_post_checks(
+        check_files(
+            // A relay call ends in its here-document, so each `fi` starts a line of its own.
+            &format!(
+                "if [ \"$1\" = suite ]; then\n{suite_log}fi\nif [ \"$1\" = {slow} ]; then\n{slow_log}fi"
+            ),
+            &passing_result(1),
+            1,
+            60,
         ),
-        &passing_result(1),
-        1,
-        60,
+        &["suite", slow.as_str()],
     );
-    for (path, text) in &mut files {
-        if path == ".bay/policy.toml" {
-            for id in ["suite", slow.as_str()] {
-                let _ = write!(
-                    text,
-                    "\n[[check]]\nid = \"{id}\"\nenvironment = \"local\"\nstage = \"post\"\ncommand = \"scripts/bay-check {id}\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\ntimeout_s = 300\n"
-                );
-            }
-        }
-    }
-    files.push((
-        ".bay/config.toml".to_owned(),
-        "[runner]\npost = true\nbisect_post = false\n".to_owned(),
-    ));
     test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
     test_box.git_ok(&repo, &["config", "bay.runnerName", EXECUTOR]);
     let peer = test_box.clone_of(&remote, "other");
@@ -166,12 +177,27 @@ fn a_check_elected_to_a_runner_busy_in_its_environment_runs_on_a_free_one() {
         "the owner never ran {slow} on the new tip: {}",
         said()
     );
+    let started = Instant::now();
     land(&test_box, &owner, "src", "src/s2.rs");
 
-    // THEN the other runner runs `suite` there, which the busy owner cannot
+    // THEN, G1122: while the owner's piece is younger than its live window, the other runner
+    // leaves `suite` to it, as a piece that young may have ended already
+    let young = ran_post(&test_box, &other, 0);
+    let took = started.elapsed().as_secs();
+    if took < 30 {
+        assert_eq!(
+            young,
+            "",
+            "suite left an owner {took}s into its piece: {}",
+            said()
+        );
+    }
+    // AND once that piece is older than the window, the other runner runs `suite` there, which
+    // the busy owner cannot
     assert!(
-        within(Duration::from_secs(60), || ran_post(&test_box, &other, 0)
-            == "suite"),
+        young == "suite"
+            || within(Duration::from_secs(180), || ran_post(&test_box, &other, 0)
+                == "suite"),
         "suite waited on an owner busy in its environment: {}",
         said()
     );

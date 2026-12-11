@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.100
+
+- A runner's presence now says when each of its post pieces started.
+- A runner busy for less than its live window, about a minute, still keeps its checks.
+- Before, a runner five seconds into another piece lost the check, and both runners then ran it.
+
 ## 0.7.99
 
 - An origin now sends at most 16 relay answers a push, and gives them at most three minutes a pass.

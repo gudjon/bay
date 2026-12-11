@@ -22,6 +22,8 @@ struct Running {
     kind: &'static str,
     /// G981: the checks it runs, by id.
     checks: Vec<String>,
+    /// G1122: when it started, RFC 3339 by this machine's clock.
+    since: String,
     thread: JoinHandle<Value>,
 }
 
@@ -60,7 +62,12 @@ impl Post {
             .running
             .iter()
             .map(|running| {
-                json!({"environment": running.environment, "kind": running.kind, "checks": running.checks})
+                json!({
+                    "environment": running.environment,
+                    "kind": running.kind,
+                    "checks": running.checks,
+                    "since": running.since,
+                })
             })
             .collect();
         if let Ok(mut posting) = self.posting.lock() {
@@ -140,6 +147,7 @@ impl Post {
                     environment,
                     kind,
                     checks,
+                    since: crate::clock::now_rfc3339(),
                     thread,
                 });
                 self.tell();

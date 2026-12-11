@@ -1049,6 +1049,14 @@ fn overdue(
 /// that runs another piece in the check's environment does not stand, so the check goes to a
 /// runner free there, and back to its weight once that piece ends. `me` stands: a runner plans
 /// only in the environments where it runs no piece.
+///
+/// G1122 (a fleet measurement, 2026-12-11: two runners of one box ran the same post check at
+/// once 23 times in three days, 4.1 h of one worker): a runner 5 s into another piece did not
+/// stand, so a lighter runner took the check, and the heavier one took it too once its piece
+/// ended, before the lighter one's presence said it ran it. A busy runner now stands while its
+/// piece is younger, by the runner's own clock, than its live window
+/// ([`crate::presence::live_window_s`]), so only a long piece hands its checks on. A piece that
+/// says no start does not stand, as before.
 fn owner_of<'a>(entry: &crate::policy::CheckEntry, me: &'a str, live: &'a [Value]) -> &'a str {
     let others: Vec<&Value> = live
         .iter()
@@ -1091,9 +1099,18 @@ fn posting(record: &Value) -> impl Iterator<Item = &Value> {
     record["posting"].as_array().into_iter().flatten()
 }
 
-/// G981: presence `record` says its runner runs a post piece in `environment`.
+/// G981: presence `record` says its runner runs a post piece in `environment`. G1122: one that
+/// has run its live window or longer by the presence's own `at`, or that says no start.
 fn busy_in(record: &Value, environment: &str) -> bool {
-    posting(record).any(|piece| piece["environment"] == environment)
+    let at = record["at"].as_str().and_then(crate::clock::unix_of);
+    let window = crate::presence::live_window_s(record);
+    posting(record)
+        .filter(|piece| piece["environment"] == environment)
+        .any(|piece| {
+            let since = piece["since"].as_str().and_then(crate::clock::unix_of);
+            at.zip(since)
+                .is_none_or(|(at, since)| at.saturating_sub(since) >= window)
+        })
 }
 
 /// G981: presence `record` says its runner runs `entry` now.
@@ -2439,6 +2456,51 @@ mod tests {
             owner_of(&entry, heavy, &[busy(heavy, "slow", "lab"), idle(peer)]),
             heavy
         );
+    }
+
+    /// G1122: a runner busy in the environment still stands for its checks while its piece is
+    /// younger than its live window, as a piece that short may have ended already.
+    #[test]
+    fn a_busy_runner_stands_while_its_piece_is_younger_than_its_live_window() {
+        let entry: crate::policy::CheckEntry = toml::from_str(
+            "id = \"suite\"\nenvironment = \"lab\"\nstage = \"post\"\ncommand = \"c\"\n\
+             adapter = [\"c\"]\nexpected_minimum = 1\ntimeout_s = 60\n",
+        )
+        .unwrap();
+        let names = ["runner-a", "runner-b", "runner-c"];
+        let heavy = *names
+            .iter()
+            .max_by_key(|runner| (weight(&entry, runner), **runner))
+            .unwrap();
+        let light: Vec<&str> = names.iter().copied().filter(|it| *it != heavy).collect();
+        let (me, peer) = (light[0], light[1]);
+        let other = heaviest_of(&entry, me, peer);
+        let idle = json!({"executor": peer, "environments": {"source": "default"}, "posting": []});
+        // Beaten at 10:01:00 with a cadence of 10 s: a live window of 60 s.
+        let busy = |since: Option<&str>| {
+            let mut piece = json!({"environment": "lab", "kind": "post", "checks": ["slow"]});
+            if let Some(since) = since {
+                piece["since"] = json!(since);
+            }
+            json!({
+                "executor": heavy,
+                "environments": {"source": "default"},
+                "at": "2026-12-11T10:01:00Z",
+                "cadence_s": 10,
+                "posting": [piece],
+            })
+        };
+        // 5 s into its piece (the fleet case): it stands, so `me` leaves the check to it.
+        let young = busy(Some("2026-12-11T10:00:55Z"));
+        assert_eq!(owner_of(&entry, me, &[young, idle.clone()]), heavy);
+        // One second short of its window: it still stands.
+        let nearly = busy(Some("2026-12-11T10:00:01Z"));
+        assert_eq!(owner_of(&entry, me, &[nearly, idle.clone()]), heavy);
+        // A whole window into its piece (G981's long run): a runner free there takes the check.
+        let long = busy(Some("2026-12-11T10:00:00Z"));
+        assert_eq!(owner_of(&entry, me, &[long, idle.clone()]), other);
+        // A piece that says no start, from before G1122: as G981.
+        assert_eq!(owner_of(&entry, me, &[busy(None), idle]), other);
     }
 
     /// The heavier of `a` and `b` for `entry`, by hand.

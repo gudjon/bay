@@ -75,9 +75,9 @@ pub fn reader_now() -> u64 {
     crate::live::unix_now().saturating_add(skew)
 }
 
-/// G981: the post pieces a runner runs, one `{environment, kind, checks}` each, as its post work
-/// keeps them (`crate::executor::post::Post::posting`) and its presence says them, so the post
-/// election (`crate::bisect`) passes a check to a runner free in its environment.
+/// G981: the post pieces a runner runs, one `{environment, kind, checks, since}` each, as its
+/// post work keeps them (`crate::executor::post::Post::posting`) and its presence says them, so
+/// the post election (`crate::bisect`) passes a check to a runner free in its environment.
 pub type Posting = Arc<std::sync::Mutex<Vec<Value>>>;
 
 /// What a running executor keeps between passes for its presence: what does not change while
@@ -527,9 +527,17 @@ fn member_until(record: &Value, window: Duration) -> Option<u64> {
 
 /// Until when, in Unix seconds, `record` stays live under [`serving_until`]'s strict rule.
 fn live_until(record: &Value) -> Option<u64> {
-    let cadence = record["cadence_s"].as_u64().unwrap_or(10);
     let at = record["at"].as_str().and_then(crate::clock::unix_of)?;
-    Some(at.saturating_add(cadence * STALE_CADENCES + 30))
+    Some(at.saturating_add(live_window_s(record)))
+}
+
+/// How long after its `at` `record` stays live under [`serving_until`]'s strict rule: three of
+/// its cadences and half a minute. G1122: the post election reads a post piece younger than
+/// this as one that may have ended already (`crate::bisect`).
+#[must_use]
+pub fn live_window_s(record: &Value) -> u64 {
+    let cadence = record["cadence_s"].as_u64().unwrap_or(10);
+    cadence * STALE_CADENCES + 30
 }
 
 /// The producer `keys` write evidence as, when this clone names one (`bay.producerName`). A
