@@ -12,9 +12,6 @@
 - It is read by `bay merge`, `bay runner run`, `bay status`, `bay prune` and `bay doctor`.
 - Also `bay plugin test`, and each command that accepts a talk or moves an asset through a named command.
 - Any other value, or a Git that does not answer, refuses them too: an unknown setting is never consent.
-
-## 0.7.104
-
 - A bisect run now asks again the units the red failed, so a path-picking adapter runs them.
 - Before, the run on a red's base ran no unit, read unknown, and the bisect named no culprit.
 - A box that declares no check environment no longer runs a check whose env variable it lacks.
