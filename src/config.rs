@@ -730,50 +730,7 @@ impl Config {
                     .to_owned(),
             );
         }
-        // NEW-6: an empty window would judge nothing, and read every post check as pending.
-        if let Some(window) = config.red.as_ref().and_then(|red| red.window)
-            && !(1..=MAX_RED_WINDOW).contains(&window)
-        {
-            return Err(format!(
-                "[red] window = {window}: the window is 1 to {MAX_RED_WINDOW} main commits"
-            ));
-        }
-        // B5: the reach reads back from main's tip, so it holds the window.
-        if let Some(reach) = config.red.as_ref().and_then(|red| red.reach)
-            && !(config.red_window()..=MAX_RED_WINDOW).contains(&reach)
-        {
-            return Err(format!(
-                "[red] reach = {reach}: the reach is the window ({}) to {MAX_RED_WINDOW} main commits",
-                config.red_window()
-            ));
-        }
-        if let Some(after) = config.red.as_ref().and_then(|red| red.undo_after_s)
-            && after > MAX_RED_UNDO_AFTER_S
-        {
-            return Err(format!(
-                "[red] undo_after_s = {after}: the wait is 0 to {MAX_RED_UNDO_AFTER_S} seconds"
-            ));
-        }
-        // G1144: each entry names one check, once; an empty list says nothing.
-        if let Some(checks) = config.red.as_ref().and_then(|red| red.never_undo.as_ref()) {
-            if checks.is_empty() {
-                return Err(
-                    "[red] never_undo = []: name one check or more, or leave the key out"
-                        .to_owned(),
-                );
-            }
-            let mut seen = std::collections::BTreeSet::new();
-            for check in checks {
-                if check.is_empty() || check.trim() != check {
-                    return Err(format!(
-                        "[red] never_undo names {check:?}, which is no check id"
-                    ));
-                }
-                if !seen.insert(check.as_str()) {
-                    return Err(format!("[red] never_undo names {check} twice"));
-                }
-            }
-        }
+        config.validate_red()?;
         if let Some(per_day) = config.expedite.as_ref().map(|expedite| expedite.per_day)
             && !(1..=MAX_EXPEDITE_PER_DAY).contains(&per_day)
         {
@@ -821,6 +778,59 @@ impl Config {
             ));
         }
         Ok(config)
+    }
+
+    /// `[red]`: the window, the reach, the undo wait and the checks never undone, each in its
+    /// bounds.
+    fn validate_red(&self) -> Result<(), String> {
+        let Some(red) = self.red.as_ref() else {
+            return Ok(());
+        };
+        // NEW-6: an empty window would judge nothing, and read every post check as pending.
+        if let Some(window) = red.window
+            && !(1..=MAX_RED_WINDOW).contains(&window)
+        {
+            return Err(format!(
+                "[red] window = {window}: the window is 1 to {MAX_RED_WINDOW} main commits"
+            ));
+        }
+        // B5: the reach reads back from main's tip, so it holds the window.
+        if let Some(reach) = red.reach
+            && !(self.red_window()..=MAX_RED_WINDOW).contains(&reach)
+        {
+            return Err(format!(
+                "[red] reach = {reach}: the reach is the window ({}) to {MAX_RED_WINDOW} main commits",
+                self.red_window()
+            ));
+        }
+        if let Some(after) = red.undo_after_s
+            && after > MAX_RED_UNDO_AFTER_S
+        {
+            return Err(format!(
+                "[red] undo_after_s = {after}: the wait is 0 to {MAX_RED_UNDO_AFTER_S} seconds"
+            ));
+        }
+        // G1144: each entry names one check, once; an empty list says nothing.
+        if let Some(checks) = red.never_undo.as_ref() {
+            if checks.is_empty() {
+                return Err(
+                    "[red] never_undo = []: name one check or more, or leave the key out"
+                        .to_owned(),
+                );
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for check in checks {
+                if check.is_empty() || check.trim() != check {
+                    return Err(format!(
+                        "[red] never_undo names {check:?}, which is no check id"
+                    ));
+                }
+                if !seen.insert(check.as_str()) {
+                    return Err(format!("[red] never_undo names {check} twice"));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The throughput levers (`crate::throughput`): each in its bounds, and each a rule of

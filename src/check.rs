@@ -2438,6 +2438,30 @@ fn post_run(record: &EvidenceRecord) -> bool {
             .any(|field| record.unknown.contains_key(*field))
 }
 
+/// The first parent of `commit` and that parent's tree: a root commit has none, and is
+/// checked against the empty tree, so it changes every path.
+///
+/// # Errors
+///
+/// A git fault.
+fn first_parent(git: &Git, commit: &str) -> Result<(Option<String>, String), String> {
+    let parent_commit = match git.run(&["rev-parse", "--verify", "-q", &format!("{commit}^1")]) {
+        Ok(parent) => Some(parent.trim().to_owned()),
+        // `rev-parse --verify` fails on a root commit, which has no first parent.
+        Err(GitError::Failed { .. }) => None,
+        Err(error) => return Err(error.message()),
+    };
+    let parent = match &parent_commit {
+        Some(commit) => tree_of(git, commit)?,
+        None => git
+            .run_with(&["mktree"], &[], Some(b""))
+            .map_err(|error| error.message())?
+            .trim()
+            .to_owned(),
+    };
+    Ok((parent_commit, parent))
+}
+
 /// N-3: the record of check `entry` on the base that the candidate's failed run is judged
 /// against: the base's own record when one answers it under exact inputs
 /// ([`answers_on_base`]), else one run of the check on the base, materialized like a
@@ -2508,21 +2532,7 @@ fn base_answer(
     }
     // The base is checked as it was landed: against its own first parent, so an adapter that
     // selects by `changed_paths` selects what it did then. A root commit changes every path.
-    let parent_commit =
-        match git.run(&["rev-parse", "--verify", "-q", &format!("{}^1", base.commit)]) {
-            Ok(parent) => Some(parent.trim().to_owned()),
-            // `rev-parse --verify` fails on a root commit, which has no first parent.
-            Err(GitError::Failed { .. }) => None,
-            Err(error) => return Err(error.message()),
-        };
-    let parent = match &parent_commit {
-        Some(commit) => tree_of(git, commit)?,
-        None => git
-            .run_with(&["mktree"], &[], Some(b""))
-            .map_err(|error| error.message())?
-            .trim()
-            .to_owned(),
-    };
+    let (parent_commit, parent) = first_parent(git, &base.commit)?;
     let changed = changed_paths(git, &parent, &base.commit)?;
     let id = format!("{}-baseline", candidate.id);
     let on = Candidate {
