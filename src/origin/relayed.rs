@@ -545,7 +545,8 @@ mod tests {
         for _ in 0..12 {
             declined.refuse(name, true, now);
         }
-        assert!(declined.waits(name, now + PENDING_FOR - Duration::from_secs(1)));
+        let last = now + PENDING_FOR.saturating_sub(Duration::from_secs(1));
+        assert!(declined.waits(name, last));
         assert!(!declined.waits(name, now + PENDING_FOR));
     }
 
