@@ -7,6 +7,8 @@
 - Before, such an error read as "main changed it", or let the edit through.
 - A change's record now names the version of the bay that started it.
 - So which bays the machines that start changes run is read from their changes.
+- A process now ends its reader of a store that is gone when it opens a reader of another store.
+- Before, a long-running process kept each such reader, and the removed store's files, until it ended.
 
 ## 0.7.100
 

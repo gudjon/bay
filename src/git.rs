@@ -2906,13 +2906,16 @@ impl Git {
             return None;
         }
         let began = std::time::Instant::now();
-        let slot = std::sync::Arc::clone(
-            OPEN_READERS
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .entry(self.dir.clone())
-                .or_default(),
-        );
+        let slot = {
+            let mut readers = OPEN_READERS.lock().unwrap_or_else(PoisonError::into_inner);
+            if !readers.contains_key(&self.dir) {
+                // G1124: a store this process no longer finds is never read again, so its reader
+                // ends here, not with the process (a test binary reads hundreds of temporary
+                // stores, and each reader kept its removed store's files open).
+                readers.retain(|dir, _| dir.exists());
+            }
+            std::sync::Arc::clone(readers.entry(self.dir.clone()).or_default())
+        };
         let mut held = slot.lock().unwrap_or_else(PoisonError::into_inner);
         if held.is_none() {
             *held = self.open_reader();
