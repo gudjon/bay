@@ -4,8 +4,11 @@
 //! that change touches, by the rule its merge is judged by (G677, `crate::red::blocking`). A change
 //! elsewhere names none.
 //!
-//! Guard to mutate: in `src/status.rs` `red_on_paths`, name every red check whatever the change
-//! touches, and the change elsewhere names one.
+//! G1127 (BAY ITEM 5): the listing's sentence names `bay start <change> --fixes <check>` for a
+//! change of the reader's on a red's paths, so a fix need not run the red check first.
+//!
+//! Guards to mutate: in `src/status.rs` `red_on_paths`, name every red check whatever the change
+//! touches, and the change elsewhere names one; in `src/result.rs` `red_fix_say`, say nothing.
 
 use crate::g244_a_red_trunk_is_owned_until_fixed_undone_or_quarantined::trunk;
 
@@ -65,4 +68,7 @@ fn a_live_change_names_the_red_checks_on_its_paths_and_one_elsewhere_none() {
         "{status}"
     );
     assert_eq!(row(&off)["red_on_paths"], serde_json::json!([]), "{status}");
+    // AND (G1127) the listing names the start that makes the change on src/ the fix
+    let fix = format!("`bay start {on} --fixes suite`");
+    assert!(status["say"].as_str().unwrap().contains(&fix), "{status}");
 }

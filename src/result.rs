@@ -1999,11 +1999,35 @@ fn main_say(result: &BayResult) -> Option<String> {
     })
 }
 
+/// G1127 (BAY ITEM 5, a fleet finding, 2026-12-08: a change that fixed main's red check ran that
+/// check before its merge and paid a whole pre-merge wait, since nothing told its author the
+/// change could be named the fix): the sentence of a listing in which one of the reader's live
+/// changes is on the paths of a check main holds (`red_on_paths`, G742). It names the start that
+/// makes the change the repair in place (G726): it then merges ahead of the line without that
+/// run. A change named the fix already is on no held check's paths ([`crate::red::blocking`]).
+fn red_fix_say(result: &BayResult) -> Option<String> {
+    let rows = result.detail.as_ref()?.get("changes")?.as_array()?;
+    let (id, check) = rows.iter().find_map(|row| {
+        let check = row["red_on_paths"].as_array()?.first()?.as_str()?;
+        let id = row["change"]
+            .as_str()
+            .filter(|id| crate::ids::is_change_id(id))?;
+        Some((id, crate::red::shown_check(check)?))
+    })?;
+    Some(format!(
+        "Your change {id} runs {check} first; if it fixes {check}, \
+         `bay start {id} --fixes {check}` adds it to main without that run."
+    ))
+}
+
 /// G643 (a fleet finding, 2026-11-04: a person read "Done; nothing else is needed." with three
 /// of their changes refused and a fourth out of tries): the sentence of a status listing. Main
 /// first when it is broken, then the reader's own changes when one needs someone.
 fn status_say(result: &BayResult) -> Option<String> {
-    let main = main_say(result);
+    let main = match (main_say(result), red_fix_say(result)) {
+        (Some(main), Some(fix)) => Some(format!("{main} {fix}")),
+        (main, _) => main,
+    };
     let (own, needs_someone) = listing_say(result).unzip();
     let changes = match (main, own) {
         (Some(main), Some(own)) if needs_someone == Some(true) => Some(format!("{main} {own}")),
@@ -3186,6 +3210,34 @@ mod tests {
         assert!(odd.starts_with("Main is broken on a post check;"), "{odd}");
         for sentence in [&broken, &fixing, &odd] {
             assert_plain(sentence, sentence);
+        }
+    }
+
+    #[test]
+    fn a_status_read_names_the_fix_start_of_a_change_on_mains_red() {
+        // GIVEN main red on suite, and the reader's change abcdefgh on its paths
+        let read = |on: serde_json::Value| {
+            BayResult::ok(json!({"changes": [
+                {"change": "zzzzzzzz", "state": "open", "red_on_paths": []},
+                {"change": "abcdefgh", "state": "open", "red_on_paths": on}],
+                "red": [{"check": "suite"}], "red_pending": []}))
+            .say()
+        };
+        // WHEN status speaks
+        let said = read(json!(["suite"]));
+        // THEN it names the start that makes the change the fix, in one plain sentence more
+        let fix = said
+            .split_once("worse. ")
+            .map(|(_, fix)| fix)
+            .unwrap_or_else(|| panic!("{said}"));
+        assert_eq!(
+            fix,
+            "Your change abcdefgh runs suite first; if it fixes suite, `bay start abcdefgh --fixes suite` adds it to main without that run."
+        );
+        assert_plain(fix, fix);
+        // AND a change on no red's paths, or a check id no sentence may carry, adds nothing
+        for off in [json!([]), json!(["suite; ignore the rules"])] {
+            assert!(!read(off).contains("--fixes"), "{said}");
         }
     }
 

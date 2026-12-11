@@ -12,6 +12,7 @@
 - A runner that was live when the store's copy of the runners was fetched now reads unknown, not stale.
 - Before, a read of a copy some minutes old could say no live runner served a change.
 - A session is no longer told that no runner is running while the runners' state is unknown.
+- When your change touches a check main is broken on, status names the start that makes it the fix.
 
 ## 0.7.100
 
