@@ -306,8 +306,8 @@ fn append(
 /// Dossier 63: closes the question talks `ids` to this actor as `ended`, once the question tool
 /// that asked them ended here (answered at the terminal, or the session went on), and pushes
 /// them. G1131: each close says whether the tool took the talk's answer (those in `taken`), and
-/// when not, why: an answer came after the tool ended, or none came. A talk already closed, or
-/// one this clone does not hold, is passed. Best effort: a close that cannot be written now is
+/// when not, why: an answer came after the tool ended, or none came. A talk that holds a close
+/// already, or one this clone does not hold, is passed. Best effort: a close that cannot be written now is
 /// written by no later run, and the talk stays open on the remote until its `follow_up`.
 pub fn end_questions(repo: &Repo, ids: &[String], taken: &[String]) {
     let Ok(Some(trust)) = Trust::current(&repo.git) else {
@@ -336,7 +336,9 @@ pub fn end_questions(repo: &Repo, ids: &[String], taken: &[String]) {
         let Ok(talk) = Talk::read(&repo.git, &name, &tip) else {
             continue;
         };
-        if talk.closed() {
+        // An answer closes a discovery talk for its readers, yet the host takes one close after
+        // it (it refuses entries after a close only): the close that says what became of it.
+        if talk.has("close") {
             continue;
         }
         let took = taken.contains(id);

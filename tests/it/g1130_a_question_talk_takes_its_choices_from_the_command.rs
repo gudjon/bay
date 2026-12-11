@@ -21,13 +21,13 @@ fn body(case: &TalkCase, name: &str) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
-/// `bay talk agent-a <args>` from `agent-b`'s clone: its exit code and result.
+/// `bay talk agent-c <args>` from `agent-b`'s clone: its exit code and result.
 fn ask(case: &TalkCase, args: &[&str]) -> (i32, Value) {
     support::result_json(
         case.test_box
             .bay(&case.b)
             .env("BAY_ACTOR", "agent-b")
-            .args(["talk", "agent-a"])
+            .args(["talk", "agent-c"])
             .args(args),
     )
 }
@@ -51,7 +51,7 @@ fn options_from_the_command_make_the_body_the_hook_makes() {
     );
     assert_eq!(code, 0, "{sent}");
     let id = sent["detail"]["talk"].as_str().unwrap();
-    let asked = body(&case, &format!("refs/bay/talk/agent-a/{id}"));
+    let asked = body(&case, &format!("refs/bay/talk/agent-c/{id}"));
 
     // The question tool asks the same question; its hook sends agent-b a talk.
     let call = fixture(
@@ -94,7 +94,7 @@ fn several_choices_a_fifth_and_choices_off_a_question() {
     );
     assert_eq!(code, 0, "{sent}");
     let id = sent["detail"]["talk"].as_str().unwrap();
-    let asked = body(&case, &format!("refs/bay/talk/agent-a/{id}"));
+    let asked = body(&case, &format!("refs/bay/talk/agent-c/{id}"));
     assert_eq!(asked["multi_select"], true, "{asked}");
     assert_eq!(
         asked["options"][0],
