@@ -684,7 +684,9 @@ fn owner(_: &Path) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::super::Judged;
-    use super::{KEY, Summary, View, Viewed, ids, judge, of_box, one_line, runs_of_box};
+    use super::{
+        KEY, Summary, View, Viewed, ids, judge, never_stands_in, of_box, one_line, runs_of_box,
+    };
     use crate::evidence::Verdict;
     use crate::git::Git;
     use crate::policy::CheckEntry;

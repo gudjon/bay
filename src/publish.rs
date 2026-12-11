@@ -11492,15 +11492,14 @@ fn served_elsewhere(
     Ok(Some(waiting))
 }
 
+/// The policies that judge a candidate, and the paths it changes since its merge base.
+type Judging = (Vec<policy::Policy>, Vec<String>);
+
 /// What judges `revision` on `trunk` ([`served_elsewhere`], [`waits_for_worker`]): the
 /// policies that judge it, the one at trunk with the red post checks it runs before its merge
 /// (G677), and the paths it changes since its merge base. `None` when a policy or the base
 /// cannot be read.
-fn judged_by(
-    ctx: &Ctx,
-    revision: &str,
-    trunk: &str,
-) -> Result<Option<(Vec<policy::Policy>, Vec<String>)>, String> {
+fn judged_by(ctx: &Ctx, revision: &str, trunk: &str) -> Result<Option<Judging>, String> {
     let git = &ctx.repo.git;
     let Some(mut policies) = judging_policies(git, revision, trunk) else {
         return Ok(None);
@@ -11667,7 +11666,7 @@ fn waits_for_worker(ctx: &Ctx, op_id: &str, revision: &str, trunk: &str) -> Opti
     // G1139: an environment of a check the change needs that this box does not run is one it does
     // not serve for this change.
     let not_run = not_run_here(ctx, &served, revision, trunk);
-    let unserves =
+    let not_served =
         |environment: &String| !served.serves(environment) || not_run.contains(environment);
     // G431 (a fleet finding, 2026-10-28): a wait recorded under an older policy named an
     // environment the policy at trunk no longer requires of this change, and every runner that
@@ -11675,7 +11674,7 @@ fn waits_for_worker(ctx: &Ctx, op_id: &str, revision: &str, trunk: &str) -> Opti
     // keeps the wait; a policy that cannot be read keeps every one.
     let still = required_environments(ctx, revision, trunk);
     let unserved = waiting.environments.iter().any(|environment| {
-        unserves(environment)
+        not_served(environment)
             && still
                 .as_ref()
                 .is_none_or(|still| still.contains(environment))
@@ -11687,7 +11686,7 @@ fn waits_for_worker(ctx: &Ctx, op_id: &str, revision: &str, trunk: &str) -> Opti
     // every environment the change still needs passes over the wait too.
     let partial = still
         .as_ref()
-        .is_some_and(|still| still.iter().any(unserves));
+        .is_some_and(|still| still.iter().any(not_served));
     let answered_here = op.owner.as_deref() == Some(ctx.executor_name().as_str());
     let early = waiting.adapter.is_some() && answered_here && {
         let gap = rejoin_gap(
