@@ -101,8 +101,11 @@ use support::TestBox;
 /// - 0.7.102, two flags (`talk --option`, its `--multi-select`, G1130): a question asked with
 ///   no question tool held no choices, so the person read them in the text and typed an answer
 ///   back; now the talk holds the same choices the question tool shows.
+/// - 0.7.106, one flag (`abandon --adopt`, G1142): giving up a change whose actor was gone took
+///   `start <change> --adopt`, which made a view, then `abandon`; now one command takes the
+///   change over and gives it up, and makes no view.
 const COMMANDS: usize = 33;
-const FLAGS: usize = 110;
+const FLAGS: usize = 111;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,
