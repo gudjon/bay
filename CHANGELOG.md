@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.102
+
+- `bay talk` now sends a question's choices: `--option <label>=<description>`, once each, and `--multi-select`.
+- Such a question talk holds the same choices as one the question tool asks.
+- A question talk's close now says if the question tool took its answer.
+- When the tool did not take it, the close says why: the answer came late, or none came.
+- An origin now keeps a relay answer a day and an hour after its request is gone, not a week.
+- A machine waits a day at most for an answer, so it read none of the older ones.
+- An origin now removes relay requests and answers at most 64 to a push.
+
 ## 0.7.101
 
 - An edit of a lockable file from an older copy is refused naming main's commit and the copy's own.
