@@ -14,9 +14,6 @@
 - A runner looks once an hour and gives up at most 5 changes a pass; N is 1 to 365.
 - A run on the base that stops because main moved now keeps no record, and the change is built again.
 - Before, its `unknown` answer refused the change `CHECK_UNKNOWN`, and its author had to send it again.
-
-## 0.7.105
-
 - A machine can now refuse every program a repository names: `git config --global bay.repoPrograms none`.
 - Such programs run outside the check sandbox: the hold, notify, wake, prune, runtime and assets plugins, and the executor's command.
 - Under it, a trunk whose config names a hold plugin is held, and the reason names the setting.
