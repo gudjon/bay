@@ -21,8 +21,10 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use support::{TestBox, result_json};
 
-/// A pre check `tests` that always passes, and a post check `lint` on `conf/**` that no landing
-/// here wakes: the seed policy lists a post check, and not `suite`.
+/// A pre check `tests` that always passes, and a post check `lint` on `conf/**`: the seed policy
+/// lists a post check, and not `suite`. No box has answered `lint`, so the first pass asks it about
+/// the whole span, its adapter's path wakes it, and it runs once, before `suite` (one post check an
+/// environment a pass); `Trunk::suite_pass` passes it by.
 const POLICY: &str = "revision = 1\n\n[[check]]\nid = \"tests\"\nenvironment = \"local\"\ncommand = \"scripts/bay-check\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\ntimeout_s = 60\n\n[[check]]\nid = \"lint\"\nenvironment = \"local\"\nstage = \"post\"\ncommand = \"scripts/bay-check\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\ntimeout_s = 60\nwhen_paths = [\"conf/**\"]\n";
 
 /// The post check a landing adds, on `src/**`.
@@ -153,6 +155,26 @@ impl Trunk {
         bisect_rows(&self.pass())
     }
 
+    /// Runner passes on the trunk's box, each with no `bisect` rows, until one runs `suite` on
+    /// the tip: a pass runs one post check an environment, and `lint` may go first. That pass.
+    fn suite_pass(&self) -> Value {
+        for _ in 0..3 {
+            let pass = self.pass();
+            assert_eq!(bisect_rows(&pass), None, "{pass}");
+            let ran_suite = pass["detail"]["ran"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|entry| entry["post"].as_array())
+                .flatten()
+                .any(|run| run["check"] == "suite");
+            if ran_suite {
+                return pass;
+            }
+        }
+        panic!("three passes ran no suite on the tip");
+    }
+
     /// The `suite` records this box's producer (`local`) holds on `commit`'s tree, as the remote
     /// holds them.
     fn recorded(&self, commit: &str) -> Vec<Value> {
@@ -183,12 +205,7 @@ impl Trunk {
             "break",
             &[("units/t1", "fail\n"), ("src/b.rs", "fn b() {}\n")],
         );
-        let pass = self.pass();
-        assert_eq!(
-            bisect_rows(&pass),
-            None,
-            "the pass ran suite on the tip: {pass}"
-        );
+        let pass = self.suite_pass();
         let red = self.red();
         assert_eq!(red.len(), 1, "{red:?}; the pass: {pass}");
         assert_eq!(red[0]["suspect"]["last_passed"], Value::Null, "{red:?}");
@@ -302,16 +319,11 @@ fn a_bisect_step_on_a_landing_off_the_adapters_paths_asks_the_units_the_red_fail
     let trunk = trunk();
     trunk.add_suite();
     trunk.land("one", &[("src/one.rs", "fn one() {}\n")]);
-    let first = trunk.pass();
-    assert_eq!(
-        bisect_rows(&first),
-        None,
-        "the pass ran suite on one: {first}"
-    );
+    let first = trunk.suite_pass();
     let fail = trunk.land("t1", &[("units/t1", "fail\n")]);
     let doc = trunk.land("doc", &[("docs/x", "x\n")]);
     trunk.land("two", &[("src/two.rs", "fn two() {}\n")]);
-    assert_eq!(trunk.runner_pass(), None, "the pass ran suite on two");
+    trunk.suite_pass();
     let red = trunk.red();
     assert_eq!(red.len(), 1, "{red:?}");
 
