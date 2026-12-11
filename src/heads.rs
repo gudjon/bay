@@ -676,17 +676,12 @@ fn prune(
                 // N-19: after the delete, never before; its outcome is recorded and never
                 // undoes the delete or stops the loop.
                 if let Some((command, timeout)) = adapter {
-                    done["on_prune"] = match &refused {
-                        Some(why) => json!({"ok": null,
-                            "skipped": crate::run::REPO_PROGRAMS_NONE, "why": why}),
-                        None => on_prune(
-                            repo,
-                            trunk_tip,
-                            command,
-                            timeout,
-                            [row.name.as_str(), row.sha.as_str(), archived.as_str()],
-                        ),
-                    };
+                    done["on_prune"] = on_prune(
+                        (repo, trunk_tip),
+                        (command, timeout),
+                        refused.as_deref(),
+                        [row.name.as_str(), row.sha.as_str(), archived.as_str()],
+                    );
                 }
                 pruned.push(done);
             }
@@ -705,14 +700,19 @@ fn prune(
 /// Runs the prune adapter `command` once for a branch just deleted (N-19), as
 /// `<command> pruned <name> <sha> <archive ref>` (`branch`), its program materialized from
 /// `trunk_tip`, within `timeout`. Returns `{ok, why}`: `ok` when it exited 0; `why` the exit
-/// status and the first line of its stderr when it did not, or why it did not run.
+/// status and the first line of its stderr when it did not, or why it did not run. With
+/// `refused` (G1141) it starts nothing: `{ok: null, skipped, why}`.
 fn on_prune(
-    repo: &Repo,
-    trunk_tip: &str,
-    command: &str,
-    timeout: Duration,
+    (repo, trunk_tip): (&Repo, &str),
+    (command, timeout): (&str, Duration),
+    refused: Option<&str>,
     branch: [&str; 3],
 ) -> Value {
+    // G1141: a machine that starts no program a repository names skips the adapter; the
+    // delete stands.
+    if let Some(why) = refused {
+        return json!({"ok": null, "skipped": crate::run::REPO_PROGRAMS_NONE, "why": why});
+    }
     let [name, sha, archive] = branch;
     match crate::hold::run_from_trunk(
         repo,

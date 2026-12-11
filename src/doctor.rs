@@ -2398,11 +2398,11 @@ mod tests {
     #[test]
     fn the_repo_programs_row_names_the_boxs_choice() {
         assert_eq!(super::repo_programs_row(Ok(false)), None);
-        let none = super::repo_programs_row(Ok(true)).unwrap();
-        assert_eq!(none["state"], "green");
-        let note = none["note"].as_str().unwrap();
-        assert!(note.contains("bay.repoPrograms = none"), "{none}");
-        assert!(note.contains("the hold plugin holds main"), "{none}");
+        let chosen = super::repo_programs_row(Ok(true)).unwrap();
+        assert_eq!(chosen["state"], "green");
+        let note = chosen["note"].as_str().unwrap();
+        assert!(note.contains("bay.repoPrograms = none"), "{chosen}");
+        assert!(note.contains("the hold plugin holds main"), "{chosen}");
         let bad = super::repo_programs_row(Err(
             "bay.repoPrograms = \"some\" is not a choice bay knows".to_owned(),
         ))
