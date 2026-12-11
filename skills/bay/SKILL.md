@@ -97,6 +97,8 @@ Stop at the first exit code that is not 0, and do that result's `next_step`.
   what it waits for. Do not report it as merged.
 - A `merged` result with `detail.batch` merged on one check of several changes' combined tree, not of
   yours alone. Report it merged, and name the batch.
+- A `merged` result names main's new commit in `detail.commit`. Read it there or from `bay status <change>`:
+  a copy of main on GitHub can lag bay's main by minutes.
 - A `blocked` or `failed` result names a `reason`, the actions still `allowed`, and `retry_when`,
   one of seven: `by_itself` (bay retries; do nothing), `after_wait` (another change, session or
   holder finishes first), `after_fix` (repair the change), `after_person` (a person approves or
