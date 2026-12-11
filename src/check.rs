@@ -2230,9 +2230,7 @@ fn run_once(
         ),
     };
     let seconds = ran.elapsed().as_secs_f64();
-    let cpu_s = cpu_from
-        .zip(crate::run::child_cpu())
-        .map(|(from, to)| ((to - from) * 1000.0).round() / 1000.0);
+    let cpu_s = cpu_since(cpu_from);
     stamp_observed(git, candidate, &tree_dir, armed, &mut judged);
     if let Some(view) = &view {
         view_shadow::judge(view, entry, candidate.commit, &mut judged);
@@ -2246,12 +2244,19 @@ fn run_once(
             candidate,
             (index, entry),
             (work_dir, about),
-            (&judged, seconds),
+            (&judged, seconds, cpu_s),
         );
     }
     make_writable(&dir);
     let _ = std::fs::remove_dir_all(&dir);
     Ok((judged, AdapterRun { at: ran, cpu_s }))
+}
+
+/// S5: the CPU seconds, user and system, of the adapters this thread ran since
+/// [`crate::run::child_cpu`] read `from`, to the millisecond; `None` where they cannot be read.
+fn cpu_since(from: Option<f64>) -> Option<f64> {
+    from.zip(crate::run::child_cpu())
+        .map(|(from, to)| ((to - from) * 1000.0).round() / 1000.0)
 }
 
 /// Items 1 and 2: stamps on `judged` what a check whose tree was `armed` read and listed,

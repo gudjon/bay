@@ -8,8 +8,10 @@
 //!
 //! `bay: check <id> on <commit> view shadow: same|DIFFERS (verdict <real>/<view>; units <n>/<m>,
 //! <d> differ); ran <s>s / view <s>s; made <s>s, ready <ms> ms; read <r> listed <l> absent <a>
-//! present <p>`, then `; fault <why>` when the view failed and `; why <why>` when the view's
-//! run was not a pass. A shadow that cannot run says `not run: <why>`.
+//! present <p>; cpu ran <s>s / view <s>s`, then `; fault <why>` when the view failed and
+//! `; why <why>` when the view's run was not a pass. `cpu` gives the CPU seconds, user and system,
+//! of each run's processes, as a check record's `cpu_s` counts them (`?` where they cannot be
+//! read). A shadow that cannot run says `not run: <why>`.
 //!
 //! The shadow decides nothing: it keeps no record, moves no verdict and never holds the run. It
 //! runs on a thread of its own after the real run, one at a time in a process (a run that ends
@@ -194,8 +196,9 @@ pub(super) fn judge(view: &View, entry: &CheckEntry, commit: &str, judged: &mut 
 }
 
 /// Starts the shadow of the run of `entry`, the `index`th check, on `candidate`, judged
-/// `judged` in `seconds`, on a thread of its own; unless one still runs, which a line says, or
-/// the run gave no verdict to compare (`unavailable`), which is not shadowed. Its
+/// `judged` in `seconds` and `cpu_s` CPU seconds, on a thread of its own; unless one still runs,
+/// which a line says, or the run gave no verdict to compare (`unavailable`), which is not
+/// shadowed. Its
 /// scratch is beside `work_dir`, never in it: the real run's caller removes `work_dir` once its
 /// checks end, and a name with no operation in it is one only age removes
 /// (`crate::executor::sweep_check_scratch`).
@@ -205,7 +208,7 @@ pub(super) fn start(
     candidate: &Candidate,
     (index, entry): (usize, &CheckEntry),
     (work_dir, about): (&Path, &serde_json::Map<String, Value>),
-    (judged, seconds): (&Judged, f64),
+    (judged, seconds, cpu_s): (&Judged, f64, Option<f64>),
 ) {
     if judged.unavailable.is_some() {
         return;
@@ -234,7 +237,7 @@ pub(super) fn start(
         cpus: limits.sandbox.cpus.clone(),
         tools: limits.sandbox.tools.clone(),
         dir: root.join(format!("view-{}-{index}", super::short(candidate.commit))),
-        real: Summary::of(judged, seconds),
+        real: Summary::of(judged, seconds, cpu_s),
         head: shown,
     };
     match std::thread::Builder::new()
@@ -390,16 +393,18 @@ impl Owned {
     }
 }
 
-/// One run's verdict, its units by id and verdict, its seconds, and why it is not a pass.
+/// One run's verdict, its units by id and verdict, its seconds, its CPU seconds when they can be
+/// read, and why it is not a pass.
 struct Summary {
     verdict: Verdict,
     units: BTreeSet<(String, &'static str)>,
     seconds: f64,
+    cpu_s: Option<f64>,
     why: Option<String>,
 }
 
 impl Summary {
-    fn of(judged: &Judged, seconds: f64) -> Self {
+    fn of(judged: &Judged, seconds: f64, cpu_s: Option<f64>) -> Self {
         Self {
             verdict: judged.verdict,
             units: judged
@@ -408,6 +413,7 @@ impl Summary {
                 .map(|unit| (unit.id.clone(), word(unit.verdict)))
                 .collect(),
             seconds,
+            cpu_s,
             why: judged.why.clone(),
         }
     }
@@ -438,13 +444,17 @@ impl Viewed {
             self.made_s,
         );
         match &self.read_set {
-            Some(set) => {
-                line.push_str(&seen(set));
-                if let Some(fault) = set["fault"].as_str() {
-                    let _ = write!(line, "; fault {}", one_line(fault));
-                }
-            }
+            Some(set) => line.push_str(&seen(set)),
             None => line.push_str("no read set"),
+        }
+        let _ = write!(
+            line,
+            "; cpu ran {} / view {}",
+            cpu_text(real.cpu_s),
+            cpu_text(self.run.cpu_s)
+        );
+        if let Some(fault) = self.read_set.as_ref().and_then(|set| set["fault"].as_str()) {
+            let _ = write!(line, "; fault {}", one_line(fault));
         }
         if self.run.verdict != Verdict::Pass
             && let Some(why) = &self.run.why
@@ -453,6 +463,11 @@ impl Viewed {
         }
         line
     }
+}
+
+/// CPU seconds as the line gives them: `<s>s`, or `?` where they cannot be read.
+fn cpu_text(cpu_s: Option<f64>) -> String {
+    cpu_s.map_or_else(|| "?".to_owned(), |seconds| format!("{seconds:.1}s"))
 }
 
 /// What a read set says its view saw: `ready <ms> ms; read <r> listed <l> absent <a> present <p>`.
@@ -585,6 +600,7 @@ impl Shadow {
             seen: None,
             base_again: None,
         };
+        let cpu_from = crate::run::child_cpu();
         let ran = Instant::now();
         let judged = super::run_one(
             &mut hooks,
@@ -596,11 +612,12 @@ impl Shadow {
             Duration::from_secs(self.entry.timeout_s),
         );
         let seconds = ran.elapsed().as_secs_f64();
+        let cpu_s = super::cpu_since(cpu_from);
         let read_set = std::fs::read_to_string(&view.read_set)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok());
         Ok(Viewed {
-            run: Summary::of(&judged, seconds),
+            run: Summary::of(&judged, seconds, cpu_s),
             made_s,
             read_set,
         })
@@ -647,6 +664,7 @@ mod tests {
                 .map(|(id, verdict)| ((*id).to_owned(), *verdict))
                 .collect::<BTreeSet<_>>(),
             seconds: 2.0,
+            cpu_s: Some(1.5),
             why: why.map(str::to_owned),
         }
     }
@@ -704,7 +722,7 @@ mod tests {
         // THEN the line says same, and counts what the view saw
         assert_eq!(
             line,
-            "same (verdict pass/pass; units 2/2, 0 differ); ran 2.0s / view 2.0s; made 0.3s, ready 41 ms; read 1 listed 2 absent 0 present 2"
+            "same (verdict pass/pass; units 2/2, 0 differ); ran 2.0s / view 2.0s; made 0.3s, ready 41 ms; read 1 listed 2 absent 0 present 2; cpu ran 1.5s / view 1.5s"
         );
     }
 
@@ -740,14 +758,20 @@ mod tests {
     fn a_view_run_with_no_read_set_says_so() {
         // GIVEN a view run that left no read set
         let real = summary(Verdict::Pass, &[], None);
+        let mut run = summary(Verdict::Pass, &[], None);
+        run.cpu_s = None;
         let viewed = Viewed {
-            run: summary(Verdict::Pass, &[], None),
+            run,
             made_s: 0.0,
             read_set: None,
         };
         // WHEN they are compared
-        // THEN the line says there is none
-        assert!(viewed.against(&real).ends_with("made 0.0s, no read set"));
+        // THEN the line says there is none, and that the view's CPU seconds cannot be read
+        let line = viewed.against(&real);
+        assert!(
+            line.ends_with("made 0.0s, no read set; cpu ran 1.5s / view ?"),
+            "{line}"
+        );
     }
 
     #[test]

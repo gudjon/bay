@@ -163,6 +163,8 @@ fn a_shadowed_check_runs_again_on_a_view_and_finds_the_same_kept_files() {
     // AND the line says when the view was ready and what the check read in it
     assert!(line.contains(" ms; read "), "{line}");
     assert!(!line.contains("; fault "), "{line}");
+    // AND the CPU seconds of both runs (BL 2354), read where the box can read them
+    assert!(line.contains("; cpu ran "), "{line}");
     // AND the shadow left no scratch behind
     assert_eq!(views_left(&test_box, &runner), Vec::<String>::new());
 }
