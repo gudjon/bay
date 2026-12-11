@@ -397,6 +397,10 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
             continue;
         }
         let last = ran.get(&(entry.id.clone(), entry.environment.clone()));
+        // G1133: a check with an interval waits it out, unless it is red.
+        if red_of(entry).is_none() && in_interval(git, entry, last, &landings, now) {
+            continue;
+        }
         let unable = unable_machines(
             &landings,
             &id,
@@ -932,6 +936,28 @@ fn last_runs(
         }
     }
     ran
+}
+
+/// G1133: whether `entry`, a post check with `every_s`, waits on main's tip now: the landing of
+/// main's line (`line`, newest first) it was last answered on ([`LastRun::answered`]) landed
+/// less than `every_s` before `now`. The interval counts from that landing's commit time, the
+/// clock the green-tip read judges the landings after it by ([`crate::red::green_tip`]), so a
+/// run that starts late does not move the next one. A check with no interval, with no answer on
+/// main's line, or whose landing time bay cannot read does not wait.
+fn in_interval(
+    git: &Git,
+    entry: &crate::policy::CheckEntry,
+    last: Option<&LastRun>,
+    line: &[Landing],
+    now: u64,
+) -> bool {
+    let (Some(every), Some(at)) = (entry.every_s, last.and_then(|last| last.answered)) else {
+        return false;
+    };
+    let Some((commit, _)) = line.get(at) else {
+        return false;
+    };
+    crate::red::landed_at(git, commit).is_some_and(|landed| now < landed.saturating_add(every))
 }
 
 /// Where a check was last run on main's line, and last answered ([`last_runs`]).

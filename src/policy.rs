@@ -661,6 +661,16 @@ pub struct CheckEntry {
     /// the run and changes nothing a check computes, so it is in no digest.
     #[serde(default, skip_serializing)]
     pub first: bool,
+    /// G1133 (a fleet finding, 2026-12-11: a promotion waited about 2 h on a post check that one
+    /// box runs once per 2 h, as `bay status --green-tip` waited for its answer on each landing):
+    /// a post check with `every_s` runs on main's tip at most once per `every_s` seconds,
+    /// counted from the landing time of the landing it last answered on (`crate::bisect`), and
+    /// a landing that landed less than `every_s` after that landing is judged by that answer
+    /// ([`crate::red::green_tip`]). A red check runs on each new tip as before, so a fix clears
+    /// it. Only a post check names it, above 0. It times the runs and changes nothing a check
+    /// computes, so it is in no digest.
+    #[serde(default, skip_serializing)]
+    pub every_s: Option<u64>,
     /// Whether a `flaky` verdict of this check (a pass and a `product_failure` on one tree) lets
     /// the landing proceed. False, the default, refuses it `CHECK_FLAKY`. A flaky landing is
     /// named in the land result's `coverage_gaps` with every run, never as a plain pass. Judged
@@ -2121,6 +2131,7 @@ fn read_at(git: &Git, commit: &str, ran_git: &mut bool) -> Result<Option<Policy>
             .and_then(|()| validate_kind(entry))
             .and_then(|()| validate_footprint(entry))
             .and_then(|()| validate_retry(entry))
+            .and_then(|()| validate_every(entry))
             .map_err(invalid)?;
         // G245: an approval runs nothing, so it names no executable and no adapter.
         if !entry.is_approval() && !entry.adapter.iter().any(|path| covers(path, executable)) {
@@ -2920,6 +2931,23 @@ fn validate_retry(entry: &CheckEntry) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// G1133: `every_s` of one `[[check]]`: only on a post check, which runs on main's tip, and
+/// above 0. A check before the merge runs on each candidate, so an interval there would change
+/// nothing, and a typo is never silent.
+fn validate_every(entry: &CheckEntry) -> Result<(), String> {
+    match entry.every_s {
+        Some(_) if entry.stage != Stage::Post => Err(format!(
+            "check {} names every_s, which only a post check names; a check before the merge runs on each candidate",
+            entry.id
+        )),
+        Some(0) => Err(format!(
+            "check {} asks every_s = 0; leave every_s out to run it on each new tip",
+            entry.id
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// G641: a path a change declares. `is_file` when it is a file on main, so nothing can sit under
@@ -3739,6 +3767,30 @@ mod tests {
         )
         .unwrap();
         assert!(super::validate_kind(&run).is_err());
+    }
+
+    /// G1133: `every_s` is in no digest; only a post check names it, above 0.
+    #[test]
+    fn an_interval_is_in_no_digest_and_only_a_post_check_names_it() {
+        let post = "id = \"sweep\"\nenvironment = \"local\"\ncommand = \"x\"\nadapter = [\"x\"]\nexpected_minimum = 1\nstage = \"post\"\n";
+        let ids = BTreeMap::new();
+        let entry = |base: &str, extra: &str| -> CheckEntry {
+            toml::from_str(&format!("{base}{extra}")).unwrap()
+        };
+        let digest_of = |extra: &str| {
+            manifest_entry(&entry(post, extra), &ids)
+                .unwrap()
+                .definition_digest
+        };
+        assert_eq!(digest_of(""), digest_of("every_s = 7200\n"));
+        assert_eq!(entry(post, "every_s = 7200\n").every_s, Some(7200));
+        assert!(super::validate_every(&entry(post, "")).is_ok());
+        assert!(super::validate_every(&entry(post, "every_s = 7200\n")).is_ok());
+        let zero = super::validate_every(&entry(post, "every_s = 0\n")).unwrap_err();
+        assert!(zero.contains("every_s = 0"), "{zero}");
+        let pre = post.replace("stage = \"post\"\n", "");
+        let before = super::validate_every(&entry(&pre, "every_s = 7200\n")).unwrap_err();
+        assert!(before.contains("only a post check"), "{before}");
     }
 
     /// S9: `logic_only` enters the definition digest only when set and only an approval check

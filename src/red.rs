@@ -1322,14 +1322,16 @@ fn greenest(
         let green = (!line.landings.is_empty()).then_some(0);
         return Ok((line.landings, green));
     };
-    let posts: Vec<&crate::policy::ManifestEntry> = policy
+    // Each post check that is not quarantined, with its interval (G1133).
+    let posts: Vec<(&crate::policy::ManifestEntry, Option<u64>)> = policy
         .post
         .iter()
-        .filter(|post| {
+        .filter_map(|post| {
             let id = crate::evidence::CheckId::new(&post.id, &post.environment);
             policy
                 .check(&id)
-                .is_some_and(|entry| !policy.is_quarantined(entry))
+                .filter(|entry| !policy.is_quarantined(entry))
+                .map(|entry| (post, entry.every_s))
         })
         .collect();
     let unread = vec![None; line.landings.len()];
@@ -1337,8 +1339,8 @@ fn greenest(
     let mut answers = Answers::new(git, registry, line, unread, past);
     let mut green = None;
     'landings: for at in 0..answers.line.window {
-        for post in &posts {
-            if !answers.green_at(at, post)? {
+        for (post, every) in &posts {
+            if !answers.green_at(at, post, *every)? {
                 continue 'landings;
             }
         }
@@ -1348,6 +1350,14 @@ fn greenest(
     let mut landings = answers.line.landings;
     landings.truncate(answers.line.window);
     Ok((landings, green))
+}
+
+/// G1133: when `commit`, a landing of main, landed: its commit time, in Unix seconds; `None`
+/// when bay cannot read it. The runner's interval and the green-tip read both count from it.
+pub(crate) fn landed_at(git: &Git, commit: &str) -> Option<u64> {
+    git.run(&["log", "-1", "--format=%ct", commit])
+        .ok()
+        .and_then(|time| time.trim().parse().ok())
 }
 
 fn post_policy(git: &Git, trunk: &str) -> Result<Option<crate::policy::Policy>, String> {
@@ -1916,23 +1926,63 @@ impl<'a> Answers<'a> {
     /// window it reads down to the reach (B5). The landing that added the check owes nothing
     /// below it (G584). A line that ends with neither is green only when it holds all of trunk,
     /// so nothing was ever owed (NEW-6).
-    fn green_at(&mut self, at: usize, post: &crate::policy::ManifestEntry) -> Result<bool, String> {
+    ///
+    /// G1133: a check with an interval (`every`, its `every_s`) runs on main's tip only that long
+    /// after the landing it last answered on (`crate::bisect`), so the landings in between hold
+    /// no answer of their own. Such a landing is read past, and the answer below decides: it is
+    /// green only when it passed and the newest landing read past landed less than `every`
+    /// after it. A landing bay cannot read the time of is never read past.
+    fn green_at(
+        &mut self,
+        at: usize,
+        post: &crate::policy::ManifestEntry,
+        every: Option<u64>,
+    ) -> Result<bool, String> {
         let mut below = at;
+        // G1133: when the newest landing read past landed.
+        let mut owed: Option<u64> = None;
         loop {
             if below >= self.line.landings.len() && !self.past()? {
-                return Ok(!self.line.full);
+                return Ok(owed.is_none() && !self.line.full);
             }
             match self.decides(below, post)? {
                 // BACKLOG 402: a run of the new check on a merge that changed it answers there.
                 Some(true) if self.new_check(below, post)? == NewCheck::Ran(false) => {
-                    return Ok(true);
+                    return Ok(self.covers(below, owed, every));
                 }
-                Some(failed) => return Ok(!failed),
-                None if self.requires(below, post)? => return self.carried(below, post),
-                None if self.unlisted(below, post)? => return Ok(true),
+                Some(true) => return Ok(false),
+                Some(false) => return Ok(self.covers(below, owed, every)),
+                None if self.requires(below, post)? => {
+                    if owed.is_none() && self.carried(below, post)? {
+                        return Ok(true);
+                    }
+                    if every.is_none() {
+                        return Ok(false);
+                    }
+                    if owed.is_none() {
+                        let commit = &self.line.landings[below].commit;
+                        let Some(landed) = landed_at(self.git, commit) else {
+                            return Ok(false);
+                        };
+                        owed = Some(landed);
+                    }
+                    below += 1;
+                }
+                None if self.unlisted(below, post)? => return Ok(owed.is_none()),
                 None => below += 1,
             }
         }
+    }
+
+    /// G1133: whether the answer at landing `at` covers the newest landing above it that owes
+    /// one, which landed at `owed`: none owes it, or it landed less than `every` after landing
+    /// `at`. A landing bay cannot read the time of covers nothing.
+    fn covers(&self, at: usize, owed: Option<u64>, every: Option<u64>) -> bool {
+        let (Some(owed), Some(every)) = (owed, every) else {
+            return owed.is_none();
+        };
+        landed_at(self.git, &self.line.landings[at].commit)
+            .is_some_and(|landed| owed < landed.saturating_add(every))
     }
 
     /// G1132 (a fleet finding, 2026-12-11: `--green-tip` named no tip for an hour while `bay
