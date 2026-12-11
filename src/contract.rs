@@ -180,7 +180,10 @@ pub const WRITES: &[(&str, &[&str], &[&str])] = &[
     ),
     (
         "abandon",
-        &["an abandon request on the change's record"],
+        &[
+            "an abandon request on the change's record",
+            "with --adopt: first you as the actor of the change, and of a view of it here",
+        ],
         &["the view's files", "main"],
     ),
     (

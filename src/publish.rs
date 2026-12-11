@@ -305,6 +305,7 @@ fn follow_up(
             viewless,
         }),
         adopt: false,
+        give_up: false,
     };
     let mut started = crate::start::start(dir, &request(false));
     if started.reason == Some(Reason::ChangeAlreadyLanded) {

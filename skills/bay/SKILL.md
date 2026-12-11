@@ -38,6 +38,7 @@ Docs: https://getbay.io/docs (each page also reads as markdown: add `.md` to its
 | Fix a change that already merged | `bay start <intent> --fixes <change>` (the merge names it in a `Fixes:` trailer) |
 | Merge a change only after another change merged | `bay start <intent> --paths <paths> --after <change>` (repeatable; submit it now, it merges once each one merged) |
 | Give the change up, so another agent may adopt it | `bay abandon [<change>] [--why "<reason>"]` (default: the view's change; say why, e.g. where the work merged) |
+| Give up a change another actor left, in one step | `bay abandon <change> --adopt --why "<reason>"` (takes it over as `bay start <change> --adopt` does, makes no view, then gives it up) |
 | Start over after abandoning, with a fresh change | `bay start <intent> --new` |
 | Take up a change you abandoned again, with its work | `bay start <change>` (it is open again) |
 | Read state, and main commits that did not merge through bay (`unattributed`; `by_writer` counts them per committer) | `bay status` (lists live changes only: your own described, at most 20; the rest are named in `detail.more_changes`, and `bay status <change>` reads any one, merged too) |

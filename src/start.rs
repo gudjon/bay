@@ -56,6 +56,12 @@ pub struct StartRequest {
     /// Take the named change and its view over from their actor (`start <CHANGE> --adopt`,
     /// G520): the one way a view becomes another actor's.
     pub adopt: bool,
+    /// G1142 (a fleet ask, 2026-12-11: giving up a change its actor left took a takeover, a view
+    /// and a second command): with `adopt`, the adoption only gives the change up (`bay abandon
+    /// <CHANGE> --adopt`, [`give_up`]). It takes over a view of the change this machine holds
+    /// and makes none, and the actor's `max_live_changes` refuses it nothing, as the change
+    /// ends at once.
+    pub give_up: bool,
 }
 
 /// The edits made in a checkout that `bay save` takes in (G279): the main checkout's, or with
@@ -130,6 +136,7 @@ pub fn refresh_for_wait(dir: &Path, id: &str, busy: Busy<'_>) -> BayResult {
         after: Vec::new(),
         saved: None,
         adopt: false,
+        give_up: false,
     };
     start_with(dir, &request, Some(busy))
 }
@@ -141,8 +148,12 @@ fn start_with(dir: &Path, request: &StartRequest, busy: Option<Busy<'_>>) -> Bay
     };
     prefetch(&repo, request);
     // G265 (N-13): a box below its disk floor (`bay.minFreeMiB`) starts nothing: no change and
-    // no view, measured where the views are made.
-    let mut floor = crate::disk::below_floor(&repo.git, &repo.views_dir());
+    // no view, measured where the views are made. G1142: giving a change up makes no view.
+    let mut floor = if request.give_up {
+        Ok(None)
+    } else {
+        crate::disk::below_floor(&repo.git, &repo.views_dir())
+    };
     // G640: below the floor, free what bay may free first, and measure again.
     let mut released = Vec::new();
     if matches!(floor, Ok(Some(_))) {
@@ -2015,6 +2026,54 @@ fn add_dependencies(
 /// How many times an adoption reads the chain and pushes before a moving chain fails it.
 const ADOPT_ATTEMPTS: usize = 3;
 
+/// G1142: the `event` of a give-up of a change that had already ended: nothing was written.
+const ALREADY_ENDED: &str = "already_ended";
+
+/// G1142 (a fleet ask, 2026-12-11: giving up a change its actor left took `bay start <CHANGE>
+/// --adopt`, which made a view, then `bay abandon`): `bay abandon <CHANGE> --adopt --why`.
+/// It adopts the change as `--adopt` does ([`adopt_or_refuse`]: at once from a change given up
+/// or idle past the takeover window, else after the window while its actor works), takes over a
+/// view of it this machine holds and makes none, and is not refused by the actor's
+/// `max_live_changes`. Then it gives the change up as its new actor, with `why` in the signed
+/// request, and the result names the actor before (`adopted_from`). A change that already
+/// ended is given up by nothing.
+#[must_use]
+pub fn give_up(dir: &Path, id: &str, why: &str) -> BayResult {
+    let request = StartRequest {
+        intent: None,
+        new: false,
+        intent_revision: "1".to_owned(),
+        paths: Vec::new(),
+        inputs: Vec::new(),
+        resume: Some(id.to_owned()),
+        reverts: None,
+        fixes: None,
+        lane: None,
+        from: None,
+        after: Vec::new(),
+        saved: None,
+        adopt: true,
+        give_up: true,
+    };
+    let adopted = start_with(dir, &request, None);
+    let Some(taken) = adopted
+        .detail
+        .clone()
+        .filter(|detail| adopted.decision == Decision::Ok && detail["event"] != ALREADY_ENDED)
+    else {
+        return adopted;
+    };
+    let mut abandoned = crate::publish::land(dir, Some(id), false, None, Some(Some(why)), None);
+    if abandoned.decision == Decision::Ok
+        && let Some(detail) = abandoned.detail.as_mut().and_then(Value::as_object_mut)
+    {
+        for key in ["adopted_from", "view_adopted_from", "view"] {
+            detail.insert(key.to_owned(), taken[key].clone());
+        }
+    }
+    abandoned
+}
+
 /// The intent already has a live change (§ 4): the same actor adopts it, unless another live
 /// session of that name holds it (`CHANGE_HELD`, [`live_holder`]); anyone adopts it once it is
 /// abandoned, superseded without a landing, or idle past the takeover window on this observer's
@@ -2054,6 +2113,19 @@ fn adopt_or_refuse(
     // G273: a change never lands after itself.
     if let Some(why) = after_itself(repo, request, change) {
         return Err(why);
+    }
+    // G1142: a change that already ended is given up by nothing: no adoption is written.
+    if request.give_up
+        && matches!(
+            record.state,
+            ChangeState::Abandoned | ChangeState::Superseded | ChangeState::NoEffect
+        )
+    {
+        return Ok(
+            BayResult::ok(json!({"state": record.state, "event": ALREADY_ENDED,
+            "actor": record.actor}))
+            .with_change(change),
+        );
     }
     let free = record.actor.name == me.name
         || matches!(
@@ -2113,7 +2185,9 @@ fn adopt_or_refuse(
             .with_change(change)
             .with_detail(held));
     }
-    if let Some(refusal) = adopt_limit(repo, base, limit, me, &record.actor.name)? {
+    if !request.give_up
+        && let Some(refusal) = adopt_limit(repo, base, limit, me, &record.actor.name)?
+    {
         return Ok(refusal);
     }
     let previous = record.actor.clone();
@@ -2182,7 +2256,7 @@ fn adopt_or_refuse(
     if with_view {
         if view::exists(&path) {
             view_adopted_from = view::take_over(repo, change, &me.name)?;
-        } else {
+        } else if !request.give_up {
             let draft = newest_draft(&chain, change)?;
             view::create(
                 repo,
@@ -2194,7 +2268,7 @@ fn adopt_or_refuse(
         }
     }
     let mut detail = json!({
-        "view": with_view.then(|| path.display().to_string()),
+        "view": (with_view && view::exists(&path)).then(|| path.display().to_string()),
         "adopted": previous != *me || view_adopted_from.is_some(),
         "adopted_from": previous,
         "view_adopted_from": view_adopted_from,

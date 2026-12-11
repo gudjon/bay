@@ -677,6 +677,7 @@ fn start_saved(
             viewless: request.commit.is_some(),
         }),
         adopt: false,
+        give_up: false,
     };
     let started = start::start(dir, &start_request(false));
     if started.reason == Some(Reason::ChangeAlreadyLanded) {
@@ -748,6 +749,7 @@ fn replace_draft(
             after: Vec::new(),
             saved: None,
             adopt: false,
+            give_up: false,
         },
     );
     if resumed.decision != Decision::Ok {

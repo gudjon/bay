@@ -86,6 +86,11 @@ enum Command {
         /// Why it is given up, kept in its signed abandon request (who gave it up is already)
         #[arg(long)]
         why: Option<String>,
+        /// Take the change over from its actor first, as `start <CHANGE> --adopt` does, and
+        /// give it up as its new actor, in one step. Names the change and --why. A view of it on
+        /// this machine is taken over; none is made
+        #[arg(long, requires_all = ["change", "why"])]
+        adopt: bool,
     },
     /// Merge the edits made in the main checkout as one change: start, merge --wait, then move
     /// the checkout to the new tip of main. With --paths, only the edits under those paths, from
@@ -1008,7 +1013,16 @@ fn approve_change(dir: &std::path::Path, command: Command) -> BayResult {
 
 /// `bay abandon [CHANGE]` (G301): the abandon request; with no change, the change of the view
 /// bay runs in.
-fn abandon(dir: &std::path::Path, change: Option<&str>, why: Option<&str>) -> BayResult {
+fn abandon(
+    dir: &std::path::Path,
+    change: Option<&str>,
+    why: Option<&str>,
+    adopt: bool,
+) -> BayResult {
+    // G1142: clap holds `--adopt` to a named change and a reason.
+    if adopt && let (Some(change), Some(why)) = (change, why) {
+        return bay::start::give_up(dir, change, why);
+    }
     bay::publish::land(dir, change, false, None, Some(why), None)
 }
 
@@ -1083,6 +1097,7 @@ fn merge_from(
             after: Vec::new(),
             saved: None,
             adopt: false,
+            give_up: false,
         },
     );
     let Some(view) = started
@@ -1132,6 +1147,7 @@ fn start_change(dir: &std::path::Path, command: Command) -> BayResult {
             after,
             saved: None,
             adopt,
+            give_up: false,
         },
     )
 }
@@ -1221,7 +1237,9 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Command::Abandon { change, why } => abandon(&cli.dir, change.as_deref(), why.as_deref()),
+        Command::Abandon { change, why, adopt } => {
+            abandon(&cli.dir, change.as_deref(), why.as_deref(), adopt)
+        }
         Command::Host(args) => match host(&cli.dir, args) {
             Ok(result) => result,
             Err(code) => return code,

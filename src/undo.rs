@@ -122,6 +122,7 @@ fn undo_in(
         after: Vec::new(),
         saved: None,
         adopt: false,
+        give_up: false,
     };
     let started = start::start(dir, &request);
     if started.decision != Decision::Ok {
