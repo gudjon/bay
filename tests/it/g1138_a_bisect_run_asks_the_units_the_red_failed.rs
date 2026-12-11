@@ -19,6 +19,7 @@ use crate::support;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
+use support::talk::fresh_key;
 use support::{TestBox, result_json};
 
 /// A pre check `tests` that always passes, and a post check `lint` on `conf/**`: the seed policy
@@ -272,23 +273,33 @@ fn the_run_on_a_reds_base_asks_the_units_the_red_failed() {
 #[test]
 fn a_base_run_that_asked_no_unit_and_ran_none_is_run_again() {
     // GIVEN a red with no pass below its first failure, and this box's record of an older bay's
-    // run on its base: `unknown`, with no unit asked or run
+    // run on its base: `unknown`, with no unit asked or run (the record command signs with a
+    // producer key, given to that command alone, so the runner's own records stay as they are)
     let trunk = trunk();
     let added = trunk.broken();
-    let (code, written) = result_json(trunk.test_box.bay(&trunk.repo).args([
-        "evidence",
-        "record",
-        "--kind",
-        "check",
-        "--check",
-        "suite",
-        "--environment",
-        "local",
-        "--verdict",
-        "unknown",
-        "--commit",
-        &added.1,
-    ]));
+    let key = fresh_key(&trunk.test_box, "local");
+    let (code, written) = result_json(
+        trunk
+            .test_box
+            .bay(&trunk.repo)
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "bay.producerKey")
+            .env("GIT_CONFIG_VALUE_0", &key)
+            .args([
+                "evidence",
+                "record",
+                "--kind",
+                "check",
+                "--check",
+                "suite",
+                "--environment",
+                "local",
+                "--verdict",
+                "unknown",
+                "--commit",
+                &added.1,
+            ]),
+    );
     assert_eq!(code, 0, "{written}");
     assert_eq!(trunk.recorded(&added.1).len(), 1);
 
