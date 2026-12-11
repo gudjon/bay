@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use support::talk::hosted_talk;
 
 /// A recorded Claude Code payload `name` of the fixture folder `dir`, for `session` in `cwd`.
-fn fixture(dir: &str, name: &str, session: &str, cwd: &Path) -> Value {
+pub fn fixture(dir: &str, name: &str, session: &str, cwd: &Path) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(dir)
@@ -37,7 +37,7 @@ fn fixture(dir: &str, name: &str, session: &str, cwd: &Path) -> Value {
 
 /// `bay hook <event>` of `payload` as `agent-b` on its clone; asserts it exits 0 with no stdout
 /// (the product's own dialog opens).
-fn hook(case: &support::talk::TalkCase, event: &str, payload: &Value) {
+pub fn hook(case: &support::talk::TalkCase, event: &str, payload: &Value) {
     let mut child = case
         .test_box
         .bay_process(&case.b)
@@ -133,4 +133,7 @@ fn a_question_opens_a_talk_and_the_next_step_ends_it() {
     )
     .unwrap();
     assert_eq!(close["state"], "ended", "{close}");
+    // G1131: no answer came, so the question tool took none.
+    assert_eq!(close["taken"], false, "{close}");
+    assert_eq!(close["reason"], "NO_ANSWER", "{close}");
 }

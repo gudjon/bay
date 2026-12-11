@@ -277,9 +277,16 @@ const ENTRY_FIELDS: [(&str, &[&str]); 4] = [
             "superseded_by",
             "landing",
             "evidence",
+            "taken",
+            "reason",
         ],
     ),
 ];
+/// G1131: the `reason` of an ended close whose question tool took no answer: the talk holds an
+/// answer that came after the tool ended.
+pub(crate) const ANSWER_LATE: &str = "ANSWER_LATE";
+/// G1131: the `reason` of an ended close whose question tool took no answer: none came.
+pub(crate) const NO_ANSWER: &str = "NO_ANSWER";
 /// How a landing answers a delivery talk about a change (G148): each close field and the
 /// publication trailer that names the change.
 pub(crate) const ANSWERS: [(&str, &str); 3] = [

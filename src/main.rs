@@ -458,7 +458,8 @@ struct TalkArgs {
     #[arg(long, value_name = "ID", conflicts_with_all = ["actor", "what", "to", "to_live",
         "to_change", "kind", "change", "artifact", "decision", "check", "follow_up", "decides",
         "context", "evidence", "supersedes", "expires", "target", "forecast", "commitment",
-        "owns", "promises", "needs", "promise_evidence", "urgent", "dry_run", "answer", "show"])]
+        "owns", "promises", "needs", "promise_evidence", "urgent", "dry_run", "option",
+        "multi_select", "answer", "show"])]
     round: Option<String>,
     /// delivery (one change or artifact), discovery (one decision) or reliability (one check);
     /// with none, the kind of the target given, else discovery
@@ -476,6 +477,13 @@ struct TalkArgs {
     /// Reliability: the check asked for
     #[arg(long, value_name = "CHECK")]
     check: Vec<String>,
+    /// A question (`--decision question:<name>:<n>`): one choice a person answers from, `<label>`
+    /// or `<label>=<description>` (give it once per choice, at most four)
+    #[arg(long = "option", value_name = "LABEL[=DESCRIPTION]")]
+    option: Vec<String>,
+    /// With --option: the person may take more than one choice
+    #[arg(long, requires = "option")]
+    multi_select: bool,
     /// When the reply is owed, a UTC time after now (2026-10-19T12:00:00Z); with none, the
     /// policy's default time after sending (`[talk] follow_up_s`, one hour); with --backbrief,
     /// when the next one is
@@ -529,7 +537,7 @@ struct TalkArgs {
     #[arg(long, value_name = "ID", conflicts_with_all = ["what", "to_change", "kind", "change",
         "artifact", "decision", "check", "follow_up", "decides", "context", "evidence",
         "expires", "target", "forecast", "commitment", "owns", "promises", "needs",
-        "promise_evidence", "urgent", "dry_run", "backbrief"])]
+        "promise_evidence", "urgent", "dry_run", "option", "multi_select", "backbrief"])]
     answer: Option<String>,
     /// With --answer: the decision value, in place of the argument
     #[arg(long, requires = "answer")]
@@ -538,14 +546,15 @@ struct TalkArgs {
     #[arg(long, value_name = "ID", conflicts_with_all = ["actor", "what", "to_change", "kind",
         "change", "artifact", "decision", "check", "follow_up", "decides", "context", "evidence",
         "supersedes", "expires", "target", "forecast", "commitment", "owns", "promises", "needs",
-        "promise_evidence", "urgent", "dry_run", "answer", "value", "to", "to_live", "backbrief"])]
+        "promise_evidence", "urgent", "dry_run", "option", "multi_select", "answer", "value", "to",
+        "to_live", "backbrief"])]
     show: Option<String>,
     /// Reply to the delivery or reliability talk with this id: `bay talk --backbrief <id>
     /// <status>`, the status one of ready, blocked, validated or done
     #[arg(long, value_name = "ID", conflicts_with_all = ["what", "to_change", "kind", "change",
         "artifact", "decision", "check", "decides", "context", "supersedes", "expires",
         "target", "forecast", "commitment", "owns", "promises", "needs", "promise_evidence",
-        "urgent", "dry_run", "answer", "to", "to_live", "round"])]
+        "urgent", "dry_run", "option", "multi_select", "answer", "to", "to_live", "round"])]
     backbrief: Option<String>,
     /// With --backbrief: the outcome as you read the ask (default: the status)
     #[arg(long, requires = "backbrief")]
@@ -627,6 +636,9 @@ enum LiveAction {
         /// A question talk to close as ended (repeatable)
         #[arg(long = "end-question", value_name = "TALK")]
         end_question: Vec<String>,
+        /// A question talk to close whose answer the question tool took (repeatable)
+        #[arg(long = "answer-taken", value_name = "TALK")]
+        answer_taken: Vec<String>,
     },
 }
 
@@ -1361,7 +1373,8 @@ fn live(dir: &std::path::Path, action: LiveAction) -> BayResult {
             talks,
             fleet,
             end_question,
-        } => bay::hook_poll::run(dir, talks, fleet, &end_question),
+            answer_taken,
+        } => bay::hook_poll::run(dir, talks, fleet, &end_question, &answer_taken),
     }
 }
 
@@ -1502,6 +1515,14 @@ fn talk(dir: &std::path::Path, args: TalkArgs) -> BayResult {
         (true, None) => (None, args.actor),
         (_, what) => (args.actor, what),
     };
+    // G1130: a question's choices from the command, as the question tool's hook sends them.
+    let options: Vec<serde_json::Value> = args
+        .option
+        .iter()
+        .map(String::as_str)
+        .map(talk_option)
+        .collect();
+    let multi_select = (!options.is_empty()).then_some(args.multi_select);
     bay::talk::talk(
         dir,
         &bay::talk::Ask {
@@ -1530,9 +1551,22 @@ fn talk(dir: &std::path::Path, args: TalkArgs) -> BayResult {
             to_change: args.to_change,
             to: args.to,
             to_live: args.to_live,
+            options: (!options.is_empty()).then(|| serde_json::Value::from(options)),
+            multi_select,
             ..bay::talk::Ask::default()
         },
     )
+}
+
+/// G1130: one `--option` of `bay talk`, `<label>` or `<label>=<description>`, as a question talk's
+/// option.
+fn talk_option(option: &str) -> serde_json::Value {
+    match option.split_once('=') {
+        Some((label, description)) => {
+            serde_json::json!({"label": label, "description": description})
+        }
+        None => serde_json::json!({"label": option}),
+    }
 }
 
 /// B2 for the config: a result judged by an older config than main's says so, as

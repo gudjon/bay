@@ -626,7 +626,7 @@ fn ask(payload: Option<&Payload>, caller: &str, input: &str) -> Outcome {
     let talks = question_talks(payload, &value);
     if !talks.is_empty() {
         waiting["talks"] = serde_json::json!(talks);
-        remember_questions(payload, &talks);
+        remember_questions(payload, QUESTIONS_FILE, &talks);
     }
     extra.insert("waiting_for".to_owned(), waiting);
     // A plan can be long: the session's record keeps at most [`MAX_QUESTION_BYTES`] of it.
@@ -644,10 +644,14 @@ fn ask(payload: Option<&Payload>, caller: &str, input: &str) -> Outcome {
         return Outcome::default();
     }
     match answered(payload, &value, &talks) {
-        Some(output) => Outcome {
-            stdout: output.to_string(),
-            ..Outcome::default()
-        },
+        Some(output) => {
+            // G1131: the tool takes these answers, so the talks' closes say it took them.
+            remember_questions(payload, TAKEN_FILE, &talks);
+            Outcome {
+                stdout: output.to_string(),
+                ..Outcome::default()
+            }
+        }
         None => Outcome::default(),
     }
 }
@@ -848,24 +852,27 @@ fn question_talks(payload: &Payload, value: &Value) -> Vec<String> {
 
 /// The file in a session's state that names its open question talks.
 const QUESTIONS_FILE: &str = "questions.json";
+/// G1131: the file in a session's state that names the open question talks whose answers its
+/// question tool took.
+const TAKEN_FILE: &str = "questions-taken.json";
 
-/// Adds `talks` to the session's open question talks.
-fn remember_questions(payload: &Payload, talks: &[String]) {
+/// Adds `talks` to the question talks the session's state file `file` names.
+fn remember_questions(payload: &Payload, file: &str, talks: &[String]) {
     let (Some(session), Ok(repo)) = (&payload.session, crate::repo::Repo::open(&payload.cwd))
     else {
         return;
     };
     let dir = crate::session::state_dir(&repo, session);
-    let mut open = open_questions(&dir);
+    let mut open = open_questions(&dir, file);
     open.extend(talks.iter().cloned());
     if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(dir.join(QUESTIONS_FILE), Value::from(open).to_string());
+        let _ = std::fs::write(dir.join(file), Value::from(open).to_string());
     }
 }
 
-/// The question talks the session state at `dir` names open.
-fn open_questions(dir: &Path) -> Vec<String> {
-    std::fs::read_to_string(dir.join(QUESTIONS_FILE))
+/// The question talks the session state file `file` at `dir` names.
+fn open_questions(dir: &Path, file: &str) -> Vec<String> {
+    std::fs::read_to_string(dir.join(file))
         .ok()
         .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
         .unwrap_or_default()
@@ -873,8 +880,9 @@ fn open_questions(dir: &Path) -> Vec<String> {
 
 /// Dossier 63: any later event of the session means its question tool ended (answered at the
 /// terminal, or the session went on), so its open question talks close as `ended`. Takes them
-/// from the session's state, for the hook's poll to close ([`crate::hook_poll`]).
-fn take_questions(payload: &Payload) -> Vec<String> {
+/// from the session's state, each with whether the tool took its answer (G1131), for the hook's
+/// poll to close ([`crate::hook_poll`]).
+fn take_questions(payload: &Payload) -> Vec<(String, bool)> {
     let (Some(session), Ok(repo)) = (
         &payload.session,
         crate::repo::Repo::open_quick(&payload.cwd),
@@ -882,11 +890,19 @@ fn take_questions(payload: &Payload) -> Vec<String> {
         return Vec::new();
     };
     let dir = crate::session::state_dir(&repo, session);
-    let open = open_questions(&dir);
-    if !open.is_empty() {
-        let _ = std::fs::remove_file(dir.join(QUESTIONS_FILE));
+    let open = open_questions(&dir, QUESTIONS_FILE);
+    if open.is_empty() {
+        return Vec::new();
     }
-    open
+    let taken = open_questions(&dir, TAKEN_FILE);
+    let _ = std::fs::remove_file(dir.join(QUESTIONS_FILE));
+    let _ = std::fs::remove_file(dir.join(TAKEN_FILE));
+    open.into_iter()
+        .map(|talk| {
+            let took = taken.contains(&talk);
+            (talk, took)
+        })
+        .collect()
 }
 
 /// `tool.before`: a payload bay cannot read is denied (G59); else a write in another actor's view

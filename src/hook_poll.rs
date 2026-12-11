@@ -65,8 +65,9 @@ fn fleet_due(repo: &Repo, event: &str) -> bool {
 
 /// `bay hook <event>` in `dir`: starts the poll that is due, and waits for it at most [`join`]
 /// within the hook's deadline. `questions` are the session's question talks to close as `ended`
-/// (dossier 63). With nothing due, nothing starts.
-pub fn start(dir: &Path, event: &str, questions: &[String]) {
+/// (dossier 63), each with whether its question tool took the answer (G1131). With nothing due,
+/// nothing starts.
+pub fn start(dir: &Path, event: &str, questions: &[(String, bool)]) {
     // G810: in the hook's own process, which answers before the tool call goes on.
     let Ok(repo) = Repo::open_quick(dir) else {
         return;
@@ -82,8 +83,11 @@ pub fn start(dir: &Path, event: &str, questions: &[String]) {
             args.push("--fleet".to_owned());
         }
     }
-    for talk in questions {
+    for (talk, taken) in questions {
         args.extend(["--end-question".to_owned(), talk.clone()]);
+        if *taken {
+            args.extend(["--answer-taken".to_owned(), talk.clone()]);
+        }
     }
     if args.len() == 3 {
         return;
@@ -118,16 +122,23 @@ pub fn start(dir: &Path, event: &str, questions: &[String]) {
 }
 
 /// `bay live poll`: the poll a hook started. `talks` accepts this actor's talks (G54), `fleet`
-/// fetches the fleet's presence (G427) and `questions` are closed as `ended` (dossier 63). The
-/// talks and the fleet wait for no other poll: while one runs, this one leaves them to it.
+/// fetches the fleet's presence (G427) and `questions` are closed as `ended` (dossier 63), those
+/// in `taken` as ones whose answer the question tool took (G1131). The talks and the fleet wait
+/// for no other poll: while one runs, this one leaves them to it.
 #[must_use]
-pub fn run(dir: &Path, talks: bool, fleet: bool, questions: &[String]) -> BayResult {
+pub fn run(
+    dir: &Path,
+    talks: bool,
+    fleet: bool,
+    questions: &[String],
+    taken: &[String],
+) -> BayResult {
     let repo = match Repo::open(dir) {
         Ok(repo) => repo,
         Err(why) => return BayResult::failed(why),
     };
     if !questions.is_empty() {
-        crate::talk::end_questions(&repo, questions);
+        crate::talk::end_questions(&repo, questions, taken);
     }
     if !talks && !fleet {
         return BayResult::ok(json!({"polled": false, "ended": questions}));

@@ -305,10 +305,11 @@ fn append(
 
 /// Dossier 63: closes the question talks `ids` to this actor as `ended`, once the question tool
 /// that asked them ended here (answered at the terminal, or the session went on), and pushes
-/// them. A talk already closed, or one this clone does not hold, is passed. Best effort: a close
-/// that cannot be written now is written by no later run, and the talk stays open on the remote
-/// until its `follow_up`.
-pub fn end_questions(repo: &Repo, ids: &[String]) {
+/// them. G1131: each close says whether the tool took the talk's answer (those in `taken`), and
+/// when not, why: an answer came after the tool ended, or none came. A talk already closed, or
+/// one this clone does not hold, is passed. Best effort: a close that cannot be written now is
+/// written by no later run, and the talk stays open on the remote until its `follow_up`.
+pub fn end_questions(repo: &Repo, ids: &[String], taken: &[String]) {
     let Ok(Some(trust)) = Trust::current(&repo.git) else {
         return;
     };
@@ -338,9 +339,18 @@ pub fn end_questions(repo: &Repo, ids: &[String]) {
         if talk.closed() {
             continue;
         }
-        let close = json!({"schema": TALK_SCHEMA, "entry": "close", "talk": talk.id,
+        let took = taken.contains(id);
+        let mut close = json!({"schema": TALK_SCHEMA, "entry": "close", "talk": talk.id,
             "actor": {"name": me.name, "session": me.session}, "state": "ended",
-            "at": now_rfc3339()});
+            "taken": took, "at": now_rfc3339()});
+        if !took {
+            let late = super::verified_answer(&repo.git, &trust, &talk).is_some();
+            close["reason"] = Value::from(if late {
+                super::ANSWER_LATE
+            } else {
+                super::NO_ANSWER
+            });
+        }
         let _ = append(repo, &talk, &close, key.as_deref(), &me.name);
     }
     let _ = push_moved(repo, &prefix, &remote);

@@ -893,6 +893,11 @@ fn close(
     if entry["state"] == "lapsed" {
         return lapsed(push, talk, entry, known);
     }
+    // G1131: only an ended close says whether its question tool took the answer.
+    if entry["state"] != "ended" && (entry.get("taken").is_some() || entry.get("reason").is_some())
+    {
+        return Err("only an ended close names `taken` or `reason`".to_owned());
+    }
     if actor != talk.who {
         return Err(format!("only {} closes talk {}", talk.who, talk.id));
     }
@@ -920,7 +925,7 @@ fn close(
                 "only a question talk ends, and an ended close names no talk `by`".to_owned(),
             );
         }
-        return Ok(());
+        return ended(entry);
     }
     let by = entry["by"].as_str().filter(|by| is_talk_id(by));
     let (Some("superseded"), Some(by)) = (entry["state"].as_str(), by) else {
@@ -941,6 +946,27 @@ fn close(
         return Err(format!("talk {by} does not supersede {}", talk.id));
     }
     Ok(())
+}
+
+/// G1131: an ended close says whether its question tool took the talk's answer: `taken` true, or
+/// `taken` false and its `reason`, [`super::ANSWER_LATE`] or [`super::NO_ANSWER`]. A close an older
+/// bay wrote names neither.
+fn ended(entry: &Value) -> Result<(), String> {
+    let fine = match (entry.get("taken"), entry.get("reason").map(Value::as_str)) {
+        (None | Some(Value::Bool(true)), None) => true,
+        (Some(Value::Bool(false)), Some(Some(reason))) => {
+            [super::ANSWER_LATE, super::NO_ANSWER].contains(&reason)
+        }
+        _ => false,
+    };
+    if fine {
+        return Ok(());
+    }
+    Err(format!(
+        "an ended close names `taken`: true, or false and the `reason`, {} or {}",
+        super::ANSWER_LATE,
+        super::NO_ANSWER
+    ))
 }
 
 /// G1074 (BACKLOG 506): a `lapsed` close names nothing but its state, and closes a talk whose

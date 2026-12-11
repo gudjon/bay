@@ -31,7 +31,7 @@ use support::talk::{TalkCase, fresh_key, hosted_talk_seeded};
 
 /// The talk host, its policy setting `question_wait_s = wait`, and Alice enrolled as an approver
 /// whose key the clone `c` holds.
-fn case(wait: u64) -> TalkCase {
+pub fn case(wait: u64) -> TalkCase {
     let case = hosted_talk_seeded(|test_box, a| {
         test_box.seed_with_check(
             a,
@@ -67,7 +67,7 @@ fn case(wait: u64) -> TalkCase {
 }
 
 /// The recorded question tool call `name`, as `agent-b`'s session `s-q` on its clone.
-fn call(case: &TalkCase, name: &str) -> Value {
+pub fn call(case: &TalkCase, name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/claude-code-2.1.310")
         .join(name);
@@ -78,7 +78,7 @@ fn call(case: &TalkCase, name: &str) -> Value {
 }
 
 /// Starts `bay hook tool.ask` of `payload` as `agent-b`.
-fn hook(case: &TalkCase, payload: &Value) -> std::process::Child {
+pub fn hook(case: &TalkCase, payload: &Value) -> std::process::Child {
     let mut child = case
         .test_box
         .bay_process(&case.b)
@@ -99,7 +99,7 @@ fn hook(case: &TalkCase, payload: &Value) -> std::process::Child {
 }
 
 /// The question talks the host holds for `agent-b`, waited for while the hook sends them.
-fn talks(case: &TalkCase, count: usize) -> Vec<String> {
+pub fn talks(case: &TalkCase, count: usize) -> Vec<String> {
     let start = Instant::now();
     loop {
         let names: Vec<String> = case
@@ -127,7 +127,7 @@ fn talks(case: &TalkCase, count: usize) -> Vec<String> {
 }
 
 /// Alice answers the talk `name` with `value` from her clone.
-fn alice_answers(case: &TalkCase, name: &str, value: &str) {
+pub fn alice_answers(case: &TalkCase, name: &str, value: &str) {
     let id = name.rsplit('/').next().unwrap();
     let (code, answered) = support::result_json(
         case.test_box
@@ -138,7 +138,7 @@ fn alice_answers(case: &TalkCase, name: &str, value: &str) {
 }
 
 /// The hook's reply, once it ends.
-fn reply(child: std::process::Child) -> Value {
+pub fn reply(child: std::process::Child) -> Value {
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     if out.stdout.is_empty() {

@@ -27,6 +27,7 @@ short file (`notes/<date>-<what>.md`), saved like any other change. When `bay me
 When you need a person's decision, ask with your product's question tool (Claude Code's
 `AskUserQuestion`), not in words: bay records that you wait for one, and why. With
 `[agent] question_wait_s` in the policy, a person may answer it from elsewhere; it reaches you as theirs.
+With no question tool, `bay talk <person> <question> --decision question:<name>:0 --option <label>` asks the same.
 A list every change appends to (cards, a registry) merges both sides' lines when main's
 `.gitattributes` marks it `merge=union`; your change's own `.gitattributes` never decides its merge.
 `bay start` lists in `detail.overlaps` the live changes whose
