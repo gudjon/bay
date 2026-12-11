@@ -2700,9 +2700,26 @@ fn in_pass_order(chains: &mut [crate::change::HeldChain], queue: &Queue) {
     let rejoins = |held: &crate::change::HeldChain| {
         queue.of_change(&held.id).is_none() && held.record.operations.iter().any(runs)
     };
+    // G1136 (a fleet finding, 2026-12-11: on a laptop runner, a change that waited for an
+    // approval nobody could give yet was built, checked and saved again on each move of main,
+    // 16 to 30 s, before every change behind it): a change whose only work is a wait for a
+    // person's approval holds no place either, but its visit after a moved main rebuilds its
+    // candidate (G284), so it goes after the queued changes. An approval that came lands it in
+    // the same pass.
+    let asks_a_person = |held: &crate::change::HeldChain| {
+        let mut work = held
+            .record
+            .operations
+            .iter()
+            .filter(|op| runs(op))
+            .peekable();
+        work.peek().is_some() && work.all(publish::awaits_approval)
+    };
     chains.sort_by_cached_key(|held| {
         let at = if names_a_repair(&held.record) {
             (0, (0, 0))
+        } else if asks_a_person(held) {
+            (3, (0, 0))
         } else if rejoins(held) {
             (1, (0, 0))
         } else {
@@ -3395,6 +3412,41 @@ mod tests {
         in_pass_order(&mut chains, &queue);
         let order: Vec<&str> = chains.iter().map(|held| held.id.as_str()).collect();
         assert_eq!(order[..3], ["unplaced", "checked1", "queued01"]);
+    }
+
+    /// G1136: a change that waits for a person's approval goes after the queued changes, since
+    /// its visit after a moved main rebuilds and checks its candidate; a repair still goes first.
+    #[test]
+    fn a_change_waiting_for_an_approval_goes_after_the_queued_changes() {
+        let mut queue = Queue::default();
+        queue.entries.insert(
+            7,
+            Entry {
+                seq: 7,
+                commit: String::new(),
+                op_id: "queued01.1".to_owned(),
+                change: "queued01".to_owned(),
+                rank: 7,
+                expedite: false,
+                joined: 0,
+            },
+        );
+        let asking = |id: &str, committed| {
+            let mut held = held(id, "blocked", committed);
+            held.record.operations[0].outcome = Some("APPROVAL_PENDING".to_owned());
+            held
+        };
+        let mut repair = asking("repair01", 4);
+        repair.record.fixes = Some("fixed001".to_owned());
+        let mut chains = vec![
+            asking("approval", 1),
+            held("queued01", "admitted", 2),
+            held("unplaced", "admitted", 3),
+            repair,
+        ];
+        in_pass_order(&mut chains, &queue);
+        let order: Vec<&str> = chains.iter().map(|held| held.id.as_str()).collect();
+        assert_eq!(order, ["repair01", "unplaced", "queued01", "approval"]);
     }
 
     /// A failure's journal line names its cause, on one line.

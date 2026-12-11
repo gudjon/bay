@@ -23,6 +23,8 @@
 - An origin now keeps a relay answer a day and an hour after its request is gone, not a week.
 - A machine waits a day at most for an answer, so it read none of the older ones.
 - An origin now removes relay requests and answers at most 64 to a push.
+- A runner now takes the changes that can merge before one that waits for a person's approval.
+- Before, each move of main rebuilt and checked the waiting change first, and the changes behind it waited.
 
 ## 0.7.101
 
