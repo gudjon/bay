@@ -10517,7 +10517,11 @@ fn run_policy(
     let served = check::Served::read(git).for_policy(policy);
     let missing = check::unserved(policy, &changed, &finished, &served);
     if !missing.is_empty() && known.is_empty() {
-        return Ok(("unknown", Some(unavailable(ctx, op_id, &missing, None))));
+        let waiting = unavailable(ctx, op_id, &missing, None);
+        return Ok((
+            "unknown",
+            Some(naming_unset(waiting, &[policy], &served, &missing)),
+        ));
     }
     let mut keep = |record: &mut evidence::EvidenceRecord| -> Result<(), String> {
         // G958: a run again of a check an earlier try of this candidate kept a record of.
@@ -10705,7 +10709,11 @@ fn run_policy(
         {
             // A check this box does not serve still waits for a worker (§ 7).
             if !missing.is_empty() {
-                return Ok(("unknown", Some(unavailable(ctx, op_id, &missing, None))));
+                let waiting = unavailable(ctx, op_id, &missing, None);
+                return Ok((
+                    "unknown",
+                    Some(naming_unset(waiting, &[policy], &served, &missing)),
+                ));
             }
             let mut done = finished;
             done.extend(records.iter().map(|record| record.check.clone()));
@@ -11066,6 +11074,43 @@ fn unavailable(
         .with_detail(detail);
     result.waiting_for = Some("worker".to_owned());
     result
+}
+
+/// G1139: `waiting`, naming in `unset` each variable that a check of `environments` names in
+/// `env` and this process does not set, where the box serves those environments only by default
+/// ([`check::Served::lacking`]). Setting them here serves the check, as a worker's box does.
+fn naming_unset(
+    mut waiting: BayResult,
+    policies: &[&policy::Policy],
+    served: &check::Served,
+    environments: &[String],
+) -> BayResult {
+    let mut unset: Vec<serde_json::Value> = Vec::new();
+    for entry in policies.iter().flat_map(|policy| policy.checks.iter()) {
+        if !environments.contains(&entry.environment)
+            || !served.lacking().contains(&entry.environment)
+        {
+            continue;
+        }
+        for name in entry
+            .env
+            .iter()
+            .filter(|name| std::env::var_os(name).is_none())
+        {
+            let row = json!({"check": entry.id, "environment": entry.environment, "env": name});
+            if !unset.contains(&row) {
+                unset.push(row);
+            }
+        }
+    }
+    if let (false, Some(detail)) = (unset.is_empty(), waiting.detail.as_mut()) {
+        detail["unset"] = json!(unset);
+        detail["recovery"] = json!(format!(
+            "this box declares no environment and does not set the variables in unset: set them here, or a runner whose box serves {} claims this operation",
+            environments.join(", ")
+        ));
+    }
+    waiting
 }
 
 /// BACKLOG 280: a runner's pass on a box at or above a check-start load limit it sets
@@ -11445,7 +11490,13 @@ fn served_elsewhere(
     if !live_runner_serving(ctx, &whole) {
         return Ok(None);
     }
-    let mut waiting = unavailable(ctx, op_id, &missing, None);
+    let judging: Vec<&policy::Policy> = policies.iter().collect();
+    let mut waiting = naming_unset(
+        unavailable(ctx, op_id, &missing, None),
+        &judging,
+        &served,
+        &missing,
+    );
     if let (Some(why), Some(detail)) = (unsandboxed, waiting.detail.as_mut()) {
         detail["sandbox"] = json!(why);
     }

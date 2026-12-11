@@ -25,6 +25,15 @@ use support::{TestBox, check_files, passing_result, result_json, row};
 /// line to `runs` each time it runs, and a change submitted for an executor. Returns (change id,
 /// remote, runs).
 fn submitted(test_box: &TestBox) -> (String, PathBuf, PathBuf) {
+    let (repo, remote, runs) = seeded(test_box);
+    let (id, view) = test_box.start_and_edit(&repo);
+    let (code, result) = result_json(test_box.bay(&view).arg("merge"));
+    assert_eq!(code, 0, "{result}");
+    (id, remote, runs)
+}
+
+/// The trunk of [`submitted`], with no change yet. Returns (repo, remote, runs).
+fn seeded(test_box: &TestBox) -> (PathBuf, PathBuf, PathBuf) {
     let repo = test_box.repo_any("repo");
     let remote = test_box.path().join("repo-remote.git");
     let runs = test_box.path().join("runs");
@@ -39,10 +48,7 @@ fn submitted(test_box: &TestBox) -> (String, PathBuf, PathBuf) {
     .collect();
     files[1].1.push_str("env = [\"WORKER_X\"]\n");
     test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
-    let (id, view) = test_box.start_and_edit(&repo);
-    let (code, result) = result_json(test_box.bay(&view).arg("merge"));
-    assert_eq!(code, 0, "{result}");
-    (id, remote, runs)
+    (repo, remote, runs)
 }
 
 /// An executor clone of `remote` named `exec-x`, whose box declares `declared`, when given.
@@ -84,6 +90,11 @@ fn a_box_that_declares_nothing_leaves_a_check_whose_variable_it_lacks_to_a_worke
         json!(["env-b"]),
         "{first}"
     );
+    assert_eq!(
+        result["detail"]["unset"],
+        json!([{"check": "tests", "environment": "env-b", "env": "WORKER_X"}]),
+        "{first}"
+    );
     assert_eq!(line_count(&runs), 0, "the box ran a check it cannot set up");
     let environments = &presence(&test_box, &remote)["environments"];
     assert_eq!(environments["source"], "default", "{environments}");
@@ -113,6 +124,33 @@ fn a_box_that_declares_nothing_leaves_a_check_whose_variable_it_lacks_to_a_worke
     assert!(line_count(&runs) >= 1, "the box never ran the env-b check");
     let environments = &presence(&test_box, &remote)["environments"];
     assert_eq!(environments["lacking"], Value::Null, "{environments}");
+}
+
+#[test]
+fn a_merge_that_waits_on_a_box_that_declares_nothing_names_the_variable_it_lacks() {
+    // GIVEN a change whose check names WORKER_X, in a view on a box that declares nothing and
+    // does not set it
+    let test_box = TestBox::new();
+    let (repo, _, runs) = seeded(&test_box);
+    let (_, view) = test_box.start_and_edit(&repo);
+
+    // WHEN it merges and waits THEN it runs nothing, waits for a worker, and names WORKER_X
+    let (code, result) = result_json(test_box.bay(&view).args(["merge", "--wait"]));
+    assert_eq!(code, 0, "{result}");
+    assert_eq!(result["decision"], "queued", "{result}");
+    assert_eq!(result["reason"], "CHECK_UNAVAILABLE", "{result}");
+    assert_eq!(
+        result["detail"]["unset"],
+        json!([{"check": "tests", "environment": "env-b", "env": "WORKER_X"}]),
+        "{result}"
+    );
+    assert!(
+        result["detail"]["recovery"]
+            .as_str()
+            .is_some_and(|recovery| recovery.contains("set them here")),
+        "{result}"
+    );
+    assert_eq!(line_count(&runs), 0, "the box ran a check it cannot set up");
 }
 
 #[test]

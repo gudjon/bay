@@ -527,7 +527,24 @@ fn land_with_environment(
     before: &str,
     env: &[(&str, &str)],
 ) -> (i32, serde_json::Value) {
+    land_declaring(None, fields, before, env)
+}
+
+/// [`land_with_environment`] on a box that declares `declared` (`bay.checkEnvironment`), when
+/// given.
+fn land_declaring(
+    declared: Option<&str>,
+    fields: &str,
+    before: &str,
+    env: &[(&str, &str)],
+) -> (i32, serde_json::Value) {
     let test_box = TestBox::new();
+    if let Some(environment) = declared {
+        test_box.git_ok(
+            test_box.path(),
+            &["config", "--global", "bay.checkEnvironment", environment],
+        );
+    }
     let repo = test_box.repo_any("repo");
     let script = check_files(before, &passing_result(1), 1, 60)
         .into_iter()
@@ -574,9 +591,11 @@ fn a_check_sees_only_the_fixed_baseline_and_its_declared_variables() {
     assert_eq!(result["decision"], "merged", "{result}");
 }
 
+/// On a box that declares the check's environment. A box that declares none leaves the check to
+/// a worker and names the variable (G1139).
 #[test]
 fn a_declared_variable_the_executor_does_not_set_is_an_infra_failure() {
-    let (code, result) = land_with_environment("env = [\"MISSING_VAR\"]\n", "true", &[]);
+    let (code, result) = land_declaring(Some("local"), "env = [\"MISSING_VAR\"]\n", "true", &[]);
     assert_eq!(code, 10, "{result}");
     assert_eq!(result["reason"], "CHECK_UNKNOWN", "{result}");
     assert_eq!(result["detail"]["checks"][0]["verdict"], "infra_failure");
