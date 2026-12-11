@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.101
+
+- An edit of a lockable file from an older copy is refused naming main's commit and the copy's own.
+- When Git fails during that check, the refusal names Git's error instead of saying main changed the file.
+- Before, such an error read as "main changed it", or let the edit through.
+
 ## 0.7.100
 
 - A runner's presence now says when each of its post pieces started.

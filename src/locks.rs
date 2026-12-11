@@ -114,8 +114,15 @@ pub enum Refused {
     /// The remote did not answer, so whether the path is free is unknown.
     Unreachable { path: String, why: String },
     /// The successor rule: main changed the path after this work's base, so an edit from here
-    /// would drop that change. `last` is main's last commit to it.
-    Stale { path: String, last: String },
+    /// would drop that change. `last` is main's last commit to it; `base` the work's commit.
+    Stale {
+        path: String,
+        last: String,
+        base: String,
+    },
+    /// G1119: Git failed while bay read whether this work's base holds main's last change to
+    /// the path; `why` is its error. Never read as stale, and never as current.
+    Unread { path: String, why: String },
 }
 
 /// The locks held now, as this clone last fetched them (BACKLOG 61 b): each lock ref whose tip
@@ -231,27 +238,37 @@ fn successor(repo: &Repo, root: &Path, path: &str) -> Result<(), Refused> {
         path: path.to_owned(),
         why: error.message(),
     })?;
+    let unread = |why: String| Refused::Unread {
+        path: path.to_owned(),
+        why,
+    };
     let last = repo
         .git
         .run(&["log", "-1", "--format=%H", &main, "--", path])
-        .unwrap_or_default();
+        .map_err(|error| unread(error.message()))?;
     if last.is_empty() {
         return Ok(());
     }
     let base = crate::git::Git::new(root)
         .run(&["rev-parse", "HEAD"])
-        .unwrap_or_default();
-    if !base.is_empty() && repo.git.is_ancestor(&last, &base).unwrap_or(false) {
+        .map_err(|error| unread(error.message()))?;
+    let holds = repo
+        .git
+        .is_ancestor(&last, &base)
+        .map_err(|why| unread(format!("main {last}, this work {base}: {why}")))?;
+    if holds {
         return Ok(());
     }
     Err(Refused::Stale {
         path: path.to_owned(),
         last,
+        base,
     })
 }
 
 /// A lock refusal as a command's result (`bay save`): `PATH_HELD` naming the holder,
-/// `REMOTE_UNREACHABLE`, or `INPUT_CHANGED` when main changed the path after this work began.
+/// `REMOTE_UNREACHABLE`, or `INPUT_CHANGED` when main changed the path after this work began
+/// or Git could not tell whether it did (`why` names Git's error).
 #[must_use]
 pub fn refusal(refused: Refused) -> crate::result::BayResult {
     use crate::result::{BayResult, Reason};
@@ -265,9 +282,12 @@ pub fn refusal(refused: Refused) -> crate::result::BayResult {
         })),
         Refused::Unreachable { path, why } => BayResult::blocked(Reason::RemoteUnreachable)
             .with_detail(json!({"paths": [path], "why": why})),
-        Refused::Stale { path, last } => BayResult::blocked(Reason::InputChanged).with_detail(
-            json!({"paths": [path], "main_commit": last,
-                "why": "main changed this lockable file after this copy was taken; get the newest main first"}),
+        Refused::Stale { path, last, base } => BayResult::blocked(Reason::InputChanged)
+            .with_detail(json!({"paths": [path], "main_commit": last, "base": base,
+                "why": "main changed this lockable file after this copy was taken; get the newest main first"})),
+        Refused::Unread { path, why } => BayResult::blocked(Reason::InputChanged).with_detail(
+            json!({"paths": [path],
+                "why": format!("Git could not tell whether this copy holds main's last change to this lockable file: {why}")}),
         ),
     }
 }

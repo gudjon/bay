@@ -1443,7 +1443,27 @@ fn pre_tool_lock(
         Ok(()) => return Ok(()),
         Err(refused) => refused,
     };
-    let (reason, detail, line) = match refused {
+    let (reason, detail, line) = lock_refused(refused);
+    record_pre_tool(
+        product,
+        input,
+        dir,
+        serde_json::json!({
+            "state": format!("blocked({})", reason.code()),
+            "refused": detail,
+            "verdict": deny_verdict(reason),
+        }),
+    );
+    Err(Outcome {
+        exit: 2,
+        stdout: String::new(),
+        stderr: format!("bay: refused {}: {line}\n", reason.code()),
+    })
+}
+
+/// A lock refusal of `tool.before` as its reason, its detail and the one line the agent reads.
+fn lock_refused(refused: crate::locks::Refused) -> (Reason, Value, String) {
+    match refused {
         crate::locks::Refused::Held { lock, age_s } => (
             Reason::PathHeld,
             serde_json::json!({
@@ -1481,34 +1501,41 @@ fn pre_tool_lock(
             )
         }
         // BACKLOG 57, the successor rule: an edit from an older base would drop main's change.
-        crate::locks::Refused::Stale { path, last } => (
+        crate::locks::Refused::Stale { path, last, base } => (
             Reason::InputChanged,
             serde_json::json!({
                 "reason": Reason::InputChanged.code(),
                 "path": path,
                 "main_commit": last,
+                "base": base,
             }),
             format!(
-                "{path} is lockable and main changed it ({last}) after this work began; bring \
-                 in the newest main first (bay start <change> in a view), then edit it"
+                "{path} is lockable and main changed it ({last}) after this work began (at \
+                 {base}); bring in the newest main first (bay start <change> in a view), then \
+                 edit it"
             ),
         ),
-    };
-    record_pre_tool(
-        product,
-        input,
-        dir,
-        serde_json::json!({
-            "state": format!("blocked({})", reason.code()),
-            "refused": detail,
-            "verdict": deny_verdict(reason),
-        }),
-    );
-    Err(Outcome {
-        exit: 2,
-        stdout: String::new(),
-        stderr: format!("bay: refused {}: {line}\n", reason.code()),
-    })
+        // G1119: Git failed while bay read the successor rule; its error is told, never read
+        // as stale or as current.
+        crate::locks::Refused::Unread { path, why } => {
+            let first = why.lines().map(str::trim).find(|line| !line.is_empty());
+            let line = format!(
+                "{path} is lockable and Git could not tell whether this work holds main's last \
+                 change to it ({}); try the edit again, or bring in the newest main first (bay \
+                 start <change> in a view)",
+                first.unwrap_or("no answer")
+            );
+            (
+                Reason::InputChanged,
+                serde_json::json!({
+                    "reason": Reason::InputChanged.code(),
+                    "path": path,
+                    "why": why,
+                }),
+                line,
+            )
+        }
+    }
 }
 
 /// The first of an edit's `targets` another live session holds ([`crate::claims::held`]); else

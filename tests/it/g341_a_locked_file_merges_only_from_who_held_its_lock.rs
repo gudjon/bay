@@ -118,6 +118,7 @@ fn main_changes_the_logo(test_box: &TestBox, clone: &Path) {
 #[test]
 fn an_edit_from_an_older_copy_is_refused_until_main_is_brought_in() {
     let (test_box, first, second, _remote) = two_clones();
+    let older = test_box.git_ok(&second, &["rev-parse", "HEAD"]);
     main_changes_the_logo(&test_box, &first);
     let (code, err) = edit(&test_box, "s-second", &second, "art/logo.bin");
     assert_eq!(
@@ -126,6 +127,11 @@ fn an_edit_from_an_older_copy_is_refused_until_main_is_brought_in() {
         "an edit of an older copy went through: {err}"
     );
     assert!(err.contains("refused INPUT_CHANGED"), "{err}");
+    // G1119: the refusal names the work's own commit, so a refusal of a current copy shows it.
+    assert!(
+        err.contains(&format!("after this work began (at {older})")),
+        "{err}"
+    );
     test_box.git_ok(&second, &["pull", "-q", "--ff-only"]);
     let (code, err) = edit(&test_box, "s-second", &second, "art/logo.bin");
     assert_eq!(code, Some(0), "{err}");
