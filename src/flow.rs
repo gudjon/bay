@@ -316,8 +316,10 @@ pub fn served_together(rows: &[Value], environments: &[String]) -> Option<bool> 
 }
 
 /// G1100: whether `rows` come from a copy of the runners too old to judge whether any is live:
-/// `crate::fleet` marks each readable row of such a copy `stale: null`.
-fn copy_too_old(rows: &[Value]) -> bool {
+/// `crate::fleet` marks each readable row of such a copy `stale: null` (BACKLOG 292), and a row
+/// that was live when the copy was fetched (G1125).
+#[must_use]
+pub fn copy_too_old(rows: &[Value]) -> bool {
     rows.iter()
         .any(|row| row["readable"] == true && row["stale"].is_null())
 }

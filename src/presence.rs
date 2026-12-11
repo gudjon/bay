@@ -794,11 +794,13 @@ pub fn queued(repo: &Repo) -> usize {
 /// G872 (a measurement, 2026-11-23: in a store of 11,200 changes, [`queued`] took about 1 s of
 /// each prompt's hook, and 4 s on a loaded box): whether operations wait and no executor presence
 /// is fresh, the rule of [`no_live_executor`], judged in the cheap order. The presences of the
-/// last recorded fetch come first; the change records are read only when none is fresh.
+/// last recorded fetch come first; the change records are read only when none is fresh. G1126: a
+/// copy too old to judge whether a runner is live ([`crate::flow::copy_too_old`]) is no unserved
+/// queue: an unknown runner is never reported missing.
 #[must_use]
 pub fn unserved_queue(repo: &Repo) -> bool {
     if let Ok(Some(rows)) = crate::fleet::executors(repo)
-        && any_fresh(&rows)
+        && (any_fresh(&rows) || crate::flow::copy_too_old(&rows))
     {
         return false;
     }
@@ -808,7 +810,8 @@ pub fn unserved_queue(repo: &Repo) -> bool {
 /// G67: operations are queued and no executor presence on record is fresh. The warning says how
 /// many operations wait, the presences the last fleet fetch recorded, and the age of the
 /// freshest readable one (`seen_s`, `null` when none was seen). Never a refusal: the operations
-/// stay queued and land when an executor comes. `None` with nothing queued or a fresh presence.
+/// stay queued and land when an executor comes. `None` with nothing queued or a fresh presence,
+/// or (G1126) a copy of the presences too old to judge one ([`crate::flow::copy_too_old`]).
 /// `bay status` names it in `detail.warnings`; the agent hook tells a session of it (G287).
 #[must_use]
 pub fn no_live_executor(repo: &Repo, queued: usize) -> Option<Value> {
@@ -817,7 +820,7 @@ pub fn no_live_executor(repo: &Repo, queued: usize) -> Option<Value> {
     }
     let (executors, seen_s) = match crate::fleet::executors(repo) {
         Ok(Some(rows)) => {
-            if any_fresh(&rows) {
+            if any_fresh(&rows) || crate::flow::copy_too_old(&rows) {
                 return None;
             }
             let seen = rows

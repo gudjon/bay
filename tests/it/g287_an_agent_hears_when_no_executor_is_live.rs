@@ -12,7 +12,8 @@
 //! `if waiting == cursor.no_executor` (drop it, and the second prompt is told again) and stores
 //! `cursor.no_executor = waiting` (drop it, and the cleared state never arms the line again);
 //! `src/presence.rs` `unserved_queue` returns `false` when `any_fresh(&rows)` (drop it, and a
-//! live executor is reported missing); `src/session.rs` `notices` calls `no_executor` at
+//! live executor is reported missing) and (G1126) when `crate::flow::copy_too_old(&rows)` (drop
+//! it, and a runner live in the record is reported missing); `src/session.rs` `notices` calls `no_executor` at
 //! `SessionStart` and at `UserPromptSubmit` (drop either, and that hook says nothing);
 //! `src/hook_poll.rs` `fleet_due` is true for a record older than the window (make it false, and
 //! a prompt never fetches an old record again).
@@ -210,6 +211,46 @@ fn a_live_runner_is_never_reported_missing_from_an_old_record() {
         old,
         "the prompt did not fetch an old record again"
     );
+}
+
+/// G1126 (BACKLOG item 3, a fleet finding of 2026-12-08; G1125): a runner that was live when the
+/// record was fetched, read past its stale window now, is unknown, since a pass after the fetch is
+/// not in the record; an unknown runner is never reported missing. Once it was stale in the record
+/// too, it is.
+#[test]
+fn a_runner_live_in_the_record_is_never_reported_missing() {
+    // A takeover window of four minutes: the line is judged only while the record is younger.
+    let (test_box, repo, executor) = seeded_with(Some("[runner]\nlease_s = 120\n"));
+    let started = hook(&test_box, &repo, "s-1", "session.start", 0);
+    assert!(!started.contains(LINE), "{started}");
+    let (code, ran) = result_json(test_box.bay(&executor).args(["runner", "run", "--once"]));
+    assert_eq!(code, 0, "{ran}");
+    queue_one(&test_box, &repo);
+    let (code, status) = result_json(test_box.bay(&repo).arg("status"));
+    assert_eq!(code, 0, "{status}");
+    support::sweeps_ended(&repo);
+    let (code, fleet) = result_json(test_box.bay(&repo).args(["status", "--all"]));
+    assert_eq!(code, 0, "{fleet}");
+    let after = fleet["detail"]["runners"][0]["stale_after_s"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("no runner row: {fleet}"));
+
+    // GIVEN the record of the runner's presence fetched two minutes ago, inside the window
+    let path = repo.join(".git/bay/fleet/fetched.json");
+    let mut record: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let at = bay::clock::unix_of(record["at"].as_str().unwrap()).unwrap() - 120;
+    record["at"] = Value::from(bay::clock::rfc3339_of(at));
+    std::fs::write(&path, record.to_string()).unwrap();
+
+    // WHEN a prompt reads it a whole stale window after the runner's pass
+    let unknown = prompt(&test_box, &repo, "s-1", after);
+    // THEN the runner, live in the record, is not reported missing
+    assert!(!unknown.contains(LINE), "{unknown}");
+
+    // WHEN a prompt reads it long enough on that the runner was stale in the record too
+    let stale = prompt(&test_box, &repo, "s-1", after + 180);
+    // THEN it is
+    assert!(stale.contains(LINE), "{stale}");
 }
 
 /// When the clone at `repo` last recorded a fetch of the fleet refs.

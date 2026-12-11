@@ -11,6 +11,7 @@
 - Before, a long-running process kept each such reader, and the removed store's files, until it ended.
 - A runner that was live when the store's copy of the runners was fetched now reads unknown, not stale.
 - Before, a read of a copy some minutes old could say no live runner served a change.
+- A session is no longer told that no runner is running while the runners' state is unknown.
 
 ## 0.7.100
 
