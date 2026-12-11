@@ -1932,6 +1932,11 @@ fn run_serial(
                 (work_dir, started),
                 (base, &mut *on_base),
             )?;
+            // G1146: nor does a check whose run on the base was stopped: the run stopped
+            // ([`Ran::stopped`]), and the visit builds again on the new main.
+            if stopped(limits, entry) {
+                return Ok(None);
+            }
             let mut stated = against_base(&mut judged, answer, &base.commit);
             // G957: the base record another producer made, set aside for a run here.
             if let Some(id) = passed_elsewhere {
@@ -2545,6 +2550,18 @@ fn base_answer(
         (index, entry),
         (work_dir, started, &about(git, &on)?),
     )?;
+    // G1146 (BACKLOG 2394; a fleet reading, 2026-12-07: main moved while a check's run on the
+    // base ran, the run was stopped, and its `unknown` record made the candidate `CHECK_UNKNOWN`;
+    // its author sent it again): a base run its caller stopped is no answer, and keeps no record.
+    if stopped(limits, entry) {
+        return Ok((
+            Err(format!(
+                "the check's run on the base {} was stopped",
+                base.commit
+            )),
+            passed_elsewhere,
+        ));
+    }
     if let Some(reason) = judged.unavailable.take() {
         return Ok((
             Err(format!(
