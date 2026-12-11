@@ -261,6 +261,7 @@ fn sync_chains_seen(repo: &Repo, swept: Option<&Swept>) -> usize {
     let held = by_name(&local, ' ');
     let mut wanted = Vec::new();
     let mut lacking = Vec::new();
+    let mut gone = Vec::new();
     for line in local.lines() {
         let Some((oid, name)) = line.split_once(' ') else {
             continue;
@@ -285,19 +286,25 @@ fn sync_chains_seen(repo: &Repo, swept: Option<&Swept>) -> usize {
         {
             continue;
         }
-        if on_remote.is_none()
-            && let Remote::Listed(listed) = &remote
-            && listed.contains_key(crate::compact::index_ref(name).as_str())
-        {
-            lacking.push((name.to_owned(), oid.to_owned()));
+        if on_remote.is_none() {
+            match &remote {
+                Remote::Listed(listed) => {
+                    if listed.contains_key(crate::compact::index_ref(name).as_str()) {
+                        lacking.push((name.to_owned(), oid.to_owned()));
+                    }
+                }
+                Remote::Swept(_) => gone.push((name.to_owned(), oid.to_owned())),
+            }
         }
         wanted.push((id, name, oid));
     }
+    // G1134: a sweep says only that the remote lacks a chain, not whether its shard records it.
+    let unread = shards_listed(repo, gone, &mut lacking);
     // G963: a chain the remote lacks that its shard records was compacted, and goes from here
-    // too; while the shard cannot be read, it is not pushed. A sweep's chain the remote deleted
-    // went before this sync (`crate::status`, G921).
-    let compacted = crate::compact::forget_compacted(repo, &lacking)
+    // too; while the shard cannot be read, it is not pushed.
+    let mut compacted = crate::compact::forget_compacted(repo, &lacking)
         .unwrap_or_else(|_| lacking.into_iter().map(|(name, _)| name).collect());
+    compacted.extend(unread);
     let mut pushed = 0;
     for (id, name, oid) in wanted {
         if compacted.contains(name) {
@@ -323,6 +330,40 @@ fn sync_chains_seen(repo: &Repo, swept: Option<&Swept>) -> usize {
         }
     }
     pushed
+}
+
+/// G1134 (a fleet finding, 2026-12-11: one desk sent a compacted chain back by the origin's relay
+/// about once a minute, each taken, each compacted again). Of `gone` (each a chain here that a
+/// sweep saw the remote does not hold, and its target here), adds to `lacking` those whose
+/// shard index the remote holds, read by one `ls-remote` of those shards; [`sync_chains_seen`]
+/// then judges them as it judges a listing's (G963). Returns the names it could not judge, every
+/// one of `gone` when the remote cannot be read: such a chain is not pushed. A sweep's chain the
+/// remote deleted goes before this sync (`crate::status`, G921), but only when every shard it
+/// asks for is there: one shard the remote lacks fails that fetch, and every such chain stayed
+/// here to be pushed back.
+fn shards_listed(
+    repo: &Repo,
+    gone: Vec<(String, String)>,
+    lacking: &mut Vec<(String, String)>,
+) -> Vec<String> {
+    if gone.is_empty() {
+        return Vec::new();
+    }
+    let indexes: std::collections::BTreeSet<String> = gone
+        .iter()
+        .map(|(name, _)| crate::compact::index_ref(name))
+        .collect();
+    let mut args = vec!["ls-remote", repo.remote()];
+    args.extend(indexes.iter().map(String::as_str));
+    let Ok(listed) = repo.git.run(&args) else {
+        return gone.into_iter().map(|(name, _)| name).collect();
+    };
+    let shards = by_name(&listed, '\t');
+    lacking.extend(
+        gone.into_iter()
+            .filter(|(name, _)| shards.contains_key(crate::compact::index_ref(name).as_str())),
+    );
+    Vec::new()
 }
 
 /// Each ref of `listing` (lines of an object id, `separator`, a ref name), by name.

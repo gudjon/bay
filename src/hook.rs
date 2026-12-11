@@ -369,8 +369,11 @@ fn targets(
 /// "approvals"` at trunk before the push). Only a registry key moves the registry
 /// ([`Judge::registry`]), and an evidence notes ref adds only records that are its producer's,
 /// every `approval` among them signed by an enrolled approver under that name, and withdraws
-/// none ([`Judge::evidence`]). Every other ref is kept as on a host with no registry: trunk by
-/// the append-only rule (`crate::host::judge_trunk`), promotion targets by [`targets`].
+/// none ([`Judge::evidence`]). Create-only holds after compaction here too
+/// ([`Judge::not_compacted`], G1134): a client that pushes back a chain the host compacted
+/// would put it there again, and the next compaction would move it again. Every other ref is
+/// kept as on a host with no registry: trunk by the append-only rule
+/// (`crate::host::judge_trunk`), promotion targets by [`targets`].
 fn approvals_only(git: &Git, registry: &Registry, updates: &[Update]) -> Result<(), String> {
     let judge = Judge {
         git,
@@ -386,7 +389,9 @@ fn approvals_only(git: &Git, registry: &Registry, updates: &[Update]) -> Result<
     };
     for update in updates {
         let name = update.name.as_str();
-        let verdict = if name == REGISTRY_REF {
+        let verdict = if let Err(why) = judge.not_compacted(update) {
+            Err(why)
+        } else if name == REGISTRY_REF {
             judge.registry(update)
         } else if let Some(producer) = name.strip_prefix(evidence::EVIDENCE_PREFIX) {
             judge.evidence(update, producer)
