@@ -121,6 +121,11 @@ fn pass(test_box: &TestBox, clone: &Path, probe: &str) -> (String, Option<Value>
         .find_map(|row| row.get("post"))
         .and_then(|post| post[0]["check"].as_str().map(str::to_owned))
         .unwrap_or_default();
+    // G1128: a pass that ran no post check says what it did, so a case that expected one names
+    // the row it got.
+    if post.is_empty() {
+        eprintln!("g1014 pass with PROBE={probe} ran no post check: {ran}");
+    }
     let bisect = rows
         .iter()
         .find_map(|row| row.get("bisect").cloned())
