@@ -77,8 +77,19 @@ fn a_landing_whose_chain_lags_a_lease_is_recorded_on_its_chain() {
             .filter(|line| line.contains(&format!("{head}.1 [")))
             .count()
     };
-    // the visit that recorded the landing writes its journal line after its write
-    std::thread::sleep(Duration::from_secs(2));
+    // The visit that recorded the landing pushed the record, and writes its journal line after
+    // the visit ends: wait for that line, however long a loaded machine makes the visit (a visit
+    // that writes nothing pushes nothing).
+    let recording = || {
+        std::fs::read_to_string(&journal)
+            .unwrap_or_default()
+            .lines()
+            .any(|line| line.contains(&format!("{head}.1 [")) && line.contains(" push "))
+    };
+    let waited = Instant::now();
+    while !recording() && waited.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
     let after_recording = visits();
     std::thread::sleep(Duration::from_secs(4));
     let later = visits();
