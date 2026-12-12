@@ -3032,11 +3032,19 @@ fn free_views(repo: &Repo) -> Option<Value> {
     Some(json!({"views_freed": released}))
 }
 
+/// G1005: one runner's red work, one call at a time. A bisect piece's thread does it when it names
+/// a culprit with no wait (`post::red_work_at_naming`), beside the pass's own, and each call reads
+/// the events the one before it wrote, so a red is told and undone once.
+static RED_WORK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// 0.6.3: tells the change that owns each red post check of trunk, once (`crate::red_owner`),
 /// then (item 98, `[red] undo_after_s`) undoes each culprit no fix came for in time, `records`
 /// the changes this pass read (`crate::red_undo`). A box that serves none of the policy's post checks
 /// judges nothing for post work (G444), so it tells and undoes nothing.
 fn red_owners(repo: &Repo, records: &[ChangeRecord]) -> Vec<Value> {
+    let _one = RED_WORK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let tracking = format!("{}^{{commit}}", repo.trunk_tracking_ref());
     let Ok(trunk) = repo.git.run(&["rev-parse", "--verify", "-q", &tracking]) else {
         return Vec::new();

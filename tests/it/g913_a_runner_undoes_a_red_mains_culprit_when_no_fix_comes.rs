@@ -108,11 +108,10 @@ fn a_culprit_no_fix_came_for_is_undone_and_main_turns_green() {
     let trunk = trunk(Some(0));
     let landings = trunk.red_over_four();
     let culprit = landings[3].0.as_str();
+    // WHEN a pass bisects it: with no wait, the pass that names the culprit tells it that it broke
+    // the check and opens its undo (G1005).
     let report = trunk.executor_pass().expect("the executor bisects");
     assert_eq!(report[0]["outcome"], "culprit", "{report}");
-
-    // WHEN the next pass tells the culprit it broke the check.
-    trunk.executor_pass();
 
     // THEN the runner opened its undo, and told the culprit's session so, once.
     let wakes = undo_wakes(&trunk);
@@ -249,12 +248,16 @@ fn a_culprit_is_not_undone_before_the_wait_has_passed() {
 
 #[test]
 fn a_culprit_whose_fix_is_in_line_is_not_undone() {
-    let trunk = trunk(Some(0));
+    // GIVEN a wait of one second, so the pass that names the culprit leaves the red work to the
+    // next pass (G1005), which tells the culprit it broke the check; and the wait has passed.
+    let trunk = trunk(Some(1));
     let landings = trunk.red_over_four();
     let culprit = landings[3].0.as_str();
     trunk.executor_pass().expect("the executor bisects");
+    trunk.executor_pass();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
 
-    // GIVEN a fix of the culprit, in line and not merged.
+    // AND a fix of the culprit, in line and not merged, when the undo is due.
     let started = trunk.test_box.bay_ok(
         &trunk.repo,
         &["start", "the fix", "--paths", "src", "--fixes", culprit],
@@ -292,7 +295,7 @@ fn a_culprit_whose_undo_conflicts_is_told_once_and_nothing_is_opened() {
     let red = trunk.red();
     assert_eq!(red[0]["culprit"]["change"], landings[3].0.as_str(), "{red}");
 
-    // WHEN the next passes see the culprit.
+    // WHEN two more passes run: the pass that named the culprit already tried its undo (G1005).
     trunk.executor_pass();
     trunk.executor_pass();
 

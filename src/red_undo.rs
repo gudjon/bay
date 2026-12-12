@@ -41,6 +41,10 @@
 //!
 //! A repository whose key registry signs every request opens no automatic undo: a runner key
 //! cannot sign a change's requests, and the pass's note says so.
+//!
+//! G1005: with `undo_after_s = 0`, the bisect piece that names a red's culprit does this red
+//! work on its own thread at once, so the undo is opened when the culprit is named, not at the
+//! pass's next red work (`crate::executor`, `post::red_work_at_naming`).
 
 use std::collections::BTreeSet;
 use std::process::Command;

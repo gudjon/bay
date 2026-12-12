@@ -25,9 +25,9 @@ use serde_json::Value;
 
 /// The wake adapter: appends each request to `$HOME/woken`. A landing wakes its author too;
 /// only a red's wake (`cause` `red`) does more. When `$HOME/remote` names the remote, it
-/// appends main's commit there to `$HOME/mains`. When `$HOME/move-main` names a clone, it
-/// lands a commit on main from it, outside bay, as another runner's landing does within a pass,
-/// once. bay gives an adapter only PATH and HOME.
+/// appends main's commit there to `$HOME/mains`. When `$HOME/move-main` names a clone, the wake
+/// that tells a culprit it broke the check lands a commit on main from that clone, outside bay,
+/// as another runner's landing does within a pass, once. bay gives an adapter only PATH and HOME.
 const WAKE: &str = "#!/bin/sh\n\
 request=$(cat)\n\
 printf '%s\\n' \"$request\" >> \"$HOME/woken\"\n\
@@ -38,7 +38,7 @@ printf '%s' \"$request\" | grep -q '\"cause\": *\"red\"' || {\n\
 if [ -f \"$HOME/remote\" ]; then\n\
   git ls-remote \"$(cat \"$HOME/remote\")\" refs/heads/main | cut -f1 >> \"$HOME/mains\"\n\
 fi\n\
-if [ -f \"$HOME/move-main\" ]; then\n\
+if [ -f \"$HOME/move-main\" ] && printf '%s' \"$request\" | grep -q 'broke it: '; then\n\
   mover=$(cat \"$HOME/move-main\")\n\
   rm \"$HOME/move-main\"\n\
   cd \"$mover\" || exit 1\n\
@@ -67,20 +67,19 @@ fn red_notes(value: &Value, out: &mut Vec<Value>) {
 #[test]
 fn a_culprit_is_undone_in_the_pass_that_finds_it_due_when_main_moved_under_it() {
     // GIVEN a red the bisection pins on the fourth landing, undone at once, and a clone that
-    // lands on main while the next pass tells the culprit's session
+    // lands on main while the runner tells the culprit's session it broke the check
     let trunk = trunk_with(
         "[runner]\nbisect_post = true\n\n[plugin.wake]\ncommand = \"scripts/bay-wake\"\n\n[red]\nundo_after_s = 0\n",
         &[("scripts/bay-wake", WAKE)],
     );
     let landings = trunk.red_over_four();
     let culprit = landings[3].0.as_str();
-    let report = trunk.executor_pass().expect("the executor bisects");
-    assert_eq!(report[0]["outcome"], "culprit", "{report}");
     let mover = trunk.test_box.clone_of(&trunk.remote, "mover");
     let marker = trunk.test_box.home.join("move-main");
     std::fs::write(&marker, mover.to_str().unwrap()).unwrap();
 
-    // WHEN one pass tells it, and main moves before the pass decides
+    // WHEN one pass names the culprit and tells it at once (G1005), and main moves before the
+    // pass decides
     let ran = trunk
         .test_box
         .bay_ok(&trunk.repo, &["runner", "run", "--once"]);

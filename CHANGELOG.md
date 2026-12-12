@@ -6,6 +6,7 @@
 - The probes split the range into k + 1 parts: 16 merges take 2 rounds with 4 slots, not 4.
 - The lowest failure and the highest pass below it narrow the range; one rerun still rules out a flake.
 - Its `bisect` report names its `rounds`, and its `bound` counts k runs a round.
+- With `[red] undo_after_s = 0`, the runner that names a culprit tells it and opens its undo at once.
 
 ## 0.7.106
 

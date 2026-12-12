@@ -246,7 +246,7 @@ history is rewritten. `bay status --lineage` lists the `Reverts:`, `Supersedes:`
 blocks it. When one turns main red, `bay status` names the check, and its culprit once the evidence names
 one merge. `[runner] bisect_post = true` has a runner find the culprit by bisection. `bay start <intent> --fixes <check>`
 opens a fix that goes ahead of the line. `[red] undo_after_s = 3600` in `.bay/config.toml` has a
-runner undo the culprit an hour after its owner was told. No undo happens while a fix or an undo of it is in line,
+runner undo the culprit an hour after its owner was told; with `0`, the runner that names the culprit undoes it at once. No undo happens while a fix or an undo of it is in line,
 and `bay status` names the undo, or when it is due, on the red's row. The key is off when absent, and the most is 30 days.
 `[red] never_undo = ["records"]` names checks whose red is told to its owner and never undone.
 A post check with `holds = false` holds no change while it is red: its owner is told and `bay status` names it,

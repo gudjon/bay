@@ -366,7 +366,7 @@ pub struct View {
 /// `[red] undo_after_s` (item 98): how long after the owner of a red post check was told that
 /// its change broke it (`crate::red_owner`) a runner undoes that change on its own, when no fix
 /// or undo of it came in line (`crate::red_undo`). Off when absent; 0 to
-/// [`MAX_RED_UNDO_AFTER_S`].
+/// [`MAX_RED_UNDO_AFTER_S`]. With 0, the runner that names the culprit undoes it at once (G1005).
 ///
 /// `[red] never_undo` (G1144, a fleet ask, 2026-12-11: a records check's red is fixed by its
 /// owner, never by taking a change's work out of main): the post checks whose red a runner never

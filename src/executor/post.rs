@@ -14,6 +14,7 @@ use std::thread::JoinHandle;
 use serde_json::{Map, Value, json};
 
 use crate::bisect::Piece;
+use crate::change::{Chain, ChangeRecord};
 use crate::repo::Repo;
 
 /// One running piece.
@@ -133,12 +134,13 @@ impl Post {
             .name(format!("bay post {environment}"))
             .spawn(move || {
                 let began = std::time::Instant::now();
-                let done = piece.run(&repo);
+                let mut done = piece.run(&repo);
                 crate::stderr_line!(
                     "bay runner: {} ({}s)",
                     super::post_line(&kinded(kind, done.clone())),
                     began.elapsed().as_secs()
                 );
+                red_work_at_naming(&repo, kind, &mut done);
                 done
             });
         match spawned {
@@ -204,6 +206,35 @@ fn joined(running: Running) -> (&'static str, Value) {
         json!({"error": why})
     });
     (kind, done)
+}
+
+/// G1005 (BACKLOG 424, the red window at fleet volume: with `[red] undo_after_s = 0`, the
+/// culprit a bisection named was told and undone only at the pass's next red work, which comes
+/// once every `RED_EVERY` between its visits, or at the next pass): a bisect piece that names a
+/// red's culprit does the red work at once, on its own thread, when that wait is 0
+/// ([`super::red_owners`]). It tells the culprit and opens its undo, and its notes go in the
+/// culprit's row (`notes`). With a wait, the pass's red work tells the culprit, as before.
+fn red_work_at_naming(repo: &Repo, kind: &str, done: &mut Value) {
+    if kind != "bisect" || repo.config.red_undo_after() != Some(std::time::Duration::ZERO) {
+        return;
+    }
+    let Some(row) = done
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+        .find(|row| row.get("outcome").and_then(Value::as_str) == Some("culprit"))
+    else {
+        return;
+    };
+    let records: Vec<ChangeRecord> = super::local_records(&Chain::new(&repo.git))
+        .into_iter()
+        .map(|held| held.record)
+        .collect();
+    row.insert(
+        "notes".to_owned(),
+        Value::Array(super::red_owners(repo, &records)),
+    );
 }
 
 /// `value` under its kind: `{"<kind>": value}`.
