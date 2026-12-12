@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.109
+
+- A looping runner moves its clone's refs from files to reftable as it starts, while it is their only writer.
+- A clone that holds a view stays on files and says why; it moves at a later start.
+
 ## 0.7.108
 
 - While main is red, a batch checked ahead of its turn runs the red post checks its head will run.

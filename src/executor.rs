@@ -56,6 +56,7 @@ use crate::signing::Keys;
 
 mod drain;
 mod post;
+mod reftable;
 mod roll;
 
 pub use drain::drain;
@@ -97,6 +98,11 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
     let mut waits_for: Option<String> = None;
     // G589: a stop `bay runner drain` asks of this clone's runner, between operations.
     let mut drain = Drain::of(dir);
+    // G1148: a looping runner moves its clone's refs to reftable as it starts, while it is the
+    // clone's one writer: before its lease watch and its first pass, and never while held.
+    let mut ref_format = (!once && !drain.holds())
+        .then(|| reftable::migrate(dir))
+        .flatten();
     // BACKLOG 157: the waits on a change nobody submitted, visited again once it moves.
     let mut parked = Parked::default();
     // G683: whether a failed pass is tried again, once a looping runner has made one.
@@ -164,6 +170,7 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
         // landing.
         crate::log::push(&repo, &Keys::load(&repo.git).executor_name);
         retries = !once;
+        ran.extend(ref_format.take());
         roll.pass(ran.len());
         // Between passes, never inside an operation: the re-exec point. G589: a drain asked of
         // this runner comes first: it stops there once its post pieces end, and its service
