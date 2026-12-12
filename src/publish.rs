@@ -6831,7 +6831,9 @@ fn speculate_batch(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Ahead, Str
             if !repo.trunk_still(trunk).map_err(|error| error.message())? {
                 return Ok(Ahead::Leave);
             }
-            return checked_ahead(ctx, op_id, &base, &commit, &tree, members.len())
+            // G1006: with the red post checks its head will run on this batch.
+            let reds = ahead_reds(ctx, op_id, trunk, &members)?;
+            return checked_ahead(ctx, op_id, (&base, &commit, &tree), members.len(), reds)
                 .map(Ahead::Checked);
         }
         let last_seq = last.seq;
@@ -7081,16 +7083,38 @@ fn batch_behind(
         .collect()
 }
 
+/// G1006 (BACKLOG 424; a load measurement, 2026-12-01: in the window after a broken change
+/// landed, each batch ran main's red post check at its turn, 33-46 s, one batch after the
+/// other, so a change waited for the red-checked batch ahead of it and then ran its own): the red
+/// post checks the head of a batch runs before its merge, read as that head reads them
+/// ([`red_gate`] on its own paths with its own repair names, [`batch_reds`] on the members
+/// behind it). A batch checked ahead of its turn runs them too, judged against the tip the
+/// batch before it predicts, so at its turn exact reuse lands it with no run. `ctx.red_checks`
+/// is left as it was.
+fn ahead_reds(
+    ctx: &mut Ctx,
+    op_id: &str,
+    trunk: &str,
+    members: &[throughput::Member],
+) -> Result<Vec<(evidence::CheckId, Vec<String>)>, String> {
+    let before = std::mem::take(&mut ctx.red_checks);
+    let revision = ctx.op(op_id).revision.clone();
+    let read = red_gate(ctx, &revision, trunk).and_then(|()| batch_reds(ctx, members, trunk));
+    let reds = std::mem::replace(&mut ctx.red_checks, before);
+    read.map(|()| reds)
+}
+
 /// Checks the speculative batch led by `op_id`, of `size` members, whose combined tip is
 /// `commit` with `tree` on the predicted `base`, and records it in the operation's
-/// `prechecks`; a tree already checked on that base is not run again.
+/// `prechecks`; a tree already checked on that base is not run again. `reds` are the red post
+/// checks its head will run on it ([`ahead_reds`]): they run here as there, judged against the
+/// base (G1006).
 fn checked_ahead(
     ctx: &mut Ctx,
     op_id: &str,
-    base: &str,
-    commit: &str,
-    tree: &str,
+    (base, commit, tree): (&str, &str, &str),
     size: usize,
+    reds: Vec<(evidence::CheckId, Vec<String>)>,
 ) -> Result<serde_json::Value, String> {
     let repo = ctx.repo;
     let git = &repo.git;
@@ -7099,11 +7123,15 @@ fn checked_ahead(
     if ctx.op(op_id).prechecks.iter().any(done) {
         return Ok(json!({"on": "batch", "size": size, "tree": tree, "checked": "before"}));
     }
-    let Ok(Some(policy)) = policy::load_at(git, base) else {
+    let Ok(Some(loaded)) = policy::load_at(git, base) else {
         return Ok(json!({"on": "batch", "size": size, "unchecked": "no policy at the base"}));
     };
+    let ids: Vec<String> = reds.iter().map(|(id, _)| id.id.clone()).collect();
+    let policy = loaded.judging_red(&ids);
     let candidate_id = format!("spec-{op_id}-{}", now_ms());
     ctx.ahead_of_turn = true;
+    // G815: the run asks again the units each red failed, as the head's run does.
+    let asked = std::mem::replace(&mut ctx.red_checks, reds);
     // As the head checks a batch's tip (`bisect_batch`): a tip naming no one change.
     let ran = run_policy(
         ctx,
@@ -7115,6 +7143,7 @@ fn checked_ahead(
         base,
         &[],
     );
+    ctx.red_checks = asked;
     ctx.ahead_of_turn = false;
     let (verdict, refusal) = ran?;
     if ctx.yielded.take() {

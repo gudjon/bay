@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.108
+
+- While main is red, a batch checked ahead of its turn runs the red post checks its head will run.
+- They are judged against the tip the batch before it predicts, so the batch lands on that record.
+- So batches no longer run a red check one after the other at their turns.
+
 ## 0.7.107
 
 - A runner with `[runner] parallel_checks = k` now bisects a red post check k probes a round, side by side.
