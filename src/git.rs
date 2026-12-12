@@ -1713,13 +1713,14 @@ impl Git {
                 return output;
             }
         };
-        // G1097: a fetch through the origin that would change no ref does not run.
+        // G1097: a fetch through the origin that would change no ref does not run. G1153: a
+        // listing of an origin on this machine is read there.
         let timeout = match routed
             .as_ref()
             .filter(|_| envs.is_empty() && input.is_none())
         {
             Some(route) => {
-                if let Some(answer) = self.fetch_unchanged(args, route, timeout) {
+                if let Some(answer) = self.answered_by_origin(args, route, timeout) {
                     return Ok(answer);
                 }
                 // What the listing took came out of the process's deadline (BACKLOG 218).
@@ -1847,22 +1848,24 @@ impl Git {
         let prunes = judge::prunes(&plan, &configured)?;
         let mut listing = vec!["ls-remote", "--refs", plan.remote];
         listing.extend(plan.specs.iter().map(Spec::source));
-        let mut cmd = self.command();
-        cmd.args(&listing);
-        for (key, value) in route_env(route) {
-            cmd.env(key, value);
-        }
-        let began = Instant::now();
-        let listed = run_bounded_for(
-            cmd,
-            &listing.join(" "),
-            None,
-            timeout.min(judge::PROBE_MOST),
-        );
-        let spent = began.elapsed();
-        record_time(&listing, spent);
-        record_tier(&listing, true, unreached_by(true, &listed).is_none(), spent);
-        let remote = judge::refs(&listed.ok().filter(|out| out.status.success())?.stdout);
+        let probe = timeout.min(judge::PROBE_MOST);
+        // G1153: an origin on this machine is listed there.
+        let listed = if let Some(answer) = self.list_in_origin(&listing, route, probe) {
+            answer
+        } else {
+            let mut cmd = self.command();
+            cmd.args(&listing);
+            for (key, value) in route_env(route) {
+                cmd.env(key, value);
+            }
+            let began = Instant::now();
+            let listed = run_bounded_for(cmd, &listing.join(" "), None, probe);
+            let spent = began.elapsed();
+            record_time(&listing, spent);
+            record_tier(&listing, true, unreached_by(true, &listed).is_none(), spent);
+            listed.ok().filter(|out| out.status.success())?
+        };
+        let remote = judge::refs(&listed.stdout);
         let mut reading = vec!["for-each-ref", "--format=%(objectname)%09%(refname)"];
         reading.extend(
             plan.specs
@@ -1879,6 +1882,73 @@ impl Git {
         judge::unchanged(&plan, &configured, prunes, &remote, &local).then(|| Output {
             status: std::process::ExitStatus::default(),
             stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    }
+
+    /// The answer of the call `args` that its route lets this process give without the call:
+    /// a fetch that would change no ref (G1097), or a listing of an origin on this machine (G1153).
+    fn answered_by_origin(
+        &self,
+        args: &[&str],
+        route: &Route,
+        timeout: std::time::Duration,
+    ) -> Option<Output> {
+        self.fetch_unchanged(args, route, timeout)
+            .or_else(|| self.list_in_origin(args, route, timeout))
+    }
+
+    /// G1153: the answer of the listing `args` when the store's origin, as `route` names it,
+    /// is a bare repository on this machine: one `for-each-ref` there, in the environment Git
+    /// gives a process it starts in a repository on this machine ([`crate::origin_list`]).
+    /// `None`, and the listing runs, for a listing that module does not read, a remote the route
+    /// does not send there, a config that changes how Git lists it, and a read that fails.
+    fn list_in_origin(
+        &self,
+        args: &[&str],
+        route: &Route,
+        timeout: std::time::Duration,
+    ) -> Option<Output> {
+        use crate::origin_list as list;
+        let plan = list::plan(args)?;
+        let at = PathBuf::from(
+            route
+                .origin
+                .strip_prefix("file://")
+                .unwrap_or(&route.origin),
+        );
+        let readable = at.is_absolute()
+            && is_bare_dir(&at)
+            && list::reaches(plan.remote, &self.config_entries()?, &route.hosted)
+            && list::hides_none(&Git::new(&at).config_entries()?);
+        if !readable {
+            return None;
+        }
+        let reading = [
+            "for-each-ref".to_owned(),
+            format!("--format={}", plan.format()),
+        ];
+        let mut cmd = Command::new("git");
+        cmd.arg(format!("--git-dir={}", at.display()))
+            .args(&reading);
+        for key in list::LOCAL_REPO_ENV {
+            cmd.env_remove(key);
+        }
+        cmd.env("GIT_TERMINAL_PROMPT", "0")
+            .env("LC_ALL", "C")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_NO_REPLACE_OBJECTS", "1");
+        let began = Instant::now();
+        let read = run_bounded_for(cmd, &reading.join(" "), None, timeout).ok()?;
+        let spent = began.elapsed();
+        let stdout = plan
+            .answer(&read.stdout)
+            .filter(|_| read.status.success())?;
+        record_time(args, spent);
+        record_tier(args, true, true, spent);
+        Some(Output {
+            status: std::process::ExitStatus::default(),
+            stdout,
             stderr: Vec::new(),
         })
     }

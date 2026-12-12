@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.113
+
+- A store whose origin is a bare repository on the same machine now lists the origin's refs in one process.
+- Each listing of the origin is one `for-each-ref` in the origin, in place of an `ls-remote`.
+- An `ls-remote` also started the origin's `upload-pack`, which listed every ref the origin holds.
+- The patterns match as `ls-remote` matches them, so the answer is the same.
+- An origin that hides refs from a listing is listed as before.
+- So is a remote whose URL another rewrite changes, or whose `upload-pack` the store names.
+
 ## 0.7.112
 
 - An idle runner pass ends for good a change main holds whose record still names an operation that waits.
