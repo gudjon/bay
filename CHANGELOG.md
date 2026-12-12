@@ -7,6 +7,7 @@
 - A failure there moves the range below the change, and the bisect names the culprit among those merges.
 - A pass there leaves the red with the change, as before: it is the check's own.
 - Until that run, `bay status` shows the merge as `suspect.old_check_unrun`, and its sentence says the run comes next.
+- No fetch bay runs writes `FETCH_HEAD`, so a person's `git pull` merges what its own fetch brought.
 
 ## 0.7.109
 

@@ -403,14 +403,7 @@ fn read_answer(
     until: Instant,
 ) -> Result<Answer, String> {
     let left = until.saturating_duration_since(Instant::now());
-    let fetch = [
-        "fetch",
-        "--no-write-fetch-head",
-        "--no-tags",
-        "--quiet",
-        remote,
-        answer,
-    ];
+    let fetch = ["fetch", "--no-tags", "--quiet", remote, answer];
     let (code, _, err) = git
         .run_status_for(&fetch, left)
         .map_err(|error| error.message())?;

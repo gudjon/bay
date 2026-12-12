@@ -964,13 +964,7 @@ fn fetch_by_id(git: &Git, url: &str, ids: &BTreeSet<&str>) -> Result<(), String>
         input
     });
     git.run_bytes_for(
-        &[
-            "fetch",
-            "--stdin",
-            "--no-tags",
-            "--no-write-fetch-head",
-            url,
-        ],
+        &["fetch", "--stdin", "--no-tags", url],
         &[],
         Some(input.as_bytes()),
         bound,

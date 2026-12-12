@@ -753,14 +753,7 @@ fn fetch_claims(
     if lacking.is_empty() {
         return Ok(());
     }
-    let mut args = vec![
-        "fetch",
-        "-q",
-        "--no-tags",
-        "--no-write-fetch-head",
-        "--refmap=",
-        repo.remote(),
-    ];
+    let mut args = vec!["fetch", "-q", "--no-tags", "--refmap=", repo.remote()];
     args.extend(&lacking);
     if let Err(error) = repo.git.run(&args) {
         let why = error.message();

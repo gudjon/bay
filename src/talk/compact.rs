@@ -273,7 +273,6 @@ pub(crate) fn fetch_objects(repo: &Repo, objects: &[String]) -> Result<(), Strin
         "fetch",
         "-q",
         "--no-tags",
-        "--no-write-fetch-head",
         "--recurse-submodules=no",
     ];
     if git.is_partial() {

@@ -528,7 +528,6 @@ fn fetch(git: &Git, url: &str) -> Result<(), String> {
                 "fetch",
                 "--prune",
                 "--no-tags",
-                "--no-write-fetch-head",
                 "--quiet",
                 url,
                 &requests,

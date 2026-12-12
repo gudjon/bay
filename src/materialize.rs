@@ -643,7 +643,6 @@ fn fetch_ids(
                 "fetch.negotiationAlgorithm=noop",
                 "fetch",
                 "--no-tags",
-                "--no-write-fetch-head",
                 "--recurse-submodules=no",
                 "--filter=blob:none",
                 "--stdin",

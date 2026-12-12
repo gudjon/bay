@@ -2133,7 +2133,6 @@ impl Git {
                 "fetch.negotiationAlgorithm=noop",
                 "fetch",
                 "--no-tags",
-                "--no-write-fetch-head",
                 "--recurse-submodules=no",
                 "--filter=blob:none",
                 "--stdin",
@@ -3767,7 +3766,7 @@ fn batch_missing(out: &[u8], contents: bool) -> Vec<String> {
 /// And `--no-verify` after a `push` of bay's records alone (G376): a repository's `pre-push`
 /// hook guards its branches, and run on bay's own refs it only delays or breaks bay's records,
 /// so a push of main still runs it. And `--no-auto-maintenance` right after the word `fetch`,
-/// whatever options come before it (G685).
+/// whatever options come before it (G685), with `--no-write-fetch-head` (G1149).
 fn as_formatted<'a>(args: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
     let first = args.first().copied();
     // G685 (a fleet finding, 2026-11-09: 556 git processes and 20 GB of memory on a box whose
@@ -3778,7 +3777,15 @@ fn as_formatted<'a>(args: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
     // G1102: a fetch by object id gives its `-c` options before the word `fetch`
     // (`Git::fetch_named`, the materialize prefetch, the talk compaction), so the option goes
     // after the command word wherever it stands.
-    let unmaintained = (command_of(args) == Some("fetch")).then_some("--no-auto-maintenance");
+    // G1149 (a gate run, 2026-12-12: a person's `git pull` in a clone found no ref to merge, as
+    // a fetch by a detached bay process rewrote `FETCH_HEAD` between the pull's fetch and its
+    // merge): bay never reads `FETCH_HEAD`, and that file is the person's, so no bay fetch
+    // writes it.
+    let unmaintained: &[&'a str] = if command_of(args) == Some("fetch") {
+        &["--no-auto-maintenance", "--no-write-fetch-head"]
+    } else {
+        &[]
+    };
     let quiet = match first {
         Some("log" | "show") => Some("--no-show-signature"),
         Some("push") if records_only(&args[1..]) => Some("--no-verify"),
@@ -3801,7 +3808,7 @@ fn as_formatted<'a>(args: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
     args[..split]
         .iter()
         .copied()
-        .chain(unmaintained)
+        .chain(unmaintained.iter().copied())
         .chain(quiet)
         .chain(args[split..].iter().copied())
 }
@@ -5141,8 +5148,33 @@ mod tests {
         let words: Vec<&str> = super::as_formatted(&["-c", "a.b=c", "fetch", "origin"]).collect();
         assert_eq!(
             words,
-            ["-c", "a.b=c", "fetch", "--no-auto-maintenance", "origin"]
+            [
+                "-c",
+                "a.b=c",
+                "fetch",
+                "--no-auto-maintenance",
+                "--no-write-fetch-head",
+                "origin"
+            ]
         );
+    }
+
+    /// G1149: every fetch bay runs says `--no-write-fetch-head`, so a person's `git pull` reads
+    /// the `FETCH_HEAD` its own fetch wrote; no other command says it.
+    #[test]
+    fn a_fetch_writes_no_fetch_head() {
+        let unwritten =
+            |args: &[&str]| super::as_formatted(args).any(|word| word == "--no-write-fetch-head");
+        assert!(unwritten(&["fetch", "-q", "origin", "refs/heads/main"]));
+        assert!(unwritten(&[
+            "-c",
+            "fetch.x=1",
+            "fetch",
+            "--stdin",
+            "origin"
+        ]));
+        assert!(!unwritten(&["ls-remote", "origin"]));
+        assert!(!unwritten(&["push", "origin", "refs/heads/main"]));
     }
 
     /// G376: only a push whose every destination is one of bay's refs skips the hook.
@@ -5370,8 +5402,8 @@ mod tests {
     }
 
     /// G1097: in a partial clone routed to its origin, a fetch whose refs already hold the
-    /// origin's ids is answered without Git's fetch (which would write `FETCH_HEAD`), and one
-    /// that moves or prunes a ref runs.
+    /// origin's ids is answered without Git's fetch, and one that moves or prunes a ref runs.
+    /// G1149: and none of them writes `FETCH_HEAD`.
     #[test]
     fn a_routed_partial_store_answers_a_fetch_that_changes_no_ref_without_running_it() {
         use super::{Route, set_route};
@@ -5444,19 +5476,24 @@ mod tests {
             spec.as_str(),
         ];
         let fetch_head = client.join(".git").join("FETCH_HEAD");
+        // Whether Git's fetch ran since the last read: this thread's Git times name it.
+        let ran = || {
+            super::take_times(usize::MAX)
+                .split(", ")
+                .any(|entry| entry.starts_with("fetch "))
+        };
+        let _ = ran();
         store.run(&fetch).unwrap();
         assert_eq!(git(&client, &["rev-parse", change("a").as_str()]), a);
-        assert!(fetch_head.exists(), "the first fetch did not run");
-        std::fs::remove_file(&fetch_head).unwrap();
+        assert!(ran(), "the first fetch did not run");
         store.run(&fetch).unwrap();
-        assert!(!fetch_head.exists(), "a fetch of refs the store holds ran");
+        assert!(!ran(), "a fetch of refs the store holds ran");
         git(&client, &["commit", "-q", "--allow-empty", "-m", "b"]);
         let b = git(&client, &["rev-parse", "HEAD"]);
         push_to_origin("a");
         store.run(&fetch).unwrap();
         assert_eq!(git(&client, &["rev-parse", change("a").as_str()]), b);
-        assert!(fetch_head.exists(), "a fetch that moves a ref did not run");
-        std::fs::remove_file(&fetch_head).unwrap();
+        assert!(ran(), "a fetch that moves a ref did not run");
         git(&origin, &["update-ref", "-d", change("a").as_str()]);
         store.run(&fetch).unwrap();
         assert!(
@@ -5466,6 +5503,7 @@ mod tests {
         git(&origin, &["update-ref", change("c").as_str(), b.as_str()]);
         store.run(&fetch).unwrap();
         assert_eq!(git(&client, &["rev-parse", change("c").as_str()]), b);
+        assert!(!fetch_head.exists(), "a fetch of bay's wrote FETCH_HEAD");
     }
 }
 
