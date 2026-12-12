@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.114
+
+- A `git` call bay makes after its own working directory was removed now runs.
+- It runs in the store or work tree it names, else in the temporary directory.
+- Such a call failed with `Unable to read current working directory`.
+- So `bay merge --wait`, run in its change's view, read `failed` for a change that had merged.
+- That happened when another agent's `bay start` freed the view while the merge still waited in it.
+
 ## 0.7.113
 
 - A store whose origin is a bare repository on the same machine now lists the origin's refs in one process.

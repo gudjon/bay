@@ -3101,6 +3101,7 @@ impl Git {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null());
         let began = std::time::Instant::now();
+        keep_a_working_directory(&mut cmd);
         let mut child = cmd.spawn().ok()?;
         // G171: the reader is a `git` this process starts, so the trace names it; it ends with the
         // process, so no exit code.
@@ -4262,6 +4263,43 @@ fn run_bounded_input(
     run_bounded_for(cmd, display, input, GIT_CALL_TIMEOUT)
 }
 
+/// G1161 (seen 2026-12-12: `bay merge --wait`, run in the view of its change, answered "failed:
+/// Nothing was changed" though the change had merged: another agent's `bay start` freed the
+/// view of the ended change while the merge still ran in it, and the next call, a
+/// `git --git-dir=<store> rev-list`, stopped on "Unable to read current working directory"):
+/// a call made while this process's own directory is gone runs in the directory its `-C` or
+/// `--git-dir` names, else in the temporary directory. A relative path cannot resolve against
+/// a removed directory, so no call that could have worked runs anywhere else.
+fn keep_a_working_directory(cmd: &mut Command) {
+    if cmd.get_current_dir().is_some() || std::env::current_dir().is_ok() {
+        return;
+    }
+    let dir = named_dir(cmd)
+        .filter(|dir| dir.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
+    cmd.current_dir(dir);
+}
+
+/// The directory the options before the subcommand of `cmd` aim it at: the value of the last
+/// `-C` or `--git-dir=`. A `-C` after the subcommand (`commit -C <commit>`) names none.
+fn named_dir(cmd: &Command) -> Option<PathBuf> {
+    let mut args = cmd.get_args();
+    let mut named = None;
+    while let Some(arg) = args.next() {
+        let text = arg.to_str()?;
+        if text == "-C" {
+            named = args.next().map(PathBuf::from);
+        } else if text == "-c" {
+            args.next();
+        } else if let Some(dir) = text.strip_prefix("--git-dir=") {
+            named = Some(PathBuf::from(dir));
+        } else if !text.starts_with('-') {
+            break;
+        }
+    }
+    named
+}
+
 /// Runs `cmd` with optional stdin, killing it when `timeout` elapses on the monotonic clock.
 ///
 /// # Errors
@@ -4273,6 +4311,7 @@ pub fn run_bounded_for(
     input: Option<&[u8]>,
     timeout: std::time::Duration,
 ) -> Result<Output, GitError> {
+    keep_a_working_directory(&mut cmd);
     let mut child = cmd
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -4446,13 +4485,71 @@ fn wait_polling(
 mod tests {
     use super::{
         Git, GitError, LISTED_NAME_BYTES, Reader, batch_missing, bound_for, down_reason,
-        fetch_raced, host_unreached, join_bytes, name_chunks, never_connected, plain_ref, reader,
-        reads_only, ref_read, retry_wait, run_bounded_for, stalled_by, tree_path, tried_again,
-        wait_polling, wait_until,
+        fetch_raced, host_unreached, join_bytes, name_chunks, named_dir, never_connected,
+        plain_ref, reader, reads_only, ref_read, retry_wait, run_bounded_for, stalled_by,
+        tree_path, tried_again, wait_polling, wait_until,
     };
     use crate::result::{GIT_CALL_TIMEOUT, GIT_NETWORK_TIMEOUT};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
+
+    /// G1161: a call this process makes after its own directory was removed still runs. The test
+    /// runs itself again from a directory that is removed before its first call.
+    #[test]
+    fn a_call_runs_after_the_process_directory_is_removed() {
+        if let Some(store) = std::env::var_os("BAY_G1161_STORE") {
+            assert!(std::env::current_dir().is_err());
+            let git = Git::new(std::path::PathBuf::from(store));
+            assert_eq!(
+                git.run(&["rev-parse", "--is-bare-repository"])
+                    .map_err(|error| error.message()),
+                Ok("true".to_owned())
+            );
+            return;
+        }
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = dir.path().join("store.git");
+        let gone = dir.path().join("gone");
+        std::fs::create_dir(&gone).unwrap();
+        let init = Command::new("git")
+            .args(["init", "-q", "--bare"])
+            .arg(&store)
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let ran = Command::new("sh")
+            .args([
+                "-c",
+                "cd \"$1\" && rmdir \"$1\" && exec \"$2\" --exact \"$3\" --nocapture",
+                "sh",
+            ])
+            .arg(&gone)
+            .arg(std::env::current_exe().unwrap())
+            .arg("git::tests::a_call_runs_after_the_process_directory_is_removed")
+            .env("BAY_G1161_STORE", &store)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout).into_owned()
+            + &String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+    }
+
+    /// G1161: the directory a call is aimed at is read from the options before its subcommand.
+    #[test]
+    fn the_directory_a_call_names_is_read_before_its_subcommand() {
+        let named = |args: &[&str]| {
+            let mut cmd = Command::new("git");
+            cmd.args(args);
+            named_dir(&cmd)
+        };
+        assert_eq!(
+            named(&["-c", "a.b=-C", "-C", "/v", "commit", "-C", "abc"]),
+            Some("/v".into())
+        );
+        assert_eq!(named(&["--git-dir=/s", "rev-list"]), Some("/s".into()));
+        assert_eq!(named(&["config", "--global", "--get", "k"]), None);
+    }
 
     /// G847: a call to a remote whose host name did not resolve, or that opened no connection,
     /// is tried again; a read also on a server error or a broken connection. A push that may
