@@ -1167,6 +1167,9 @@ struct TrunkTail {
     read: bool,
     /// Since when (Unix seconds) the hosted trunk has lagged the origin's.
     behind_since: Option<u64>,
+    /// G1150: when (Unix seconds) the last pass that saw the hosted remote hold the origin's trunk
+    /// read that trunk: a lag that begins later starts there.
+    held_at: Option<u64>,
     /// The hosted trunk's value when a write there that the origin does not hold refused the
     /// trunk.
     stray: Option<String>,
@@ -1298,6 +1301,8 @@ impl Tail {
         state.retain(|name, _| sends(name));
         let mut scope: Vec<&str> = OWNED.to_vec();
         scope.extend(trunk);
+        // G1150: when the pass reads the origin's trunk, the time [`Tail::note_trunk`] keeps.
+        let read_at = unix_now();
         let mut origin: BTreeMap<String, String> = held(git, &scope)?
             .into_iter()
             .filter(|(name, _)| sends(name))
@@ -1361,7 +1366,7 @@ impl Tail {
         }
         write_state(&path, &state)?;
         if let Some(trunk) = trunk {
-            tailed.trunk_lag_s = Some(self.note_trunk(dir, trunk, &origin, &state));
+            tailed.trunk_lag_s = Some(self.note_trunk(dir, trunk, &origin, &state, read_at));
             self.publish_lag(git);
         }
         sent?;
@@ -1572,18 +1577,28 @@ impl Tail {
     }
 
     /// G1003: notes how long the hosted trunk has lagged the origin's, in seconds, and keeps
-    /// [`MIRROR_LAG`].
+    /// [`MIRROR_LAG`]. `read_at` is when the pass read `origin`. G1150: a lag starts when the
+    /// last pass that saw the hosted remote hold the origin's trunk read it, never when a later
+    /// pass ends: a pass that waits minutes on a hosted remote that does not answer would
+    /// otherwise move the start later, and the lag a reader sees would fall back while the
+    /// hosted remote still lags.
     fn note_trunk(
         &mut self,
         dir: &Path,
         trunk: &str,
         origin: &BTreeMap<String, String>,
         state: &BTreeMap<String, String>,
+        read_at: u64,
     ) -> u64 {
         let now = unix_now();
         if !self.trunk.read {
             self.trunk.read = true;
-            self.trunk.behind_since = read_lag(dir).and_then(|lag| lag.behind_since);
+            if let Some(lag) = read_lag(dir) {
+                self.trunk.behind_since = lag.behind_since;
+                // A serve that starts again takes a record that held the trunk as its last hold.
+                self.trunk.held_at =
+                    (lag.behind_since.is_none() && lag.origin == lag.hosted).then_some(lag.checked);
+            }
         }
         // G1099: a stray the sweep found while the origin's trunk had not moved is what the hosted
         // remote holds.
@@ -1595,10 +1610,12 @@ impl Tail {
             .or_else(|| state.get(trunk).cloned());
         if mine == hosted.as_ref() {
             self.trunk.behind_since = None;
+            self.trunk.held_at = Some(read_at);
             self.trunk.stray = None;
             self.trunk.refusal = None;
         } else {
-            self.trunk.behind_since.get_or_insert(now);
+            let since = self.trunk.held_at.unwrap_or(read_at).min(read_at);
+            self.trunk.behind_since.get_or_insert(since);
         }
         self.keep_lag(
             dir,
@@ -2538,7 +2555,7 @@ mod tests {
             [("refs/heads/main".to_owned(), "bbbb".to_owned())].into();
         let state: BTreeMap<String, String> =
             [("refs/heads/main".to_owned(), "aaaa".to_owned())].into();
-        let lag = tail.note_trunk(dir.path(), "refs/heads/main", &origin, &state);
+        let lag = tail.note_trunk(dir.path(), "refs/heads/main", &origin, &state, unix_now());
         assert_eq!(lag, 0, "it began to lag now");
         let record = read_lag(dir.path()).unwrap();
         assert_eq!(record.origin.as_deref(), Some("bbbb"));
@@ -2547,14 +2564,112 @@ mod tests {
         assert!(record.checked > 0);
         // A serve that starts again keeps the lag's start.
         let mut again = Tail::default();
-        again.note_trunk(dir.path(), "refs/heads/main", &origin, &state);
+        again.note_trunk(dir.path(), "refs/heads/main", &origin, &state, unix_now());
         assert_eq!(
             read_lag(dir.path()).unwrap().behind_since,
             record.behind_since
         );
         // The hosted remote took it.
-        again.note_trunk(dir.path(), "refs/heads/main", &origin, &origin);
+        again.note_trunk(dir.path(), "refs/heads/main", &origin, &origin, unix_now());
         assert_eq!(read_lag(dir.path()).unwrap().behind_since, None);
+    }
+
+    #[test]
+    fn a_trunk_lag_starts_at_the_last_hold_however_long_the_passes_after_it_wait() {
+        // G1150: the hosted remote stops answering. Each pass then waits minutes for it, and ends
+        // long after it read the origin's trunk; the lag a reader sees never falls back.
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(dir.path().join("bay")).unwrap();
+        let main = |value: &str| -> BTreeMap<String, String> {
+            [("refs/heads/main".to_owned(), value.to_owned())].into()
+        };
+        let now = unix_now();
+        let mut tail = Tail::default();
+        // The last pass that saw the hosted remote hold the trunk read it 1000 s ago.
+        tail.note_trunk(
+            dir.path(),
+            "refs/heads/main",
+            &main("aaaa"),
+            &main("aaaa"),
+            now - 1_000,
+        );
+        assert_eq!(read_lag(dir.path()).unwrap().behind_since, None);
+        // A landing; the next pass read the trunk 600 s ago and could not send it.
+        let lag = tail.note_trunk(
+            dir.path(),
+            "refs/heads/main",
+            &main("bbbb"),
+            &main("aaaa"),
+            now - 600,
+        );
+        assert!(lag >= 1_000, "the lag starts at the last hold: {lag}");
+        assert_eq!(
+            read_lag(dir.path()).unwrap().behind_since,
+            Some(now - 1_000)
+        );
+        // A later pass keeps that start.
+        tail.note_trunk(
+            dir.path(),
+            "refs/heads/main",
+            &main("cccc"),
+            &main("aaaa"),
+            now - 10,
+        );
+        let record = read_lag(dir.path()).unwrap();
+        assert_eq!(record.behind_since, Some(now - 1_000));
+        assert!(matches!(
+            judge_lag(Some(&record), Some("cccc"), unix_now(), 60, 900).1,
+            Lagging::Red(_)
+        ));
+        // A serve that starts again keeps it too, and once the hosted remote holds the trunk the
+        // next lag starts at that pass.
+        let mut again = Tail::default();
+        again.note_trunk(
+            dir.path(),
+            "refs/heads/main",
+            &main("cccc"),
+            &main("aaaa"),
+            now - 5,
+        );
+        assert_eq!(
+            read_lag(dir.path()).unwrap().behind_since,
+            Some(now - 1_000)
+        );
+        again.note_trunk(
+            dir.path(),
+            "refs/heads/main",
+            &main("cccc"),
+            &main("cccc"),
+            now - 4,
+        );
+        assert_eq!(read_lag(dir.path()).unwrap().behind_since, None);
+        again.note_trunk(
+            dir.path(),
+            "refs/heads/main",
+            &main("dddd"),
+            &main("cccc"),
+            now - 2,
+        );
+        assert_eq!(read_lag(dir.path()).unwrap().behind_since, Some(now - 4));
+        // A serve that starts again on a record that held the trunk starts a lag no later than
+        // its own read.
+        again.note_trunk(
+            dir.path(),
+            "refs/heads/main",
+            &main("dddd"),
+            &main("dddd"),
+            now - 1,
+        );
+        let mut third = Tail::default();
+        third.note_trunk(
+            dir.path(),
+            "refs/heads/main",
+            &main("eeee"),
+            &main("dddd"),
+            now,
+        );
+        let since = read_lag(dir.path()).unwrap().behind_since;
+        assert!(since.is_some_and(|since| since <= now), "{since:?}");
     }
 
     #[test]

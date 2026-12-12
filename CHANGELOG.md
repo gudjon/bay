@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.111
+
+- A mirroring origin's trunk lag now starts at the last pass that saw the hosted remote hold the trunk.
+- A pass that waits minutes on a hosted remote that does not answer no longer moves that start later.
+- So the lag `bay doctor` and `bay status` show only grows until the hosted remote takes the trunk.
+- Before, the lag fell back after each slow pass, and an outage could stay short of red.
+
 ## 0.7.110
 
 - A red post check can fail on the merge that changed it, with merges between it and the old pass.
