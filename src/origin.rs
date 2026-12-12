@@ -1220,6 +1220,10 @@ struct LagRecord {
     /// When the tail last passed (Unix seconds).
     #[serde(default)]
     checked: u64,
+    /// G1154: what the hosted remote's address answered when the tail's last pass reached no
+    /// host there, so the pass sent nothing.
+    #[serde(default)]
+    unreached: Option<String>,
 }
 
 fn unix_now() -> u64 {
@@ -1281,20 +1285,48 @@ pub fn published_lag(git: &Git, mine: &str, now: u64) -> Option<Value> {
     })
 }
 
+/// What a tail pass does with the hosted remote in its round.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach<'a> {
+    /// It sends what the hosted remote lacks.
+    Poll,
+    /// G1079: it reads what the hosted remote holds first ([`adopted::sweep`]), then sends.
+    Sweep,
+    /// G1154: a call of the round reached no host there, which answered this: it sends nothing.
+    Unreached(&'a str),
+}
+
+impl<'a> Reach<'a> {
+    /// Whether the pass only sends what the hosted remote lacks, so a quiet origin sends nothing.
+    fn polls(self) -> bool {
+        self == Reach::Poll
+    }
+
+    /// The reach of a pass in a round that reached no host there (`unreached`), or that sweeps.
+    fn of(unreached: Option<&'a str>, sweep: bool) -> Self {
+        match unreached {
+            Some(why) => Reach::Unreached(why),
+            None if sweep => Reach::Sweep,
+            None => Reach::Poll,
+        }
+    }
+}
+
 impl Tail {
     /// Sends the hosted remote each tailed ref whose value it does not hold, by compare-and-swap
     /// on the value the origin last saw it hold. In `mirror` mode `trunk` names the trunk, sent
     /// first ([`Tail::send_trunk`]). A pass whose table list is the one the last quiet pass saw
     /// has nothing to send, unless a ref left after a refusal is due again. G1079: a pass that
-    /// `sweep`s first takes what only another writer moved on the hosted remote
-    /// ([`adopted::sweep`]), whatever the table list.
+    /// sweeps ([`Reach::Sweep`]) first takes what only another writer moved on the hosted remote
+    /// ([`adopted::sweep`]), whatever the table list. G1154: a pass in a round that reached no
+    /// host there ([`Reach::Unreached`]) sends nothing and notes the trunk's lag.
     fn pass(
         &mut self,
         git: &Git,
         dir: &Path,
         url: &str,
         trunk: Option<&str>,
-        sweep: bool,
+        reach: Reach,
     ) -> Result<Tailed, String> {
         if trunk.is_none() {
             self.clear_lag(git);
@@ -1304,7 +1336,7 @@ impl Tail {
         let kept = read_state(&path);
         let now = Instant::now();
         let waited = self.refused.values().any(|due| *due <= now);
-        if !sweep && kept.is_some() && tables.is_some() && tables == self.seen && !waited {
+        if reach.polls() && kept.is_some() && tables.is_some() && tables == self.seen && !waited {
             if trunk.is_some() {
                 self.keep_lag(dir, None);
                 self.publish_lag(git);
@@ -1336,8 +1368,9 @@ impl Tail {
         let mut tailed = Tailed::default();
         // G1079: the sweep goes first, so the origin's value goes over a stray it finds this pass.
         let mut hosted_trunk = None;
-        let mut sent = if sweep {
-            adopted::sweep(
+        let mut sent = match reach {
+            Reach::Unreached(why) => Err(format!("the tail sent nothing: {why}")),
+            Reach::Sweep => adopted::sweep(
                 git,
                 url,
                 trunk,
@@ -1346,9 +1379,8 @@ impl Tail {
                 &mut state,
                 &mut tailed,
             )
-            .map(|found| hosted_trunk = found)
-        } else {
-            Ok(())
+            .map(|found| hosted_trunk = found),
+            Reach::Poll => Ok(()),
         };
         let mut due = differences(&origin, &state, &self.refused);
         if sent.is_ok()
@@ -1389,7 +1421,7 @@ impl Tail {
         }
         write_state(&path, &state)?;
         if let Some(trunk) = trunk {
-            tailed.trunk_lag_s = Some(self.note_trunk(dir, trunk, &origin, &state, read_at));
+            tailed.trunk_lag_s = Some(self.note_trunk(dir, trunk, &origin, &state, read_at, &sent));
             self.publish_lag(git);
         }
         sent?;
@@ -1604,7 +1636,8 @@ impl Tail {
     /// last pass that saw the hosted remote hold the origin's trunk read it, never when a later
     /// pass ends: a pass that waits minutes on a hosted remote that does not answer would
     /// otherwise move the start later, and the lag a reader sees would fall back while the
-    /// hosted remote still lags.
+    /// hosted remote still lags. G1154: the pass's sends (`sent`) that reached no host there are
+    /// kept as what its address answered.
     fn note_trunk(
         &mut self,
         dir: &Path,
@@ -1612,6 +1645,7 @@ impl Tail {
         origin: &BTreeMap<String, String>,
         state: &BTreeMap<String, String>,
         read_at: u64,
+        sent: &Result<(), String>,
     ) -> u64 {
         let now = unix_now();
         if !self.trunk.read {
@@ -1650,6 +1684,11 @@ impl Tail {
                 stray: self.trunk.stray.clone(),
                 refusal: self.trunk.refusal.clone(),
                 checked: 0,
+                unreached: sent
+                    .as_ref()
+                    .err()
+                    .filter(|why| crate::git::never_connected(why))
+                    .cloned(),
             }),
         );
         self.trunk
@@ -2090,7 +2129,7 @@ fn judge_lag(
         Lagging::Red("the hosted remote's trunk holds a commit the origin's trunk does not")
     } else if lag_s > red_s {
         Lagging::Red("the hosted remote's trunk lags the origin's")
-    } else if lag_s > degraded_s || checked_s > degraded_s {
+    } else if lag_s > degraded_s || checked_s > degraded_s || lag.unreached.is_some() {
         Lagging::Degraded
     } else {
         Lagging::No
@@ -2115,6 +2154,7 @@ fn lag_row(lag: &LagRecord, mine: Option<&str>, now: u64) -> (Value, u64, u64) {
         "checked_s": checked_s,
         "stray": lag.stray,
         "refusal": lag.refusal,
+        "unreached": lag.unreached,
     });
     (row, lag_s, checked_s)
 }
@@ -2211,6 +2251,27 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
     }
 }
 
+/// G1073 (BACKLOG 505 R3): every serve, in any mode, says on its hosted remote whether it applies
+/// relay requests, so the machines that cannot reach it write through it before it tails. A round
+/// that could not say it says it the next round. G1154: what the hosted remote's address answered
+/// when the call reached no host there.
+fn mark_relay(git: &Git, url: &str, relay: bool, due: &mut Due, pass: &mut Pass) -> Option<String> {
+    if due.relay_mark == Some(relay) {
+        return None;
+    }
+    match relay_mark(git, url, relay) {
+        Ok(changed) => {
+            due.relay_mark = Some(relay);
+            pass.relay_mark = changed;
+            None
+        }
+        Err(why) => {
+            crate::stderr_line!("bay origin: {why}");
+            crate::git::never_connected(&why).then_some(why)
+        }
+    }
+}
+
 /// One tick of `bay host serve`: the tail in `tail` mode, then whichever mirror is due. A
 /// pass is due again a whole interval after it started, whether it worked or not.
 fn serve_round(
@@ -2222,19 +2283,10 @@ fn serve_round(
     due: &mut Due,
     pass: &mut Pass,
 ) -> Result<(), String> {
-    // G1073 (BACKLOG 505 R3): every serve, in any mode, says on its hosted remote whether it
-    // applies relay requests, so the machines that cannot reach it write through it before it
-    // tails. A round that could not say it says it the next round.
     let relay = crate::relay::on(git);
-    if due.relay_mark != Some(relay) {
-        match relay_mark(git, &upstream.url, relay) {
-            Ok(changed) => {
-                due.relay_mark = Some(relay);
-                pass.relay_mark = changed;
-            }
-            Err(why) => crate::stderr_line!("bay origin: {why}"),
-        }
-    }
+    // G1154: once a call of the round reaches no host on the hosted remote, the round makes no
+    // other call there; each would wait the same connect timeout out.
+    let mut unreached = mark_relay(git, &upstream.url, relay, due, pass);
     if upstream.mode == Mode::Through && upstream.configured != Mode::Through {
         enter_tail(git, path, &upstream.url)?;
         upstream.mode = Mode::Tail;
@@ -2253,11 +2305,14 @@ fn serve_round(
     // G1073 (BACKLOG 505 R5): the relay's requests go before the tail, so it sends what they
     // wrote, and their answers after it. A relay that fails leaves the mirror its turn.
     let mut relaying = None;
-    if relay && elapsed(due.relay, seconds(git, POLL_KEY, 5)) {
+    if relay && unreached.is_none() && elapsed(due.relay, seconds(git, POLL_KEY, 5)) {
         due.relay = Some(now);
         match relayed::apply(git, path, &upstream.url) {
             Ok(applied) => relaying = Some(applied),
-            Err(why) => crate::stderr_line!("bay origin: {why}"),
+            Err(why) => {
+                crate::stderr_line!("bay origin: {why}");
+                unreached = crate::git::never_connected(&why).then_some(why);
+            }
         }
         // A test build stops here as a serve killed between the apply and the answers would.
         if crate::version::TEST_HOOKS
@@ -2271,13 +2326,16 @@ fn serve_round(
     // A tail that failed leaves the relay its answers: one goes only once the origin's state
     // holds what its request wrote ([`relayed::answer`]). G1079: a tail sweeps as often as a
     // serve that works through sweeps.
-    let sweep = mode != Mode::Through && elapsed(due.swept, seconds(git, SWEEP_KEY, 60));
+    let sweep = mode != Mode::Through
+        && unreached.is_none()
+        && elapsed(due.swept, seconds(git, SWEEP_KEY, 60));
     if sweep {
         due.swept = Some(now);
     }
     let tailed = (mode != Mode::Through).then(|| {
         let mirrored = (mode == Mode::Mirror).then_some(trunk.as_str());
-        tail.pass(git, path, &upstream.url, mirrored, sweep)
+        let reach = Reach::of(unreached.as_deref(), sweep);
+        tail.pass(git, path, &upstream.url, mirrored, reach)
     });
     if let Some(mut applied) = relaying {
         if let Err(why) = relayed::answer(
@@ -2295,6 +2353,9 @@ fn serve_round(
     }
     if let Some(tailed) = tailed {
         pass.tailed = Some(tailed?);
+    }
+    if let Some(why) = unreached {
+        return Err(format!("the round mirrored nothing: {why}"));
     }
     if upstream.mode == Mode::Through && elapsed(due.swept, seconds(git, SWEEP_KEY, 60)) {
         due.swept = Some(now);
@@ -2541,6 +2602,7 @@ mod tests {
             stray: stray.map(str::to_owned),
             refusal: None,
             checked: 1_000,
+            unreached: None,
         };
         let judge = |lag: Option<&LagRecord>, mine: &str, now: u64| {
             judge_lag(lag, Some(mine), now, 60, 900).1

@@ -8,6 +8,13 @@
 - The patterns match as `ls-remote` matches them, so the answer is the same.
 - An origin that hides refs from a listing is listed as before.
 - So is a remote whose URL another rewrite changes, or whose `upload-pack` the store names.
+- A call to a remote that waited 20 s or more and never reached its host is not tried again.
+- Such a call waits out the connect timeout, about 130 s, so two more tries took 6.5 minutes.
+- A call that fails sooner is still tried again, as before.
+- When a call of an origin's serve round reaches no host on the hosted remote, the round stops calling it.
+- The tail sends nothing in that round, but it still notes the trunk's lag.
+- `bay doctor` then reads the origin degraded and shows what the address answered as `unreached`.
+- So a round takes at most one connect timeout, and the lag drains soon after the hosted remote is back.
 
 ## 0.7.112
 

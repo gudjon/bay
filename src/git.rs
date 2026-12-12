@@ -372,7 +372,8 @@ fn unreached_by(routed: bool, output: &Result<Output, GitError>) -> Option<Strin
 
 /// BACKLOG 290: whether a call's answer says it reached no host ([`HOST_UNREACHED`]), so the
 /// remote took nothing.
-fn never_connected(stderr: &str) -> bool {
+#[must_use]
+pub fn never_connected(stderr: &str) -> bool {
     HOST_UNREACHED.iter().any(|words| stderr.contains(words))
 }
 
@@ -1561,21 +1562,19 @@ impl Git {
         timeout: std::time::Duration,
     ) -> Result<Vec<u8>, GitError> {
         let args_display = args.join(" ");
+        let mut began = std::time::Instant::now();
         let mut output = self.output(args, envs, input, timeout)?;
         // W10: a host may refuse a push of bay's records for a moment of its own (a hosting
         // check it could not finish), and accept the same push a second later. Such a push is
         // tried again before it is called refused; a ref another writer moved is the caller's
         // to read, so it is answered at once. G847: so is a call that reached no host. G934: and
-        // a fetch that lost its local ref update to another writer of this store.
+        // a fetch that lost its local ref update to another writer of this store. G1154: not a
+        // call that waited out a host that never answered ([`tried_again`]).
         for wait in HOST_RETRY_WAITS {
-            let raced = fetch_raced(args, &output.stderr);
-            if output.status.success()
-                || !(host_refused(args, &output.stderr)
-                    || host_unreached(args, &output.stderr)
-                    || raced)
-            {
+            if output.status.success() || !tried_again(args, &output.stderr, began.elapsed()) {
                 break;
             }
+            let raced = fetch_raced(args, &output.stderr);
             let wait = retry_wait(raced, wait);
             // BACKLOG 218: no retry this process's deadline would cut.
             if crate::deadline::bounded(wait) != Some(wait) {
@@ -1583,6 +1582,7 @@ impl Git {
             }
             note_retry(args, &output.stderr);
             std::thread::sleep(wait);
+            began = std::time::Instant::now();
             output = self.output(args, envs, input, timeout)?;
         }
         let stderr = String::from_utf8(output.stderr).map_err(|_| GitError::NotUtf8 {
@@ -3921,6 +3921,22 @@ const HOST_RETRY_WAITS: [std::time::Duration; 2] = [
 /// holds the ref only for its own ref update, so the wait for a host does not apply.
 const RACED_FETCH_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
 
+/// G1154: how long a call that reached no host may have waited for it and still be tried again.
+/// A name that did not resolve for a moment fails in seconds; an address that takes no connection
+/// waits the system's connect timeout (130 s on Linux), and two more tries made it 6.5 minutes.
+const HOST_WAITED_OUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether a failed `git <args>`, whose last try took `took`, is tried again: a push of bay's
+/// records the host refused ([`host_refused`]), a fetch that lost a ref to another writer of its
+/// store ([`fetch_raced`]), or a call that reached no host ([`host_unreached`]). G1154 (an outage
+/// drill, 2026-12-12): not a call that waited [`HOST_WAITED_OUT`] or longer and never connected.
+fn tried_again(args: &[&str], stderr: &[u8], took: std::time::Duration) -> bool {
+    let waited_out = took >= HOST_WAITED_OUT && never_connected(&String::from_utf8_lossy(stderr));
+    host_refused(args, stderr)
+        || fetch_raced(args, stderr)
+        || (host_unreached(args, stderr) && !waited_out)
+}
+
 /// The wait before a failed call is tried again: [`RACED_FETCH_WAIT`] for a fetch that lost a ref
 /// to another writer of its store, else `wait`.
 fn retry_wait(raced: bool, wait: std::time::Duration) -> std::time::Duration {
@@ -4381,7 +4397,7 @@ mod tests {
     use super::{
         Git, GitError, LISTED_NAME_BYTES, Reader, batch_missing, bound_for, fetch_raced,
         host_unreached, join_bytes, name_chunks, never_connected, plain_ref, reader, reads_only,
-        ref_read, retry_wait, run_bounded_for, tree_path, wait_polling, wait_until,
+        ref_read, retry_wait, run_bounded_for, tree_path, tried_again, wait_polling, wait_until,
     };
     use crate::result::{GIT_CALL_TIMEOUT, GIT_NETWORK_TIMEOUT};
     use std::process::{Command, Stdio};
@@ -4414,6 +4430,23 @@ mod tests {
             &["fetch", "origin"],
             b"fatal: couldn't find remote ref refs/heads/x\n"
         ));
+    }
+
+    /// G1154: a call that reached no host is tried again when it failed soon, not when it waited
+    /// the connect timeout out; a read that a host broke off is tried again however long it took.
+    #[test]
+    fn a_call_that_waited_out_a_host_that_never_answered_is_not_tried_again() {
+        let timed_out: &[u8] = b"fatal: unable to access 'https://192.0.2.1/r.git/': Failed to \
+            connect to 192.0.2.1 port 443 after 130090 ms: Connection timed out\n";
+        let reset: &[u8] = b"error: RPC failed; curl 56 Recv failure: Connection reset by peer\n";
+        let listing = ["ls-remote", "--refs", "https://192.0.2.1/r.git"];
+        let soon = std::time::Duration::from_secs(1);
+        let waited = std::time::Duration::from_secs(130);
+        assert!(tried_again(&listing, timed_out, soon));
+        assert!(!tried_again(&listing, timed_out, waited));
+        assert!(!tried_again(&["fetch", "origin"], timed_out, waited));
+        assert!(tried_again(&["fetch", "origin"], reset, waited));
+        assert!(!tried_again(&["status"], timed_out, soon));
     }
 
     /// G934: a fetch that lost its local ref update to a writer of the same store is tried
