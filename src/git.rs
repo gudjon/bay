@@ -379,6 +379,39 @@ fn unreached_by(routed: bool, output: &Result<Output, GitError>) -> Option<Strin
     }
 }
 
+/// G1160: the words that begin the reason of a read its origin did not finish ([`stalled_by`]).
+const ORIGIN_STALLED: &str = "the origin did not finish";
+
+/// G1160 (a fleet finding, 2026-12-12: on 2026-12-06 one box's ssh tunnel to its origin
+/// connected and then stalled, and 5 of its 60 reads that day ran to their 30 s bound and failed,
+/// since bay went past an origin only for a call that never connected): the reason a read that
+/// the store's origin (`routed`) did not finish within its bound goes past the origin; `None`
+/// for any other answer, and for a push, which the origin may have taken.
+fn stalled_by(routed: bool, args: &[&str], output: &Result<Output, GitError>) -> Option<String> {
+    match output {
+        Err(GitError::Timeout { args: called, secs })
+            if routed && command_of(args) != Some("push") =>
+        {
+            Some(format!("{ORIGIN_STALLED} git {called} in {secs} s"))
+        }
+        _ => None,
+    }
+}
+
+/// The line of `why` that says why the origin is down, and whether that holds for every process
+/// of the store: G1090, a name that does not resolve here; G1160, a read that stalled for its whole
+/// bound, which each process would otherwise wait out again.
+fn down_reason(why: &str) -> (&str, bool) {
+    let first = why
+        .lines()
+        .find(|line| never_connected(line) || line.starts_with(ORIGIN_STALLED))
+        .unwrap_or("");
+    (
+        first,
+        first.contains(NAME_UNRESOLVED) || first.starts_with(ORIGIN_STALLED),
+    )
+}
+
 /// BACKLOG 290: whether a call's answer says it reached no host ([`HOST_UNREACHED`]), so the
 /// remote took nothing.
 #[must_use]
@@ -1762,8 +1795,10 @@ impl Git {
         let first = began.elapsed();
         record_time(args, first);
         // BACKLOG 290: a call its origin never answered goes to the hosted remote while the
-        // origin works through it, within what is left of the process's deadline.
-        let unreached = unreached_by(routed.is_some(), &output);
+        // origin works through it, within what is left of the process's deadline. G1160: so does
+        // a read the origin took and then did not finish within its bound.
+        let stalled = stalled_by(routed.is_some(), args, &output);
+        let unreached = unreached_by(routed.is_some(), &output).or_else(|| stalled.clone());
         record_tier(args, routed.is_some(), unreached.is_none(), first);
         let past = match (&routed, &unreached) {
             (Some(route), Some(why)) => Some(self.past_origin(route, why)),
@@ -1793,7 +1828,9 @@ impl Git {
             }
             None => {}
         }
-        if let Some(common) = &learns
+        // G1160: a stall says how the route did, not how long the fetch takes, so its bound
+        // learns nothing from it.
+        if let Some(common) = learns.as_ref().filter(|_| stalled.is_none())
             && let Some(ended) = fetch_ended(&output, asked, began.elapsed())
         {
             crate::fetch_bound::learn(common, args, asked, ended);
@@ -2127,9 +2164,7 @@ impl Git {
         } else {
             Down::Hosted
         };
-        let first = why.lines().find(|line| never_connected(line)).unwrap_or("");
-        // G1090: a name that does not resolve here says so for every process of the store.
-        let shared = first.contains(NAME_UNRESOLVED);
+        let (first, shared) = down_reason(why);
         if let Some(common) = self.store_dir() {
             set_down(&common, &route.origin, Some(down), shared);
         }
@@ -4410,9 +4445,10 @@ fn wait_polling(
 #[cfg(all(test, unix))]
 mod tests {
     use super::{
-        Git, GitError, LISTED_NAME_BYTES, Reader, batch_missing, bound_for, fetch_raced,
-        host_unreached, join_bytes, name_chunks, never_connected, plain_ref, reader, reads_only,
-        ref_read, retry_wait, run_bounded_for, tree_path, tried_again, wait_polling, wait_until,
+        Git, GitError, LISTED_NAME_BYTES, Reader, batch_missing, bound_for, down_reason,
+        fetch_raced, host_unreached, join_bytes, name_chunks, never_connected, plain_ref, reader,
+        reads_only, ref_read, retry_wait, run_bounded_for, stalled_by, tree_path, tried_again,
+        wait_polling, wait_until,
     };
     use crate::result::{GIT_CALL_TIMEOUT, GIT_NETWORK_TIMEOUT};
     use std::process::{Command, Stdio};
@@ -4512,6 +4548,44 @@ mod tests {
             "client_loop: send disconnect: Broken pipe\nfatal: early EOF\n"
         ));
         assert!(!never_connected("Connection reset by peer\n"));
+    }
+
+    /// G1160: a read the origin took and did not finish within its bound goes past the origin,
+    /// and the record says so for every process of the store; a push, which the origin may have
+    /// taken, a call no origin routed, and another failure do not. A refused connection still
+    /// holds for one process only (G1090).
+    ///
+    /// The guards to mutate: in `stalled_by`, drop `routed` or the push test; in `down_reason`,
+    /// drop the `ORIGIN_STALLED` test from `shared`.
+    #[test]
+    fn a_read_the_origin_did_not_finish_goes_past_it_for_every_process() {
+        let stalled = |args: &[&str]| -> Result<std::process::Output, GitError> {
+            Err(GitError::Timeout {
+                args: args.join(" "),
+                secs: 180,
+            })
+        };
+        let fetch = ["-c", "x=1", "fetch", "origin"];
+        let why = stalled_by(true, &fetch, &stalled(&fetch)).expect("a stalled routed fetch");
+        assert_eq!(
+            why,
+            "the origin did not finish git -c x=1 fetch origin in 180 s"
+        );
+        let listing = ["ls-remote", "origin"];
+        assert!(stalled_by(true, &listing, &stalled(&listing)).is_some());
+        let push = ["push", "--atomic", "origin", "a:a"];
+        assert_eq!(stalled_by(true, &push, &stalled(&push)), None);
+        assert_eq!(stalled_by(false, &fetch, &stalled(&fetch)), None);
+        let spawn = Err(GitError::Spawn(std::io::Error::other("no git")));
+        assert_eq!(stalled_by(true, &fetch, &spawn), None);
+
+        let said = format!("warning: x\n{why}\n");
+        assert_eq!(down_reason(&said), (why.as_str(), true));
+        let refused = "ssh: connect to host origin.invalid port 22: Connection refused\n";
+        assert_eq!(down_reason(refused), (refused.trim_end(), false));
+        let unresolved =
+            "ssh: Could not resolve hostname origin.invalid: Name or service not known";
+        assert_eq!(down_reason(unresolved), (unresolved, true));
     }
 
     /// G1156: a ref write in a reftable store waits for the table list lock that another writer

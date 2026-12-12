@@ -23,6 +23,12 @@
 - A store with the files backend locks each ref by itself, as before.
 - A runner's timing line names a `git` call by its command, also when a `-c` setting comes first.
 - Such a fetch was counted as local time, under the name `-c`.
+- A read through the origin that runs out of its time now goes past the origin.
+- It runs again on the hosted remote, and the origin counts as down for 5 minutes.
+- That holds for every bay process of the store.
+- Before, only a call that never connected went past the origin.
+- A connection that opened and then stalled failed each read at its bound.
+- A push that runs out of its time is not sent again, as before.
 
 ## 0.7.112
 
