@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.107
+
+- A runner with `[runner] parallel_checks = k` now bisects a red post check k probes a round, side by side.
+- The probes split the range into k + 1 parts: 16 landings take 2 rounds with 4 slots, not 4.
+- The lowest failure and the highest pass below it narrow the range; one rerun still rules out a flake.
+- Its `bisect` report names its `rounds`, and its `bound` counts k runs a round.
+
 ## 0.7.106
 
 - `[red] never_undo = ["<check id>", …]` in `.bay/config.toml` names checks whose red no runner undoes.

@@ -34,6 +34,14 @@
 //!   and it owns the red. A pass makes that landing `flaky`, which decides nothing: the range
 //!   widens again, and no culprit is named.
 //! - At most ⌈log2(n)⌉ + 1 runs for a range of n landings.
+//! - G1004 (a load-run finding, 2026-12-01: a red batch of 16 named its culprit in 4 or 5 runs
+//!   one after the other, 179 s of the 272 s from the bad landing to its undo): a box whose
+//!   runner runs k = `[runner] parallel_checks` checks at once (`Repo::parallel_checks`) runs
+//!   a round of k probes side by side, at the landings nearest the k points that split the
+//!   others into k + 1 equal parts, each one this box never ran. The lowest failure of the round
+//!   keeps the landings up to it, and the highest pass below that failure the landings above
+//!   it; a pass above a failure of the same round decides nothing. At most ⌈log_{k+1}(n)⌉
+//!   rounds, then the rerun at the suspect. k = 1 is the bisection above, one probe a round.
 //! - G857: of the live runners that serve the check's environment, one bisects a red: the one
 //!   that runs the check on main's tip (G822). Another bisects it once that one's presence reads
 //!   stale, or no producer answered the check in the range for twice its timeout.
@@ -1422,17 +1430,28 @@ fn warm(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
     Ok((Vec::new(), pieces))
 }
 
-/// The largest number of check runs one bisect of `landings` landings makes: ⌈log2(n)⌉ probes
-/// and one rerun at the suspect.
+/// The largest number of check runs one bisect of `landings` landings makes with `slots` probes
+/// a round (G1004): its rounds, each of at most `slots` probes and never more than the landings
+/// not yet known to fail, and one rerun at the suspect. ⌈log2(n)⌉ + 1 with one slot.
 #[must_use]
-pub fn bound(landings: usize) -> usize {
-    probes(landings) + 1
+pub fn bound(landings: usize, slots: usize) -> usize {
+    let open = landings.saturating_sub(1);
+    rounds(landings, slots)
+        .saturating_mul(slots.max(1).min(open.max(1)))
+        .saturating_add(1)
 }
 
-/// ⌈log2(n)⌉: the probes that narrow `n` landings, the newest known to fail, to one.
-fn probes(landings: usize) -> usize {
-    let below = landings.saturating_sub(1);
-    usize::try_from(below.bit_width()).unwrap_or(usize::MAX)
+/// ⌈log_{k+1}(n)⌉ for k = `slots`: the rounds that narrow `n` landings, the newest known to fail,
+/// to one, when a round splits them into k + 1 parts (G1004). ⌈log2(n)⌉ with one slot.
+fn rounds(landings: usize, slots: usize) -> usize {
+    let parts = slots.max(1).saturating_add(1);
+    let mut reach = 1_usize;
+    let mut rounds = 0;
+    while reach < landings {
+        reach = reach.saturating_mul(parts);
+        rounds += 1;
+    }
+    rounds
 }
 
 /// G244d (`[runner] bisect_post`): after the queue's work, never ahead of it, the culprit of
@@ -1551,9 +1570,9 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
                 git,
                 &Writer::of(git, &keys, registry.as_ref())?,
                 (&CheckId::new(&red.check, &red.environment), &asked),
-                &suspect.landings,
+                (&suspect.landings, 1),
             )?
-            .is_none()
+            .is_empty()
         {
             // G1020: the bisect would stop at once, with no run, each pass.
             rows.push(not_run(
@@ -1783,29 +1802,69 @@ fn asked_or_ran(record: &EvidenceRecord, asked: &[String]) -> bool {
 
 /// G1020 (a fleet finding, 2026-12-02: a red post check's bisect ran one landing of twelve, the
 /// run decided nothing, and the bisect stopped; the red stood with no culprit, so no undo came,
-/// and each pass started the same bisect again, which ran nothing): the landing of `range`,
-/// oldest first, that a bisect step runs next, the newest already known to fail. It is the one
-/// nearest the midpoint of the others that this box never ran: a landing whose run here decided
-/// nothing is passed by, as `git bisect skip` passes one by, and never run again. `None` when
-/// this box ran each one.
+/// and each pass started the same bisect again, which ran nothing): the landings of `range`,
+/// oldest first, that a bisect round runs next, the newest already known to fail. With one slot
+/// it is the one nearest the midpoint of the others that this box never ran: a landing whose
+/// run here decided nothing is passed by, as `git bisect skip` passes one by, and never run
+/// again. G1004: with k = `slots`, one such landing for each of the k points that split the
+/// others into k + 1 equal parts, no landing twice. In order, oldest first; none when this box
+/// ran each one.
 fn probe(
     git: &Git,
     writer: &Writer,
     (id, asked): (&CheckId, &[String]),
-    range: &[Mark],
-) -> Result<Option<usize>, String> {
-    let midpoint = range.len().saturating_sub(1) / 2;
-    let mut order: Vec<usize> = (0..range.len().saturating_sub(1)).collect();
-    order.sort_by_key(|at| (at.abs_diff(midpoint), *at > midpoint));
-    for at in order {
-        if !writer.ran(git, &tree_of(git, &range[at].landing)?, (id, asked))? {
-            return Ok(Some(at));
+    (range, slots): (&[Mark], usize),
+) -> Result<Vec<usize>, String> {
+    let open = range.len().saturating_sub(1);
+    let parts = slots.max(1).saturating_add(1);
+    let mut ran: BTreeMap<usize, bool> = BTreeMap::new();
+    let mut picked: Vec<usize> = Vec::new();
+    for part in 1..parts {
+        let point = part.saturating_mul(open) / parts;
+        let mut order: Vec<usize> = (0..open).filter(|at| !picked.contains(at)).collect();
+        order.sort_by_key(|at| (at.abs_diff(point), *at > point));
+        for at in order {
+            let done = match ran.get(&at) {
+                Some(done) => *done,
+                None => {
+                    let done = writer.ran(git, &tree_of(git, &range[at].landing)?, (id, asked))?;
+                    ran.insert(at, done);
+                    done
+                }
+            };
+            if !done {
+                picked.push(at);
+                break;
+            }
         }
     }
-    Ok(None)
+    picked.sort_unstable();
+    Ok(picked)
+}
+
+/// G1004: `run` on each of `marks`, side by side, one thread each; their answers in `marks`'
+/// order. A run's evidence is written and pushed under `evidence::writing`, so runs on
+/// different landings never write over each other's note. One mark runs on this thread.
+fn side_by_side<T: Send>(marks: &[Mark], run: &(impl Fn(&Mark) -> T + Sync)) -> Vec<T> {
+    if marks.len() < 2 {
+        return marks.iter().map(run).collect();
+    }
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = marks
+            .iter()
+            .map(|mark| scope.spawn(move || run(mark)))
+            .collect();
+        runs.into_iter()
+            .map(|handle| match handle.join() {
+                Ok(answer) => answer,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
+    })
 }
 
 /// Bisects `red` over `suspect`'s landings, oldest first, the newest known to fail.
+#[allow(clippy::too_many_lines)]
 fn bisect(
     repo: &Repo,
     keys: &Keys,
@@ -1865,28 +1924,56 @@ fn bisect(
         )
     };
     let mut range: Vec<Mark> = suspect.landings.clone();
-    let bound = bound(range.len());
-    let probes = probes(range.len());
+    // G1004: as many probes a round as this box's runner runs checks at once.
+    let slots = repo.parallel_checks().max(1);
+    let bound = bound(range.len(), slots);
+    let rounds = rounds(range.len(), slots);
     let mut tested: Vec<Value> = Vec::new();
+    let mut round = 0;
     let mut stopped = None;
-    while range.len() > 1 && tested.len() < probes {
-        // The newest landing of the range already failed: the one nearest the midpoint of the
-        // others that this box never ran.
-        let Some(at) = probe(git, writer, (&id, &asked), &range)? else {
+    while range.len() > 1 && round < rounds {
+        round += 1;
+        // The newest landing of the range already failed: the ones nearest the points that
+        // split the others into `slots` + 1 parts that this box never ran.
+        let ats = probe(git, writer, (&id, &asked), (&range, slots))?;
+        if ats.is_empty() {
             stopped = Some("undecided");
             break;
-        };
-        let mark = range[at].clone();
-        let verdict = match run(&mark)? {
-            Ok(answer) => answer.verdict,
-            Err(why) => return Ok(not_run(red, &why, &tested)),
-        };
-        tested.push(tested_json(&mark, verdict));
-        match verdict {
-            Verdict::ProductFailure => range.truncate(at + 1),
-            Verdict::Pass => range = range.split_off(at + 1),
-            // G1020: no verdict. Its record passes it by from now on.
-            Verdict::InfraFailure | Verdict::Unknown => {}
+        }
+        let marks: Vec<Mark> = ats.iter().map(|at| range[*at].clone()).collect();
+        let mut failed = None;
+        let mut passed = None;
+        let mut not_ran = None;
+        for ((at, mark), answer) in ats.iter().zip(&marks).zip(side_by_side(&marks, &run)) {
+            let verdict = match answer? {
+                Ok(answer) => answer.verdict,
+                Err(why) => {
+                    if not_ran.is_none() {
+                        not_ran = Some(why);
+                    }
+                    continue;
+                }
+            };
+            tested.push(tested_json(mark, verdict));
+            match verdict {
+                Verdict::ProductFailure if failed.is_none() => failed = Some(*at),
+                Verdict::Pass if failed.is_none() => passed = Some(*at),
+                // A failure above the lowest, and a pass above it, decide nothing. G1020: no
+                // verdict decides nothing either, and its record passes it by from now on.
+                Verdict::ProductFailure
+                | Verdict::Pass
+                | Verdict::InfraFailure
+                | Verdict::Unknown => {}
+            }
+        }
+        if let Some(why) = not_ran {
+            return Ok(not_run(red, &why, &tested));
+        }
+        if let Some(at) = failed {
+            range.truncate(at + 1);
+        }
+        if let Some(at) = passed {
+            range = range.split_off(at + 1);
         }
     }
     let outcome = match stopped {
@@ -1915,6 +2002,7 @@ fn bisect(
         "culprit": culprit,
         "tested": tested,
         "runs": tested.len(),
+        "rounds": round,
         "bound": bound,
     }))
 }
@@ -2678,7 +2766,39 @@ mod tests {
     #[test]
     fn the_bound_is_log2_of_the_range_and_one_rerun() {
         for (landings, runs) in [(2, 2), (3, 3), (4, 3), (5, 4), (8, 4), (9, 5)] {
-            assert_eq!(bound(landings), runs, "{landings} landings");
+            assert_eq!(bound(landings, 1), runs, "{landings} landings");
         }
+    }
+
+    /// G1004: with k probes a round, ⌈log_{k+1}(n)⌉ rounds of at most k runs, never more runs a
+    /// round than the landings not yet known to fail, and one rerun.
+    #[test]
+    fn with_k_probes_a_round_the_rounds_are_log_k_plus_1_of_the_range() {
+        for (landings, slots, rounds_of) in [
+            (1, 4, 0),
+            (2, 4, 1),
+            (5, 4, 1),
+            (6, 4, 2),
+            (16, 4, 2),
+            (25, 4, 2),
+            (26, 4, 3),
+            (16, 3, 2),
+            (17, 3, 3),
+            (16, 1, 4),
+            (16, 0, 4),
+        ] {
+            assert_eq!(
+                rounds(landings, slots),
+                rounds_of,
+                "{landings} landings, {slots} slots"
+            );
+        }
+        assert_eq!(bound(2, 4), 2, "one landing to probe, one rerun");
+        assert_eq!(
+            bound(4, 4),
+            4,
+            "three landings to probe in one round, one rerun"
+        );
+        assert_eq!(bound(16, 4), 9, "two rounds of four, one rerun");
     }
 }
