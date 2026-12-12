@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.112
+
+- An idle runner pass ends for good a change main holds whose record still names an operation that waits.
+- Such a record came from an older bay's reopen, or from a runner that wrote over a landing it had not seen.
+- The operation main published reads `published`, another of a revision main holds `no_effect`, any other `failed`.
+- So readers no longer list it as waiting, and retention can cut its refs. A record main lacks is left to its actor.
+
 ## 0.7.111
 
 - A mirroring origin's trunk lag now starts at the last pass that saw the hosted remote hold the trunk.

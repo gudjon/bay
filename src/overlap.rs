@@ -109,6 +109,18 @@ pub(crate) fn refused_as_merged(record: &ChangeRecord) -> bool {
         == Some(crate::result::Reason::ChangeAlreadyLanded.code())
 }
 
+/// G1151 (a queue read, 2026-12-12): whether `record` has ended ([`ChangeRecord::ended`]) and
+/// still names an operation that is not terminal, which no visit runs and no retention cut takes:
+/// a revision an older bay requested beside a published one, or a landed operation that a later
+/// write, of a runner that had not seen the landing, put back on the line. A runner's idle pass
+/// ends such a change for good ([`crate::publish::end_left`]).
+pub(crate) fn left_waiting(record: &ChangeRecord) -> bool {
+    !record.retention_cut
+        && record.ended()
+        && (record.state.is_live() || record.state == ChangeState::Landed)
+        && record.operations.iter().any(|op| !op.state.is_terminal())
+}
+
 /// The landed markers this repository holds: change id to the publication the marker names.
 fn landed(repo: &Repo) -> Result<HashMap<String, String>, String> {
     Ok(repo

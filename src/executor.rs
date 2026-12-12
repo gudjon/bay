@@ -1332,6 +1332,29 @@ fn pass(
             }
         }
     }
+    // G1151: and ends for good, at most [`ENDS_A_PASS`] of them, a change that ended but still
+    // names an operation that waits, which no visit runs and no retention cut takes.
+    let left = chains
+        .iter()
+        .filter(|held| {
+            idle && crate::overlap::left_waiting(&held.record)
+                && !publish::left_unfound(&held.id, &held.head)
+        })
+        .take(ENDS_A_PASS);
+    for held in left {
+        if began.elapsed() >= bound {
+            break;
+        }
+        match publish::end_left(repo, &held.id) {
+            Ok(Some(publication)) => {
+                ran.push(json!({"change": held.id, "ended_left": publication}));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                ran.push(json!({"change": held.id, "ended_left": null, "error": error}));
+            }
+        }
+    }
     advanced.extend(advance(repo));
     ran.append(&mut arrivals.rows);
     notes.append(&mut arrivals.notes);

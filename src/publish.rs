@@ -13348,6 +13348,110 @@ pub fn end_merged(repo: &Repo, id: &str) -> Result<Option<String>, String> {
     Ok(Some(publication.commit))
 }
 
+/// G1151 (a queue read, 2026-12-12: five changes main held still named an operation queued or
+/// submitted, for 19 to 33 days: three `ready` beside a published operation, an older bay's
+/// reopen, and two `landed` whose landed operation a later write, of a runner that had not seen
+/// the landing, put back on the line; each reader listed them as waiting, and no retention cut
+/// took their refs): a change that has ended but still names an operation that is not terminal
+/// ([`crate::overlap::left_waiting`]) ends for good once its record has stood for
+/// [`REOPEN_AFTER_S`], so a landing under way is never one, and a scan of main finds its
+/// publication. The state is `landed`; the operation whose last attempt main published is
+/// published, when none is; another operation of a revision main holds has no effect; any other
+/// is refused as already merged, as a visit would refuse it, and finally, as nothing runs on an
+/// ended change. The record is signed by an executor key, as [`end_merged`]'s is. The answer
+/// names the publication; `None`: no such change at the remote, a record too new, or main holds
+/// no publication of it, and then this process scans it again only once its chain moves
+/// ([`left_unfound`]).
+///
+/// # Errors
+///
+/// Main cannot be scanned, or the record cannot be signed, saved or pushed.
+pub fn end_left(repo: &Repo, id: &str) -> Result<Option<String>, String> {
+    let step = Step::new("landed");
+    let mut ctx = Ctx::load(repo, &step, id)?;
+    if ctx.refetch().is_err()
+        || !crate::overlap::left_waiting(&ctx.record)
+        || left_unfound(id, &ctx.head)
+    {
+        return Ok(None);
+    }
+    let now = crate::live::unix_now();
+    match recorded_at(&repo.git, &ctx.head) {
+        Some(at) if now.saturating_sub(at) >= REOPEN_AFTER_S => {}
+        _ => return Ok(None),
+    }
+    let Ok(trunk) = ctx.fetch_trunk()? else {
+        return Ok(None);
+    };
+    let found = scan(&repo.git, &ctx.record.base_first, &trunk, id)?.publications;
+    let Some(first) = found.first() else {
+        UNFOUND
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert((id.to_owned(), ctx.head.clone()));
+        return Ok(None);
+    };
+    let Some(draft) = ctx.record.operations.last().map(|op| op.revision.clone()) else {
+        return Ok(None);
+    };
+    let mut link = first.commit.clone();
+    let mut published = ctx
+        .record
+        .operations
+        .iter()
+        .any(|op| op.state == OpState::Published);
+    for op in &mut ctx.record.operations {
+        if op.state.is_terminal() {
+            continue;
+        }
+        let landed = op.attempts.last().and_then(|attempt| {
+            found
+                .iter()
+                .find(|found| found.commit == attempt.commit && found.revision == op.revision)
+        });
+        if let Some(publication) = landed.filter(|_| !published) {
+            op.state = OpState::Published;
+            op.outcome = None;
+            link.clone_from(&publication.commit);
+            published = true;
+        } else if found.iter().any(|found| found.revision == op.revision) {
+            op.state = OpState::NoEffect;
+            op.outcome = Some(NO_EFFECT.to_owned());
+        } else {
+            op.state = OpState::Failed;
+            op.outcome = Some(Reason::ChangeAlreadyLanded.code().to_owned());
+        }
+    }
+    ctx.record.state = ChangeState::Landed;
+    repo.fetch_registry();
+    ctx.registry = Registry::current(&repo.git)?;
+    let executor = ctx.executor_signer()?;
+    ctx.chain.sign_with(executor);
+    ctx.save(
+        &draft,
+        Some(&link),
+        &format!("ended {id}: main holds it, and none of its operations waits"),
+    )?;
+    if !ctx.push_chain() {
+        return Err(format!("the end of {id} could not be pushed"));
+    }
+    Ok(Some(link))
+}
+
+/// G1151: the changes, each at its chain head, whose scan by [`end_left`] found no publication on
+/// main. Only its actor's land ends such a change (G931), and that moves its chain.
+static UNFOUND: std::sync::Mutex<BTreeSet<(String, String)>> =
+    std::sync::Mutex::new(BTreeSet::new());
+
+/// G1151: whether [`end_left`] found no publication of `id` at chain head `head` in this process.
+#[must_use]
+pub fn left_unfound(id: &str, head: &str) -> bool {
+    UNFOUND
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(&(id.to_owned(), head.to_owned()))
+}
+
 /// G931: how long a landing's record stands on its chain, unmarked and with main lacking its
 /// commit, before its change opens again. A landing push under way (a batch's re-push included)
 /// ends in seconds; its record is never reopened under it.
