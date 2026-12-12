@@ -4821,10 +4821,7 @@ fn publish_batch_push(
     args.extend(leases.iter().map(String::as_str));
     args.push(repo.remote());
     args.extend(refspecs.iter().map(String::as_str));
-    repo.git
-        .run(&args)
-        .map(|_| ())
-        .map_err(|error| error.message())
+    land_push(repo, &args)
 }
 
 /// Batching (`crate::throughput`): notes on the queued operation `op_id` of change `id` that
@@ -13210,8 +13207,15 @@ fn publish_push(
         args.push(landed_intent);
     }
     args.extend(riding.specs.iter().map(String::as_str));
-    // G1152: a landing to an origin on this machine moves its refs there in place.
-    match crate::inplace::land(repo, &args) {
+    land_push(repo, &args)
+}
+
+/// Step 6's push `args`, of one change ([`publish_push`]) or of a batch
+/// ([`publish_batch_push`]). G1152: a landing to an origin on this machine moves its refs there
+/// in place. G1162 (a fleet reading, 2026-12-12: of 12 landings by the runners on an origin's
+/// machine, the one batch pushed): a batch's landing too.
+fn land_push(repo: &Repo, args: &[&str]) -> Result<(), String> {
+    match crate::inplace::land(repo, args) {
         crate::inplace::Moved::InPlace => return Ok(()),
         crate::inplace::Moved::Refused(why) => return Err(why),
         crate::inplace::Moved::Push(Some(why)) => {
@@ -13220,7 +13224,7 @@ fn publish_push(
         crate::inplace::Moved::Push(None) => {}
     }
     repo.git
-        .run(&args)
+        .run(args)
         .map(|_| ())
         .map_err(|error| error.message())
 }

@@ -29,7 +29,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::{fleet, serve_once, value};
+use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::{
+    fleet_with, serve_once, value,
+};
 use crate::g1099_a_mirroring_origin_takes_in_a_trunk_another_writer_moved::commit_writing;
 use crate::support;
 
@@ -41,7 +43,16 @@ const LAG: &str = "refs/bay/origin/lag";
 
 /// A fleet whose origin mirrors: (hosted, origin, repository).
 pub fn mirroring(test_box: &TestBox) -> (PathBuf, PathBuf, PathBuf) {
-    let (hosted, origin, repo) = fleet(test_box);
+    mirroring_with(test_box, "", None)
+}
+
+/// [`mirroring`] on [`fleet_with`] `config` and `policy`.
+pub fn mirroring_with(
+    test_box: &TestBox,
+    config: &str,
+    policy: Option<&str>,
+) -> (PathBuf, PathBuf, PathBuf) {
+    let (hosted, origin, repo) = fleet_with(test_box, config, policy);
     test_box.git_bare(&origin, &["config", "bay.upstreamMode", "mirror"]);
     let served = serve_once(test_box, &origin);
     assert_eq!(served["detail"]["mode"], "mirror", "{served}");

@@ -40,6 +40,16 @@ pub fn serve_once(test_box: &TestBox, origin: &Path) -> serde_json::Value {
 /// A hosted remote with a checked trunk, its origin holding what it holds, and a repository whose
 /// config sends bay's traffic to the origin: (hosted, origin, repository).
 pub fn fleet(test_box: &TestBox) -> (PathBuf, PathBuf, PathBuf) {
+    fleet_with(test_box, "", None)
+}
+
+/// [`fleet`], with `config` after the `[origin]` table of the trunk's `.bay/config.toml`, and
+/// `policy` as its `.bay/policy.toml` when given.
+pub fn fleet_with(
+    test_box: &TestBox,
+    config: &str,
+    policy: Option<&str>,
+) -> (PathBuf, PathBuf, PathBuf) {
     let hosted = test_box.bare_any("hosted.git");
     let origin = test_box.path().join("origin.git");
     let (object_format, _) = formats();
@@ -58,9 +68,13 @@ pub fn fleet(test_box: &TestBox) -> (PathBuf, PathBuf, PathBuf) {
     let repo = test_box.repo_without_remote_any("repo");
     test_box.add_origin(&repo, &hosted);
     let mut files = check_files("true", &passing_result(1), 1, 60);
+    if let Some(policy) = policy {
+        files.retain(|(path, _)| path != ".bay/policy.toml");
+        files.push((".bay/policy.toml".to_owned(), policy.to_owned()));
+    }
     files.push((
         ".bay/config.toml".to_owned(),
-        format!("[origin]\nurl = \"{}\"\n", origin.display()),
+        format!("[origin]\nurl = \"{}\"\n{config}", origin.display()),
     ));
     let trunk = test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
     let served = serve_once(test_box, &origin);

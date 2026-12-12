@@ -11,18 +11,23 @@
 //! than bay's own hooks run by the same program (here, a hook of another program) takes the push
 //! as before, and its reflog says `push`.
 //!
-//! The guards to mutate: `publish_push` in `src/publish.rs` asks `inplace::land` first (leave
-//! it out, and the first test reads `push`); `hooks` in `src/inplace.rs` refuses a hook bay did
-//! not write (accept it, and the second test reads `bay: landed in place`).
+//! G1162 (a fleet reading, 2026-12-12: of 12 landings by the runners on an origin's machine, the
+//! one batch pushed): a batch's landing moves its refs in place too.
+//!
+//! The guards to mutate: `land_push` in `src/publish.rs` asks `inplace::land` first (leave it
+//! out, and the first and third tests read `push`); `publish_batch_push` lands by `land_push`
+//! (run its push itself, and the third test reads `push`); `hooks` in `src/inplace.rs` refuses
+//! a hook bay did not write (accept it, and the second test reads `bay: landed in place`).
 
 #![cfg(target_os = "linux")]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::{serve_once, value};
-use crate::g1003_a_landing_never_waits_on_the_hosted_remote::mirroring;
+use crate::g1003_a_landing_never_waits_on_the_hosted_remote::{mirroring, mirroring_with};
 use crate::support;
 
+use support::queued::ran_for;
 use support::{TestBox, result_json};
 
 const MAIN: &str = "refs/heads/main";
@@ -84,4 +89,66 @@ fn an_origin_with_a_hook_bay_did_not_write_takes_the_landing_as_a_push() {
     let landed = land(&test_box, &repo, "other");
     assert_eq!(value(&test_box, &origin, MAIN), Some(landed));
     assert_eq!(moved_by(&test_box, &origin), "push");
+}
+
+/// G1162: the trunk's config after its `[origin]` table: a head batches the line behind it.
+const BATCHING: &str =
+    "\n[policy]\nevidence_reuse = \"exact-inputs\"\n\n[runner]\nbatch = { max = 8 }\n";
+
+/// G1162: the trunk's check, whose unsigned evidence a batch may reuse.
+const REUSING: &str = "revision = 1\n\n[policy]\nreuse_unsigned = true\n\n[[check]]\nid = \"tests\"\nenvironment = \"local\"\ncommand = \"scripts/bay-check\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\ntimeout_s = 60\n";
+
+/// Starts change `name` on `src/` in `repo`, adds `src/{name}.rs` and submits it for a runner,
+/// in the line: its change id.
+fn queued(test_box: &TestBox, repo: &Path, name: &str) -> String {
+    let started = test_box.bay_ok(repo, &["start", name, "--paths", "src/"]);
+    let id = started["change"].as_str().unwrap().to_owned();
+    let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());
+    std::fs::write(
+        view.join(format!("src/{name}.rs")),
+        format!("fn {name}() {{}}\n"),
+    )
+    .unwrap();
+    let (code, submitted) = result_json(
+        test_box
+            .bay(&view)
+            .env("BAY_TEST_LEAVE_TO_RUNNER", "1")
+            .arg("merge"),
+    );
+    assert_eq!(code, 0, "{submitted}");
+    let handle = bay::repo::Repo::open(repo).unwrap();
+    bay::queue::join(&handle, None, &format!("{id}.1"), &id).unwrap();
+    id
+}
+
+#[test]
+fn a_batch_to_a_mirroring_origin_on_its_machine_moves_the_refs_in_place() {
+    let test_box = TestBox::new();
+    let (hosted, origin, repo) = mirroring_with(&test_box, BATCHING, Some(REUSING));
+    // GIVEN two changes in the line, and a runner whose config sends its traffic to the origin
+    let ids = [
+        queued(&test_box, &repo, "one"),
+        queued(&test_box, &repo, "two"),
+    ];
+    let runner = test_box.clone_of(&hosted, "exec-a");
+    test_box.git_ok(&runner, &["config", "bay.runnerName", "exec-a"]);
+    test_box.git_ok(&runner, &["config", "bay.producerName", "exec-a-checks"]);
+
+    // WHEN the runner takes the head
+    let pass = test_box.bay_ok(&runner, &["runner", "run", "--once"]);
+
+    // THEN both land in one batch, and the origin's trunk moved in place
+    for id in &ids {
+        assert_eq!(ran_for(&pass, id)["decision"], "merged", "{pass}");
+    }
+    assert_eq!(
+        ran_for(&pass, &ids[0])["detail"]["batch"]["size"],
+        2,
+        "{pass}"
+    );
+    assert_eq!(
+        test_box.trunk_change_ids(&origin),
+        vec![ids[1].clone(), ids[0].clone()]
+    );
+    assert_eq!(moved_by(&test_box, &origin), "bay: landed in place");
 }

@@ -7,6 +7,8 @@
 - Such a call failed with `Unable to read current working directory`.
 - So `bay merge --wait`, run in its change's view, read `failed` for a change that had merged.
 - That happened when another agent's `bay start` freed the view while the merge still waited in it.
+- A batch that lands on an origin on the runner's machine now moves its refs there in place.
+- Before, only a single change's landing moved in place, and every batch pushed.
 
 ## 0.7.113
 
