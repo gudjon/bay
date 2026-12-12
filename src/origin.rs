@@ -2640,7 +2640,14 @@ mod tests {
             [("refs/heads/main".to_owned(), "bbbb".to_owned())].into();
         let state: BTreeMap<String, String> =
             [("refs/heads/main".to_owned(), "aaaa".to_owned())].into();
-        let lag = tail.note_trunk(dir.path(), "refs/heads/main", &origin, &state, unix_now());
+        let lag = tail.note_trunk(
+            dir.path(),
+            "refs/heads/main",
+            &origin,
+            &state,
+            unix_now(),
+            &Ok(()),
+        );
         assert_eq!(lag, 0, "it began to lag now");
         let record = read_lag(dir.path()).unwrap();
         assert_eq!(record.origin.as_deref(), Some("bbbb"));
@@ -2649,13 +2656,27 @@ mod tests {
         assert!(record.checked > 0);
         // A serve that starts again keeps the lag's start.
         let mut again = Tail::default();
-        again.note_trunk(dir.path(), "refs/heads/main", &origin, &state, unix_now());
+        again.note_trunk(
+            dir.path(),
+            "refs/heads/main",
+            &origin,
+            &state,
+            unix_now(),
+            &Ok(()),
+        );
         assert_eq!(
             read_lag(dir.path()).unwrap().behind_since,
             record.behind_since
         );
         // The hosted remote took it.
-        again.note_trunk(dir.path(), "refs/heads/main", &origin, &origin, unix_now());
+        again.note_trunk(
+            dir.path(),
+            "refs/heads/main",
+            &origin,
+            &origin,
+            unix_now(),
+            &Ok(()),
+        );
         assert_eq!(read_lag(dir.path()).unwrap().behind_since, None);
     }
 
@@ -2677,6 +2698,7 @@ mod tests {
             &main("aaaa"),
             &main("aaaa"),
             now - 1_000,
+            &Ok(()),
         );
         assert_eq!(read_lag(dir.path()).unwrap().behind_since, None);
         // A landing; the next pass read the trunk 600 s ago and could not send it.
@@ -2686,6 +2708,7 @@ mod tests {
             &main("bbbb"),
             &main("aaaa"),
             now - 600,
+            &Ok(()),
         );
         assert!(lag >= 1_000, "the lag starts at the last hold: {lag}");
         assert_eq!(
@@ -2699,6 +2722,7 @@ mod tests {
             &main("cccc"),
             &main("aaaa"),
             now - 10,
+            &Ok(()),
         );
         let record = read_lag(dir.path()).unwrap();
         assert_eq!(record.behind_since, Some(now - 1_000));
@@ -2715,6 +2739,7 @@ mod tests {
             &main("cccc"),
             &main("aaaa"),
             now - 5,
+            &Ok(()),
         );
         assert_eq!(
             read_lag(dir.path()).unwrap().behind_since,
@@ -2726,6 +2751,7 @@ mod tests {
             &main("cccc"),
             &main("cccc"),
             now - 4,
+            &Ok(()),
         );
         assert_eq!(read_lag(dir.path()).unwrap().behind_since, None);
         again.note_trunk(
@@ -2734,6 +2760,7 @@ mod tests {
             &main("dddd"),
             &main("cccc"),
             now - 2,
+            &Ok(()),
         );
         assert_eq!(read_lag(dir.path()).unwrap().behind_since, Some(now - 4));
         // A serve that starts again on a record that held the trunk starts a lag no later than
@@ -2744,6 +2771,7 @@ mod tests {
             &main("dddd"),
             &main("dddd"),
             now - 1,
+            &Ok(()),
         );
         let mut third = Tail::default();
         third.note_trunk(
@@ -2752,6 +2780,7 @@ mod tests {
             &main("eeee"),
             &main("dddd"),
             now,
+            &Ok(()),
         );
         let since = read_lag(dir.path()).unwrap().behind_since;
         assert!(since.is_some_and(|since| since <= now), "{since:?}");
