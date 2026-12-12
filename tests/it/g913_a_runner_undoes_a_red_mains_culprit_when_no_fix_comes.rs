@@ -248,14 +248,18 @@ fn a_culprit_is_not_undone_before_the_wait_has_passed() {
 
 #[test]
 fn a_culprit_whose_fix_is_in_line_is_not_undone() {
-    // GIVEN a wait of one second, so the pass that names the culprit leaves the red work to the
-    // next pass (G1005), which tells the culprit it broke the check; and the wait has passed.
-    let trunk = trunk(Some(1));
+    // GIVEN a wait, so the pass that names the culprit leaves the red work to the next pass
+    // (G1005), which tells the culprit it broke the check; and the wait has passed. The wait is
+    // counted in whole seconds from the tell's `at`, so a wait of s seconds may end s - 1 seconds
+    // after the tell: with 1, the pass that told could find the undo due and open it before the
+    // fix is in line (a DEV run on a loaded box, 2026-12-12). With 3, it ends 2 seconds or more
+    // after the tell, and the sleep outlasts it.
+    let trunk = trunk(Some(3));
     let landings = trunk.red_over_four();
     let culprit = landings[3].0.as_str();
     trunk.executor_pass().expect("the executor bisects");
     trunk.executor_pass();
-    std::thread::sleep(std::time::Duration::from_millis(1500));
+    std::thread::sleep(std::time::Duration::from_millis(3500));
 
     // AND a fix of the culprit, in line and not merged, when the undo is due.
     let started = trunk.test_box.bay_ok(
