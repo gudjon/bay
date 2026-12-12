@@ -370,9 +370,9 @@ that hangs or fails lets the call through within its deadline. [Agents and hooks
   On a machine with no check sandbox, no check runs unless the machine's owner sets
   `git config --global bay.runnerSandbox none`.
 - **Programs a repository names.** A repository's `.bay/config.toml` can name plugins (hold, notify, wake,
-  prune, runtime, assets) and an executor command; these run outside the check sandbox. A machine that must
-  run none sets `git config --global bay.repoPrograms none`: the hold plugin then holds main, and the
-  others start nothing. `bay doctor` names the choice.
+  prune, runtime, assets) and a runner command (`[runner] command`); these run outside the check sandbox.
+  A machine that must run none sets `git config --global bay.repoPrograms none`: the hold plugin then holds
+  main, and the others start nothing. `bay doctor` names the choice.
 - **Signed releases.** `install.sh` and `bay update` refuse a release whose `SHA256SUMS` does not
   verify against a bay release key. While bay is 0.x, a build key signs each release.
   [Verify a release yourself](SECURITY.md#verify-a-release-yourself).
