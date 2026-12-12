@@ -41,6 +41,12 @@
 //!   newest merge between them that changed the check, as at the one that added it (G584): that
 //!   merge owns the red ([`Suspect::changed`]), and the run of no change on it (BACKLOG 348)
 //!   judges it with the new check.
+//! - G1147 (BACKLOG 402, a fleet finding, 2026-12-12: a merge changed every check's adapter, the
+//!   new check failed on it, and the red called itself the check's own, while the merge that
+//!   broke the code sat below it): when the new check failed on the merge that changed it and
+//!   merges lie between it and the pass of the old check, a run of the old check on its tree
+//!   decides ([`Suspect::old_unrun`]). A failure there is a failure of the check that passed
+//!   below, so the range is the merges that check judged, and a culprit among them owns the red.
 //! - G627 (fleet findings, 2026-11-02: a canary merge and a card merge were each named the
 //!   culprit of a flaky test's failure): with a footprint, the check reads only its read set.
 //!   When the same check judged the pass and the first failure right above it, and the read set
@@ -264,6 +270,17 @@ pub struct Suspect {
     /// of nothing on it, under its own policy (`crate::bisect`), so no merge since caused the
     /// failure: the red is the check's own, and no culprit is named.
     pub base_failed: Option<Mark>,
+    /// G1147 (BACKLOG 402, a fleet finding, 2026-12-12: a merge changed every check's adapter, a
+    /// Go check failed above it, a run of the new check on it failed as well, and the red called
+    /// itself the check's own, while the merge that broke the Go code sat below it): with
+    /// `changed` and `base_failed`, the merge that changed the check, when merges lie between it
+    /// and the pass of the old check and no run of the old check on its tree decides (its post
+    /// run did not run the check, say). A run of the old check there (`crate::bisect`, a bisect
+    /// step: its first parent's policy, its own tree) does: a failure there is a failure of the
+    /// check that passed below, so the range moves below the change to the merges that check
+    /// judged, and the bisect names the cause among them; a pass there leaves the red with the
+    /// change.
+    pub old_unrun: Option<Mark>,
     /// G1014: the producers of the pass and of the first failure right above it, when they share
     /// none: two machines answered two trees, so the first failure is not proven the culprit.
     pub apart: Option<Apart>,
@@ -354,6 +371,7 @@ impl Suspect {
             "judged_old": self.judged_old.as_ref().map(Mark::to_json),
             "same_read": self.same_read.as_ref().map(Mark::to_json),
             "base_failed": self.base_failed.as_ref().map(Mark::to_json),
+            "old_check_unrun": self.old_unrun.as_ref().map(Mark::to_json),
             "apart": self.apart.as_ref().map(|apart| json!({
                 "passed_by": apart.passed_by,
                 "failed_by": apart.failed_by,
@@ -565,7 +583,13 @@ impl Red {
                 suspect.newest_failed.named()
             )
         };
-        let cause = match (&suspect.passed, &suspect.added, &suspect.base_failed) {
+        let cause = Self::cause(suspect);
+        format!("{check}: {seen}, which is where it failed, not a proven cause; {cause}.")
+    }
+
+    /// What the evidence of [`Self::seen`]'s red says of its cause, when it pins no culprit.
+    fn cause(suspect: &Suspect) -> String {
+        match (&suspect.passed, &suspect.added, &suspect.base_failed) {
             (Some(passed), _, _) => format!(
                 "the cause is one of the {} merges after its last pass{} at {}, on its paths or \
                  not",
@@ -577,6 +601,15 @@ impl Red {
                     .unwrap_or_default(),
                 passed.named()
             ),
+            (None, Some(added), Some(_)) if suspect.changed && suspect.old_unrun.is_some() => {
+                format!(
+                    "{} changed the check, and the pass below it ran the old check; a run of the \
+                     new check there failed as well, and the old check has not run there: a \
+                     runner with bisect_post runs it there, and a failure there moves the cause \
+                     to the merges below it, while a pass makes the red the check's own",
+                    added.named()
+                )
+            }
             (None, Some(added), Some(_)) if suspect.changed => format!(
                 "{} changed the check, and the pass below it ran the old check; a run of the new \
                  check there failed as well, so the red is the check's own, not a merge's: fix \
@@ -609,8 +642,7 @@ impl Red {
                 "no merge of the newest {} on main passed it, so bay cannot narrow the cause",
                 suspect.searched.unwrap_or_default()
             ),
-        };
-        format!("{check}: {seen}, which is where it failed, not a proven cause; {cause}.")
+        }
     }
 
     /// The landing the evidence pins as the one that broke the check, when it pins one.
@@ -2155,6 +2187,8 @@ impl<'a> Answers<'a> {
         let mut older = at + 1;
         let mut base_failed = None;
         let mut changed = false;
+        // G1147: merges lie between the change of the check and the pass of the old check.
+        let mut between = false;
         loop {
             while older < self.line.landings.len() || self.past()? {
                 // Landings are first-parent commits of main, newest first: `older` sits at depth
@@ -2191,6 +2225,7 @@ impl<'a> Answers<'a> {
                 passed_units = None;
                 added = Some(change);
                 changed = true;
+                between = pass > change + 1;
             }
             // BACKLOG 348: with no pass, the range's base answers as a run of no change on it: the
             // landing that added the check, or the oldest landing read.
@@ -2210,6 +2245,12 @@ impl<'a> Answers<'a> {
             }
             break;
         }
+        // G1147: the new check failed on the merge that changed it; a run of the old check there,
+        // where none decides yet, tells a cause below it from the change.
+        let old_unrun = match (changed && between, added, base_failed) {
+            (true, Some(change), Some(_)) if self.decides(change, post)?.is_none() => Some(change),
+            _ => None,
+        };
         let end = passed
             .map(|(older, _)| older)
             .or(added.map(|added| added + 1))
@@ -2261,6 +2302,7 @@ impl<'a> Answers<'a> {
                 judged_old: judged_old.then(|| Mark::of(&landings[first])),
                 same_read: same_read.then(|| Mark::of(&landings[first])),
                 base_failed: base_failed.map(|base| Mark::of(&landings[base])),
+                old_unrun: old_unrun.map(|change| Mark::of(&landings[change])),
                 apart,
             },
             owner,

@@ -42,6 +42,13 @@
 //!   keeps the landings up to it, and the highest pass below that failure the landings above
 //!   it; a pass above a failure of the same round decides nothing. At most ⌈log_{k+1}(n)⌉
 //!   rounds, then the rerun at the suspect. k = 1 is the bisection above, one probe a round.
+//! - G1147 (BACKLOG 402, a fleet finding, 2026-12-12: a merge changed every check's adapter, the
+//!   new check failed on it, and the red called itself the check's own, while the merge that
+//!   broke the code sat below it): when the new check failed on the merge that changed it and
+//!   merges lie between it and the old check's pass (`crate::red`, `old_unrun`), the old check
+//!   runs once on it as a bisect step: its first parent's policy, its own tree. A failure there
+//!   moves the range below the change, and the next pass bisects it; a pass leaves the red with
+//!   the change.
 //! - G857: of the live runners that serve the check's environment, one bisects a red: the one
 //!   that runs the check on main's tip (G822). Another bisects it once that one's presence reads
 //!   stale, or no producer answered the check in the range for twice its timeout.
@@ -1521,10 +1528,26 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
                 &Writer::of(git, &keys, registry.as_ref())?,
                 (&red, &asked),
                 &suspect.newest_failed,
+                Under::Itself,
             )?;
+        // G1147: the merge that changed the check failed the new check, and the old check has
+        // not run on it here: it runs there first.
+        let old_check = !new_check
+            && runs(&red)
+            && match &suspect.old_unrun {
+                Some(change) => !ran_on(
+                    git,
+                    &Writer::of(git, &keys, registry.as_ref())?,
+                    (&red, &asked),
+                    change,
+                    Under::FirstParent,
+                )?,
+                None => false,
+            };
         // G1014: a pass and a first failure that share no producer run once at the pass, on a
         // runner of a producer that failed.
         let apart = !new_check
+            && !old_check
             && suspect.apart.is_some()
             && apart_here(
                 git,
@@ -1532,15 +1555,27 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
                 (&red, &asked),
                 suspect,
             )?;
-        if !new_check && !apart && suspect.landings.len() < 2 && !unconfirmed(git, &red, suspect)? {
+        if !new_check
+            && !old_check
+            && !apart
+            && suspect.landings.len() < 2
+            && !unconfirmed(git, &red, suspect)?
+        {
             continue;
         }
-        if !new_check && let Some(base) = &suspect.base_failed {
-            let why = format!(
-                "the check failed at {} as well, the base of its range, so the red is the \
-                 check's own and no merge is bisected",
-                base.named()
-            );
+        if !new_check
+            && !old_check
+            && let Some(base) = &suspect.base_failed
+            && (suspect.old_unrun.is_none() || runs(&red))
+        {
+            let why = match &suspect.old_unrun {
+                Some(change) => old_check_undecided(change),
+                None => format!(
+                    "the check failed at {} as well, the base of its range, so the red is the \
+                     check's own and no merge is bisected",
+                    base.named()
+                ),
+            };
             rows.push(not_run(&red, &why, &[]));
         } else if !runs(&red) {
             rows.push(not_run(
@@ -1549,12 +1584,14 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
                 &[],
             ));
         } else if !new_check
+            && !old_check
             && let (None, Some(base)) = (&suspect.passed, suspect.landings.first())
             && ran_on(
                 git,
                 &Writer::of(git, &keys, registry.as_ref())?,
                 (&red, &asked),
                 base,
+                Under::Itself,
             )?
         {
             let why = format!(
@@ -1617,23 +1654,30 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
     Ok((rows, pieces))
 }
 
-/// BACKLOG 348: whether this box ran `red`'s check on `base` under its own policy already: the
-/// base of a range with no pass, or (BACKLOG 402) a newest failure that changed the check. Its
-/// run there decided nothing (an infra failure, say), or the range would have a good end, be the
-/// check's own or be answered, so it is not run again, as a bisect step that decided nothing is
-/// not ([`bisect`]).
+/// BACKLOG 348: whether this box ran `red`'s check on `base` `under` a policy already: under its
+/// own, the base of a range with no pass, or (BACKLOG 402) a newest failure that changed the
+/// check; under its first parent's (G1147), the merge that changed the check, whose new check
+/// failed there. Its run there decided nothing (an infra failure, say), or the range would have a
+/// good end, be the check's own or be answered, so it is not run again, as a bisect step that
+/// decided nothing is not ([`bisect`]).
 ///
-/// G947: only a run under the base's own policy counts, as only it answers the judgement
-/// ([`crate::publish::own_answers`]): the post run of a merge that changed the check ran the old
-/// check, under its first parent's policy, and says nothing of the new one.
+/// G947: only a run under that policy counts, as only it answers the judgement
+/// ([`crate::publish::own_answers`], or [`crate::publish::post_answers_many`] under the first
+/// parent's): the post run of a merge that changed the check ran the old check, under its first
+/// parent's policy, and says nothing of the new one, and a run of the new one nothing of the old.
 fn ran_on(
     git: &Git,
     writer: &Writer,
     (red, asked): (&Red, &[String]),
     base: &Mark,
+    under: Under,
 ) -> Result<bool, String> {
     let id = CheckId::new(&red.check, &red.environment);
-    let own = match crate::policy::load_at(git, &base.landing) {
+    let judged = match under {
+        Under::Itself => base.landing.clone(),
+        Under::FirstParent => rev(git, &format!("{}^1", base.landing))?,
+    };
+    let own = match crate::policy::load_at(git, &judged) {
         Ok(Some(policy)) => Some(policy.manifest_digest),
         Ok(None) | Err(crate::policy::LoadError::Invalid(_)) => None,
         Err(crate::policy::LoadError::Git(why)) => return Err(why),
@@ -1882,23 +1926,42 @@ fn bisect(
     let asked = failing(git, Registry::current(git)?.as_ref(), red, &id)?.units;
     if red.changed_check
         && !red.new_check_failed
-        && !ran_on(git, writer, (red, &asked), &suspect.newest_failed)?
+        && !ran_on(
+            git,
+            writer,
+            (red, &asked),
+            &suspect.newest_failed,
+            Under::Itself,
+        )?
     {
-        return on_itself(
+        return once(
             repo,
             (keys, writer),
             (red, &id, &asked),
             (window, &suspect.newest_failed),
-            NEW_CHECK,
+            (NEW_CHECK, Under::Itself),
+        );
+    }
+    // G1147: before the change of the check owns the red, the old check runs on it once.
+    if let Some(change) = &suspect.old_unrun {
+        if ran_on(git, writer, (red, &asked), change, Under::FirstParent)? {
+            return Ok(not_run(red, &old_check_undecided(change), &[]));
+        }
+        return once(
+            repo,
+            (keys, writer),
+            (red, &id, &asked),
+            (window, change),
+            (OLD_CHECK, Under::FirstParent),
         );
     }
     if let (None, Some(base)) = (&suspect.passed, suspect.landings.first()) {
-        return on_itself(
+        return once(
             repo,
             (keys, writer),
             (red, &id, &asked),
             (window, base),
-            ON_BASE,
+            (ON_BASE, Under::Itself),
         );
     }
     if let (Some(apart), Some(passed)) = (&suspect.apart, &suspect.passed)
@@ -2076,15 +2139,29 @@ fn at_pass(
     }))
 }
 
-/// The outcomes of [`on_itself`] on the base of a range with no pass (BACKLOG 348): a pass, and
-/// a failure.
+/// The outcomes of [`once`] on the base of a range with no pass (BACKLOG 348): a pass, and a
+/// failure.
 const ON_BASE: (&str, &str) = ("base_passed", "base_failed");
 
-/// The outcomes of [`on_itself`] on a newest failure that changed the check (BACKLOG 402).
+/// The outcomes of [`once`] on a newest failure that changed the check (BACKLOG 402).
 const NEW_CHECK: (&str, &str) = ("new_check_passed", "new_check_failed");
 
-/// The one run of `red`'s check (`id`) on `mark` as a change of nothing on it under its own
-/// policy, named by `outcomes` (a pass, a failure).
+/// The outcomes of [`once`] of the old check on the merge that changed it, whose new check
+/// failed there (G1147).
+const OLD_CHECK: (&str, &str) = ("old_check_passed", "old_check_failed");
+
+/// G1147: why a runner that ran the old check on `change`, the merge that changed it, runs
+/// nothing there again: that run decided nothing (an infra failure, say).
+fn old_check_undecided(change: &Mark) -> String {
+    format!(
+        "this box ran the old check at {}, the merge that changed it, and the run decided nothing",
+        change.named()
+    )
+}
+
+/// The one run of `red`'s check (`id`) on `mark` `under` a policy, named by `outcomes` (a
+/// pass, a failure): as a change of nothing on it under its own policy (BACKLOG 348 and 402), or
+/// as a bisect step under its first parent's (G1147).
 ///
 /// BACKLOG 348 ([`ON_BASE`]): `mark` is the oldest landing of a range with no pass; the
 /// landing that added the check has no first parent whose policy lists it. A pass makes it the
@@ -2096,12 +2173,17 @@ const NEW_CHECK: (&str, &str) = ("new_check_passed", "new_check_failed");
 /// BACKLOG 402 ([`NEW_CHECK`]): `mark` is the newest failure, a merge that changed the check,
 /// whose post run judged it with the old check (G91). A pass answers the check there, and the red
 /// clears with no other merge; a failure is the new check's own, and the red names it.
-fn on_itself(
+///
+/// G1147 ([`OLD_CHECK`]): `mark` is the merge that changed the check, where the new check failed
+/// (BACKLOG 348), with merges between it and the old check's pass. A failure there is the old
+/// check's, so the range moves below the change and the next pass bisects it; a pass leaves the
+/// red with the change (`crate::red`).
+fn once(
     repo: &Repo,
     (keys, writer): (&Keys, &Writer),
     (red, id, asked): (&Red, &CheckId, &[String]),
     (window, mark): (Value, &Mark),
-    (passed, failed): (&str, &str),
+    ((passed, failed), under): ((&str, &str), Under),
 ) -> Result<Value, String> {
     let verdict = match run_at(
         repo,
@@ -2109,7 +2191,7 @@ fn on_itself(
         writer,
         (id, ("bisect", window)),
         (&mark.landing, None, asked),
-        Under::Itself,
+        under,
     )? {
         Ok(answer) => answer.verdict,
         Err(why) => return Ok(not_run(red, &why, &[])),

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.110
+
+- A red post check can fail on the merge that changed it, with merges between it and the old pass.
+- A runner that bisects now runs the old check on that merge once, when no run of it decides there.
+- A failure there moves the range below the change, and the bisect names the culprit among those merges.
+- A pass there leaves the red with the change, as before: it is the check's own.
+- Until that run, `bay status` shows the merge as `suspect.old_check_unrun`, and its sentence says the run comes next.
+
 ## 0.7.109
 
 - A looping runner moves its clone's refs from files to reftable as it starts, while it is their only writer.
