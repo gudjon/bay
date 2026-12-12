@@ -114,7 +114,7 @@ fn run_init(
         .map_err(|error| error.message())?;
     // G933: one `pre-receive` process a push judges the trunk rule too; an `update` hook ran a
     // process for each ref a push moves.
-    let command = format!("'{}' host hook pre-receive", bay.display());
+    let command = hook_command(&bay, "pre-receive");
     for (key, value) in [
         (format!("hook.{SCOPE_HOOK}.command"), command.as_str()),
         (format!("hook.{SCOPE_HOOK}.event"), "pre-receive"),
@@ -154,6 +154,35 @@ fn run_init(
 #[must_use]
 pub fn has_trunk_hook(git: &Git) -> bool {
     configured(git, SCOPE_HOOK, "pre-receive") || configured(git, TRUNK_HOOK, "update")
+}
+
+/// The command of a host hook that runs the bay binary at `bay` on `event`.
+#[must_use]
+pub fn hook_command(bay: &Path, event: &str) -> String {
+    format!("'{}' host hook {event}", bay.display())
+}
+
+/// The bay binary a host hook command names ([`hook_command`]), with its event: `None` for a
+/// command bay did not write.
+#[must_use]
+pub fn hook_binary(command: &str) -> Option<(std::path::PathBuf, &str)> {
+    let (bay, event) = command.strip_prefix('\'')?.split_once("' host hook ")?;
+    let bay = std::path::PathBuf::from(bay);
+    (hook_command(&bay, event) == command).then_some((bay, event))
+}
+
+/// Judges a push to the host at `dir` as its `pre-receive` hook does, before any forward to a
+/// hosted remote. `input` is `<old> <new> <ref>` per line. G1152: and a landing moved in place
+/// ([`crate::inplace`]), so both are judged by this one judge.
+///
+/// # Errors
+///
+/// The refusal.
+pub fn judge_push(git: &Git, dir: &Path, input: &str) -> Result<(), String> {
+    // G1073 (BACKLOG 505 R4): on an origin, only its own serve writes relay names and marks.
+    crate::relay::judge_names(git, dir, input)
+        .and_then(|()| judge_trunk(git, input))
+        .and_then(|()| crate::hook::pre_receive(git, input))
 }
 
 /// Whether `hook.<name>` runs bay's `host hook <event>` on `event`.
@@ -289,10 +318,7 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
         }
         let git = Git::new(&at);
         let judging = std::time::Instant::now();
-        // G1073 (BACKLOG 505 R4): on an origin, only its own serve writes relay names and marks.
-        let judged = crate::relay::judge_names(&git, &at, &input)
-            .and_then(|()| judge_trunk(&git, &input))
-            .and_then(|()| crate::hook::pre_receive(&git, &input));
+        let judged = judge_push(&git, &at, &input);
         let judge = judging.elapsed();
         // 0.7.0: an origin sends a push its checks pass to its hosted remote before it takes it.
         let (judged, forward) = match judged {

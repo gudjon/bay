@@ -1961,6 +1961,22 @@ impl Git {
         }
     }
 
+    /// G1152: the bare origin on this machine that the push `args` of this store goes to now, by
+    /// its path ([`crate::inplace`]); `None` when the push goes to another place.
+    #[must_use]
+    pub fn local_origin(&self, args: &[&str]) -> Option<PathBuf> {
+        let Ok(Way::Origin(route)) = self.way_for(args) else {
+            return None;
+        };
+        let path = PathBuf::from(
+            route
+                .origin
+                .strip_prefix("file://")
+                .unwrap_or(&route.origin),
+        );
+        (path.is_absolute() && is_bare_dir(&path)).then_some(path)
+    }
+
     /// G1085 (a fleet finding, 2026-12-07: once a fleet's origin tailed, the status reads of its
     /// stores said no runner ran while seven did). A status sweep asks for bay's refs and each
     /// promotion target in one fetch. A target is a branch the origin does not serve

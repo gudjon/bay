@@ -252,7 +252,7 @@ fn serve_any_object(git: &Git) -> Result<bool, String> {
 ///
 /// A config write failed.
 pub fn configure(host: &Git, bay: &Path, url: &str) -> Result<(), String> {
-    let post = format!("'{}' host hook post-receive", bay.display());
+    let post = crate::host::hook_command(bay, "post-receive");
     for (key, value) in [
         (UPSTREAM_KEY.to_owned(), url),
         (MODE_KEY.to_owned(), Mode::Through.name()),
@@ -349,14 +349,7 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
     let trunk = (upstream.mode == Mode::Mirror).then(|| trunk_ref(git));
     let sent: Vec<Update> = updates(input)
         .into_iter()
-        // G1073 (BACKLOG 505 R4): an answer of the relay goes to the hosted remote only once the
-        // refs it answers are there (`crate::relay`).
-        .filter(|update| !names::relay_name(&update.name))
-        .filter(|update| match upstream.mode {
-            Mode::Through => true,
-            Mode::Tail => !owned(&update.name),
-            Mode::Mirror => !owned(&update.name) && trunk.as_ref() != Some(&update.name),
-        })
+        .filter(|update| sends(&upstream, trunk.as_deref(), &update.name))
         .collect();
     if sent.is_empty() {
         return Ok(());
@@ -426,6 +419,36 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
     Err(format!(
         "{SAYS} moved on the hosted remote (stale info): {refusals}; {took}"
     ))
+}
+
+/// Whether an origin whose hosted remote is `upstream` sends a pushed ref `name` to it before it
+/// takes the push ([`forward`]); `trunk` is its trunk ref in `mirror` mode.
+fn sends(upstream: &Upstream, trunk: Option<&str>, name: &str) -> bool {
+    // G1073 (BACKLOG 505 R4): an answer of the relay goes to the hosted remote only once the
+    // refs it answers are there (`crate::relay`).
+    !names::relay_name(name)
+        && match upstream.mode {
+            Mode::Through => true,
+            Mode::Tail => !owned(name),
+            Mode::Mirror => !owned(name) && trunk != Some(name),
+        }
+}
+
+/// G1152: whether the origin at `dir` sends any of the refs `names` to its hosted remote before
+/// it takes a push of them ([`forward`]). A landing moved in place ([`crate::inplace`]) sends
+/// none.
+///
+/// # Errors
+///
+/// The origin's config cannot be read.
+pub fn sends_any(git: &Git, dir: &Path, names: &[&str]) -> Result<bool, String> {
+    let Some(upstream) = upstream(git, dir)? else {
+        return Ok(false);
+    };
+    let trunk = (upstream.mode == Mode::Mirror).then(|| trunk_ref(git));
+    Ok(names
+        .iter()
+        .any(|name| sends(&upstream, trunk.as_deref(), name)))
 }
 
 /// G1069 (a fleet finding, 2026-12-06: from 12-05 19:37Z to 12-06 04:11Z, about 20 compaction

@@ -3,9 +3,17 @@
 ## 0.7.112
 
 - An idle runner pass ends for good a change main holds whose record still names an operation that waits.
-- Such a record came from an older bay's reopen, or from a runner that wrote over a landing it had not seen.
+- Such a record came from an older bay's reopen, or from a runner that wrote over an unseen landing.
 - The operation main published reads `published`, another of a revision main holds `no_effect`, any other `failed`.
-- So readers no longer list it as waiting, and retention can cut its refs. A record main lacks is left to its actor.
+- So readers no longer list it as waiting, and retention can cut its refs.
+- A record that main lacks is left to its actor.
+- A landing whose push goes to a bare origin on the same machine now moves the refs there in place.
+- The runner links in the objects the origin lacks and judges the push with the origin's own judge.
+- Then it moves the refs in one transaction that checks each old value.
+- This holds only when the origin sends none of those refs to its hosted remote first, as in `mirror` mode.
+- It also holds only when the origin's hooks are bay's own, run by the program the runner runs.
+- In any other case, or when a check before the transaction fails, the push goes as before.
+- The origin's reflog says `bay: landed in place` for a move in place.
 
 ## 0.7.111
 

@@ -13210,6 +13210,15 @@ fn publish_push(
         args.push(landed_intent);
     }
     args.extend(riding.specs.iter().map(String::as_str));
+    // G1152: a landing to an origin on this machine moves its refs there in place.
+    match crate::inplace::land(repo, &args) {
+        crate::inplace::Moved::InPlace => return Ok(()),
+        crate::inplace::Moved::Refused(why) => return Err(why),
+        crate::inplace::Moved::Push(Some(why)) => {
+            crate::stderr_line!("bay: the landing is pushed, not moved in place: {why}");
+        }
+        crate::inplace::Moved::Push(None) => {}
+    }
     repo.git
         .run(&args)
         .map(|_| ())
