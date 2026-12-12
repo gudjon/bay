@@ -1824,13 +1824,12 @@ fn probe(
         let mut order: Vec<usize> = (0..open).filter(|at| !picked.contains(at)).collect();
         order.sort_by_key(|at| (at.abs_diff(point), *at > point));
         for at in order {
-            let done = match ran.get(&at) {
-                Some(done) => *done,
-                None => {
-                    let done = writer.ran(git, &tree_of(git, &range[at].landing)?, (id, asked))?;
-                    ran.insert(at, done);
-                    done
-                }
+            let done = if let Some(done) = ran.get(&at).copied() {
+                done
+            } else {
+                let done = writer.ran(git, &tree_of(git, &range[at].landing)?, (id, asked))?;
+                ran.insert(at, done);
+                done
             };
             if !done {
                 picked.push(at);
