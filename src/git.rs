@@ -4604,7 +4604,7 @@ mod tests {
         });
         let started = std::time::Instant::now();
         let written = git
-            .run(&["update-ref", "refs/bay/held", &tree])
+            .run(&["update-ref", "refs/heads/held", &tree])
             .map_err(|error| error.message());
         let waited = started.elapsed();
         held.join().unwrap();
@@ -4613,7 +4613,7 @@ mod tests {
             waited >= std::time::Duration::from_millis(400),
             "{waited:?}"
         );
-        assert_eq!(git.run(&["rev-parse", "refs/bay/held"]).unwrap(), tree);
+        assert_eq!(git.run(&["rev-parse", "refs/heads/held"]).unwrap(), tree);
     }
 
     /// G847: the call itself is made again, twice, before its failure is answered.
