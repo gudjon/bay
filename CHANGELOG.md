@@ -15,9 +15,10 @@
 - The tail sends nothing in that round, but it still notes the trunk's lag.
 - `bay doctor` then reads the origin degraded and shows what the address answered as `unreached`.
 - So a round takes at most one connect timeout, and the lag drains soon after the hosted remote is back.
-- Every `git` call bay makes now waits up to 5 s for the table list lock of a store with the reftable backend.
+- Every `git` call bay makes now waits up to 5 s for a reftable store's table list lock.
 - Each ref write of such a store locks that one file, and Git waits only 100 ms for it.
-- On a busy disk another writer of the same store can hold it longer, and the write failed with `cannot lock references`.
+- On a busy disk another writer of the store can hold it longer.
+- Such a write failed with `cannot lock references`.
 - A bisect step whose record could not be written that way ended its bisect with no report.
 - A store with the files backend locks each ref by itself, as before.
 
