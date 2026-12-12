@@ -204,7 +204,8 @@ would meet before opening it: `bay start <intent> --paths <paths> --dry-run`.
    head first; `post`, `bisect` or `warm` for a run after merge, so a bisect step can keep the whole suite.
    A slow check that reads the whole tree can run after merge instead of on every change:
    `stage = "post"` in its `[[check]]`, and `[runner] post = true` in `.bay/config.toml`. The runner then runs it
-   once on main's newest tip, and with `bisect_post = true` a red result names the merge that broke it.
+   once on main's newest tip, and with `bisect_post = true` a red result names the merge that broke it;
+   each bisect round checks `parallel_checks` merges at once.
    Of the live runners that serve its environment, one runs it; another takes over when that runner
    stops, or gives no answer within the check's `timeout_s`.
    The post checks of different environments run side by side, one at a time in each; a runner moves
