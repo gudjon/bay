@@ -21,6 +21,8 @@
 - Such a write failed with `cannot lock references`.
 - A bisect step whose record could not be written that way ended its bisect with no report.
 - A store with the files backend locks each ref by itself, as before.
+- A runner's timing line names a `git` call by its command, also when a `-c` setting comes first.
+- Such a fetch was counted as local time, under the name `-c`.
 
 ## 0.7.112
 

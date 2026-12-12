@@ -3532,6 +3532,10 @@ fn ref_families(args: &[&str]) -> String {
 }
 
 fn record_time(args: &[&str], spent: std::time::Duration) {
+    // G1157 (a runner's line, 2026-12-12: `-c 3.1s x1`, a fetch with a `-c` setting first): the
+    // call is named by its command, past the `-c` and `-C` pairs and options, so such a fetch
+    // counts as network time and its ref families are read.
+    let args = &args[command_at(args).unwrap_or(0)..];
     let command = args.first().copied().unwrap_or_default().to_owned();
     let named = if NETWORK.contains(&command.as_str()) {
         command.clone()
@@ -5719,6 +5723,39 @@ mod times {
             "{steps:?}"
         );
         assert!(take_step_times().is_empty());
+    }
+
+    /// G1157: a call with a `-c` setting before its command is named by the command, and a
+    /// network one counts as network time with the ref families it names.
+    #[test]
+    fn a_setting_before_the_command_does_not_name_the_call() {
+        let _ = take_times(0);
+        let _ = take_step_times();
+        let step = crate::publish::Step::new("publish");
+        record_time(
+            &[
+                "-c",
+                "fetch.negotiationAlgorithm=noop",
+                "fetch",
+                "--stdin",
+                "origin",
+            ],
+            Duration::from_secs(3),
+        );
+        record_time(
+            &["-c", "core.quotePath=false", "log", "-1"],
+            Duration::from_secs(1),
+        );
+        drop(step);
+
+        let line = take_times(6);
+        let steps = take_step_times();
+
+        assert_eq!(line, "fetch 3.0s x1 max 3.0s, log 1.0s x1 max 1.0s");
+        assert_eq!(
+            steps["publish"], "fetch 3.0s x1, local 1.0s x1",
+            "{steps:?}"
+        );
     }
 
     /// BACKLOG 434 part B: a network call is named by the ref families it reads or writes.
