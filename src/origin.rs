@@ -264,8 +264,11 @@ pub fn configure(host: &Git, bay: &Path, url: &str) -> Result<(), String> {
         (ANY_WANT.to_owned(), "true"),
         // In `tail` mode the origin is the only copy of a ref until the tail sends it.
         ("core.fsync".to_owned(), "committed"),
-        // A fleet's pushes meet on one table list: wait for its lock, not 100 ms.
-        ("reftable.lockTimeout".to_owned(), "5000"),
+        // A fleet's pushes meet on one table list: wait for its lock, not 100 ms (G1156).
+        (
+            crate::git::REFTABLE_LOCK_WAIT.0.to_owned(),
+            crate::git::REFTABLE_LOCK_WAIT.1,
+        ),
     ] {
         host.run(&["config", &key, value])
             .map_err(|error| error.message())?;

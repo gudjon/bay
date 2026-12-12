@@ -175,9 +175,9 @@ fn a_bisect_names_the_landing_that_broke_the_post_check_not_the_newest_failure()
     assert_eq!(red[0]["culprit"], Value::Null, "{red}");
 
     // The midpoint passes, the next fails, and a rerun there fails again: three runs.
-    let report = trunk.executor_pass().expect("the executor bisects");
-    let report = &report[0];
-    assert_eq!(report["outcome"], "culprit", "{report}");
+    let whole = trunk.executor_pass().expect("the executor bisects");
+    let report = &whole[0];
+    assert_eq!(report["outcome"], "culprit", "{whole}");
     assert_eq!(report["culprit"], mark(&landings[3]), "{report}");
     assert_eq!(
         report["tested"],

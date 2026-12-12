@@ -36,9 +36,9 @@ fn four_probes_a_round_name_the_culprit_of_eight_landings_in_one_round() {
 
     // The seven landings under the failure split into five parts at l2, l3, l5 and l6: l2
     // passes and l3 fails, so one round leaves l3, and a rerun there fails again.
-    let report = trunk.executor_pass().expect("the executor bisects");
-    let report = &report[0];
-    assert_eq!(report["outcome"], "culprit", "{report}");
+    let whole = trunk.executor_pass().expect("the executor bisects");
+    let report = &whole[0];
+    assert_eq!(report["outcome"], "culprit", "{whole}");
     assert_eq!(
         report["culprit"]["merge"],
         landings[3].1.as_str(),
@@ -80,9 +80,9 @@ fn one_probe_a_round_is_the_bisection_one_landing_at_a_time() {
     let landings = red_over_eight(&trunk);
 
     // Midpoint l4 fails, then l2 passes, then l3 fails, and a rerun there fails again.
-    let report = trunk.executor_pass().expect("the executor bisects");
-    let report = &report[0];
-    assert_eq!(report["outcome"], "culprit", "{report}");
+    let whole = trunk.executor_pass().expect("the executor bisects");
+    let report = &whole[0];
+    assert_eq!(report["outcome"], "culprit", "{whole}");
     assert_eq!(
         report["tested"],
         json!([

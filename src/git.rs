@@ -63,6 +63,15 @@ const NO_GRAPH_WRITE: [&str; 4] = [
     "maintenance.auto=false",
 ];
 
+/// G1156 (a gate's red, 2026-12-12: a bisect of four probes a round ended with no report, in the
+/// reftable format only): how long a ref write waits for a reftable store's table list lock, set
+/// on every call and in an origin's config. Every ref write of a reftable store locks that one
+/// file, whatever ref it writes, and Git waits 100 ms for it: a lock held 500 ms failed a write
+/// after 145 ms with `cannot lock references`, where this wait let it through at 523 ms. On a busy
+/// disk another writer of the store, such as a runner's presence beside its checks' records, can
+/// hold the lock that long. The files backend locks each ref by itself and ignores the key.
+pub const REFTABLE_LOCK_WAIT: (&str, &str) = ("reftable.lockTimeout", "5000");
+
 pub struct Git {
     dir: PathBuf,
     /// `dir` is itself a bare repository. Git 3.0 sets `safe.bareRepository=explicit`,
@@ -2501,6 +2510,8 @@ impl Git {
         } else {
             cmd.arg("-C").arg(&self.dir);
         }
+        cmd.arg("-c")
+            .arg(format!("{}={}", REFTABLE_LOCK_WAIT.0, REFTABLE_LOCK_WAIT.1));
         if self.lazy_fetch {
             cmd.args(NO_GRAPH_WRITE);
         }
@@ -4497,6 +4508,34 @@ mod tests {
             "client_loop: send disconnect: Broken pipe\nfatal: early EOF\n"
         ));
         assert!(!never_connected("Connection reset by peer\n"));
+    }
+
+    /// G1156: a ref write in a reftable store waits for the table list lock that another writer
+    /// holds, past Git's own 100 ms.
+    #[test]
+    fn a_ref_write_waits_for_a_held_reftable_lock() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let git = Git::new(dir.path());
+        git.run(&["init", "-q", "--ref-format=reftable"]).unwrap();
+        let tree = git.run(&["write-tree"]).unwrap();
+        let lock = dir.path().join(".git/reftable/tables.list.lock");
+        std::fs::write(&lock, b"").unwrap();
+        let held = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            std::fs::remove_file(&lock).unwrap();
+        });
+        let started = std::time::Instant::now();
+        let written = git
+            .run(&["update-ref", "refs/bay/held", &tree])
+            .map_err(|error| error.message());
+        let waited = started.elapsed();
+        held.join().unwrap();
+        assert_eq!(written, Ok(String::new()));
+        assert!(
+            waited >= std::time::Duration::from_millis(400),
+            "{waited:?}"
+        );
+        assert_eq!(git.run(&["rev-parse", "refs/bay/held"]).unwrap(), tree);
     }
 
     /// G847: the call itself is made again, twice, before its failure is answered.
