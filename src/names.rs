@@ -96,6 +96,21 @@ pub const RELAY_SERVED: &str = "refs/bay-origin/relay";
 /// wrote over a bay ref on the hosted remote, which the origin did not take, kept for a person to
 /// read. It is never sent to the hosted remote.
 pub const ORIGIN_STRAY: &str = "refs/bay-origin/stray/";
+/// G1166 (BACKLOG 523): `refs/bay-origin/epoch` on a hosted remote and in each of its two peer
+/// origins: which origin holds the authority now (`crate::origin::peer`). A commit of the empty
+/// tree whose message names its number and its holder's URL, each epoch's parent the one before.
+/// Only `bay host takeover` moves it on the hosted remote, by compare-and-swap.
+pub const ORIGIN_EPOCH: &str = "refs/bay-origin/epoch";
+/// G1166: `refs/bay-origin/tailed/state` in the origin that holds the epoch: a commit whose one
+/// file, `state`, is its tail state, so its peer knows what the hosted remote held of each ref.
+/// It is outside `refs/bay/`, so the tail never sends it.
+pub const ORIGIN_TAILED: &str = "refs/bay-origin/tailed/state";
+/// G1166: where a follower keeps its copy of the holder's [`ORIGIN_TAILED`].
+pub const ORIGIN_PEER_TAILED: &str = "refs/bay-origin/peer-tailed/state";
+/// G1166: `refs/bay-origin/kept/<epoch>/<name>` in an origin: its own value of `<name>` that the
+/// holder of `<epoch>` lacked, kept for a person to read when it lost the epoch, or when its
+/// takeover took the hosted remote's value instead.
+pub const ORIGIN_KEPT: &str = "refs/bay-origin/kept/";
 /// G1073 (BACKLOG 505): `refs/bay-relay/<machine>/<id>` on a hosted remote: the relay request
 /// `id` of `machine`, a commit of the empty tree whose message lists the updates it asks for. It is
 /// outside `refs/bay/`, so no mirror, tail or sweep of bay's refs copies or deletes it (R4).

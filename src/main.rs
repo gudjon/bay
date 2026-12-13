@@ -595,6 +595,14 @@ enum HostAction {
         #[arg(long)]
         once: bool,
     },
+    /// Make this origin the one that holds main, in place of its peer (`bay.peer`)
+    Takeover {
+        /// The origin's bare repository
+        path: PathBuf,
+        /// Take over even when this origin's copy of its peer is old: what the copy lacks is lost
+        #[arg(long)]
+        accept_loss: bool,
+    },
 }
 
 /// `bay host <path>` (0.4.0, BACKLOG 51 R7: one word for one step), and the hidden host hook
@@ -603,7 +611,7 @@ enum HostAction {
 #[command(
     args_conflicts_with_subcommands = true,
     subcommand_negates_reqs = true,
-    override_usage = "bay host <PATH> [--main <BRANCH>] [--object-format <FORMAT>] [--upstream <URL>]\n       bay host serve <PATH> [--once]"
+    override_usage = "bay host <PATH> [--main <BRANCH>] [--object-format <FORMAT>] [--upstream <URL>]\n       bay host serve <PATH> [--once]\n       bay host takeover <PATH> [--accept-loss]"
 )]
 struct HostArgs {
     #[command(subcommand)]
@@ -878,6 +886,9 @@ fn host(dir: &std::path::Path, args: HostArgs) -> Result<BayResult, ExitCode> {
         Some(HostAction::Serve { path, once }) => {
             bay::logline::for_a_log();
             Ok(bay::origin::serve(&path, once))
+        }
+        Some(HostAction::Takeover { path, accept_loss }) => {
+            Ok(bay::origin::peer::takeover(&path, accept_loss))
         }
         None => {
             let path = args

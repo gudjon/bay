@@ -3248,7 +3248,9 @@ fn publish_checked(
     if let Some(report) = still_owner(ctx, op_id, revision)? {
         return Ok(Some(report));
     }
+    // G1166: an origin that does not hold its peer's epoch refused it; the push goes again.
     if refused.contains(Reason::HookTimeout.code())
+        || refused.contains(Reason::OriginNotHolder.code())
         || held_lock(&refused)
         || !ctx.repo.fetch_trunk().is_ok_and(|now| now == *trunk)
     {
@@ -4975,7 +4977,8 @@ fn after_refused_push(
         // refusal that counts (`MAIN_MOVED`, § 6), and the rebuild signs under the current
         // registry.
     }
-    if error.contains(Reason::HookTimeout.code()) {
+    if error.contains(Reason::HookTimeout.code()) || error.contains(Reason::OriginNotHolder.code())
+    {
         return hook_timed_out(ctx, op_id, revision);
     }
     // A release created while this head was publishing ([`rejoins_mid_publish`]), whether or not

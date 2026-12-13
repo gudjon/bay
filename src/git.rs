@@ -243,6 +243,38 @@ enum Down {
     /// G1073: its writes go by the relay the origin serves on its hosted remote
     /// ([`crate::relay::client`]), and its reads go to the hosted remote.
     Relay,
+    /// G1166: to the store origin's peer, which holds the epoch on the hosted remote
+    /// ([`crate::origin::peer`]); its URL is in [`PEERS`].
+    Peer,
+}
+
+/// A call of [`Git::output_of`] run by a route, or by none, within a bound.
+type RunBy<'a> = dyn Fn(Option<&Route>, std::time::Duration) -> Result<Output, GitError> + 'a;
+
+/// G1166: the peer origin the calls of each store go to while [`Down::Peer`], by common directory.
+static PEERS: std::sync::LazyLock<Mutex<std::collections::HashMap<PathBuf, String>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+/// G1166: `route` with the peer origin of the store whose common directory is `common` in its
+/// origin's place; `None` when no peer is known.
+fn peer_route(common: &Path, route: &Route) -> Option<Route> {
+    let key = std::fs::canonicalize(common).unwrap_or_else(|_| common.to_path_buf());
+    let peers = PEERS.lock().unwrap_or_else(PoisonError::into_inner);
+    let origin = peers.get(&key)?.clone();
+    Some(Route {
+        origin,
+        hosted: route.hosted.clone(),
+        trunk: route.trunk.clone(),
+    })
+}
+
+/// G1166: keeps `peer` as the peer origin of the store whose common directory is `common`.
+fn remember_peer(common: &Path, peer: &str) {
+    let key = std::fs::canonicalize(common).unwrap_or_else(|_| common.to_path_buf());
+    PEERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key, peer.to_owned());
 }
 
 /// BACKLOG 290: the stores whose origin did not answer, by common directory: until when their
@@ -311,13 +343,22 @@ fn down_recorded(common: &Path, origin: &str) -> Option<(std::time::Duration, Do
     let written = std::fs::metadata(&file).ok()?.modified().ok()?;
     let left = ORIGIN_DOWN_FOR.checked_sub(written.elapsed().ok()?)?;
     let text = std::fs::read_to_string(&file).ok()?;
-    let (way, named) = text.trim_end_matches('\n').split_once(' ')?;
+    // G1166: a second line names the peer that holds main, for `peer`.
+    let (head, peer) = text.split_once('\n')?;
+    let (way, named) = head.split_once(' ')?;
     if named != origin {
         return None;
     }
     let way = match way {
         "relay" => Down::Relay,
         "hosted" => Down::Hosted,
+        "peer" => {
+            remember_peer(
+                common,
+                Some(peer.trim_end_matches('\n')).filter(|peer| !peer.is_empty())?,
+            );
+            Down::Peer
+        }
         _ => return None,
     };
     Some((left, way))
@@ -328,9 +369,17 @@ fn down_recorded(common: &Path, origin: &str) -> Option<(std::time::Duration, Do
 /// keeps the answer to this process.
 fn record_down(common: &Path, origin: &str, way: Option<Down>) {
     let file = common.join("bay").join(ORIGIN_DOWN_FILE);
-    let way = match way {
-        Some(Down::Relay) => "relay",
-        Some(Down::Hosted) => "hosted",
+    let line = match way {
+        Some(Down::Relay) => format!("relay {origin}\n"),
+        Some(Down::Hosted) => format!("hosted {origin}\n"),
+        Some(Down::Peer) => {
+            let key = std::fs::canonicalize(common).unwrap_or_else(|_| common.to_path_buf());
+            let peers = PEERS.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(peer) = peers.get(&key) else {
+                return;
+            };
+            format!("peer {origin}\n{peer}\n")
+        }
         None => {
             let _ = std::fs::remove_file(&file);
             return;
@@ -338,7 +387,7 @@ fn record_down(common: &Path, origin: &str, way: Option<Down>) {
     };
     let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
     if std::fs::create_dir_all(common.join("bay")).is_err()
-        || std::fs::write(&tmp, format!("{way} {origin}\n")).is_err()
+        || std::fs::write(&tmp, line).is_err()
         || crate::durable::rename_cache(&tmp, &file).is_err()
     {
         let _ = std::fs::remove_file(&tmp);
@@ -356,12 +405,27 @@ enum Way {
 }
 
 /// G1073: what the hosted remote says of how the store's origin works ([`Git::markers`]).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Markers {
     /// [`crate::names::ORIGIN_TAILS`]: the origin may hold what the hosted remote lacks.
     tails: bool,
     /// [`crate::names::RELAY_SERVED`]: the origin applies relay requests.
     relay: bool,
+    /// G1166: [`crate::names::ORIGIN_EPOCH`]: the commit that names which origin holds main.
+    epoch: Option<String>,
+}
+
+/// G1166: the words of a push an origin refused since another origin holds main now, `None` for
+/// any other answer: the call goes past it as past an origin that did not answer.
+fn followed_by(routed: bool, output: &Result<Output, GitError>) -> Option<String> {
+    let code = crate::result::Reason::OriginNotHolder.code();
+    match output {
+        Ok(failed) if routed && !failed.status.success() => {
+            let said = String::from_utf8_lossy(&failed.stderr);
+            said.contains(code).then(|| said.into_owned())
+        }
+        _ => None,
+    }
 }
 
 /// BACKLOG 290: the words of a call its origin (`routed`) never answered, `None` for any other
@@ -1798,26 +1862,16 @@ impl Git {
         // origin works through it, within what is left of the process's deadline. G1160: so does
         // a read the origin took and then did not finish within its bound.
         let stalled = stalled_by(routed.is_some(), args, &output);
-        let unreached = unreached_by(routed.is_some(), &output).or_else(|| stalled.clone());
+        let unreached = unreached_by(routed.is_some(), &output)
+            .or_else(|| stalled.clone())
+            .or_else(|| followed_by(routed.is_some(), &output));
         record_tier(args, routed.is_some(), unreached.is_none(), first);
         let past = match (&routed, &unreached) {
             (Some(route), Some(why)) => Some(self.past_origin(route, why)),
             _ => None,
         };
         match past {
-            Some(Ok(down)) => {
-                let relayed = routed
-                    .take()
-                    .filter(|_| down == Down::Relay && command_of(args) == Some("push"));
-                if let Some(route) = relayed {
-                    output = crate::relay::client::push(self, args, &route, asked);
-                } else if let Some(left) = crate::deadline::bounded(asked) {
-                    let began = std::time::Instant::now();
-                    output = run(None, left);
-                    record_time(args, began.elapsed());
-                    record_tier(args, false, true, began.elapsed());
-                }
-            }
+            Some(Ok(down)) => self.past_down(args, down, &mut routed, asked, &mut output, &run),
             Some(Err(why)) => {
                 // A caller may keep the call's failure without its words (a merge queued for a
                 // remote it cannot reach), so the process says why it waits as well.
@@ -1837,6 +1891,36 @@ impl Git {
         }
         self.note_push(args, &output);
         self.with_absent(args, output?, timeout, || run(routed.as_ref(), timeout))
+    }
+
+    /// BACKLOG 290, G1073, G1166: the call again, past an origin that did not take it, as `down`
+    /// says: a push by the origin's relay, a call to the origin's peer that holds main, else to
+    /// the hosted remote, within what is left of `asked`. `routed` becomes the route it took.
+    fn past_down(
+        &self,
+        args: &[&str],
+        down: Down,
+        routed: &mut Option<Route>,
+        asked: std::time::Duration,
+        output: &mut Result<Output, GitError>,
+        run: &RunBy<'_>,
+    ) {
+        let route = routed.take();
+        // G1166: a store whose origin's peer holds main sends the call there.
+        let peer = route
+            .as_ref()
+            .filter(|_| down == Down::Peer)
+            .and_then(|route| peer_route(&self.store_dir()?, route));
+        let relayed = route.filter(|_| down == Down::Relay && command_of(args) == Some("push"));
+        if let Some(route) = relayed {
+            *output = crate::relay::client::push(self, args, &route, asked);
+        } else if let Some(left) = crate::deadline::bounded(asked) {
+            let began = std::time::Instant::now();
+            *output = run(peer.as_ref(), left);
+            record_time(args, began.elapsed());
+            record_tier(args, peer.is_some(), true, began.elapsed());
+            *routed = peer;
+        }
     }
 
     /// Runs a read again by `again` once [`Self::fetch_named`] brought the objects it named
@@ -2057,6 +2141,8 @@ impl Git {
         let push = command_of(args) == Some("push");
         match origin_down(&common, &route.origin) {
             None => Ok(Way::Origin(route)),
+            // G1166: the store origin's peer holds main.
+            Some(Down::Peer) => Ok(Way::Origin(peer_route(&common, &route).unwrap_or(route))),
             Some(Down::Relay) if push => Ok(Way::Relay(route)),
             // G1073 (BACKLOG 505 R3): a write while the calls go to the hosted remote asks again
             // how the origin works, since it may serve the relay, or tail, by now.
@@ -2127,7 +2213,8 @@ impl Git {
         let Some(route) = route else {
             return Ok(None);
         };
-        if origin_down(&common, &route.origin).is_some() {
+        // G1166: a peer that holds main serves what the origin would.
+        if origin_down(&common, &route.origin).is_some_and(|down| down != Down::Peer) {
             return Ok(None);
         }
         let (served, hosted): (Vec<String>, Vec<String>) = refspecs
@@ -2155,6 +2242,24 @@ impl Git {
         let markers = self
             .markers(route)
             .map_err(|said| format!("{unreachable}: {said}\n"))?;
+        // G1166: another origin holds main now; every bay process of the store goes there.
+        if let Some(common) = self.store_dir()
+            && let Some(holder) = markers
+                .epoch
+                .as_deref()
+                .and_then(|epoch| self.epoch_holder(route, epoch))
+                .filter(|holder| *holder != route.origin)
+        {
+            remember_peer(&common, &holder);
+            set_down(&common, &route.origin, Some(Down::Peer), true);
+            crate::stderr_line!(
+                "bay origin: {origin} does not take this call: {}; {} holds main, so this store's calls go there for {} s",
+                down_reason(why).0.trim(),
+                crate::origin::shown(&holder),
+                ORIGIN_DOWN_FOR.as_secs()
+            );
+            return Ok(Down::Peer);
+        }
         let down = if markers.relay {
             Down::Relay
         } else if markers.tails {
@@ -2172,13 +2277,12 @@ impl Git {
             .hosted
             .first()
             .map_or_else(String::new, |hosted| crate::origin::shown(hosted));
-        let goes = match down {
-            Down::Hosted => {
-                format!("it works through {shown_hosted}, so this store's calls go there")
-            }
-            Down::Relay => format!(
+        let goes = if down == Down::Relay {
+            format!(
                 "it serves the relay on {shown_hosted}, so this store's writes go by the relay and its reads go there"
-            ),
+            )
+        } else {
+            format!("it works through {shown_hosted}, so this store's calls go there")
         };
         let every = if shared {
             ", in every bay process of this store"
@@ -2191,6 +2295,30 @@ impl Git {
             ORIGIN_DOWN_FOR.as_secs()
         );
         Ok(down)
+    }
+
+    /// G1166: the origin the epoch commit `epoch` names as the one that holds main, read from the
+    /// first hosted remote of `route` unless this store holds it; `None` when it cannot be read.
+    fn epoch_holder(&self, route: &Route, epoch: &str) -> Option<String> {
+        let read = |args: &[&str], bound: std::time::Duration| {
+            let mut cmd = self.command();
+            cmd.args(args);
+            run_bounded_for(cmd, &args.join(" "), None, bound)
+                .ok()
+                .filter(|read| read.status.success())
+        };
+        let commit = ["cat-file", "commit", epoch];
+        let text = read(&commit, GIT_CALL_TIMEOUT).or_else(|| {
+            let hosted = route.hosted.first()?.as_str();
+            let bound = crate::deadline::bounded(GIT_NETWORK_TIMEOUT)?;
+            read(
+                &["fetch", "--no-tags", "--no-write-fetch-head", hosted, epoch],
+                bound,
+            )?;
+            read(&commit, GIT_CALL_TIMEOUT)
+        })?;
+        crate::origin::peer::Epoch::parse(epoch, &String::from_utf8_lossy(&text.stdout))
+            .map(|epoch| epoch.holder)
     }
 
     /// G1073: reads the [`Markers`] of the store's origin from the first hosted remote of
@@ -2207,10 +2335,11 @@ impl Git {
             return Err("no time is left to ask the hosted remote".to_owned());
         };
         let (tails, relay) = (crate::names::ORIGIN_TAILS, crate::names::RELAY_SERVED);
+        let epoch = crate::names::ORIGIN_EPOCH;
         let mut cmd = self.command();
-        cmd.args(["ls-remote", "--refs", hosted.as_str(), tails, relay]);
+        cmd.args(["ls-remote", "--refs", hosted.as_str(), tails, relay, epoch]);
         let display = format!(
-            "ls-remote --refs {} {tails} {relay}",
+            "ls-remote --refs {} {tails} {relay} {epoch}",
             crate::origin::shown(hosted)
         );
         let began = Instant::now();
@@ -2228,6 +2357,10 @@ impl Git {
                 Ok(Markers {
                     tails: held(tails),
                     relay: held(relay),
+                    epoch: out.lines().find_map(|line| {
+                        let (oid, name) = line.split_once('\t')?;
+                        (name == epoch).then(|| oid.to_owned())
+                    }),
                 })
             }
             Ok(read) => Err(format!(

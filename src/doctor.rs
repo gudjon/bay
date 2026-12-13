@@ -978,8 +978,27 @@ fn origin_row(git: &Git, dir: &Path, report: &mut Report) -> Result<(), String> 
         );
         row["recovery"] = json!("run bay host <path> --upstream <url> again");
     }
+    // G1166: an origin with a peer says its role. A follower sends nothing to the hosted remote,
+    // so how far that lags is its holder's to say.
+    let peer = crate::origin::peer::doctor(git, dir);
+    let follows = peer.as_ref().is_some_and(|peer| peer.follows);
+    if let Some(peer) = peer {
+        if peer.stale {
+            report.red(
+                Reason::PeerCopyStale,
+                Some("this origin's copy of the origin that holds main is older than bay.lagRedS"),
+            );
+            row["state"] = json!("red");
+            row["recovery"] = json!(
+                "check that bay host serve runs here and reaches bay.peer; peer.copied_s_ago says how old the copy is"
+            );
+        } else if peer.waiting && row["state"] == "green" {
+            row["state"] = json!("degraded");
+        }
+        row["peer"] = peer.row;
+    }
     // G1003: an origin that mirrors is the only copy of its trunk until the tail sends it.
-    if upstream.mode == crate::origin::Mode::Mirror {
+    if !follows && upstream.mode == crate::origin::Mode::Mirror {
         let (trunk, lagging) = crate::origin::trunk_lag(git, dir);
         row["trunk"] = trunk;
         match lagging {

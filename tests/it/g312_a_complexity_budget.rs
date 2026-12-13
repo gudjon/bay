@@ -107,8 +107,11 @@ use support::TestBox;
 /// - 0.7.115, one flag (`status --checks`, G1164): learning which checks refuse changes, and
 ///   how often, took reading every runner's event log by hand; now one read counts each check's
 ///   refusals over a month, its flaky ones apart, and names its newest.
-const COMMANDS: usize = 33;
-const FLAGS: usize = 112;
+/// - 0.7.117, one command and one flag (`host takeover`, its `--accept-loss`, G1166): a fleet
+///   whose origin's machine was down landed nothing until it came back; now its peer origin
+///   takes over, and `--accept-loss` takes over from a copy too old to hold every landing.
+const COMMANDS: usize = 34;
+const FLAGS: usize = 113;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,
@@ -141,7 +144,11 @@ const FLAGS: usize = 112;
 /// - 0.7.79, one reason (`PATH_NOT_WRITABLE`, G1058): any actor could change any path, and a
 ///   path that only some may change asked a person through an approval check, after its checks
 ///   ran; now a policy's `[[access]]` rule refuses that edit first, and names who may make it.
-const REASONS: usize = 68;
+/// - 0.7.117, three reasons (`ORIGIN_NOT_HOLDER`, `PEER_ANSWERS`, `PEER_COPY_STALE`, G1166): a
+///   fleet whose origin's machine was down landed nothing until it was back; now a peer origin
+///   copies it and takes over, a push to the one that does not hold main goes to the one that
+///   does, and a takeover that could lose work says so first.
+const REASONS: usize = 71;
 const WORDS: usize = 7;
 
 /// The commands of the contract that are not hidden, nor under a hidden command.

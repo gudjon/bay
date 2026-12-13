@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.117
+
+- A second origin on another machine can now take main over while the first origin's machine is down.
+- Name each origin's peer with `bay.peer`, and the URL its clients reach it at with `bay.originUrl`.
+- `bay host takeover <path>` makes an origin hold main; an epoch on the hosted remote names the holder.
+- The origin that does not hold main takes no push, `ORIGIN_NOT_HOLDER`, and copies the holder every poll.
+- A client whose origin is down, or does not hold main, sends its calls to the holder.
+- A takeover is refused while the holder answers, `PEER_ANSWERS`, or while its copy is old, `PEER_COPY_STALE`.
+- `--accept-loss` takes over from an old copy all the same, and loses what the copy lacks.
+- An origin back after a takeover follows the holder, and keeps what the holder lacks under `refs/bay-origin/kept/`.
+
 ## 0.7.116
 
 - `bay merge --wait` logs the refusal it reaches with its failing checks, so `bay status --checks` counts them.

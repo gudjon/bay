@@ -167,6 +167,14 @@ reasons! {
     // G1003; not yet in INTERFACES § 8: an origin in `mirror` mode whose hosted remote's trunk
     // lags its own past `bay.lagRedS`, or holds a commit its own does not.
     UpstreamBehind => "UPSTREAM_BEHIND", ["read"], "after_setup", false;
+    // G1166; not yet in INTERFACES § 8: an origin with a peer takes a push only while it holds
+    // the epoch. Its client sends the call to the holder, or tries again.
+    OriginNotHolder => "ORIGIN_NOT_HOLDER", [], "by_itself", true;
+    // G1166: `bay host takeover` refused while the holder answers.
+    PeerAnswers => "PEER_ANSWERS", ["read"], "after_setup", false;
+    // G1166: a follower's copy of its holder is older than `bay.lagRedS`: doctor is red, and a
+    // takeover is refused unless `--accept-loss` says to lose what the copy lacks.
+    PeerCopyStale => "PEER_COPY_STALE", ["read"], "after_setup", false;
     HooksMissing => "HOOKS_MISSING", ["read"], "after_setup", false;
     SkillMismatch => "SKILL_MISMATCH", ["read"], "after_setup", false;
     SandboxAbsent => "SANDBOX_ABSENT", ["read"], "after_setup", false;
@@ -1232,6 +1240,15 @@ impl Reason {
             Self::UpstreamBehind => {
                 "Tell the user to do what the origin row's `recovery` says, then run `bay doctor` again."
             }
+            Self::OriginNotHolder => {
+                "Do nothing: bay sends the call to the origin that holds main, or tries again shortly. If it keeps happening, run `bay doctor`."
+            }
+            Self::PeerAnswers => {
+                "Do nothing: the origin that holds main answers. To move it here, stop that origin's serve first, then run `bay host takeover` again."
+            }
+            Self::PeerCopyStale => {
+                "Run `bay doctor` here: its origin row says why the copy is old. Use `--accept-loss` only if the user accepts losing newer work."
+            }
             Self::HooksMissing => {
                 "Do what the hooks row's `recovery` says: merge the tracked settings file, or run `bay install`."
             }
@@ -1423,6 +1440,15 @@ impl Reason {
             }
             Self::UpstreamBehind => {
                 "Work still goes into main, but the hosted copy of main is behind or holds work main does not. Ask whoever runs bay."
+            }
+            Self::OriginNotHolder => {
+                "Not done yet: another machine keeps main now, and bay tries there shortly; nothing to do."
+            }
+            Self::PeerAnswers => {
+                "Nothing was changed: the machine that keeps main still answers, so this one does not take over."
+            }
+            Self::PeerCopyStale => {
+                "Nothing was changed: this machine's copy of main is old, so taking over could lose recent work. Ask whoever runs bay."
             }
             Self::HooksMissing => {
                 "Not guarded yet: bay's safety settings are missing here. Run bay install."
@@ -3357,7 +3383,7 @@ mod tests {
             );
             assert!(!reason.retry_when().is_empty(), "{code} has no retry_when");
         }
-        assert_eq!(Reason::ALL.len(), 68);
+        assert_eq!(Reason::ALL.len(), 71);
     }
 
     #[test]
@@ -3403,7 +3429,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_three_transient_codes_allow_retries() {
+    fn only_the_four_transient_codes_allow_retries() {
         let transient: Vec<_> = Reason::ALL
             .iter()
             .filter(|reason| reason.transient())
@@ -3411,7 +3437,12 @@ mod tests {
             .collect();
         assert_eq!(
             transient,
-            ["MAIN_MOVED", "HOOK_TIMEOUT", "CHECK_UNAVAILABLE"]
+            [
+                "MAIN_MOVED",
+                "HOOK_TIMEOUT",
+                "CHECK_UNAVAILABLE",
+                "ORIGIN_NOT_HOLDER"
+            ]
         );
     }
 

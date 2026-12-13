@@ -319,6 +319,18 @@ still waits while the origin sends it to the hosted remote; in `tail` mode only 
    `bay/mirror` in the origin.
 7. `bay doctor` in the origin names its hosted remote (never a credential in its URL), the mode it works
    in and the mode its config names, and goes red when its hook is missing.
+8. Optional, so the fleet still merges while the origin's machine is down: a peer origin on another
+   machine. Make it as in step 1, with the same mode. In each origin set `git config bay.originUrl <url>`,
+   the URL its clients reach it at (the first one's is `[origin] url`), and `git config bay.peer <url>`,
+   the other's. Run `bay host takeover <path>` once in the origin that serves now: an epoch on the hosted
+   remote then names it as the one that holds main. Serve both. The peer takes no push
+   (`ORIGIN_NOT_HOLDER`) and copies the holder every poll; a client sends its calls to the holder the
+   epoch names. While the holder's machine is down, run `bay host takeover <path>` in the peer. It is
+   refused while the holder answers (`PEER_ANSWERS`), and while its copy is older than `bay.lagRedS`
+   (`PEER_COPY_STALE`): `--accept-loss` takes over all the same, and loses what the copy lacks. A merge
+   the old holder made and had not sent when it stopped is not on main until that machine is back:
+   it then follows, and keeps each ref the new holder lacks at `refs/bay-origin/kept/<epoch>/`.
+   `bay doctor` in each origin shows its `peer`: role, epoch, holder, and the age of a follower's copy.
 
 ## What bay guards, and when
 

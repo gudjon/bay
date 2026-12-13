@@ -60,6 +60,7 @@
 
 mod adopted;
 mod intake;
+pub mod peer;
 mod relayed;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1012,12 +1013,15 @@ fn rejected(out: &[u8]) -> HashSet<String> {
 /// What the origin last saw the hosted remote hold of each tailed ref; `None` before a tail.
 fn read_state(path: &Path) -> Option<BTreeMap<String, String>> {
     let text = std::fs::read_to_string(path).ok()?;
-    Some(
-        text.lines()
-            .filter_map(|line| line.split_once(' '))
-            .map(|(oid, name)| (name.to_owned(), oid.to_owned()))
-            .collect(),
-    )
+    Some(parse_state(&text))
+}
+
+/// A tail state's text, `<oid> <name>` lines (G1166: also as a peer copied it).
+fn parse_state(text: &str) -> BTreeMap<String, String> {
+    text.lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(oid, name)| (name.to_owned(), oid.to_owned()))
+        .collect()
 }
 
 fn write_state(path: &Path, state: &BTreeMap<String, String>) -> Result<(), String> {
@@ -2023,11 +2027,14 @@ struct Pass {
     relay_mark: Option<&'static str>,
     /// G1073: what the relay pass did, when one was due.
     relay: Option<relayed::Relayed>,
+    /// G1166: what the peer step said: the role of an origin with a peer.
+    peer: Option<Value>,
 }
 
 impl Pass {
     fn quiet(&self) -> bool {
-        self.tails_mark.is_none()
+        self.peer.is_none()
+            && self.tails_mark.is_none()
             && self.relay_mark.is_none()
             && self.relay.is_none_or(relayed::Relayed::quiet)
             && self
@@ -2056,6 +2063,7 @@ impl Pass {
             "tails_mark": self.tails_mark,
             "relay_mark": self.relay_mark,
             "relay": self.relay.map(relayed::Relayed::detail),
+            "peer": self.peer,
             "mirrored": self.mirrored.as_ref().map(|m| json!({
                 "taken": m.taken,
                 "deleted": m.deleted,
@@ -2199,6 +2207,8 @@ struct Due {
     relay: Option<Instant>,
     /// G1120: the answers the hosted remote refused, each waiting before it goes again.
     declined: relayed::Declined,
+    /// G1166: what the reads of the epoch found, and when they are due.
+    peer: peer::Peering,
 }
 
 fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
@@ -2286,6 +2296,15 @@ fn serve_round(
     due: &mut Due,
     pass: &mut Pass,
 ) -> Result<(), String> {
+    // G1166: an origin with a peer serves only while it holds the epoch; it says nothing to the
+    // hosted remote before it knows.
+    match peer::round(git, path, &upstream.url, &mut due.peer, once)? {
+        peer::Turn::Serve(said) => pass.peer = said,
+        peer::Turn::Stop(said) => {
+            pass.peer = said;
+            return Ok(());
+        }
+    }
     let relay = crate::relay::on(git);
     // G1154: once a call of the round reaches no host on the hosted remote, the round makes no
     // other call there; each would wait the same connect timeout out.
@@ -2340,6 +2359,12 @@ fn serve_round(
         let reach = Reach::of(unreached.as_deref(), sweep);
         tail.pass(git, path, &upstream.url, mirrored, reach)
     });
+    // G1166: the holder keeps its tail state where its peer copies it.
+    if mode != Mode::Through
+        && let Err(why) = due.peer.publish(git, path)
+    {
+        crate::stderr_line!("bay origin: {why}");
+    }
     if let Some(mut applied) = relaying {
         if let Err(why) = relayed::answer(
             git,

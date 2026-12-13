@@ -179,6 +179,8 @@ pub fn hook_binary(command: &str) -> Option<(std::path::PathBuf, &str)> {
 ///
 /// The refusal.
 pub fn judge_push(git: &Git, dir: &Path, input: &str) -> Result<(), String> {
+    // G1166: an origin with a peer takes a push only while it holds the epoch.
+    crate::origin::peer::judge(git, dir)?;
     // G1073 (BACKLOG 505 R4): on an origin, only its own serve writes relay names and marks.
     crate::relay::judge_names(git, dir, input)
         .and_then(|()| judge_trunk(git, input))

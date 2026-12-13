@@ -142,6 +142,8 @@ fn in_place(repo: &Repo, at: &Path, args: &[&str]) -> Result<Option<String>, Str
         return Err(format!("the push goes to {}", words.remote));
     }
     let origin = Git::new(at);
+    // G1166: an origin whose peer holds main takes no landing; the push goes, and bay sends it there.
+    crate::origin::peer::judge(&origin, at)?;
     let names: Vec<&str> = words.moves.iter().map(|one| one.name.as_str()).collect();
     let taking = Taking::read(&origin, at, &names)?;
     let fetches = fetch_specs(&repo.git, words.remote)?;
