@@ -14,9 +14,11 @@
 //!   hosted remote and takes no push (`ORIGIN_NOT_HOLDER`, G1167): it may no longer hold it.
 //!   When the serve's last read is that old, its hook reads the epoch itself ([`judge`]).
 //! - The follower takes no push (`ORIGIN_NOT_HOLDER`): a client then reads the epoch on the hosted
-//!   remote and sends its calls to the holder (`crate::git`). It copies the holder's branches,
-//!   bay's refs and notes, and that tail state, whenever the holder's tail state or trunk moved,
-//!   and every sweep (`bay.sweepS`).
+//!   remote and sends its calls to the holder (`crate::git`). It takes the holder's copy of each
+//!   push the holder takes (G1167b, [`sync`]). It copies the holder's branches, bay's refs and
+//!   notes, and that tail state itself for its first copy, once demoted, and under an epoch
+//!   written before G1167b: whenever the holder's tail state or trunk moved, and every sweep
+//!   (`bay.sweepS`).
 //! - An origin whose machine started again since it last read the epoch takes no push
 //!   (`ORIGIN_NOT_HOLDER`) until it reads it: on the hosted remote, else from its peer, whose own
 //!   copy of the epoch is the one it last read only when nothing moved since.
@@ -25,16 +27,18 @@
 //!   [`names::ORIGIN_KEPT`]`<epoch>/<name>`.
 //!
 //! `bay host takeover` makes an origin the holder ([`takeover`]). It refuses while the holder
-//! answers (`PEER_ANSWERS`), and while its copy is older than `bay.lagRedS` (`PEER_COPY_STALE`)
-//! unless `--accept-loss` says to lose what the copy lacks. It moves the epoch, waits out the
+//! answers (`PEER_ANSWERS`), and while its copy may lack a landing (`PEER_COPY_STALE`): it never
+//! copied, or the epoch says its holder took one alone (G1167b), or, under an epoch written before
+//! G1167b, the copy is older than `bay.lagRedS`; unless `--accept-loss` says to lose it. It moves the epoch, waits out the
 //! old holder's fence and one poll more, so the old holder sends and takes no more, takes from
 //! the hosted remote each of bay's refs the old holder sent after the copy ([`reconcile`]), and
 //! tails from there. Its tail reads the trunk as the old holder last said it sent it, so a hosted
 //! trunk past that goes through [`super::intake`], as one another writer moved does.
 //!
 //! What the takeover can lose (red-team, 2026-12-13): what the old holder took and had not sent
-//! when it stopped. It is in the old holder's kept refs once that machine is back. G1167 makes a
-//! landing wait for the peer's copy, which closes it. A holder its clients still reach while it
+//! when it stopped. It is in the old holder's kept refs once that machine is back. A holder copies
+//! each landing to its peer before it takes it (G1167b, [`sync`]), so that is only what it took
+//! alone, and the epoch says so. A holder its clients still reach while it
 //! cannot read the epoch takes no push past its fence (G1167): its hook judges the fence when a
 //! push starts and again when it ends, and the in-place landing before its ref transaction, so
 //! it acks no landing after the takeover. A holder that still reaches the hosted remote while it
@@ -50,12 +54,16 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::{
-    HEADS, LAG_RED_KEY, LARGE_FETCH_TIMEOUT, LOCAL, MODE_KEY, Mode, OWNED, POLL_KEY, SWEEP_KEY,
-    TAIL_STATE, UPSTREAM_KEY, Update,
+    ADVERTISE_OPTIONS, HEADS, LAG_RED_KEY, LARGE_FETCH_TIMEOUT, LOCAL, MODE_KEY, Mode, OWNED,
+    POLL_KEY, SWEEP_KEY, TAIL_STATE, UPSTREAM_KEY, Update,
 };
 use crate::git::Git;
 use crate::names;
 use crate::result::{BayResult, Decision, GIT_CALL_TIMEOUT, GIT_NETWORK_TIMEOUT, Reason};
+
+mod sync;
+
+pub use sync::{send, take_copy};
 
 /// The peer's URL, as this origin reaches it.
 pub const PEER_KEY: &str = "bay.peer";
@@ -71,6 +79,11 @@ const DEMOTED_FILE: &str = "bay/peer-demoted";
 const COPIED_FILE: &str = "bay/peer-copied";
 /// G1167: when a read of the epoch last found this origin holding it ([`Read`]), for its hook.
 const READ_FILE: &str = "bay/peer-read";
+/// G1167b: the in-flight marks of the copies a holder's hooks send its peer, as
+/// [`super::forward`]'s marks are of what it sends the hosted remote.
+pub(super) const SENDING: &str = "bay/peer-sending";
+/// G1167b: the holder of an epoch that says `alone` copies to its peer again ([`sync`]).
+const RESUMING_FILE: &str = "bay/peer-resuming";
 /// The time since this machine started (Linux): a clock all its processes read alike.
 const UPTIME: &str = "/proc/uptime";
 /// How many polls a holder serves on after its last read of the epoch, and a takeover waits.
@@ -92,14 +105,27 @@ pub struct Epoch {
     /// takeover that made it, so the next takeover waits it out; `None` on an older epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fence_s: Option<u64>,
+    /// G1167b: its holder copies each landing to its peer before it takes it. Every takeover
+    /// writes it; an older epoch's follower copies its holder each round instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sync: bool,
+    /// G1167b: its holder took a landing its peer did not take, so the peer may lack it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alone: bool,
 }
 
 impl Epoch {
-    fn message(number: u64, holder: &str, fence: Duration) -> String {
-        format!(
+    fn message(number: u64, holder: &str, fence: Duration, sync: bool, alone: bool) -> String {
+        let mut text = format!(
             "bay origin epoch {number}\n\nholder {holder}\nfence {}\n",
             fence.as_secs()
-        )
+        );
+        for (said, word) in [(sync, "sync"), (alone, "alone")] {
+            if said {
+                let _ = writeln!(text, "{word}");
+            }
+        }
+        text
     }
 
     /// The epoch whose commit `oid` reads as `text` (`git cat-file commit`); `None` for a
@@ -122,11 +148,14 @@ impl Epoch {
             .lines()
             .find_map(|line| line.strip_prefix("fence "))
             .and_then(|seconds| seconds.trim().parse().ok());
+        let says = |word: &str| message.lines().any(|line| line.trim() == word);
         (!holder.is_empty()).then(|| Self {
             number,
             holder,
             oid: oid.to_owned(),
             fence_s,
+            sync: says("sync"),
+            alone: says("alone"),
         })
     }
 }
@@ -204,13 +233,20 @@ fn read_stored(dir: &Path) -> Option<Stored> {
 
 fn write_file(dir: &Path, name: &str, text: &str) -> Result<(), String> {
     let path = dir.join(name);
-    let writing = path.with_extension("new");
+    // G1167b: hooks write these too, at once: each through a file of its own.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_nanos());
+    let writing = path.with_extension(format!("{}-{nanos}.new", std::process::id()));
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
     std::fs::write(&writing, text)
         .and_then(|()| crate::durable::rename(&writing, &path))
-        .map_err(|error| format!("bay origin: cannot write {name}: {error}"))
+        .map_err(|error| {
+            let _ = std::fs::remove_file(&writing);
+            format!("bay origin: cannot write {name}: {error}")
+        })
 }
 
 fn write_stored(dir: &Path, stored: &Stored) -> Result<(), String> {
@@ -383,8 +419,17 @@ fn confirm(git: &Git, dir: &Path, epoch: &Epoch) -> Result<(), String> {
     let listed = config(git, UPSTREAM_KEY)
         .and_then(|url| url.ok_or_else(|| format!("{UPSTREAM_KEY} is not set")))
         .and_then(|url| listed_epoch(git, &url, ANSWERS_WITHIN));
+    // G1167b: or a commit of the same epoch this origin's hook or serve moved it to since.
+    let same = |oid: &str| {
+        oid == epoch.oid
+            || read_stored(dir)
+                .and_then(|stored| stored.epoch)
+                .is_some_and(|now| {
+                    now.oid == oid && now.number == epoch.number && now.holder == epoch.holder
+                })
+    };
     match listed {
-        Ok(Some(oid)) if oid == epoch.oid => {
+        Ok(Some(oid)) if same(&oid) => {
             write_read(dir, epoch.number, started);
             Ok(())
         }
@@ -462,6 +507,7 @@ fn settle(
         .is_some_and(|epoch| epoch.holder == me);
     if was_mine && let Some(theirs) = epoch.as_ref().filter(|epoch| epoch.holder != me) {
         write_file(dir, DEMOTED_FILE, &format!("{}\n", theirs.number))?;
+        let _ = std::fs::remove_file(dir.join(RESUMING_FILE));
         crate::stderr_line!(
             "bay origin: {} holds epoch {} now, so this origin follows it",
             super::shown(&theirs.holder),
@@ -526,6 +572,16 @@ pub struct Peering {
     said: Option<String>,
     /// Whether the last read of the epoch failed, so a failure is said once.
     unread: bool,
+    /// G1167b: whether this serve made the store take push options, which a holder's copy sends.
+    advertised: bool,
+    /// G1167b: when the holder last compared its peer with itself, and last asked it whether it
+    /// answers; the tail state it last sent it; what it last said of the copy.
+    repaired: Option<Instant>,
+    probed: Option<Instant>,
+    tail_sent: Option<String>,
+    copy_said: Option<String>,
+    /// While it copies again: the copies in flight it waits for, by mark, of the epoch.
+    waiting: Option<(u64, BTreeSet<String>)>,
 }
 
 impl Peering {
@@ -603,6 +659,12 @@ pub(super) fn round(
         return Ok(Turn::Serve(None));
     };
     let me = own_url(git)?;
+    if !peering.advertised {
+        // G1167b: a holder's copy says its epoch in a push option (`sync::take_copy`).
+        git.run(&["config", ADVERTISE_OPTIONS, "true"])
+            .map_err(|error| error.message())?;
+        peering.advertised = true;
+    }
     let every = super::seconds(git, POLL_KEY, 5);
     let now = Instant::now();
     let mut stored = read_stored(dir);
@@ -666,7 +728,17 @@ pub(super) fn round(
                 .is_some_and(|at| now.duration_since(at) < fence)
             {
                 peering.said = None;
-                let said = once.then(|| json!({"role": "holder", "epoch": epoch.number}));
+                // G1167b: the holder brings its peer level with it, and says whether it is.
+                let copy = epoch
+                    .sync
+                    .then(|| sync::tend(git, dir, &peer, &epoch, peering, once));
+                let said = once.then(|| {
+                    let mut said = json!({"role": "holder", "epoch": epoch.number});
+                    if let Some(copy) = copy {
+                        said["copy"] = copy;
+                    }
+                    said
+                });
                 return Ok(Turn::Serve(said));
             }
             let detail = json!({"role": "holder", "epoch": epoch.number, "sends": false,
@@ -715,6 +787,15 @@ fn follow(
     let trunk = super::trunk_ref(git);
     let mut detail = json!({"role": "follower", "epoch": epoch.number,
         "holder": super::shown(&epoch.holder)});
+    if epoch.sync && !first && demoted.is_none() {
+        // G1167b: the holder copies each landing here before it takes it, so the copy matches it
+        // while its epoch does not say it took one alone.
+        if !epoch.alone {
+            write_file(dir, COPIED_FILE, &format!("{}\n", super::unix_now()))?;
+        }
+        detail["synced"] = json!(!epoch.alone);
+        return Ok(peering.say(detail, once));
+    }
     let tips = match peer_tips(git, peer, &trunk) {
         Ok(tips) => tips,
         Err(why) => {
@@ -890,7 +971,8 @@ fn move_epoch(
     let number = other.map_or(1, |held| held.number + 1);
     let parents: Vec<&str> = other.iter().map(|held| held.oid.as_str()).collect();
     let fence = super::seconds(git, POLL_KEY, 5) * FENCE_POLLS;
-    let commit = super::mark_commit(git, &parents, &Epoch::message(number, me, fence))?;
+    let message = Epoch::message(number, me, fence, true, false);
+    let commit = super::mark_commit(git, &parents, &message)?;
     let update = Update {
         name: names::ORIGIN_EPOCH.to_owned(),
         old: other.map(|held| held.oid.clone()).unwrap_or_default(),
@@ -908,6 +990,8 @@ fn move_epoch(
         holder: me.to_owned(),
         oid: commit,
         fence_s: Some(fence.as_secs()),
+        sync: true,
+        alone: false,
     };
     settle(git, path, me, stored, Some(epoch.clone()))?;
     Ok(epoch)
@@ -960,9 +1044,20 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
                 }
                 let red = super::seconds(&git, LAG_RED_KEY, 900).as_secs();
                 let ago = copied_ago(path);
-                if !accept_loss && ago.is_none_or(|ago| ago > red) {
+                // G1167b: a holder that copies each landing here lost none unless it says it took
+                // one alone; an older epoch's copy is as new as its last round.
+                let stale = if held.sync {
+                    held.alone || ago.is_none()
+                } else {
+                    ago.is_none_or(|ago| ago > red)
+                };
+                if !accept_loss && stale {
                     detail["copied_s_ago"] = json!(ago);
-                    detail["bound_s"] = json!(red);
+                    if held.sync {
+                        detail["alone"] = json!(held.alone);
+                    } else {
+                        detail["bound_s"] = json!(red);
+                    }
                     return Ok(BayResult::refused(Decision::Blocked, Reason::PeerCopyStale)
                         .with_detail(detail));
                 }
@@ -1098,10 +1193,12 @@ fn reconcile(git: &Git, url: &str, number: u64) -> Result<Value, String> {
 /// G1166: the peer's part of `bay doctor` on an origin.
 pub struct Doctor {
     pub row: Value,
-    /// The follower's copy is older than `bay.lagRedS`, or there is none.
-    pub stale: bool,
-    /// The origin takes no push until it reads the epoch, or until its takeover finishes.
-    pub waiting: bool,
+    /// Why the follower's copy may lack what its holder took: it is older than `bay.lagRedS`,
+    /// there is none, or (G1167b) the holder took a landing alone.
+    pub stale: Option<&'static str>,
+    /// The origin takes no push until it reads the epoch, or until its takeover finishes; or
+    /// (G1167b) it holds the epoch and takes landings its peer lacks.
+    pub degraded: bool,
     /// The origin follows its peer.
     pub follows: bool,
 }
@@ -1115,8 +1212,8 @@ pub fn doctor(git: &Git, dir: &Path) -> Option<Doctor> {
         Err(why) => {
             return Some(Doctor {
                 row: json!({"peer": super::shown(&peer), "role": "unknown", "why": why}),
-                stale: false,
-                waiting: true,
+                stale: None,
+                degraded: true,
                 follows: false,
             });
         }
@@ -1127,12 +1224,23 @@ pub fn doctor(git: &Git, dir: &Path) -> Option<Doctor> {
         row["holder"] = json!(super::shown(&epoch.holder));
     }
     let follows = matches!(role, Role::Follower(_));
-    let mut stale = false;
+    let alone = role.epoch().is_some_and(|epoch| epoch.sync && epoch.alone);
+    if alone {
+        row["alone"] = json!(true);
+    }
+    let mut stale = None;
     if follows {
         let red = super::seconds(git, LAG_RED_KEY, 900).as_secs();
         let ago = copied_ago(dir);
         row["copied_s_ago"] = json!(ago);
-        stale = ago.is_none_or(|ago| ago > red);
+        let synced = role.epoch().is_some_and(|epoch| epoch.sync);
+        stale = if alone {
+            Some("the origin that holds main took landings this origin may lack")
+        } else if ago.is_none() || (!synced && ago.is_some_and(|ago| ago > red)) {
+            Some("this origin's copy of the origin that holds main is older than bay.lagRedS")
+        } else {
+            None
+        };
     }
     let kept = git
         .run(&["for-each-ref", "--format=%(refname)", names::ORIGIN_KEPT])
@@ -1144,7 +1252,7 @@ pub fn doctor(git: &Git, dir: &Path) -> Option<Doctor> {
     Some(Doctor {
         row,
         stale,
-        waiting: matches!(role, Role::Unread | Role::Taking(_)),
+        degraded: alone || matches!(role, Role::Unread | Role::Taking(_)),
         follows,
     })
 }
@@ -1159,6 +1267,8 @@ mod tests {
             holder: holder.to_owned(),
             oid: format!("{number:040}"),
             fence_s: None,
+            sync: false,
+            alone: false,
         }
     }
 
@@ -1166,17 +1276,33 @@ mod tests {
     fn an_epoch_reads_as_its_commit_wrote_it() {
         let text = format!(
             "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor a <a@b> 1 +0000\ncommitter a <a@b> 1 +0000\n\n{}",
-            Epoch::message(7, "ssh://box/srv/origin.git", Duration::from_secs(15))
+            Epoch::message(
+                7,
+                "ssh://box/srv/origin.git",
+                Duration::from_secs(15),
+                true,
+                true
+            )
         );
         let read = Epoch::parse("abc", &text).unwrap();
         assert_eq!(read.number, 7);
         assert_eq!(read.holder, "ssh://box/srv/origin.git");
         assert_eq!(read.oid, "abc");
         assert_eq!(read.fence_s, Some(15));
+        assert!(read.sync && read.alone);
+        // G1167b: an epoch whose holder copies its landings says so, and alone only when it is.
+        let synced = format!(
+            "tree x\n\n{}",
+            Epoch::message(8, "ssh://a/o.git", Duration::from_secs(15), true, false)
+        );
+        let synced = Epoch::parse("abc", &synced).unwrap();
+        assert!(synced.sync && !synced.alone);
         assert_eq!(Epoch::parse("abc", "tree x\n\nbay origin tails\n"), None);
         // G1167: an epoch from before names no fence.
         let older = "tree x\n\nbay origin epoch 2\n\nholder ssh://a/o.git\n";
-        assert_eq!(Epoch::parse("abc", older).unwrap().fence_s, None);
+        let older = Epoch::parse("abc", older).unwrap();
+        assert_eq!(older.fence_s, None);
+        assert!(!older.sync && !older.alone);
     }
 
     /// G1167: the uptime clock reads `/proc/uptime`'s first field to the millisecond.

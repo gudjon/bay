@@ -295,6 +295,16 @@ pub const HOOK_TIMEOUT_KEY: &str = "bay.hookTimeoutS";
 /// Judges a push within the host's time bound. A judgement that runs past it refuses the push
 /// with `HOOK_TIMEOUT`; the publisher retries the same candidate (`INTERFACES` § 2).
 fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
+    // G1167b: a holder's copy of a push it judged is taken as it is, by the follower of its epoch.
+    if let Some(copied) = crate::origin::peer::take_copy(git, dir) {
+        return match copied {
+            Ok(()) => 0,
+            Err(why) => {
+                crate::stderr_line!("bay: {why}");
+                1
+            }
+        };
+    }
     let bound = std::time::Duration::from_secs(
         git.config_get(HOOK_TIMEOUT_KEY)
             .ok()
@@ -333,6 +343,11 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
                     bound.saturating_sub(started.elapsed()),
                 );
                 test_slow_forward();
+                // G1167b: and to its peer, so what the origin takes is on both.
+                let forwarded = forwarded.and_then(|()| {
+                    let left = bound.saturating_sub(started.elapsed());
+                    crate::origin::peer::send(&git, &at, &input, left)
+                });
                 (forwarded, Some(forwarding.elapsed()))
             }
             Err(why) => (Err(why), None),

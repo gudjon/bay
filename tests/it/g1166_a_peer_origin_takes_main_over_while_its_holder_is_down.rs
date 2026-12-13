@@ -3,9 +3,9 @@
 //! Two origins of one hosted remote name each other (`bay.peer`) and the URL their clients reach
 //! them at (`bay.originUrl`). An epoch on the hosted remote (`refs/bay-origin/epoch`) names the
 //! one that holds main; only `bay host takeover` moves it, by compare-and-swap. The holder
-//! serves; its peer takes no push (`ORIGIN_NOT_HOLDER`) and copies it every poll. A takeover is
-//! refused while the holder answers (`PEER_ANSWERS`) and while the copy is old
-//! (`PEER_COPY_STALE`), unless `--accept-loss`. A client whose origin does not answer, or
+//! serves; its peer takes no push (`ORIGIN_NOT_HOLDER`) but the holder's copy of each (G1167b). A
+//! takeover is refused while the holder answers (`PEER_ANSWERS`), and while the peer may lack a
+//! landing (`PEER_COPY_STALE`), unless `--accept-loss`. A client whose origin does not answer, or
 //! answers that it does not hold main, reads the epoch and sends its calls to the holder.
 //!
 //! Asked 2026-12-01 (OE-26-12-01, AC1): the fleet lands while the machine of its origin is down.
@@ -237,7 +237,9 @@ fn a_takeover_keeps_what_the_old_origin_sent_the_hosted_remote_after_its_peer_la
     let test_box = TestBox::new();
     let (hosted, origin, peer, repo) = pair(&test_box, true);
 
-    // The origin lands a change and sends it, then stops answering before its peer copies it.
+    // The peer does not answer, so the origin lands a change alone and sends it; then the origin
+    // stops answering and the peer is back.
+    down(&test_box, PEER);
     let (id, view) = test_box.start_and_edit(&repo);
     let (code, landed, stderr) = merge(&test_box, &view);
     assert_eq!(code, Some(0), "{landed}\n{stderr}");
@@ -246,9 +248,16 @@ fn a_takeover_keeps_what_the_old_origin_sent_the_hosted_remote_after_its_peer_la
     assert_eq!(value(&test_box, &hosted, MAIN), Some(commit.clone()));
     assert_ne!(value(&test_box, &peer, MAIN), Some(commit.clone()));
     down(&test_box, ORIGIN);
+    up(&test_box, PEER);
+
+    // The epoch says its holder took a landing alone: the takeover needs --accept-loss.
+    let (code, stale) = takeover(&test_box, &peer, false);
+    assert_eq!(code, 10, "{stale}");
+    assert_eq!(stale["reason"], "PEER_COPY_STALE", "{stale}");
+    assert_eq!(stale["detail"]["alone"], true, "{stale}");
 
     // The takeover takes the change's record from the hosted remote, and the tail takes main.
-    let (code, took) = takeover(&test_box, &peer, false);
+    let (code, took) = takeover(&test_box, &peer, true);
     assert_eq!(code, 0, "{took}");
     assert!(
         took["detail"]["reconciled"]["adopted"].as_u64().unwrap() > 0,

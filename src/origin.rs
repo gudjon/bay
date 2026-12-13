@@ -90,6 +90,8 @@ pub const ORIGIN_HOOK: &str = "bay-origin";
 /// The in-flight marks: one file per push whose refs are being forwarded, one `<ref> <new>`
 /// line per ref. `bay host serve` and a refused push leave a marked ref to its push.
 const FORWARDING: &str = "bay/forwarding";
+/// G1167b: the store takes push options, so a holder's copy can say its epoch ([`peer`]).
+const ADVERTISE_OPTIONS: &str = "receive.advertisePushOptions";
 /// What the origin last saw the hosted remote hold of each ref it tails: `<oid> <ref>` lines.
 const TAIL_STATE: &str = "bay/tail-state";
 /// A mark older than this is of a push that ended without its `post-receive` hook.
@@ -261,6 +263,7 @@ pub fn configure(host: &Git, bay: &Path, url: &str) -> Result<(), String> {
         (format!("hook.{ORIGIN_HOOK}.event"), "post-receive"),
         // A client that reads with a filter (a partial clone) is served one.
         ("uploadpack.allowFilter".to_owned(), "true"),
+        (ADVERTISE_OPTIONS.to_owned(), "true"),
         // G1021: and the delta base it asks for by its id, over protocol v0 too.
         (ANY_WANT.to_owned(), "true"),
         // In `tail` mode the origin is the only copy of a ref until the tail sends it.
@@ -366,7 +369,7 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
             "{SAYS} the hook's bound left no time to forward the push"
         ));
     }
-    let mark = Mark::write(dir, &sent)?;
+    let mark = Mark::write(dir, FORWARDING, &sent)?;
     let reading = git.reading_quarantine();
     let deadline = Instant::now() + within;
     let mut refused = None;
@@ -481,16 +484,17 @@ fn waves(sent: &[Update]) -> Vec<Vec<Update>> {
         .collect()
 }
 
-/// The origin's `post-receive` hook: ends the mark of each forward whose every ref the
-/// origin now holds as the forward sent it.
+/// The origin's `post-receive` hook: ends the mark of each forward, and (G1167b) of each copy
+/// to its peer, whose every ref the origin now holds as the push sent it.
 pub fn post_receive(dir: &Path, input: &str) {
     let taken: HashSet<(String, String)> = updates(input)
         .into_iter()
         .map(|update| (update.name, update.new))
         .collect();
-    let Ok(entries) = std::fs::read_dir(dir.join(FORWARDING)) else {
-        return;
-    };
+    let entries = [FORWARDING, peer::SENDING]
+        .into_iter()
+        .filter_map(|folder| std::fs::read_dir(dir.join(folder)).ok())
+        .flatten();
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().is_some() {
@@ -509,13 +513,13 @@ pub fn post_receive(dir: &Path, input: &str) {
     }
 }
 
-/// A forward's in-flight mark (module [`FORWARDING`]).
+/// A forward's in-flight mark (module [`FORWARDING`]), or a copy's (G1167b, [`peer::SENDING`]).
 struct Mark(PathBuf);
 
 impl Mark {
-    /// Writes the mark whole before the forward starts, so no reader sees part of it.
-    fn write(dir: &Path, sent: &[Update]) -> Result<Self, String> {
-        let at = dir.join(FORWARDING);
+    /// Writes the mark into `folder` whole before the push starts, so no reader sees part of it.
+    fn write(dir: &Path, folder: &str, sent: &[Update]) -> Result<Self, String> {
+        let at = dir.join(folder);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_nanos());
@@ -537,11 +541,11 @@ impl Mark {
     }
 }
 
-/// The refs pushes are forwarding now, each with the value its push sends. A mark past
-/// [`MARK_TTL`] is removed.
-fn marks(dir: &Path) -> HashSet<(String, String)> {
+/// The refs pushes are forwarding now (marks in `folder`), each with the value its push sends.
+/// A mark past [`MARK_TTL`] is removed.
+fn marks(dir: &Path, folder: &str) -> HashSet<(String, String)> {
     let mut held = HashSet::new();
-    let Ok(entries) = std::fs::read_dir(dir.join(FORWARDING)) else {
+    let Ok(entries) = std::fs::read_dir(dir.join(folder)) else {
         return held;
     };
     for entry in entries.flatten() {
@@ -783,9 +787,28 @@ fn push(
     atomic: bool,
     within: Duration,
 ) -> Result<Pushed, String> {
+    push_with(git, url, updates, atomic, &[], within)
+}
+
+/// [`push`], which sends the push options `options` too (G1167b).
+///
+/// # Errors
+///
+/// As [`push`]; also when `url` takes no push options.
+fn push_with(
+    git: &Git,
+    url: &str,
+    updates: &[Update],
+    atomic: bool,
+    options: &[&str],
+    within: Duration,
+) -> Result<Pushed, String> {
     let mut args: Vec<String> = vec!["push".to_owned(), "--porcelain".to_owned()];
     if atomic {
         args.push("--atomic".to_owned());
+    }
+    for option in options {
+        args.push(format!("--push-option={option}"));
     }
     for update in updates {
         let expect = if absent(&update.old) { "" } else { &update.old };
@@ -901,7 +924,7 @@ fn mirror(
         .filter(|(name, _)| scope.iter().any(|prefix| name.starts_with(prefix)))
         .collect();
     // Read after the listing: a value the listing holds from a forward was marked before it.
-    let busy = marks(dir);
+    let busy = marks(dir, FORWARDING);
     let names: BTreeSet<&String> = before.keys().chain(hosted.keys()).collect();
     let changes: Vec<(&String, Option<&String>, Option<&String>)> = names
         .into_iter()
@@ -2597,8 +2620,8 @@ mod tests {
     fn a_mark_holds_its_refs_until_the_origin_takes_them() {
         let dir = tempfile::TempDir::new().unwrap();
         let sent = updates("0000 aaaa refs/bay/changes/a\nbbbb 0000 refs/heads/main\n");
-        let mark = Mark::write(dir.path(), &sent).unwrap();
-        let busy = marks(dir.path());
+        let mark = Mark::write(dir.path(), FORWARDING, &sent).unwrap();
+        let busy = marks(dir.path(), FORWARDING);
         let aaaa = "aaaa".to_owned();
         assert!(forwarding(&busy, "refs/bay/changes/a", Some(&aaaa)));
         assert!(forwarding(&busy, "refs/heads/main", None));
@@ -2611,12 +2634,16 @@ mod tests {
         assert!(!forwarding(&busy, "refs/bay/changes/a", None));
         assert!(!forwarding(&busy, "refs/heads/main", Some(&aaaa)));
         post_receive(dir.path(), "0000 aaaa refs/bay/changes/a\n");
-        assert_eq!(marks(dir.path()).len(), 2, "one ref is not taken yet");
+        assert_eq!(
+            marks(dir.path(), FORWARDING).len(),
+            2,
+            "one ref is not taken yet"
+        );
         post_receive(
             dir.path(),
             "0000 aaaa refs/bay/changes/a\nbbbb 0000 refs/heads/main\n",
         );
-        assert!(marks(dir.path()).is_empty());
+        assert!(marks(dir.path(), FORWARDING).is_empty());
         mark.remove();
     }
 

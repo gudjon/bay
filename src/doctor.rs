@@ -983,16 +983,13 @@ fn origin_row(git: &Git, dir: &Path, report: &mut Report) -> Result<(), String> 
     let peer = crate::origin::peer::doctor(git, dir);
     let follows = peer.as_ref().is_some_and(|peer| peer.follows);
     if let Some(peer) = peer {
-        if peer.stale {
-            report.red(
-                Reason::PeerCopyStale,
-                Some("this origin's copy of the origin that holds main is older than bay.lagRedS"),
-            );
+        if let Some(why) = peer.stale {
+            report.red(Reason::PeerCopyStale, Some(why));
             row["state"] = json!("red");
             row["recovery"] = json!(
-                "check that bay host serve runs here and reaches bay.peer; peer.copied_s_ago says how old the copy is"
+                "check that bay host serve runs on both origins and each reaches bay.peer; peer.copied_s_ago says how old the copy is, peer.alone that the holder took landings alone"
             );
-        } else if peer.waiting && row["state"] == "green" {
+        } else if peer.degraded && row["state"] == "green" {
             row["state"] = json!("degraded");
         }
         row["peer"] = peer.row;

@@ -8,6 +8,12 @@
 - A landing moved in place judges it again just before its refs move.
 - A takeover waits out the old holder's fence and one poll more before the new holder takes a push.
 - So an origin cut off from the hosted remote, whose clients still reach it, lands nothing after a takeover.
+- A holder copies each landing to its peer before it takes it, so a takeover loses no landing.
+- The follower of the epoch takes the copy; it refuses a copy of an older epoch with `ORIGIN_NOT_HOLDER`.
+- A holder whose peer does not take a copy marks the epoch `alone` and takes the landing.
+- A takeover from an epoch marked `alone` needs `--accept-loss`; `bay doctor` names an `alone` epoch.
+- Once the peer answers again, the holder sends it every ref that differs and clears `alone`.
+- An origin takes push options, so a copy can say its epoch.
 
 ## 0.7.119
 

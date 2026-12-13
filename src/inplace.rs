@@ -180,6 +180,8 @@ fn in_place(repo: &Repo, at: &Path, args: &[&str]) -> Result<Option<String>, Str
     // G1167: and holds the epoch still, after the judge: a takeover waits out the old holder's
     // fence, and this read is inside it.
     crate::origin::peer::judge(&origin, at)?;
+    // G1167b: a holder copies the landing to its peer before it takes it.
+    crate::origin::peer::send(&origin, at, &input, taking.bound)?;
     let transaction = updates
         .iter()
         .fold(String::new(), |mut text, (name, old, new)| {
