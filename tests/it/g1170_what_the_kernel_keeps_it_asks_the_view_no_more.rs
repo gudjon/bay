@@ -6,8 +6,9 @@
 //!
 //! Guards to mutate: in `src/check/virtual_tree.rs` `Server::lookup`, answer a name the commit
 //! lacks `ENOENT` (each lookup of it asks again); in `Server::answer`, answer `OPENDIR` when the
-//! kernel offers to open directories itself (each listing asks two requests more); in
-//! `Server::open`, read the bytes at the opening (each opening fetches the file again).
+//! kernel offers to open directories itself (each listing asks two requests more); answer `FLUSH`
+//! (each closing asks once more); in `Server::open`, read the bytes at the opening (each opening
+//! fetches the file again).
 
 // FUSE in a user namespace is Linux's.
 #![cfg(target_os = "linux")]
@@ -112,9 +113,11 @@ fn a_file_opened_again_is_read_from_the_store_once() {
     assert_eq!(count(&ten, "fetched"), 2, "{ten}");
     // AND the read set names the file read
     assert_eq!(ten["read"], serde_json::json!(["a.txt"]));
-    eprintln!(
-        "asked: once {}, ten times {}",
-        count(&once, "asked"),
-        count(&ten, "asked")
+    // AND each opening after the first asks two requests, OPEN and RELEASE: the kernel closes the
+    // file without a FLUSH
+    let (asked_once, asked_ten) = (count(&once, "asked"), count(&ten, "asked"));
+    assert!(
+        asked_ten <= asked_once + 2 * 9 + 2,
+        "once {asked_once} requests, ten times {asked_ten}"
     );
 }
