@@ -799,7 +799,8 @@ fn open(repo: &Repo, request: &StartRequest) -> Result<BayResult, String> {
                 // and kept trunk and the records but not every member's markers; 20 landings in
                 // three days had no landed marker, and a start of one's intent adopted the merged
                 // change while its `--new` answered CHANGE_SUPERSEDED): with no marker, its one
-                // publication on trunk says the same ([`crate::undo::unmarked`]).
+                // publication on trunk says the same ([`crate::undo::unmarked`]), as the host's
+                // hook reads it (G1174).
                 let landed = merged
                     || (state == ChangeState::Landed
                         && (remote_has(repo, &format!("{}{change}", crate::names::LANDED))?

@@ -682,7 +682,8 @@ impl Judge<'_> {
     /// it and it holds the claim. G1173: or it ended with no effect, or it landed and its landed
     /// claim is gone, as a push before G1069 lost some and `end_left` writes none. The generation
     /// of a change that ended unlanded is closed, and stays closed once the claim is gone
-    /// ([`Judge::generation_closed`]); a landed change's is read by its landed marker, as before.
+    /// ([`Judge::generation_closed`]); a landed change's is read by its landed marker, or (G1174)
+    /// with none by its publication on main.
     fn cut_unlanded(&self, claim: &str, claimed: &str) -> Result<(), String> {
         let refused = || {
             "a claim is compacted only once its generation merged, or once its change was \
@@ -2436,9 +2437,9 @@ impl Judge<'_> {
         Ok(())
     }
 
-    /// Whether generation `generation` of the intent `hash` is closed: its change landed, or
-    /// its chain's current record ended it without a landing (abandoned, superseded or no
-    /// effect, G272). A compacted claim was compacted with its landed claim (`compacted_delete`),
+    /// Whether generation `generation` of the intent `hash` is closed: its change landed, by its
+    /// landed marker or (G1174) with none by its publication on main, or its chain's current
+    /// record ended it without a landing (abandoned, superseded or no effect, G272). A compacted claim was compacted with its landed claim (`compacted_delete`),
     /// so its landed claim's publication names the change, which carries its landed marker
     /// (§ 10a), or (G1110) alone, once its change was abandoned and cut; one with no landed claim
     /// is read from the commit it records ([`Judge::claimant_closed`]).
@@ -2462,7 +2463,7 @@ impl Judge<'_> {
             let Some(current) = self.change_record(&before.id)? else {
                 return Ok(false);
             };
-            return Ok(ended_unlanded(current.state));
+            return Ok(ended_unlanded(current.state) || self.landed_unmarked(&current)?);
         }
         let Some(claimed) = self.recorded(&claim)? else {
             return Err("the previous generation has no claim".to_owned());
@@ -2504,9 +2505,35 @@ impl Judge<'_> {
         {
             return Ok(true);
         }
-        Ok(self
-            .change_record(&id)?
-            .is_some_and(|current| current.id == id && ended_unlanded(current.state)))
+        let Some(current) = self.change_record(&id)? else {
+            return Ok(false);
+        };
+        Ok(
+            current.id == id
+                && (ended_unlanded(current.state) || self.landed_unmarked(&current)?),
+        )
+    }
+
+    /// G1174 (a fleet read, 2026-12-13: on one host 74 claims belonged to changes recorded landed
+    /// with neither a landed marker nor a landed claim, as a ref or in a shard, so the host refused
+    /// the claim of each intent's next generation while a start read the change as merged): a
+    /// change `record` reads landed and main, as this push leaves it, holds its publication.
+    /// `end_left` ends a change so with no marker (G1151), and a push before G1069 lost some
+    /// (G902); a start reads the same scan ([`crate::undo::unmarked`]). A publication is a
+    /// commit of main, which only a landing moves, signed by an executor when the host signs.
+    fn landed_unmarked(&self, record: &crate::change::ChangeRecord) -> Result<bool, String> {
+        if record.state != crate::change::ChangeState::Landed {
+            return Ok(false);
+        }
+        let trunk = format!("refs/heads/{}", crate::host::served_branch(self.git));
+        let Some(tip) = self.after(&trunk)? else {
+            return Ok(false);
+        };
+        Ok(
+            !crate::publish::scan(self.git, &record.base_first, &tip, &record.id)?
+                .publications
+                .is_empty(),
+        )
     }
 
     /// Whether generation `generation` of the intent `hash` is claimed after this push: by its
