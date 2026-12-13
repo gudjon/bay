@@ -7,10 +7,10 @@
 //! refusal counts once as `refused` for each check it names failing; a `CHECK_FLAKY` one counts
 //! once as `flaky` for each check it names failing, so flakes stay apart. A row its refusal names
 //! `not_run` or `unknown` never counts: that check did not answer. A refusal that names no
-//! failing check (a later runner pass wrote it for an event the logs lacked, with no detail)
-//! counts in `unnamed`. A check the policy at main's tip no longer has is a row of its own,
-//! with `stage` `null`. A refusal names a check by its id, so two environments of one check
-//! share its counts.
+//! failing check counts in `unnamed`: a runner pass wrote it, with no detail, for a refusal the
+//! logs lacked, as one its author's own `bay merge --wait` reached, which writes no event. A
+//! check the policy at main's tip no longer has is a row of its own, with `stage` `null`. A
+//! refusal names a check by its id, so two environments of one check share its counts.
 
 use std::collections::BTreeMap;
 use std::path::Path;
