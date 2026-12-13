@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.122
+
+- Retention cuts a change that ended with no effect, and a landed one whose record names no published commit.
+- A runner moves their claims, and a landed change's claim whose landed claim is lost, then their chains.
+- The host's hook takes those cuts and deletes only for a change that ended and was cut.
+
 ## 0.7.121
 
 - `bay start --dry-run` names the post-merge checks the paths wake, in `detail.post_merge`.

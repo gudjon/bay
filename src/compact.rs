@@ -515,14 +515,23 @@ pub fn logs(git: &Git, targets: &[String]) -> Result<HashMap<String, String>, St
         .collect()
 }
 
-/// Whether `record` ended its change and retention cut its chain, so its refs move (§ 10a).
+/// Whether `record` ended its change and retention cut its chain, so its refs move (§ 10a): it
+/// landed, or (G1173) it ended unlanded ([`ends_unlanded`]).
 pub(crate) fn moves(record: &ChangeRecord) -> bool {
-    record.retention_cut && matches!(record.state, ChangeState::Landed | ChangeState::Abandoned)
+    record.retention_cut && (record.state == ChangeState::Landed || ends_unlanded(record.state))
+}
+
+/// G1173 (a fleet finding, 2026-12-13: 19 changes that ended with no effect held their refs on one
+/// remote for weeks, as no retention cut took them): whether `state` ends a change with no landing
+/// that retention cuts, abandoned or with no effect (G213). Its claim moves with it, once the
+/// commit the claim names is its own.
+const fn ends_unlanded(state: ChangeState) -> bool {
+    matches!(state, ChangeState::Abandoned | ChangeState::NoEffect)
 }
 
 /// The refs the change `id` of `record` leaves that move once retention cut it: its chain and its
-/// latest request, a landed change's marker, claim and landed claim, and (G1110) an abandoned
-/// change's claim.
+/// latest request, a landed change's marker, claim and landed claim, and (G1110, G1173) the claim
+/// of a change that ended unlanded.
 fn names_of(id: &str, record: &ChangeRecord) -> Vec<String> {
     let mut names = vec![format!("{CHANGES}{id}"), format!("{REQUESTS}{id}")];
     match (&record.state, &record.claim) {
@@ -532,7 +541,7 @@ fn names_of(id: &str, record: &ChangeRecord) -> Vec<String> {
                 names.extend([claim.intent_ref(), claim.landed_ref()]);
             }
         }
-        (ChangeState::Abandoned, Some(claim)) => names.push(claim.intent_ref()),
+        (state, Some(claim)) if ends_unlanded(*state) => names.push(claim.intent_ref()),
         _ => {}
     }
     names
@@ -567,13 +576,14 @@ fn listed_movable(cut: &[&HeldChain], remote: &HashMap<String, String>) -> Vec<S
             continue;
         }
         let refs = names_of(&held.id, &held.record);
-        // G1110: an abandoned change's chain does not wait here on its claim, which may be another
-        // change's (a start that lost the race for a generation names it in its record):
-        // [`candidates`] holds the chain back while the claim it holds moves, or cannot be read.
+        // G1110, G1173: the chain of a change that ended unlanded does not wait here on its claim,
+        // which may be another change's (a start that lost the race for a generation names it in
+        // its record): [`candidates`] holds the chain back while the claim it holds moves, or
+        // cannot be read.
         let rest = refs.iter().any(|name| {
             *name != chain
                 && remote.contains_key(name)
-                && !(held.record.state == ChangeState::Abandoned && name.starts_with(INTENT))
+                && !(ends_unlanded(held.record.state) && name.starts_with(INTENT))
         });
         names.extend(
             refs.into_iter()
@@ -590,26 +600,39 @@ fn listed_movable(cut: &[&HeldChain], remote: &HashMap<String, String>) -> Vec<S
 /// host judges it. G1110: an abandoned change's claim moves when the commit the remote's claim
 /// names is its change's (a start that lost the race for a generation names it in its record and
 /// does not hold it); G1112: while this store cannot read that commit, the claim waits, and so
-/// does each chain that names it. A chain moves last, once the remote holds no other ref of its
-/// change but a claim its change does not hold: a store reads a change from its chain, so a ref
-/// left after its chain moved moves apart from it ([`Strays`]).
+/// does each chain that names it. G1173: so does the claim of a change with no effect, and that of
+/// a landed change whose landed claim is neither on the remote nor in its shard. A chain moves
+/// last, once the remote holds no other ref of its change but a claim its change does not hold: a
+/// store reads a change from its chain, so a ref left after its chain moved moves apart from it
+/// ([`Strays`]).
 fn candidates(
     git: &Git,
     cut: &[&HeldChain],
     remote: &HashMap<String, String>,
     stored: &HashSet<String>,
 ) -> Result<Vec<(String, String)>, String> {
-    // Two abandoned changes may name one claim: the one that holds it and one that lost it.
-    let abandoned: HashSet<(String, &str)> = cut
+    // Two changes that ended unlanded may name one claim: the one that holds it and one that lost
+    // it. Each is listed with the claim it names, and whether it ended unlanded.
+    let holders: Vec<(String, &str, bool)> = cut
         .iter()
-        .filter(|held| held.record.state == ChangeState::Abandoned)
-        .filter_map(|held| Some((held.record.claim.as_ref()?.intent_ref(), held.id.as_str())))
+        .filter_map(|held| {
+            let claim = held.record.claim.as_ref()?.intent_ref();
+            let ended = ends_unlanded(held.record.state);
+            (ended || held.record.state == ChangeState::Landed).then_some((
+                claim,
+                held.id.as_str(),
+                ended,
+            ))
+        })
         .collect();
-    let abandoned_claims: HashSet<&str> =
-        abandoned.iter().map(|(claim, _)| claim.as_str()).collect();
+    let unlanded_claims: HashSet<&str> = holders
+        .iter()
+        .filter(|(_, _, ended)| *ended)
+        .map(|(claim, _, _)| claim.as_str())
+        .collect();
     let mut names = Vec::new();
     let mut claims = Vec::new();
-    let mut unlanded = Vec::new();
+    let mut by_commit = Vec::new();
     for name in listed_movable(cut, remote) {
         let Some(target) = remote.get(&name) else {
             continue;
@@ -617,8 +640,8 @@ fn candidates(
         if record_file(&name).is_some() && !stored.contains(target) {
             continue;
         }
-        if abandoned_claims.contains(name.as_str()) {
-            unlanded.push((name.clone(), target.clone()));
+        if unlanded_claims.contains(name.as_str()) {
+            by_commit.push((name.clone(), target.clone()));
             continue;
         }
         match name.strip_prefix(INTENT) {
@@ -633,30 +656,40 @@ fn candidates(
         }
     }
     let recorded = recorded_all(git, claims.iter().map(|(_, _, landed)| landed.as_str()))?;
-    names.extend(
-        claims
-            .into_iter()
-            .filter(|(_, _, landed)| recorded.contains_key(landed))
-            .map(|(claim, target, _)| (claim, target)),
-    );
-    let targets: Vec<&str> = unlanded.iter().map(|(_, target)| target.as_str()).collect();
+    for (claim, target, landed) in claims {
+        if recorded.contains_key(&landed) {
+            names.push((claim, target));
+        } else if holders.iter().any(|(named, _, _)| *named == claim) {
+            // G1173 (a fleet finding, 2026-12-13: on one remote 159 cut chains of landed changes
+            // waited on claims whose landed claims a push before G1069 lost): it moves as the
+            // claim of a change that ended unlanded does.
+            by_commit.push((claim, target));
+        }
+    }
+    let targets: Vec<&str> = by_commit
+        .iter()
+        .map(|(_, target)| target.as_str())
+        .collect();
     let records = Chain::new(git)
         .records_at(&targets)
         .map_err(|error| error.message())?;
     // G1110: the chain of a change whose claim moves now waits for a later pass. G1112: so does
     // the chain of each change that names a claim whose commit this store cannot read.
     let mut waiting = HashSet::new();
-    for ((claim, target), record) in unlanded.into_iter().zip(records) {
+    for ((claim, target), record) in by_commit.into_iter().zip(records) {
         let Some(record) = record else {
             waiting.extend(
-                abandoned
+                holders
                     .iter()
-                    .filter(|(named, _)| *named == claim)
-                    .map(|(_, id)| format!("{CHANGES}{id}")),
+                    .filter(|(named, _, _)| *named == claim)
+                    .map(|(_, id, _)| format!("{CHANGES}{id}")),
             );
             continue;
         };
-        if abandoned.contains(&(claim.clone(), record.id.as_str())) {
+        if holders
+            .iter()
+            .any(|(named, id, _)| *named == claim && *id == record.id)
+        {
             waiting.insert(format!("{CHANGES}{}", record.id));
             names.push((claim, target));
         }
@@ -709,8 +742,9 @@ fn unlanded_claims(
 }
 
 /// G1112: brings in, by one fetch that writes no ref, the commits the claims this pass may move
-/// name on the remote (`remote`) where this store holds none: the claim of each abandoned change of
-/// `cut`, and each claim of `unlanded` whose commit it could not read. A cut chain links no commit
+/// name on the remote (`remote`) where this store holds none: the claim of each change of `cut`
+/// that ended unlanded (G1173: or landed, its landed claim not on the remote), and each claim of
+/// `unlanded` whose commit it could not read. A cut chain links no commit
 /// its claim names, so a store that first read an abandoned change after its cut, or that let
 /// those commits go, could not tell the claim its change's own: the chain moved first and the claim
 /// stayed (g925, a dev run). A fetch that fails leaves those claims unread, says why, and a later
@@ -726,8 +760,13 @@ fn fetch_claims(
 ) -> Result<(), String> {
     let claims: BTreeSet<String> = cut
         .iter()
-        .filter(|held| held.record.state == ChangeState::Abandoned)
-        .filter_map(|held| Some(held.record.claim.as_ref()?.intent_ref()))
+        .filter_map(|held| {
+            let claim = held.record.claim.as_ref()?;
+            // G1173: and a landed change's whose landed claim the remote does not list.
+            let lost = held.record.state == ChangeState::Landed
+                && !remote.contains_key(&claim.landed_ref());
+            (ends_unlanded(held.record.state) || lost).then(|| claim.intent_ref())
+        })
         .chain(
             unlanded
                 .iter()
@@ -797,8 +836,8 @@ fn read_unlanded(
 }
 
 /// G1110: the claims of `unlanded` ([`read_unlanded`]) that may move now, with their targets:
-/// each whose change this store's copy of its chain's shard keeps as abandoned, cut by retention
-/// and holding that claim, as the host judges it (`crate::hook`). Its chain moved before it, so
+/// each whose change this store's copy of its chain's shard keeps as ended unlanded (G1173),
+/// cut by retention and holding that claim, as the host judges it (`crate::hook`). Its chain moved before it, so
 /// no pass of its change moves it ([`candidates`]). One listing of the shard tips and two batch
 /// reads.
 fn orphaned(
@@ -816,10 +855,7 @@ fn orphaned(
                 .claim
                 .as_ref()
                 .is_some_and(|held| held.intent_ref() == *claim);
-            (record.id == *id
-                && record.state == ChangeState::Abandoned
-                && record.retention_cut
-                && holds)
+            (record.id == *id && ends_unlanded(record.state) && record.retention_cut && holds)
                 .then(|| (claim.clone(), target.clone()))
         })
         .collect())

@@ -440,12 +440,14 @@ type Appended = Rc<HashMap<String, String>>;
 /// blob by its name ([`Judge::read_appended`]).
 type KeptRecords = BTreeMap<String, (&'static str, BTreeMap<String, String>)>;
 
-/// G921: change `id` of `record` ended, landed or abandoned, and retention cut its chain, so its
-/// chain and its request may move into their shard indexes.
+/// G921: change `id` of `record` ended, landed or abandoned (G1173: or with no effect), and
+/// retention cut its chain, so its chain and its request may move into their shard indexes.
 fn cut_ended(id: &str, record: &crate::change::ChangeRecord) -> Result<(), String> {
     let ended = matches!(
         record.state,
-        crate::change::ChangeState::Landed | crate::change::ChangeState::Abandoned
+        crate::change::ChangeState::Landed
+            | crate::change::ChangeState::Abandoned
+            | crate::change::ChangeState::NoEffect
     );
     if record.id != id || !record.retention_cut || !ended {
         return Err(format!(
@@ -677,8 +679,10 @@ impl Judge<'_> {
 
     /// G1110: a claim (`<hash>/<generation>`) with no landed claim is compacted only once the
     /// change whose chain commit `claimed` is, the commit it records, was abandoned, retention cut
-    /// it and it holds the claim. Its generation is closed, and stays closed once the claim is gone
-    /// ([`Judge::generation_closed`]).
+    /// it and it holds the claim. G1173: or it ended with no effect, or it landed and its landed
+    /// claim is gone, as a push before G1069 lost some and `end_left` writes none. The generation
+    /// of a change that ended unlanded is closed, and stays closed once the claim is gone
+    /// ([`Judge::generation_closed`]); a landed change's is read by its landed marker, as before.
     fn cut_unlanded(&self, claim: &str, claimed: &str) -> Result<(), String> {
         let refused = || {
             "a claim is compacted only once its generation merged, or once its change was \
@@ -691,9 +695,15 @@ impl Judge<'_> {
             .id;
         crate::names::bay_ref(&format!("{}{id}", crate::names::CHANGES)).map_err(|_| refused())?;
         let record = self.change_record(&id)?.ok_or_else(refused)?;
+        // G1173: or it ended with no effect, or it landed and its landed claim is gone.
         if record.id != id
             || !record.retention_cut
-            || record.state != crate::change::ChangeState::Abandoned
+            || !matches!(
+                record.state,
+                crate::change::ChangeState::Abandoned
+                    | crate::change::ChangeState::NoEffect
+                    | crate::change::ChangeState::Landed
+            )
         {
             return Err(refused());
         }
@@ -1998,15 +2008,23 @@ impl Judge<'_> {
         ) {
             return Err("a retention cut is signed by a runner key".to_owned());
         }
-        // § 10a: only a landed change, or one whose chain (before the cut) is abandoned.
+        // § 10a: only a landed change, or one whose chain (before the cut) is abandoned. G1173:
+        // or ended with no effect, or landed with no landed marker, as `end_left` ends a change.
         let landed = self
             .marker(&format!("{}{id}", crate::names::LANDED))?
             .is_some();
-        let abandoned = !landed
+        let ended = !landed
             && Chain::new(self.git)
                 .record_at(&update.old)
-                .is_ok_and(|before| before.state == crate::change::ChangeState::Abandoned);
-        if !landed && !abandoned {
+                .is_ok_and(|before| {
+                    matches!(
+                        before.state,
+                        crate::change::ChangeState::Abandoned
+                            | crate::change::ChangeState::NoEffect
+                            | crate::change::ChangeState::Landed
+                    )
+                });
+        if !landed && !ended {
             return Err("a retention cut of an open change is refused".to_owned());
         }
         let parents = self

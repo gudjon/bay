@@ -14788,7 +14788,8 @@ fn landed_keeps(ctx: &Ctx) -> Result<Option<Kept>, String> {
 /// adopter re-roots from, and the abandon request) and the latest land request, if any (§ 10a).
 /// G599: the latest land request is the newest one its record names, which the chain links.
 /// A runner reads no requests ref, so the cut of a change merged from another clone and then
-/// abandoned left it out, the host refused the cut, and every pass tried it again.
+/// abandoned left it out, the host refused the cut, and every pass tried it again. G1173: a change
+/// with no effect keeps the same, and so does a landed one whose record names no published commit.
 fn abandoned_keeps(ctx: &Ctx) -> Result<Option<Kept>, String> {
     let git = &ctx.repo.git;
     let parents = git
@@ -14861,10 +14862,12 @@ pub enum Cut {
 
 /// G200b: the ended changes of `chains` whose retention cut may be due (§ 5), so an executor
 /// pass costs what its live work costs, not what its history holds: a chain already cut, and one
-/// neither landed nor abandoned, are left out before any fetch, and one closed less than the
-/// retention window ago is `within` it. An abandoned change is closed since its chain head
-/// (`committed`), a landed one since its published commit, whose times one `git cat-file --batch`
-/// reads. A time that cannot be read leaves the chain due, and [`retain`] decides it on the chain
+/// not ended landed, abandoned or (G1173) with no effect, are left out before any fetch, and one
+/// closed less than the retention window ago is `within` it. An abandoned change is closed since
+/// its chain head (`committed`), a landed one since its published commit, whose times one
+/// `git cat-file --batch` reads. G1173 (a fleet finding, 2026-12-13: on one remote 19 changes with no
+/// effect and 20 landed ones whose records name no published commit, as `end_left` and older
+/// runners wrote them, were never cut): those are closed since their chain heads. A time that cannot be read leaves the chain due, and [`retain`] decides it on the chain
 /// it fetches again.
 #[must_use]
 pub fn retention_due(repo: &Repo, chains: &[HeldChain]) -> Closed {
@@ -14876,9 +14879,10 @@ pub fn retention_due(repo: &Repo, chains: &[HeldChain]) -> Closed {
         .iter()
         .filter(|held| !held.record.retention_cut)
         .filter(|held| {
-            held.record.state == ChangeState::Abandoned
-                || (held.record.state == ChangeState::Landed
-                    && published_commit(&held.record).is_some())
+            matches!(
+                held.record.state,
+                ChangeState::Abandoned | ChangeState::NoEffect | ChangeState::Landed
+            )
         })
         .collect();
     // One time per landed chain, in `closed`'s order, as the filter below takes them.
@@ -14895,7 +14899,9 @@ pub fn retention_due(repo: &Repo, chains: &[HeldChain]) -> Closed {
     let mut due = BTreeSet::new();
     let mut within = Vec::new();
     for held in closed {
-        let since = if held.record.state == ChangeState::Landed {
+        let since = if held.record.state == ChangeState::Landed
+            && published_commit(&held.record).is_some()
+        {
             times.next().flatten().as_deref().and_then(committer_time)
         } else {
             Some(held.committed).filter(|committed| *committed > 0)
@@ -14916,10 +14922,10 @@ pub fn retention_due(repo: &Repo, chains: &[HeldChain]) -> Closed {
     }
 }
 
-/// The retention cut (§ 5): once a landed or abandoned change is older than the retention
-/// window, or a ref budget needs its refs (`cut`), its chain is cut to one head that keeps what
-/// still matters. Superseded drafts become collectable; a landed change's terminal record stays
-/// in the log.
+/// The retention cut (§ 5): once a landed, abandoned or (G1173) no-effect change is older than the
+/// retention window, or a ref budget needs its refs (`cut`), its chain is cut to one head that
+/// keeps what still matters. Superseded drafts become collectable; a landed change's terminal
+/// record stays in the log.
 ///
 /// # Errors
 ///
@@ -14930,9 +14936,18 @@ pub fn retain(repo: &Repo, id: &str, cut: Cut) -> Result<Option<String>, String>
     if ctx.refetch().is_err() || ctx.record.retention_cut {
         return Ok(None);
     }
+    // G1173: a change with no effect keeps what an abandoned one keeps, and so does a landed one
+    // whose record names no published commit.
     let kept = match ctx.record.state {
-        ChangeState::Landed => landed_keeps(&ctx)?,
-        ChangeState::Abandoned => abandoned_keeps(&ctx)?,
+        ChangeState::Landed => {
+            let kept = landed_keeps(&ctx)?;
+            if kept.is_some() {
+                kept
+            } else {
+                abandoned_keeps(&ctx)?
+            }
+        }
+        ChangeState::Abandoned | ChangeState::NoEffect => abandoned_keeps(&ctx)?,
         _ => None,
     };
     let Some(kept) = kept else {
