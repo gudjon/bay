@@ -3313,6 +3313,10 @@ fn describe(
             under_way(repo, shared, record, op, &mut operation);
         }
         carried(op, &mut operation);
+        // G1169: a blocked operation names why, as the refusal that blocked it did.
+        if let Some(why) = &op.blocked_why {
+            operation["why"] = json!(why);
+        }
         // G776: a change held until others merge (`--after`) names each one and where it stands.
         after_here(repo, record, published, op, &mut operation);
         if let Some(fault) = fault(record, unsynced, op, published) {
@@ -3384,14 +3388,14 @@ fn receipts_of(record: &ChangeRecord, unsynced: &[&Receipt]) -> Vec<Value> {
             json!({
                 "id": receipt.id, "op_id": receipt.op_id, "step": receipt.step, "reason": receipt.reason,
                 "recovery": receipt.recovery, "at": receipt.at, "synced": true,
-                "why": crate::result::unknown_why(Some(&receipt.detail)),
+                "why": crate::result::refusal_why(Some(&receipt.detail)),
             })
         })
         .chain(unsynced.iter().map(|receipt| {
             json!({
                 "id": receipt.id, "op_id": receipt.op_id, "step": receipt.step, "reason": receipt.reason,
                 "recovery": receipt.recovery, "at": receipt.at, "age_s": receipts::age_s(receipt), "synced": false,
-                "why": crate::result::unknown_why(Some(&receipt.detail)),
+                "why": crate::result::refusal_why(Some(&receipt.detail)),
             })
         }))
         .collect()

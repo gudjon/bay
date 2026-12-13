@@ -1005,6 +1005,26 @@ pub fn unknown_why(detail: Option<&Value>) -> Option<String> {
     })
 }
 
+/// G1169 (a fleet finding, 2026-12-13: a change was blocked `POLICY_INVALID` twice, and its
+/// author's `--wait`, its retry, `bay status` and its five receipts each named no why, so its
+/// author read bay's source to find the glob its policy named): a refusal's why, on one line, for
+/// a record that keeps it. An unknown check's why ([`unknown_why`]), else the refusal's own.
+pub fn refusal_why(detail: Option<&Value>) -> Option<String> {
+    unknown_why(detail).or_else(|| {
+        let why = detail?.get("why")?.as_str()?;
+        let line: String = why
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("; ")
+            .chars()
+            .take(300)
+            .collect();
+        (!line.is_empty()).then_some(line)
+    })
+}
+
 /// G673: the files of the failed check the change edits, joined, when it edits any.
 fn runs_as_main(detail: Option<&Value>) -> Option<String> {
     let files: Vec<&str> = detail?

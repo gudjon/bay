@@ -9074,6 +9074,8 @@ fn config_gate(
         op.state = OpState::Blocked;
         op.outcome = Some(Reason::PolicyInvalid.code().to_owned());
         op.owner = None;
+        // G1169: the block keeps why the config does not load.
+        op.blocked_why = crate::result::refusal_why(result.detail.as_ref());
         ctx.save(
             revision,
             None,
@@ -9948,6 +9950,10 @@ fn persist_attempt(
         .and_then(|refusal| refusal.detail.as_ref())
         .and_then(|detail| detail["checked_on"].as_str())
         .map(str::to_owned);
+    // G1169: the refusal's why stays with the block, so a visit that runs nothing names it.
+    let blocked_why = refusal
+        .as_ref()
+        .and_then(|refusal| crate::result::refusal_why(refusal.detail.as_ref()));
     let message = format!("{word} {}", attempt.candidate_id);
     let persisted = persist_owned(
         ctx,
@@ -9971,6 +9977,7 @@ fn persist_attempt(
             op.outcome.clone_from(&outcome);
             op.blocked_on.clone_from(&blocked_on);
             op.checked_on.clone_from(&checked_on);
+            op.blocked_why.clone_from(&blocked_why);
         },
     )?;
     match (persisted, refusal) {

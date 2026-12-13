@@ -7,6 +7,8 @@
 - They win over the words of a commit in the view, and a later `bay merge` with none keeps them.
 - After a start brought in newer main, no amend of bay's `checkpoint` commit is needed.
 - The skill's steps for one script now use it, and name no author.
+- A blocked change keeps why it was refused: `bay status` names it on the operation and on each receipt.
+- An unchanged retry, and a `--wait` that reads a block another process wrote, repeat that why.
 
 ## 0.7.117
 
