@@ -36,7 +36,9 @@ Read with `SKILL.md`, whose "Read the result" names the fields every result carr
 - A change that no check covers, such as a document no check reads, is on main when `bay merge` returns, unless this
   machine has no runner key where the repository signs everything. `bay start` says
   beforehand, in `detail.pre_merge`: `at_once`, and in `checks` each pre-merge check a file under your declared
-  paths can wake, with that path and an example file. To stay fast, narrow your paths. `bay doctor` names a
+  paths can wake, with that path and an example file. A dry run (`--dry-run`) also names, in
+  `detail.post_merge`, each post-merge check those paths wake: main runs it after the merge, and it holds nothing.
+  To stay fast, narrow your paths. `bay doctor` names a
   check every change waits for (`pre_merge`).
 - A session that starts outside a view hears nothing unless something waits on it, such as an open refusal of
   its own change. Without `BAY_ACTOR`, it also hears that it acts as the user name. Run `bay status` before

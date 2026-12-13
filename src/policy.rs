@@ -1311,6 +1311,23 @@ impl Policy {
     /// policy or an adapter wakes every check.
     #[must_use]
     pub fn pre_merge(&self, declared: &[DeclaredPath]) -> Vec<(ManifestEntry, String, String)> {
+        self.woken_by(&self.manifest, declared)
+    }
+
+    /// G1172: for a change declaring `declared`, each post-merge check a file there can wake, read
+    /// as [`Policy::pre_merge`] reads the pre-merge ones: what main runs once the change merged. A
+    /// post check never holds the merge, so it is never in `pre_merge`.
+    #[must_use]
+    pub fn post_merge(&self, declared: &[DeclaredPath]) -> Vec<(ManifestEntry, String, String)> {
+        self.woken_by(&self.post, declared)
+    }
+
+    /// G641: each of `entries` a file under `declared` can wake, with that path and an example.
+    fn woken_by(
+        &self,
+        entries: &[ManifestEntry],
+        declared: &[DeclaredPath],
+    ) -> Vec<(ManifestEntry, String, String)> {
         let whole = [DeclaredPath {
             path: String::new(),
             is_file: false,
@@ -1320,7 +1337,7 @@ impl Policy {
         } else {
             declared
         };
-        self.manifest
+        entries
             .iter()
             .filter_map(|entry| {
                 let id = crate::evidence::CheckId::new(&entry.id, &entry.environment);

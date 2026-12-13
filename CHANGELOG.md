@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.121
+
+- `bay start --dry-run` names the post-merge checks the paths wake, in `detail.post_merge`.
+- Its sentence says main runs them after the merge; a post check never holds the merge.
+
 ## 0.7.120
 
 - An origin with a peer takes a push only while a read within its fence found it holding the epoch.

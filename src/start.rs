@@ -280,7 +280,8 @@ fn say_pre_merge(repo: &Repo, record: &ChangeRecord, result: &mut BayResult) {
     if record.lane.is_some() {
         return;
     }
-    let Some(said) = pre_merge(repo, inputs::paths(&record.declared_inputs), &record.after) else {
+    let Some((said, _)) = merge_checks(repo, inputs::paths(&record.declared_inputs), &record.after)
+    else {
         return;
     };
     if let Some(detail) = result.detail.as_mut().and_then(Value::as_object_mut) {
@@ -302,8 +303,9 @@ pub fn preview(dir: &Path, paths: &[String]) -> BayResult {
     let mut detail = serde_json::Map::new();
     detail.insert("dry_run".to_owned(), json!(true));
     detail.insert("paths".to_owned(), json!(paths));
-    if let Some(said) = pre_merge(&repo, paths.to_vec(), &[]) {
+    if let Some((said, post)) = merge_checks(&repo, paths.to_vec(), &[]) {
         detail.insert("pre_merge".to_owned(), said);
+        detail.insert("post_merge".to_owned(), post);
     }
     let (key, value) = match crate::overlap::overlaps(&repo, "", paths) {
         Ok(overlaps) => ("overlaps", json!(overlaps)),
@@ -316,8 +318,9 @@ pub fn preview(dir: &Path, paths: &[String]) -> BayResult {
 }
 
 /// G641: `{"at_once", "checks"}` for a change declaring `paths` after the changes `after`; `None`
-/// where a repository has no checks or its policy cannot be read.
-fn pre_merge(repo: &Repo, paths: Vec<String>, after: &[String]) -> Option<Value> {
+/// where a repository has no checks or its policy cannot be read. G1172: with it `{"checks"}`,
+/// each post-merge check those paths can wake: what main runs once the change merged.
+fn merge_checks(repo: &Repo, paths: Vec<String>, after: &[String]) -> Option<(Value, Value)> {
     let main = repo.trunk_tracking_ref();
     let policy = crate::policy::load_at(&repo.git, &main).ok().flatten()?;
     if policy.unchecked || policy.checks.is_empty() {
@@ -334,17 +337,23 @@ fn pre_merge(repo: &Repo, paths: Vec<String>, after: &[String]) -> Option<Value>
             crate::policy::DeclaredPath { path, is_file }
         })
         .collect();
-    let checks: Vec<Value> = policy
-        .pre_merge(&declared)
-        .into_iter()
-        .map(|(entry, path, example)| {
-            json!({"check": entry.id, "environment": entry.environment,
-                "path": path, "example": example})
-        })
-        .collect();
+    let rows = |woken: Vec<(crate::policy::ManifestEntry, String, String)>| -> Vec<Value> {
+        woken
+            .into_iter()
+            .map(|(entry, path, example)| {
+                json!({"check": entry.id, "environment": entry.environment,
+                    "path": path, "example": example})
+            })
+            .collect()
+    };
+    let checks = rows(policy.pre_merge(&declared));
+    let post = rows(policy.post_merge(&declared));
     let holds_policy = declared.is_empty() || declared.iter().any(|path| policy.holds_policy(path));
     let at_once = checks.is_empty() && !holds_policy && after.is_empty();
-    Some(json!({"at_once": at_once, "checks": checks}))
+    Some((
+        json!({"at_once": at_once, "checks": checks}),
+        json!({ "checks": post }),
+    ))
 }
 
 /// G175: with `[view] warm_history`, a start that made or kept a view fetches the history of

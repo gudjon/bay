@@ -2163,6 +2163,18 @@ fn preview_say(result: &BayResult) -> Option<String> {
     } else {
         "no check holds a change to these paths".to_owned()
     };
+    // G1172: the post-merge checks the paths wake, which main runs once the change merged.
+    let post: Vec<&str> = detail["post_merge"]["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["check"].as_str())
+        .collect();
+    let then = if post.is_empty() {
+        String::new()
+    } else {
+        format!("; after it merges, main runs {}", post.join(", "))
+    };
     let live = detail["overlaps"].as_array().map_or(0, Vec::len);
     let beside = match live {
         0 => String::new(),
@@ -2171,7 +2183,7 @@ fn preview_say(result: &BayResult) -> Option<String> {
             format!(" {count} live changes declare the same paths; `detail.overlaps` names them.")
         }
     };
-    Some(format!("Nothing was started: {waits}.{beside}"))
+    Some(format!("Nothing was started: {waits}{then}.{beside}"))
 }
 
 /// A fleet finding (2026-11-05: `bay status --all` read "Done; nothing else is needed." with four
