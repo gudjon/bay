@@ -1009,6 +1009,7 @@ pub fn unknown_why(detail: Option<&Value>) -> Option<String> {
 /// author's `--wait`, its retry, `bay status` and its five receipts each named no why, so its
 /// author read bay's source to find the glob its policy named): a refusal's why, on one line, for
 /// a record that keeps it. An unknown check's why ([`unknown_why`]), else the refusal's own.
+#[must_use]
 pub fn refusal_why(detail: Option<&Value>) -> Option<String> {
     unknown_why(detail).or_else(|| {
         let why = detail?.get("why")?.as_str()?;

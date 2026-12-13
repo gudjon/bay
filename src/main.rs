@@ -1088,6 +1088,30 @@ fn enrol(dir: &std::path::Path, args: EnrolArgs) -> BayResult {
     )
 }
 
+/// `bay merge`: a branch's commits (`--from`), else the change, said in `--message` when given.
+fn merge(
+    dir: &std::path::Path,
+    change: Option<&str>,
+    from: Option<&str>,
+    message: Option<&str>,
+    how: &WaitArgs,
+) -> BayResult {
+    let (wait, observe) = how.wait();
+    let expedite = how.expedite.as_deref();
+    match from {
+        Some(branch) => merge_from(dir, branch, wait, observe, expedite),
+        None => bay::publish::land_with(
+            dir,
+            change,
+            wait,
+            observe,
+            None,
+            expedite,
+            message.map_or(bay::publish::Draft::View, bay::publish::Draft::Said),
+        ),
+    }
+}
+
 /// `bay merge --from <branch>`: a branch made outside bay (a dependency bot's, a scheduled
 /// job's) taken in and merged in one step. It is `bay start <branch> --from <branch>`, whose
 /// paths are the branch's own (G268), then `bay merge` of that change: a start that does not
@@ -1250,24 +1274,13 @@ fn main() -> ExitCode {
             from,
             message,
             wait: how,
-        } => {
-            let (wait, observe) = how.wait();
-            let expedite = how.expedite.as_deref();
-            match from {
-                Some(branch) => merge_from(&cli.dir, &branch, wait, observe, expedite),
-                None => bay::publish::land_with(
-                    &cli.dir,
-                    change.as_deref(),
-                    wait,
-                    observe,
-                    None,
-                    expedite,
-                    message
-                        .as_deref()
-                        .map_or(bay::publish::Draft::View, bay::publish::Draft::Said),
-                ),
-            }
-        }
+        } => merge(
+            &cli.dir,
+            change.as_deref(),
+            from.as_deref(),
+            message.as_deref(),
+            &how,
+        ),
         Command::Abandon { change, why, adopt } => {
             abandon(&cli.dir, change.as_deref(), why.as_deref(), adopt)
         }
