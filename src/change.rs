@@ -1346,6 +1346,43 @@ pub fn freeze_draft(view: &Git, base: &str, message: &str) -> Result<String, Git
     )
 }
 
+/// G1168 (`bay merge --message`; a fleet finding, 2026-12-13: seats committed their edits in a
+/// view under a seat identity named with `git -c user.name=...`, which an agent's permission check
+/// refuses, so their landings waited for a person to type each commit, and bay drops that
+/// identity at the freeze anyway): commits the view's edits on its `HEAD` with the agent's words
+/// `said`, as bay's record identity, through the view's own index (sparse-aware), with no hook
+/// run. The draft then says those words, as it says an agent's own commit's ([`freeze_draft`]),
+/// and so does each later freeze until the agent says others. A `HEAD` that already says them
+/// over the same files is kept, so a retry adds nothing.
+///
+/// # Errors
+///
+/// A git fault, or the view's `HEAD` moved meanwhile.
+pub fn commit_said(view: &Git, said: &str) -> Result<(), GitError> {
+    view.run(&["add", "--all", "--sparse"])?;
+    let tree = view.run(&["write-tree"])?;
+    let head = view.run(&["rev-parse", "--verify", "HEAD"])?;
+    let now = view.run(&["log", "-1", "--format=%T%x00%B", &head])?;
+    let (now_tree, now_words) = now.split_once('\0').unwrap_or((now.as_str(), ""));
+    if now_tree == tree && now_words.trim() == said.trim() {
+        return Ok(());
+    }
+    let commit = view.run_with(
+        &["commit-tree", &tree, "-p", &head, "-m", said],
+        RECORD_IDENTITY,
+        None,
+    )?;
+    view.run(&[
+        "update-ref",
+        "-m",
+        "bay merge --message",
+        "HEAD",
+        &commit,
+        &head,
+    ])?;
+    Ok(())
+}
+
 /// Whether drafts `a` and `b` say the same: the same tree and the same message, so an amend
 /// that changes only the message is a new draft (BACKLOG 58: main's commit says it).
 ///

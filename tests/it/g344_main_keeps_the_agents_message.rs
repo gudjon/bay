@@ -4,8 +4,8 @@
 //! the view, with an `Open:` line for anything left undone or needing a person. `bay merge`
 //! keeps that message: main's commit is titled by the agent's first line (G702; the intent when the
 //! agent wrote none), then the rest of the agent's words, then bay's trailers and the agent's own (`git interpret-trailers --parse` reads `Open:` there). A
-//! trailer bay writes itself (`Change-Id` and the rest) never comes from the agent. No flag:
-//! the message is the view's latest commit's.
+//! trailer bay writes itself (`Change-Id` and the rest) never comes from the agent. With no
+//! `bay merge --message` (G1168), the message is the view's latest commit's.
 //!
 //! Guards to mutate (each makes a case here fail):
 //! - `src/change.rs` `freeze_draft`: always use `message` (the draft says "draft").

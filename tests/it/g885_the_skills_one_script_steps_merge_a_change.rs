@@ -2,6 +2,8 @@
 //! 13 in sessions that ran most commands from scripts): the skill's "One script per change" names
 //! the steps one script runs, and those steps, run as written, merge a change.
 //!
+//! G1168: the steps run no `git commit`; `bay merge --message` commits the view's edits.
+//!
 //! Guard to mutate: `skills/bay/SKILL.md`, step 3 back to `bay --json merge` with no change: the
 //! steps no longer name the commands this test runs.
 
@@ -29,9 +31,7 @@ fn the_skills_one_script_steps_merge_a_change() {
     for named in [
         "`bay --json start <intent> --paths <paths>`",
         "`change` and `detail.view`",
-        "`git -C <view> add -- <paths>`",
-        "`git -C <view> commit -q -m <message>`",
-        "`bay --json merge <change>`",
+        "`bay --json merge <change> --message <message>`",
         "`bay --json merge <change> --wait=3600` as a background task",
         "`next_step`",
     ] {
@@ -56,9 +56,12 @@ fn the_skills_one_script_steps_merge_a_change() {
     let change = started["change"].as_str().unwrap().to_owned();
     let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());
     std::fs::write(view.join("src/b.rs"), "fn b() {}\n").unwrap();
-    test_box.git_ok(&view, &["add", "--", "src/"]);
-    test_box.git_ok(&view, &["commit", "-q", "-m", "add b"]);
-    let (code, submitted) = result_json(test_box.bay(&repo).args(["merge", &change]));
+    let (code, submitted) =
+        result_json(
+            test_box
+                .bay(&repo)
+                .args(["merge", &change, "--message", "add b"]),
+        );
     assert_eq!(code, 0, "{submitted}");
     assert_eq!(submitted["decision"], "queued", "{submitted}");
     let ran = test_box.bay_ok(&runner, &["runner", "run", "--once"]);
@@ -72,4 +75,7 @@ fn the_skills_one_script_steps_merge_a_change() {
         test_box.git_bare(&remote, &["show", "main:src/b.rs"]),
         "fn b() {}"
     );
+    // AND main's commit says the message, with no commit of the script's own
+    let message = test_box.git_bare(&remote, &["log", "-1", "--format=%s", "main"]);
+    assert!(message.starts_with("add b: change "), "{message}");
 }

@@ -31,7 +31,7 @@ Docs: https://getbay.io/docs (each page also reads as markdown: add `.md` to its
 | Open one change, or a follow-up after the intent's change merged | `bay start <intent> --paths <paths> [--input <kind>:<name>]` |
 | Ask what a change to some paths would meet, the checks and the live changes on them, starting nothing | `bay start <intent> --paths <paths> --dry-run` |
 | Work | Edit only inside the view that `bay start` prints. |
-| Submit the change | `bay merge` (returns at once; a runner checks and merges it) |
+| Submit the change | `bay merge --message <what you did>` (returns at once; a runner checks and merges it) |
 | Wait for the outcome here | `bay merge --wait=<seconds>` (watch that long, then return; the run goes on). A bare `--wait` returns `queued` while other changes are ahead |
 | Submit a change from outside its view | `bay merge <change>` |
 | Pick a change up again: bring in newer main and see what moved | `bay start <change>`. When it remade an unfinished view, `detail.unsaved_kept` names where its unsaved files were kept: copy them back, then `bay merge`. A view of a change that ended a retention window ago is freed with its unsaved work kept: `git checkout refs/bay/view-kept/<change> -- <path>` brings a file back, and its loose ignored files such as `.env` are under `.git/bay/view-kept/<change>/` |
@@ -53,10 +53,10 @@ first with `bay start <change> --adopt`.
 `<intent>` says what the work is, in a few words (or a card id). `--paths` lists every path the change reads and writes:
 the view holds only those (`--paths .` is the whole tree). In a workspace, also declare its root files and
 lockfile (such as `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `Cargo.toml`, `go.work`): without them
-a tool run in the view can use the main checkout's, and a lockfile change goes there, not into your change. Before `bay merge`, commit your work in the view
-with a message saying what you did, and an `Open: <item>` line at its end for anything left undone or
-needing a person: main's commit keeps that message, and its first line is main's title, so write it last,
-saying what the work became.
+a tool run in the view can use the main checkout's, and a lockfile change goes there, not into your change. Give `bay merge`
+`--message <text>` saying what you did, and an `Open: <item>` line at its end for anything left undone or
+needing a person: bay commits the view's edits with it, so run no `git commit`. Main's commit keeps that message,
+and its first line is main's title, so write it last, saying what the work became.
 
 More commands (adopting, lanes, outside branches, saving, approving, keys, flow, targets, holds), and
 notes on views, overlaps and questions: read `commands.md` in this skill when you need one.
@@ -75,12 +75,9 @@ notes on views, overlaps and questions: read `commands.md` in this skill when yo
 When you run commands from a script (a code mode), do the whole change in one script and end it:
 
 1. `bay --json start <intent> --paths <paths>`: read `change` and `detail.view` from stdout.
-2. Edit the files under the view, then `git -C <view> add -- <paths>` and `git -C <view> commit -q -m <message>`.
-   Name the author in that command's environment (`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`,
-   `GIT_COMMITTER_EMAIL`), never with `git config user.*`: a view shares its checkout's config. When a start
-   brought newer main into a view that held edits, they are in a commit named `checkpoint` and `git commit`
-   finds nothing: give it your message with `git -C <view> commit --amend -q -m <message>`.
-3. `bay --json merge <change>`: it returns at once.
+2. Edit the files under the view.
+3. `bay --json merge <change> --message <message>`: it returns at once. bay commits the view's edits with your
+   message, so run no `git commit`, name no author and amend nothing, also after a start brought in newer main.
 4. Start `bay --json merge <change> --wait=3600` as a background task, and end the script: its result wakes you.
 
 Stop at the first exit code that is not 0, and do that result's `next_step`.

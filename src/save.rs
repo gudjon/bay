@@ -857,7 +857,9 @@ fn save_commit(
         None,
         None,
         None,
-        given.as_deref(),
+        given
+            .as_deref()
+            .map_or(publish::Draft::View, publish::Draft::Given),
     );
     let landed = result.decision == Decision::Landed;
     if !landed && (request.wait || result.decision != Decision::Queued) {

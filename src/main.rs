@@ -76,6 +76,12 @@ enum Command {
         /// with the branch's name as the intent, then `merge`
         #[arg(long, conflicts_with = "change")]
         from: Option<String>,
+        /// What the change did, in your words: bay commits the view's edits with them, and main's
+        /// commit says them (the first line is its title), so no `git commit` is needed. They win
+        /// over a commit's own words in the view; the next `merge` with none keeps them
+        #[arg(long, short = 'm', value_name = "TEXT", conflicts_with = "from",
+            value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        message: Option<String>,
         #[command(flatten)]
         wait: WaitArgs,
     },
@@ -1242,15 +1248,24 @@ fn main() -> ExitCode {
         Command::Merge {
             change,
             from,
+            message,
             wait: how,
         } => {
             let (wait, observe) = how.wait();
             let expedite = how.expedite.as_deref();
             match from {
                 Some(branch) => merge_from(&cli.dir, &branch, wait, observe, expedite),
-                None => {
-                    bay::publish::land(&cli.dir, change.as_deref(), wait, observe, None, expedite)
-                }
+                None => bay::publish::land_with(
+                    &cli.dir,
+                    change.as_deref(),
+                    wait,
+                    observe,
+                    None,
+                    expedite,
+                    message
+                        .as_deref()
+                        .map_or(bay::publish::Draft::View, bay::publish::Draft::Said),
+                ),
             }
         }
         Command::Abandon { change, why, adopt } => {

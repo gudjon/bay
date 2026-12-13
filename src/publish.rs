@@ -341,11 +341,43 @@ pub fn land(
     abandon: Option<Option<&str>>,
     expedite: Option<&str>,
 ) -> BayResult {
-    land_with(dir, change, wait, observe, abandon, expedite, None)
+    land_with(dir, change, wait, observe, abandon, expedite, Draft::View)
 }
 
-/// [`land`] of the draft `given` (G1070, K2's `bay save --commit`), made with no view: it stands
-/// for the view's freeze ([`given_draft`]). `None` is [`land`].
+/// What a land submits as the change's revision.
+#[derive(Clone, Copy, Debug)]
+pub enum Draft<'a> {
+    /// The view, frozen ([`freeze`]): [`land`].
+    View,
+    /// G1168 (`bay merge --message`): the view, its edits first committed with these words of the
+    /// agent's ([`crate::change::commit_said`]), so the agent needs no commit of its own.
+    Said(&'a str),
+    /// G1070 (K2's `bay save --commit`): a draft made with no view, which stands for the view's
+    /// freeze ([`given_draft`]).
+    Given(&'a str),
+}
+
+impl<'a> Draft<'a> {
+    /// The draft made with no view, if this is one.
+    #[must_use]
+    pub const fn given(self) -> Option<&'a str> {
+        match self {
+            Self::Given(given) => Some(given),
+            Self::View | Self::Said(_) => None,
+        }
+    }
+
+    /// The agent's words, if it gave some.
+    #[must_use]
+    pub const fn said(self) -> Option<&'a str> {
+        match self {
+            Self::Said(said) => Some(said),
+            Self::View | Self::Given(_) => None,
+        }
+    }
+}
+
+/// [`land`] of the revision `draft` names.
 #[must_use]
 pub fn land_with(
     dir: &Path,
@@ -354,7 +386,7 @@ pub fn land_with(
     observe: Option<Duration>,
     abandon: Option<Option<&str>>,
     expedite: Option<&str>,
-    given: Option<&str>,
+    draft: Draft<'_>,
 ) -> BayResult {
     // G776 (a fleet finding, 2026-11-17: `bay merge --wait=90` returned after 151 s, its watch
     // timed from after the fetch, the submit and the start of the run): `--wait=<s>` bounds the
@@ -397,10 +429,10 @@ pub fn land_with(
                 &step,
                 until.unwrap_or_else(Instant::now),
                 timeout,
-                (expedite, given),
+                (expedite, draft),
             ),
-            None if wait => wait_land(&repo, &id, &step, (expedite, given)),
-            None => submit_land(&repo, &id, &step, false, (expedite, given)),
+            None if wait => wait_land(&repo, &id, &step, (expedite, draft)),
+            None => submit_land(&repo, &id, &step, false, (expedite, draft)),
         };
         if result.as_ref().is_err_and(|why| why == CHAIN_MOVED) {
             continue;
@@ -410,7 +442,13 @@ pub fn land_with(
     let mut result = result.unwrap_or_else(BayResult::failed);
     // G754: an author's newer revision of a change an earlier revision merged goes in next.
     if abandon.is_none()
-        && let Some(next) = follow_up(dir, &id, &mut result, (wait, observe), given.is_some())
+        && let Some(next) = follow_up(
+            dir,
+            &id,
+            &mut result,
+            (wait, observe),
+            draft.given().is_some(),
+        )
     {
         return next;
     }
@@ -430,10 +468,10 @@ fn wait_land(
     repo: &Repo,
     id: &str,
     step: &Step,
-    (expedite, given): (Option<&str>, Option<&str>),
+    (expedite, draft): (Option<&str>, Draft<'_>),
 ) -> Result<BayResult, String> {
     loop {
-        let result = submit_land(repo, id, step, true, (expedite, given))?;
+        let result = submit_land(repo, id, step, true, (expedite, draft))?;
         // G952: a landing main never took opens again on the author's land once its record is
         // old enough; the wait waits that out, then lands the change as a ready one.
         if let Some(left) = reopens_in(&result) {
@@ -458,7 +496,7 @@ fn wait_land(
             if !watch_until_done(repo, id, &op_id, watch + deadline) {
                 return Ok(still_running(repo, id, op_id, deadline, watch));
             }
-            return submit_land(repo, id, step, false, (None, given))
+            return submit_land(repo, id, step, false, (None, draft))
                 .map(|result| checked_elsewhere(repo, id, &op_id, result));
         }
         if !not_taken(&result) {
@@ -566,13 +604,13 @@ fn observe_land(
     step: &Step,
     until: Instant,
     timeout: Duration,
-    (expedite, given): (Option<&str>, Option<&str>),
+    (expedite, draft): (Option<&str>, Draft<'_>),
 ) -> Result<BayResult, String> {
-    let mut submitted = submit_land(repo, id, step, false, (expedite, given))?;
+    let mut submitted = submit_land(repo, id, step, false, (expedite, draft))?;
     // G952: as in [`wait_land`], inside this command's bound.
     while let Some(left) = reopens_in(&submitted).filter(|left| Instant::now() + *left < until) {
         std::thread::sleep(left);
-        submitted = submit_land(repo, id, step, false, (expedite, given))?;
+        submitted = submit_land(repo, id, step, false, (expedite, draft))?;
     }
     if submitted.decision != Decision::Queued
         || submitted.waiting_for.as_deref() != Some("executor")
@@ -599,7 +637,7 @@ fn observe_land(
     let watch = Instant::now();
     if watch_until_done(repo, id, &op_id, until) {
         // The outcome is in the chain; reading it again returns the same result the run did.
-        return submit_land(repo, id, step, false, (None, given))
+        return submit_land(repo, id, step, false, (None, draft))
             .map(|result| checked_elsewhere(repo, id, &op_id, result));
     }
     Ok(still_running(repo, id, op_id, timeout, watch))
@@ -1664,7 +1702,7 @@ impl Drop for Ctx<'_> {
 }
 
 /// The agent's part of `land` (§ 9a): freeze, scan, and append the request. Returns at once
-/// with the operation id; with `wait` it also runs the executor's part inline. A draft `given`
+/// with the operation id; with `wait` it also runs the executor's part inline. A draft given
 /// (G1070) is the revision in place of the view's freeze ([`drafted`]).
 #[allow(clippy::too_many_lines)]
 fn submit_land(
@@ -1672,7 +1710,7 @@ fn submit_land(
     id: &str,
     step: &Step,
     wait: bool,
-    (expedite, given): (Option<&str>, Option<&str>),
+    (expedite, draft): (Option<&str>, Draft<'_>),
 ) -> Result<BayResult, String> {
     let mut ctx = Ctx::load(repo, step, id)?;
     // G688: a change that ended with nothing to add (or behind a newer one) is refused in plain
@@ -1747,7 +1785,7 @@ fn submit_land(
     }
 
     step.set("freeze");
-    let revision = match drafted(&mut ctx, &trunk, given)? {
+    let revision = match drafted(&mut ctx, &trunk, draft)? {
         Ok(revision) => revision,
         Err(refusal) => return Ok(refusal),
     };
@@ -8203,14 +8241,14 @@ fn verify_request(ctx: &mut Ctx, op_id: &str) -> Result<Option<BayResult>, Strin
 }
 
 /// The revision a land submits: the view frozen ([`freeze`]) on the base it stands on, with
-/// what it read recorded. G1070: for a change made with no view, the draft `given`, or with
+/// what it read recorded. G1070: for a change made with no view, the draft given, or with
 /// none given and no view of the change on this machine, its latest draft ([`given_draft`]).
 fn drafted(
     ctx: &mut Ctx,
     trunk: &str,
-    given: Option<&str>,
+    draft: Draft<'_>,
 ) -> Result<Result<String, BayResult>, String> {
-    let given = match given {
+    let given = match draft.given() {
         Some(given) => Some(given.to_owned()),
         None if ctx.record.viewless && !view::exists(&ctx.repo.view_path(&ctx.id)) => Some(
             ctx.chain
@@ -8220,10 +8258,20 @@ fn drafted(
         None => None,
     };
     if let Some(given) = given {
+        // G1168: the agent's words go into a view's commit; a land with no view has none to take
+        // them, and dropping them would land the change saying something else.
+        if draft.said().is_some() {
+            return Ok(Err(BayResult::failed(format!(
+                "change {} has no view on this machine to commit --message in: merge it without \
+                 --message, or bay start {} to make its view",
+                ctx.id, ctx.id
+            ))
+            .with_change(ctx.id.clone())));
+        }
         return given_draft(ctx, trunk, &given);
     }
     stand_on_view_base(ctx, trunk);
-    let revision = match freeze(ctx)? {
+    let revision = match freeze(ctx, draft.said())? {
         Ok(revision) => revision,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -8284,8 +8332,9 @@ fn stand_on_view_base(ctx: &mut Ctx, trunk: &str) {
 }
 
 /// Step 1: freezes the view into the revision. An unchanged view keeps the latest draft, so a
-/// retry names the same revision. A view that is not ready is refused (§ 10).
-fn freeze(ctx: &Ctx) -> Result<Result<String, BayResult>, String> {
+/// retry names the same revision. A view that is not ready is refused (§ 10). G1168: the
+/// agent's words `said` are committed in the view first ([`crate::change::commit_said`]).
+fn freeze(ctx: &Ctx, said: Option<&str>) -> Result<Result<String, BayResult>, String> {
     let (repo, id) = (ctx.repo, ctx.id.as_str());
     if !view::journal(repo, id).is_some_and(view::Journal::is_complete) {
         return Ok(Err(BayResult::blocked(Reason::ViewIncomplete)
@@ -8297,6 +8346,9 @@ fn freeze(ctx: &Ctx) -> Result<Result<String, BayResult>, String> {
     // BACKLOG 49: a new file over the limit leaves the view's freeze for the assets plugin.
     crate::assets::offload_view(repo, &repo.view_path(id))?;
     let view = Git::new(repo.view_path(id));
+    if let Some(said) = said {
+        crate::change::commit_said(&view, said).map_err(|error| error.message())?;
+    }
     let latest = ctx
         .chain
         .latest_draft(id)

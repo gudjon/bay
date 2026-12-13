@@ -110,8 +110,11 @@ use support::TestBox;
 /// - 0.7.117, one command and one flag (`host takeover`, its `--accept-loss`, G1166): a fleet
 ///   whose origin's machine was down landed nothing until it came back; now its peer origin
 ///   takes over, and `--accept-loss` takes over from a copy too old to hold every landing.
+/// - 0.7.118, one flag (`merge --message`, G1168): an agent committed its edits in its view to
+///   say what it did, naming an identity a permission check refuses, and amended bay's
+///   `checkpoint` after a refresh, so a person typed each commit; now the merge takes the words.
 const COMMANDS: usize = 34;
-const FLAGS: usize = 113;
+const FLAGS: usize = 114;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.118
+
+- `bay merge --message <text>` commits the view's edits with your words, so an agent runs no `git commit`.
+- Main's commit says those words: their first line is its title, as an agent's own commit's is.
+- They win over the words of a commit in the view, and a later `bay merge` with none keeps them.
+- After a start brought in newer main, no amend of bay's `checkpoint` commit is needed.
+- The skill's steps for one script now use it, and name no author.
+
 ## 0.7.117
 
 - A second origin on another machine can now take main over while the first origin's machine is down.
