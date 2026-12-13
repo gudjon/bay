@@ -342,8 +342,9 @@ fn write_read(dir: &Path, number: u64, at_ms: u64) {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.subsec_nanos());
     let writing = path.with_extension(format!("{}-{nanos}.new", std::process::id()));
+    // A cache: its reader parses it whole, and a stamp from before a crash names another boot.
     if std::fs::write(&writing, text)
-        .and_then(|()| std::fs::rename(&writing, &path))
+        .and_then(|()| crate::durable::rename_cache(&writing, &path))
         .is_err()
     {
         let _ = std::fs::remove_file(&writing);
