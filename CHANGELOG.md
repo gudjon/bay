@@ -5,6 +5,7 @@
 - Retention cuts a change that ended with no effect, and a landed one whose record names no published commit.
 - A runner moves their claims, and a landed change's claim whose landed claim is lost, then their chains.
 - The host's hook takes those cuts and deletes only for a change that ended and was cut.
+- A change that still names a waiting operation is cut only once an idle pass ends it.
 
 ## 0.7.121
 
