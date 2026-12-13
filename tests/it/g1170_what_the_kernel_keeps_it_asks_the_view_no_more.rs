@@ -83,9 +83,12 @@ fn a_name_asked_for_again_and_a_directory_listed_again_ask_the_view_nothing_more
     let once = read_set(&test_box, (&repo, &commit), step, 1);
     let ten = read_set(&test_box, (&repo, &commit), step, 10);
     // THEN ten times asks the view no more than once: the kernel kept the absence and the listing
-    let (one, many) = (count(&once, "asked"), count(&ten, "asked"));
-    assert!(one > 0, "{once}");
-    assert!(many <= one + 2, "once {one} requests, ten times {many}");
+    let (asked_once, asked_ten) = (count(&once, "asked"), count(&ten, "asked"));
+    assert!(asked_once > 0, "{once}");
+    assert!(
+        asked_ten <= asked_once + 2,
+        "once {asked_once} requests, ten times {asked_ten}"
+    );
     // AND the read set still names the absence and the listing
     assert_eq!(ten["absent"], serde_json::json!(["missing.txt"]));
     assert_eq!(ten["listed"], serde_json::json!(["dir"]));
@@ -109,4 +112,9 @@ fn a_file_opened_again_is_read_from_the_store_once() {
     assert_eq!(count(&ten, "fetched"), 2, "{ten}");
     // AND the read set names the file read
     assert_eq!(ten["read"], serde_json::json!(["a.txt"]));
+    eprintln!(
+        "asked: once {}, ten times {}",
+        count(&once, "asked"),
+        count(&ten, "asked")
+    );
 }
