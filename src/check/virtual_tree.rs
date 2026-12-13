@@ -22,7 +22,7 @@
 //!
 //! Objects come from one `git cat-file --batch-command`, read when the kernel first asks: a
 //! directory when a lookup or a listing reaches it, a size when a lookup finds a file, the bytes
-//! when the file is opened. The store fetches nothing (`GIT_NO_LAZY_FETCH`).
+//! when an opened file is first read. The store fetches nothing (`GIT_NO_LAZY_FETCH`).
 //!
 //! A walk costs one request a directory, not one an entry (G1088). A listing gives each entry
 //! with its attributes (READDIRPLUS), so the kernel asks no lookup of it, and the sizes of a
@@ -30,6 +30,15 @@
 //! listing gave `present`: the command can use its attributes without asking again, so the set
 //! may hold more than the command used, never less. The kernel keeps each listing, the target
 //! of each link and the bytes of each opened file: the tree never changes.
+//!
+//! What the kernel keeps, it asks no more (G1170). A name the commit lacks is answered as an
+//! entry with no node, which the kernel keeps as it keeps a found one, so it is looked up once.
+//! A file opened again is read from the pages the kernel kept, so its bytes are read from the
+//! store when the kernel first reads it, not at each opening. The view asks the kernel to open
+//! directories and to close files without a request (`ENOSYS` to `OPENDIR` and `FLUSH`):
+//! neither carries anything the view needs. The set counts the requests the kernel sent
+//! (`asked`) and the objects whose bytes were read from the store (`fetched`), so a view
+//! that costs more than a made tree says where.
 //!
 //! With a layer (`--layer <layer>`, G1087), the command writes in the view as it writes in a
 //! made tree. The view is mounted at `<layer>/view`, and the kernel's overlay at the mount point
@@ -78,6 +87,10 @@ const FOPEN_CACHE_DIR: u32 = 8;
 const FUSE_DO_READDIRPLUS: u32 = 1 << 13;
 /// INIT: the kernel keeps the target of a link: it never changes.
 const FUSE_CACHE_SYMLINKS: u32 = 1 << 23;
+/// INIT, from the kernel: it opens a directory without asking once `OPENDIR` is answered
+/// `ENOSYS`, and keeps its listing as [`FOPEN_CACHE_DIR`] asks (Linux 5.1). A kernel that does
+/// not offer it fails such an opening, so the view answers `OPENDIR` there.
+const FUSE_NO_OPENDIR_SUPPORT: u32 = 1 << 24;
 /// The most sizes asked of the store before their answers are read. The requests of a batch
 /// (70 bytes each at most) and its answers (91 at most) each fit in one page, the least a pipe
 /// holds, so neither side waits on the other with a full pipe.
@@ -268,6 +281,8 @@ fn write_record(path: &Path, exit: Option<i32>, seen: &Seen) -> bool {
         "listed": seen.listed,
         "read": seen.read,
         "ready_ms": seen.ready_ms,
+        "asked": seen.asked,
+        "fetched": seen.fetched,
     });
     std::fs::write(path, format!("{record}\n")).is_ok()
 }
@@ -330,6 +345,7 @@ fn start(repo: &Path, rev: &str, dir: &Path, seen: &Arc<Mutex<Seen>>) -> Result<
             children: None,
         }],
         files: Vec::new(),
+        no_opendir: false,
         store,
         raw: tree.len() / 2,
         time,
@@ -409,6 +425,10 @@ struct Seen {
     /// How long the view took to be ready for the command, in milliseconds: its tree
     /// resolved, its store opened and its mount made (G1065).
     ready_ms: Option<u64>,
+    /// The requests the kernel sent the view (G1170).
+    asked: u64,
+    /// The objects whose bytes were read from the store: trees, files and link targets (G1170).
+    fetched: u64,
 }
 
 impl Seen {
@@ -723,11 +743,19 @@ fn attr(ino: u64, size: u64, kind: Kind, time: u64) -> Vec<u8> {
     out
 }
 
+/// An opened file: its node, and its bytes once the kernel first read them.
+struct Opened {
+    node: usize,
+    bytes: Option<Vec<u8>>,
+}
+
 /// The server of one view: the nodes read so far, the opened files and the store.
 struct Server {
     nodes: Vec<Node>,
-    /// The bytes of each opened file, by handle.
-    files: Vec<Option<Vec<u8>>>,
+    /// Each opened file, by handle.
+    files: Vec<Option<Opened>>,
+    /// Whether the kernel opens a directory without asking (`FUSE_NO_OPENDIR_SUPPORT`).
+    no_opendir: bool,
     store: Store,
     /// The length of an object id in bytes: 20 (SHA-1) or 32 (SHA-256).
     raw: usize,
@@ -759,6 +787,7 @@ impl Server {
                 return;
             };
             let body = request.get(IN_HEADER..).unwrap_or_default();
+            note(&self.seen, |seen| seen.asked += 1);
             let reply = self.answer(opcode, nodeid, body);
             if let Some(out) = frame(unique, &reply)
                 && let Err(error) = writer.write_all(&out)
@@ -775,18 +804,26 @@ impl Server {
 
     fn answer(&mut self, opcode: u32, nodeid: u64, body: &[u8]) -> Reply {
         match opcode {
-            op::INIT => init(body),
+            op::INIT => {
+                self.no_opendir =
+                    u32_at(body, 12).is_some_and(|offered| offered & FUSE_NO_OPENDIR_SUPPORT != 0);
+                init(body)
+            }
             op::LOOKUP => self.lookup(nodeid, body),
             op::GETATTR => self.getattr(nodeid),
             op::READLINK => self.readlink(nodeid),
             op::OPEN => self.open(nodeid, body),
             op::READ => self.read(body),
             op::RELEASE => self.release(body),
+            // The kernel then opens and closes each directory without asking.
+            op::OPENDIR if self.no_opendir => Reply::Error(ENOSYS),
             op::OPENDIR => self.opendir(nodeid),
             op::READDIR => self.list(nodeid, body, false),
             op::READDIRPLUS => self.list(nodeid, body, true),
             op::STATFS => Reply::Data(self.statfs()),
-            op::FLUSH | op::RELEASEDIR | op::DESTROY => Reply::Data(Vec::new()),
+            // The kernel then closes each file without asking: the view holds no write to flush.
+            op::FLUSH => Reply::Error(ENOSYS),
+            op::RELEASEDIR | op::DESTROY => Reply::Data(Vec::new()),
             op::FORGET | op::BATCH_FORGET | op::INTERRUPT => Reply::None,
             other if op::WRITES.contains(&other) => Reply::Error(EROFS),
             _ => Reply::Error(ENOSYS),
@@ -807,13 +844,19 @@ impl Server {
             .filter(|&index| index < self.nodes.len())
     }
 
+    /// The bytes of the node at `index`, an object of type `kind`, read from the store.
+    fn fetch(&mut self, index: usize, kind: &str) -> Result<Vec<u8>, String> {
+        note(&self.seen, |seen| seen.fetched += 1);
+        self.store.contents(&self.nodes[index].oid, kind)
+    }
+
     /// Reads the entries of the directory at `index` once.
     fn load(&mut self, index: usize) -> Result<(), String> {
         if self.nodes[index].children.is_some() {
             return Ok(());
         }
         let entries = if self.nodes[index].kind == Kind::Dir {
-            let bytes = self.store.contents(&self.nodes[index].oid, "tree")?;
+            let bytes = self.fetch(index, "tree")?;
             parse_tree(&bytes, self.raw)
                 .ok_or_else(|| format!("tree {} is malformed", self.nodes[index].oid))?
         } else {
@@ -877,7 +920,14 @@ impl Server {
             note(&self.seen, |seen| {
                 seen.absent.insert(path);
             });
-            return Reply::Error(ENOENT);
+            // An entry with no node: the kernel keeps the name's absence as long as it keeps a
+            // found entry, and asks no lookup of it again (G1170).
+            let mut out = Vec::with_capacity(40 + ATTR);
+            for value in [0, 0, VALID_S, 0] {
+                out.extend(value.to_le_bytes());
+            }
+            out.resize(40 + ATTR, 0);
+            return Reply::Data(out);
         };
         let attr = match self.attr_of(child) {
             Ok(attr) => attr,
@@ -920,7 +970,7 @@ impl Server {
         if self.nodes[index].kind != Kind::Link {
             return Reply::Error(EINVAL);
         }
-        match self.store.contents(&self.nodes[index].oid, "blob") {
+        match self.fetch(index, "blob") {
             Ok(target) => {
                 let path = self.nodes[index].path.clone();
                 note(&self.seen, |seen| {
@@ -943,19 +993,21 @@ impl Server {
         if u32_at(body, 0).is_some_and(|flags| flags & 3 != 0) {
             return Reply::Error(EROFS);
         }
-        let bytes = match self.store.contents(&self.nodes[index].oid, "blob") {
-            Ok(bytes) => bytes,
-            Err(why) => return self.fail(why),
-        };
         let path = self.nodes[index].path.clone();
         note(&self.seen, |seen| {
             seen.read.insert(path);
         });
+        // The bytes are read at the first read: a file opened again is read from the kernel's
+        // pages, and asks for none.
+        let opened = Opened {
+            node: index,
+            bytes: None,
+        };
         let handle = if let Some(free) = self.files.iter().position(Option::is_none) {
-            self.files[free] = Some(bytes);
+            self.files[free] = Some(opened);
             free
         } else {
-            self.files.push(Some(bytes));
+            self.files.push(Some(opened));
             self.files.len() - 1
         };
         // fh, open_flags, a pad
@@ -972,13 +1024,31 @@ impl Server {
         self.files.get(handle)?.as_ref().map(|_| handle)
     }
 
-    fn read(&self, body: &[u8]) -> Reply {
+    fn read(&mut self, body: &[u8]) -> Reply {
         let (Some(handle), Some(offset), Some(size)) =
             (self.file(body), u64_at(body, 8), u32_at(body, 16))
         else {
             return Reply::Error(EBADF);
         };
-        let bytes = self.files[handle].as_deref().unwrap_or_default();
+        let Some((node, unread)) = self.files[handle]
+            .as_ref()
+            .map(|opened| (opened.node, opened.bytes.is_none()))
+        else {
+            return Reply::Error(EBADF);
+        };
+        if unread {
+            let bytes = match self.fetch(node, "blob") {
+                Ok(bytes) => bytes,
+                Err(why) => return self.fail(why),
+            };
+            if let Some(opened) = self.files[handle].as_mut() {
+                opened.bytes = Some(bytes);
+            }
+        }
+        let bytes = self.files[handle]
+            .as_ref()
+            .and_then(|opened| opened.bytes.as_deref())
+            .unwrap_or_default();
         let start = usize::try_from(offset).map_or(bytes.len(), |offset| offset.min(bytes.len()));
         let end = usize::try_from(size).map_or(bytes.len(), |size| {
             start.saturating_add(size).min(bytes.len())

@@ -8,10 +8,10 @@
 //!
 //! `bay: check <id> on <commit> view shadow: same|DIFFERS (verdict <real>/<view>; units <n>/<m>,
 //! <d> differ); ran <s>s / view <s>s; made <s>s, ready <ms> ms; read <r> listed <l> absent <a>
-//! present <p>; cpu ran <s>s / view <s>s`, then `; fault <why>` when the view failed and
-//! `; why <why>` when the view's run was not a pass. `cpu` gives the CPU seconds, user and system,
-//! of each run's processes, as a check record's `cpu_s` counts them (`?` where they cannot be
-//! read). A shadow that cannot run says `not run: <why>`.
+//! present <p> asked <q> fetched <f>; cpu ran <s>s / view <s>s`, then `; fault <why>` when the
+//! view failed and `; why <why>` when the view's run was not a pass. `cpu` gives the CPU seconds,
+//! user and system, of each run's processes, as a check record's `cpu_s` counts them (`?` where
+//! they cannot be read). A shadow that cannot run says `not run: <why>`.
 //!
 //! The shadow decides nothing: it keeps no record, moves no verdict and never holds the run. It
 //! runs on a thread of its own after the real run, one at a time in a process (a run that ends
@@ -27,9 +27,11 @@
 //! place of a made tree, once their shadow has met that gate on the box. Such a check, where the
 //! view can stand in for its tree ([`runs`]), runs on a view as its shadow does, and bay writes no
 //! tree for it; its line says what the view saw: `bay: check <id> on <commit> ran on a view:
-//! ready <ms> ms; read <r> listed <l> absent <a> present <p>`. A fault of the view, or a view that
-//! wrote no read set, makes the run `infra_failure`, whatever the check answered ([`judge`]): an
-//! answer read through a failed view is not the candidate's. Such a check is not shadowed too.
+//! ready <ms> ms; read <r> listed <l> absent <a> present <p> asked <q> fetched <f>`. `asked`
+//! counts the requests the kernel sent the view, `fetched` the objects it read from the store
+//! (G1170). A fault of the view, or a view that wrote no read set, makes the run
+//! `infra_failure`, whatever the check answered ([`judge`]): an answer read through a failed
+//! view is not the candidate's. Such a check is not shadowed too.
 //!
 //! G1118: the view reads the store with lazy fetching off. In a partial clone, bay first fetches
 //! the candidate's blobs the store lacks, in one batched fetch, as for a made tree; the runner's
@@ -506,18 +508,24 @@ fn cpu_text(cpu_s: Option<f64>) -> String {
     cpu_s.map_or_else(|| "?".to_owned(), |seconds| format!("{seconds:.1}s"))
 }
 
-/// What a read set says its view saw: `ready <ms> ms; read <r> listed <l> absent <a> present <p>`.
+/// What a read set says its view saw: `ready <ms> ms; read <r> listed <l> absent <a> present <p>
+/// asked <q> fetched <f>`.
 fn seen(set: &Value) -> String {
     let count = |key: &str| set[key].as_array().map_or(0, Vec::len);
-    let ready = set["ready_ms"]
-        .as_u64()
-        .map_or_else(|| "?".to_owned(), |ms| ms.to_string());
+    let number = |key: &str| {
+        set[key]
+            .as_u64()
+            .map_or_else(|| "?".to_owned(), |value| value.to_string())
+    };
     format!(
-        "ready {ready} ms; read {} listed {} absent {} present {}",
+        "ready {} ms; read {} listed {} absent {} present {} asked {} fetched {}",
+        number("ready_ms"),
         count("read"),
         count("listed"),
         count("absent"),
         count("present"),
+        number("asked"),
+        number("fetched"),
     )
 }
 
@@ -752,7 +760,7 @@ mod tests {
             made_s: 0.3,
             read_set: Some(serde_json::json!({
                 "ready_ms": 41, "read": ["a"], "listed": ["", "b"], "absent": [], "present": ["a", "b"],
-                "fault": null,
+                "asked": 30, "fetched": 3, "fault": null,
             })),
         };
         // WHEN they are compared
@@ -760,7 +768,7 @@ mod tests {
         // THEN the line says same, and counts what the view saw
         assert_eq!(
             line,
-            "same (verdict pass/pass; units 2/2, 0 differ); ran 2.0s / view 2.0s; made 0.3s, ready 41 ms; read 1 listed 2 absent 0 present 2; cpu ran 1.5s / view 1.5s"
+            "same (verdict pass/pass; units 2/2, 0 differ); ran 2.0s / view 2.0s; made 0.3s, ready 41 ms; read 1 listed 2 absent 0 present 2 asked 30 fetched 3; cpu ran 1.5s / view 1.5s"
         );
     }
 

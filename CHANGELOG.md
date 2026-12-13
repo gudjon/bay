@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.119
+
+- A check run on a view asks the view's server less: the kernel keeps what the view answered.
+- A name the commit lacks is looked up once; the kernel keeps its absence as it keeps a found name.
+- A directory opens, and a file closes, with no request to the view.
+- A file opened again is read from the kernel's pages; the store reads its bytes once.
+- The read set counts the requests the view answered (`asked`) and the objects read from the store (`fetched`).
+- A view shadow's line and a view run's line give both counts.
+
 ## 0.7.118
 
 - `bay merge --message <text>` commits the view's edits with your words, so an agent runs no `git commit`.
