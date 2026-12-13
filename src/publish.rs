@@ -1890,6 +1890,9 @@ fn submit_land(
     if wait && online {
         let result = execute_op(&mut ctx, &op_id, trunk.clone());
         ctx.tell_deferred();
+        if let Ok(result) = &result {
+            logged_in_session(&ctx, &op_id, result);
+        }
         return result.map(|result| with_main_changed(result, moved));
     }
     // G657 (a fleet finding, 2026-11-05: a document reached main 45 s after its request, 40 s of
@@ -1904,6 +1907,7 @@ fn submit_land(
         && let Ok(result) = execute_op(&mut ctx, &op_id, trunk.clone())
     {
         ctx.tell_deferred();
+        logged_in_session(&ctx, &op_id, &result);
         return Ok(with_main_changed(result, moved));
     }
     let op = ctx.op(&op_id);
@@ -2366,7 +2370,7 @@ fn execute_once(
     kill_point("before-outcome-event");
     // A log that cannot take the event now leaves the blocked operation on the chain, and the
     // next executor pass writes the event the logs lack (`recover_events`).
-    if let Ok(Some(event)) = outcome_event(&ctx, op_id, &result) {
+    if let Ok(Some(event)) = outcome_event(&ctx, op_id, &result, true) {
         // A lost notice is never retried: `bay status --since` reads the event from the log.
         let _ = crate::notify::notify(ctx.repo, &event);
     }
@@ -2685,14 +2689,27 @@ fn landed_wake(ctx: &Ctx, op_id: &str, decision: Decision) -> Result<(), String>
     crate::log::append(ctx.repo, &executor, signer.as_ref(), &event).map(|_| ())
 }
 
+/// G1165 (a fleet finding, 2026-12-12: 84 of a month's refusals on one box named no check): a
+/// refusal its author's own `bay merge` reached in its session is written to the log at once,
+/// with the checks that refused it, as a runner's pass writes its own, and the notify adapter is
+/// told. It wakes no one: the result returns to that session. Without it the next runner pass
+/// wrote the event the logs lacked with no detail ([`recover_events`]). A log that cannot take
+/// it changes nothing here: that pass still writes it.
+fn logged_in_session(ctx: &Ctx, op_id: &str, result: &BayResult) {
+    if let Ok(Some(event)) = outcome_event(ctx, op_id, result, false) {
+        let _ = crate::notify::notify(ctx.repo, &event);
+    }
+}
+
 /// `INTERFACES` § 2, outcomes that arrive after the agent left: a blocked outcome the executor
 /// reached, which waits for the actor, is an event for the change's actor on this executor's
-/// log. Returns the event when it was new, for the caller to tell the notify adapter. A new
-/// event carries the author's wake (G307, [`wake_author`]).
+/// log. Returns the event when it was new, for the caller to tell the notify adapter. With
+/// `wake`, a new event carries the author's wake (G307, [`wake_author`]).
 fn outcome_event(
     ctx: &Ctx,
     op_id: &str,
     result: &BayResult,
+    wake: bool,
 ) -> Result<Option<serde_json::Value>, String> {
     let Some(reason) = result.reason else {
         return Ok(None);
@@ -2721,7 +2738,7 @@ fn outcome_event(
     // `bay.wake/1` request addresses a session, and an approver is a registry principal with
     // no session the change record names: the author is woken, and the event names the
     // approvers for whoever reads it.
-    if !reason.transient() {
+    if wake && !reason.transient() {
         event["wake"] = wake_author(ctx, op_id, result.decision, Some(reason));
     }
     let executor = ctx.executor_name();
@@ -13683,7 +13700,7 @@ fn tell_behind(ctx: &Ctx, behind: &[String], revision: &str, commit: &str) {
             .with_change(ctx.id.clone())
             .with_op(id.clone())
             .with_detail(json!({"landed": commit, "landed_revision": revision}));
-        if let Ok(Some(event)) = outcome_event(ctx, id, &result) {
+        if let Ok(Some(event)) = outcome_event(ctx, id, &result, true) {
             // A lost notice is never retried: `bay status --since` reads the event from the log.
             let _ = crate::notify::notify(ctx.repo, &event);
         }

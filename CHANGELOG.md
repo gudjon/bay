@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.116
+
+- `bay merge --wait` logs the refusal it reaches with its failing checks, so `bay status --checks` counts them.
+
 ## 0.7.115
 
 - `bay status --checks` counts, for each check, the changes it refused in the last 30 days.

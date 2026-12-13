@@ -1,9 +1,8 @@
 //! G1164 (a check's owner asked which checks catch failures, and no read counted a check's
 //! refusals): `bay status --checks` names each check of the policy at main's tip with how many
 //! changes it refused in the last 30 days and its newest refusal. A check that never refused
-//! reads 0, and a check its refusal names `not_run` is never counted. A refusal its author's own
-//! `bay merge --wait` reached writes no event: the next runner pass writes it with no check, so it
-//! counts in `unnamed`.
+//! reads 0, and a check its refusal names `not_run` is never counted. A refusal whose runner stopped
+//! before it logged it is logged by the next pass with no check, so it counts in `unnamed`.
 //!
 //! Guards to mutate, in `src/log.rs` `refusals_since`: read no `event check_failed` commit,
 //! or read the logs from a time after now.
@@ -94,13 +93,19 @@ fn a_checks_read_counts_each_checks_refusals() {
         "{read}"
     );
 
-    // WHEN its author's own `bay merge --wait` refuses another, and a runner pass follows
+    // WHEN a runner refuses another and stops before it logs the refusal, and a pass follows
     let (_, view) = open("worse", "src/worse.rs");
-    let (code, refused) = result_json(test_box.bay(&view).args(["merge", "--wait"]));
-    assert_eq!(code, 10, "{refused}");
-    assert_eq!(refused["reason"], "CHECK_FAILED", "{refused}");
+    let (code, queued) = result_json(test_box.bay(&view).arg("merge"));
+    assert_eq!(code, 0, "{queued}");
+    let died = test_box
+        .bay(&executor)
+        .args(["runner", "run", "--once"])
+        .env("BAY_TEST_KILL_AT", "before-outcome-event")
+        .output()
+        .unwrap();
+    assert_eq!(died.status.code(), Some(137), "{died:?}");
     test_box.bay_ok(&executor, &["runner", "run", "--once"]);
-    // THEN the runner wrote its event with no check, so it counts in unnamed, not for tests
+    // THEN that pass wrote its event with no check, so it counts in unnamed, not for tests
     let (tests, read) = row(&test_box, &repo, "tests");
     assert_eq!(tests["refused"], 1, "{read}");
     assert_eq!(tests["last"]["change"], bad.as_str(), "{read}");

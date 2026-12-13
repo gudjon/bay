@@ -8,8 +8,9 @@
 //! once as `flaky` for each check it names failing, so flakes stay apart. A row its refusal names
 //! `not_run` or `unknown` never counts: that check did not answer. A refusal that names no
 //! failing check counts in `unnamed`: a runner pass wrote it, with no detail, for a refusal the
-//! logs lacked, as one its author's own `bay merge --wait` reached, which writes no event. A
-//! check the policy at main's tip no longer has is a row of its own, with `stage` `null`. A
+//! logs lacked, as when the runner that reached it stopped before it logged it. A refusal its
+//! author's own `bay merge --wait` reached is logged at once with its checks (G1165). A check
+//! the policy at main's tip no longer has is a row of its own, with `stage` `null`. A
 //! refusal names a check by its id, so two environments of one check share its counts.
 
 use std::collections::BTreeMap;
