@@ -917,7 +917,7 @@ pub fn published_of(git: &Git, changes: &BTreeSet<&str>) -> Result<Vec<Value>, S
 /// G1164: the refusal events of every executor log this repository holds, from the log commits
 /// made at or after `since` (Unix seconds): the `check_failed` and `refused` ones, read as
 /// [`published_of`] reads, in three `git` spawns however long the logs are. Each id once
-/// ([`one_per_id`]).
+/// (`one_per_id`).
 ///
 /// # Errors
 ///

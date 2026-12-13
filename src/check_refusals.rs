@@ -18,7 +18,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::repo::Repo;
-use crate::result::BayResult;
+use crate::result::{BayResult, Reason};
 
 /// The window, in days: a month.
 pub const DAYS: u64 = 30;
@@ -93,9 +93,10 @@ fn tally(events: &[Value], since: u64) -> Tally {
         .collect();
     events.sort_by_key(|(at, _)| *at);
     for (_, event) in events {
-        let flaky = match (event["kind"].as_str(), event["reason"].as_str()) {
+        let reason = event["reason"].as_str().and_then(Reason::from_code);
+        let flaky = match (event["kind"].as_str(), reason) {
             (Some("check_failed"), _) => false,
-            (Some("refused"), Some("CHECK_FLAKY")) => true,
+            (Some("refused"), Some(Reason::CheckFlaky)) => true,
             _ => continue,
         };
         // Each check its refusal names failing, once, with the first row naming it.
@@ -171,7 +172,7 @@ mod tests {
     use super::{Entry, rows, tally};
 
     fn refusal(kind: &str, reason: &str, change: &str, at: &str, checks: Value) -> Value {
-        json!({
+        let mut event = json!({
             "schema": "bay.event/1",
             "id": format!("evt_{change}_{at}"),
             "at": at,
@@ -179,8 +180,10 @@ mod tests {
             "change": change,
             "candidate": format!("{change}.1.1"),
             "reason": reason,
-            "detail": {"checks": checks},
-        })
+            "detail": {},
+        });
+        event["detail"]["checks"] = checks;
+        event
     }
 
     fn failed(check: &str) -> Value {

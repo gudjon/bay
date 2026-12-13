@@ -2061,19 +2061,19 @@ fn checks_say(result: &BayResult) -> Option<String> {
         1 => "Of 1 check".to_owned(),
         n => format!("Of {n} checks"),
     };
-    let mut said = if refused == 0 || refused == checks.len() {
+    let said = if refused == 0 || refused == checks.len() {
         format!("{total}, {refused} refused a change in the last {days} days.")
     } else {
         format!(
             "{total}, {refused} refused a change in the last {days} days; the rest refused none."
         )
     };
-    match unnamed {
-        0 => {}
-        1 => said.push_str(" 1 refusal names no check."),
-        n => said.push_str(&format!(" {n} refusals name no check.")),
-    }
-    Some(said)
+    let tail = match unnamed {
+        0 => String::new(),
+        1 => " 1 refusal names no check.".to_owned(),
+        n => format!(" {n} refusals name no check."),
+    };
+    Some(format!("{said}{tail}"))
 }
 
 /// G667 (2026-11-06: a box behind by days read "Done; nothing else is needed." from a store with no
