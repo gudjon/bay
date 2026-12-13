@@ -14867,8 +14867,10 @@ pub enum Cut {
 /// its chain head (`committed`), a landed one since its published commit, whose times one
 /// `git cat-file --batch` reads. G1173 (a fleet finding, 2026-12-13: on one remote 19 changes with no
 /// effect and 20 landed ones whose records name no published commit, as `end_left` and older
-/// runners wrote them, were never cut): those are closed since their chain heads. A time that cannot be read leaves the chain due, and [`retain`] decides it on the chain
-/// it fetches again.
+/// runners wrote them, were never cut): those are closed since their chain heads. One that still
+/// names an operation that waits is left out until an idle pass ends it (G1151), so its record
+/// moves as main holds it. A time that cannot be read leaves the chain due, and [`retain`]
+/// decides it on the chain it fetches again.
 #[must_use]
 pub fn retention_due(repo: &Repo, chains: &[HeldChain]) -> Closed {
     let now = std::time::SystemTime::now()
@@ -14882,7 +14884,7 @@ pub fn retention_due(repo: &Repo, chains: &[HeldChain]) -> Closed {
             matches!(
                 held.record.state,
                 ChangeState::Abandoned | ChangeState::NoEffect | ChangeState::Landed
-            )
+            ) && !crate::overlap::left_waiting(&held.record)
         })
         .collect();
     // One time per landed chain, in `closed`'s order, as the filter below takes them.
