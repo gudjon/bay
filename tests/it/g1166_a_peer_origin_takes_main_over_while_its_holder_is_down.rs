@@ -29,11 +29,11 @@ use crate::support;
 
 use support::{TestBox, formats, result_json, row};
 
-const MAIN: &str = "refs/heads/main";
+pub const MAIN: &str = "refs/heads/main";
 /// The host of the origin that holds main first.
-const ORIGIN: &str = "origin.test";
+pub const ORIGIN: &str = "origin.test";
 /// The host of its peer.
-const PEER: &str = "peer.test";
+pub const PEER: &str = "peer.test";
 
 /// One ssh for every store of the box: it runs the command here, as Git does for a local path,
 /// and no one answers at a host while `<box>/down/<host>` exists.
@@ -59,11 +59,11 @@ fn url(host: &str, bare: &Path) -> String {
     format!("ssh://{host}{}", bare.display())
 }
 
-fn down(test_box: &TestBox, host: &str) {
+pub fn down(test_box: &TestBox, host: &str) {
     std::fs::write(test_box.path().join("down").join(host), "").unwrap();
 }
 
-fn up(test_box: &TestBox, host: &str) {
+pub fn up(test_box: &TestBox, host: &str) {
     std::fs::remove_file(test_box.path().join("down").join(host)).unwrap();
 }
 
@@ -82,13 +82,13 @@ fn by_ssh(test_box: &TestBox, ssh: &Path, dir: &Path, bare: bool) {
 }
 
 /// Names `me` as the URL of the origin `bare` and `peer` as its peer, polled every second.
-fn peered(test_box: &TestBox, bare: &Path, me: &str, peer: &str) {
+pub fn peered(test_box: &TestBox, bare: &Path, me: &str, peer: &str) {
     test_box.git_bare(bare, &["config", "bay.originUrl", me]);
     test_box.git_bare(bare, &["config", "bay.peer", peer]);
     test_box.git_bare(bare, &["config", "bay.pollS", "1"]);
 }
 
-fn takeover(test_box: &TestBox, origin: &Path, accept_loss: bool) -> (i32, serde_json::Value) {
+pub fn takeover(test_box: &TestBox, origin: &Path, accept_loss: bool) -> (i32, serde_json::Value) {
     let mut cmd = test_box.bay(test_box.path());
     cmd.args(["host", "takeover", origin.to_str().unwrap()]);
     if accept_loss {
@@ -99,7 +99,7 @@ fn takeover(test_box: &TestBox, origin: &Path, accept_loss: bool) -> (i32, serde
 
 /// A mirroring origin that holds main at epoch 1, its peer (that copied it once when `copied`),
 /// and a repository whose calls go to the origin by ssh: (hosted, origin, peer, repository).
-fn pair(test_box: &TestBox, copied: bool) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+pub fn pair(test_box: &TestBox, copied: bool) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let (hosted, origin, repo) = mirroring(test_box);
     let peer = test_box.path().join("peer.git");
     let (object_format, _) = formats();
@@ -144,7 +144,7 @@ fn pair(test_box: &TestBox, copied: bool) -> (PathBuf, PathBuf, PathBuf, PathBuf
 }
 
 /// Lands a change from `repo`: main's new commit.
-fn land(test_box: &TestBox, repo: &Path) -> String {
+pub fn land(test_box: &TestBox, repo: &Path) -> String {
     let (id, view) = test_box.start_and_edit(repo);
     // Each landing edits the file anew, so main never holds its edits already.
     std::fs::write(view.join("src/new.rs"), format!("// {id}\nfn new() {{}}\n")).unwrap();

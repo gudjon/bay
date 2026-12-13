@@ -332,6 +332,7 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
                     &input,
                     bound.saturating_sub(started.elapsed()),
                 );
+                test_slow_forward();
                 (forwarded, Some(forwarding.elapsed()))
             }
             Err(why) => (Err(why), None),
@@ -348,7 +349,13 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
             "forward_ms": forward.map(|spent| spent.as_millis()),
         })
     };
-    let (code, decision, said, parts) = match judged.recv_timeout(bound) {
+    // G1167: a push judged while the origin held the epoch is taken only if it holds it still,
+    // after the forward: a takeover waits out the old holder's fence, and this read is inside it.
+    let judged = judged.recv_timeout(bound).map(|(judged, judge, forward)| {
+        let judged = judged.and_then(|()| crate::origin::peer::judge(git, dir));
+        (judged, judge, forward)
+    });
+    let (code, decision, said, parts) = match judged {
         Ok((Ok(()), judge, forward)) => (0, "accepted", None, parts(Some(judge), forward)),
         Ok((Err(why), judge, forward)) => {
             let mut parts = parts(Some(judge), forward);
@@ -391,6 +398,20 @@ fn said_line(why: &str) -> String {
         .chars()
         .take(SAID_CHARS)
         .collect()
+}
+
+/// Fault injection for G1167: with `BAY_TEST_HOOK_FORWARD_MS=<ms>`, a judged push's forward
+/// takes that much longer, as one to a slow hosted remote does.
+fn test_slow_forward() {
+    if !crate::version::TEST_HOOKS {
+        return;
+    }
+    if let Some(spent) = std::env::var("BAY_TEST_HOOK_FORWARD_MS")
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+    {
+        std::thread::sleep(std::time::Duration::from_millis(spent));
+    }
 }
 
 /// Fault injection for G35: with `BAY_TEST_HOOK_SLOW_PUSHES=<n>`, the first `n` pushes that

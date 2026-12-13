@@ -10,8 +10,9 @@
 //!
 //! - The holder serves. It keeps its tail state at [`names::ORIGIN_TAILED`], so its peer knows
 //!   what the hosted remote held of each ref. A holder whose last read of the epoch is older than
-//!   [`FENCE_POLLS`] polls sends nothing to the hosted remote: it may no longer hold it. Its
-//!   hook still takes pushes.
+//!   the epoch's fence ([`FENCE_POLLS`] polls of the origin that took it) sends nothing to the
+//!   hosted remote and takes no push (`ORIGIN_NOT_HOLDER`, G1167): it may no longer hold it.
+//!   When the serve's last read is that old, its hook reads the epoch itself ([`judge`]).
 //! - The follower takes no push (`ORIGIN_NOT_HOLDER`): a client then reads the epoch on the hosted
 //!   remote and sends its calls to the holder (`crate::git`). It copies the holder's branches,
 //!   bay's refs and notes, and that tail state, whenever the holder's tail state or trunk moved,
@@ -25,18 +26,21 @@
 //!
 //! `bay host takeover` makes an origin the holder ([`takeover`]). It refuses while the holder
 //! answers (`PEER_ANSWERS`), and while its copy is older than `bay.lagRedS` (`PEER_COPY_STALE`)
-//! unless `--accept-loss` says to lose what the copy lacks. It moves the epoch, waits
-//! [`FENCE_POLLS`] polls so the old holder reads it and sends no more, takes from the hosted
-//! remote each of bay's refs the old holder sent after the copy ([`reconcile`]), and tails from
-//! there. Its tail reads the trunk as the old holder last said it sent it, so a hosted trunk past
-//! that goes through [`super::intake`], as one another writer moved does.
+//! unless `--accept-loss` says to lose what the copy lacks. It moves the epoch, waits out the
+//! old holder's fence and one poll more, so the old holder sends and takes no more, takes from
+//! the hosted remote each of bay's refs the old holder sent after the copy ([`reconcile`]), and
+//! tails from there. Its tail reads the trunk as the old holder last said it sent it, so a hosted
+//! trunk past that goes through [`super::intake`], as one another writer moved does.
 //!
 //! What the takeover can lose (red-team, 2026-12-13): what the old holder took and had not sent
 //! when it stopped. It is in the old holder's kept refs once that machine is back. G1167 makes a
-//! landing wait for the peer's copy, which closes it. A holder that still reaches the hosted
-//! remote while it cannot read the epoch for longer than the fence sends at most the push it
-//! was in: its trunk goes as a fast-forward only, so the new holder takes it through
-//! [`super::intake`], and a bay ref it sends is a stray.
+//! landing wait for the peer's copy, which closes it. A holder its clients still reach while it
+//! cannot read the epoch takes no push past its fence (G1167): its hook judges the fence when a
+//! push starts and again when it ends, and the in-place landing before its ref transaction, so
+//! it acks no landing after the takeover. A holder that still reaches the hosted remote while it
+//! cannot read the epoch for longer than the fence sends at most the push it was in: its trunk
+//! goes as a fast-forward only, so the new holder takes it through [`super::intake`], and a bay
+//! ref it sends is a stray.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -65,6 +69,10 @@ const TAKEN_FILE: &str = "bay/peer-taken";
 const DEMOTED_FILE: &str = "bay/peer-demoted";
 /// When (Unix seconds) the follower's copy last matched the holder.
 const COPIED_FILE: &str = "bay/peer-copied";
+/// G1167: when a read of the epoch last found this origin holding it ([`Read`]), for its hook.
+const READ_FILE: &str = "bay/peer-read";
+/// The time since this machine started (Linux): a clock all its processes read alike.
+const UPTIME: &str = "/proc/uptime";
 /// How many polls a holder serves on after its last read of the epoch, and a takeover waits.
 const FENCE_POLLS: u32 = 3;
 /// How long a takeover waits for the holder to answer before it reads it as down.
@@ -80,11 +88,18 @@ pub struct Epoch {
     pub holder: String,
     /// The epoch's commit.
     pub oid: String,
+    /// G1167: how long its holder takes pushes after a read of it, in seconds, written by the
+    /// takeover that made it, so the next takeover waits it out; `None` on an older epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fence_s: Option<u64>,
 }
 
 impl Epoch {
-    fn message(number: u64, holder: &str) -> String {
-        format!("bay origin epoch {number}\n\nholder {holder}\n")
+    fn message(number: u64, holder: &str, fence: Duration) -> String {
+        format!(
+            "bay origin epoch {number}\n\nholder {holder}\nfence {}\n",
+            fence.as_secs()
+        )
     }
 
     /// The epoch whose commit `oid` reads as `text` (`git cat-file commit`); `None` for a
@@ -103,10 +118,15 @@ impl Epoch {
             .find_map(|line| line.strip_prefix("holder "))?
             .trim()
             .to_owned();
+        let fence_s = message
+            .lines()
+            .find_map(|line| line.strip_prefix("fence "))
+            .and_then(|seconds| seconds.trim().parse().ok());
         (!holder.is_empty()).then(|| Self {
             number,
             holder,
             oid: oid.to_owned(),
+            fence_s,
         })
     }
 }
@@ -232,12 +252,6 @@ pub fn role(git: &Git, dir: &Path) -> Result<Role, String> {
     }
 }
 
-/// Whether the origin at `dir` takes pushes now: it has no peer, or holds the epoch.
-#[must_use]
-pub fn holds(git: &Git, dir: &Path) -> bool {
-    matches!(role(git, dir), Ok(Role::Alone | Role::Holder(_)))
-}
-
 /// The hook's judge: an origin that does not hold its peer's epoch takes no push.
 ///
 /// # Errors
@@ -245,7 +259,8 @@ pub fn holds(git: &Git, dir: &Path) -> bool {
 /// The refusal.
 pub fn judge(git: &Git, dir: &Path) -> Result<(), String> {
     match role(git, dir)? {
-        Role::Alone | Role::Holder(_) => Ok(()),
+        Role::Alone => Ok(()),
+        Role::Holder(epoch) => confirm(git, dir, &epoch),
         Role::Follower(epoch) => Err(format!(
             "bay origin: {} {} holds epoch {}, so this origin takes no push",
             Reason::OriginNotHolder.code(),
@@ -264,17 +279,135 @@ pub fn judge(git: &Git, dir: &Path) -> Result<(), String> {
     }
 }
 
-/// The epoch the hosted remote at `url` holds; `known`, the one last read, is not fetched again.
+/// G1167: how long a holder of `epoch` takes pushes after a read of it: the fence its takeover
+/// wrote, else [`FENCE_POLLS`] of this origin's polls.
+fn fence_of(git: &Git, epoch: &Epoch) -> Duration {
+    epoch.fence_s.filter(|&seconds| seconds > 0).map_or_else(
+        || super::seconds(git, POLL_KEY, 5) * FENCE_POLLS,
+        Duration::from_secs,
+    )
+}
+
+/// [`READ_FILE`]: the start of the last read of the epoch that found this origin holding it.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Read {
+    epoch: u64,
+    /// On [`clock_ms`], on the machine's boot `boot`.
+    at_ms: u64,
+    boot: String,
+}
+
+/// Milliseconds since this machine started ([`UPTIME`]), else on the wall clock.
+fn clock_ms() -> u64 {
+    std::fs::read_to_string(UPTIME)
+        .ok()
+        .and_then(|text| uptime_ms(&text))
+        .unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| {
+                    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+                })
+        })
+}
+
+/// The milliseconds of `/proc/uptime`'s first field, `<seconds>.<hundredths>`.
+fn uptime_ms(text: &str) -> Option<u64> {
+    let first = text.split_whitespace().next()?;
+    let (seconds, part) = first.split_once('.').unwrap_or((first, ""));
+    let seconds: u64 = seconds.parse().ok()?;
+    let part: String = part.chars().chain("000".chars()).take(3).collect();
+    let millis: u64 = part.parse().ok()?;
+    seconds.checked_mul(1000)?.checked_add(millis)
+}
+
+fn millis(spent: Duration) -> u64 {
+    u64::try_from(spent.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Records that a read of the epoch `number` that started at `at_ms` ([`clock_ms`]) found this
+/// origin holding it. Hooks and the serve write it at once, each through a file of its own; one
+/// not written only makes the next push read the epoch again.
+fn write_read(dir: &Path, number: u64, at_ms: u64) {
+    let read = Read {
+        epoch: number,
+        at_ms,
+        boot: boot(),
+    };
+    let Ok(text) = serde_json::to_string(&read) else {
+        return;
+    };
+    let path = dir.join(READ_FILE);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_nanos());
+    let writing = path.with_extension(format!("{}-{nanos}.new", std::process::id()));
+    if std::fs::write(&writing, text)
+        .and_then(|()| std::fs::rename(&writing, &path))
+        .is_err()
+    {
+        let _ = std::fs::remove_file(&writing);
+    }
+}
+
+/// Whether a read of the epoch `number` that found this origin holding it started, on this boot,
+/// within `fence` of now. A read stamped ahead of now is none.
+fn read_within(dir: &Path, number: u64, fence: Duration) -> bool {
+    let Some(read) = std::fs::read_to_string(dir.join(READ_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Read>(&text).ok())
+    else {
+        return false;
+    };
+    let now = clock_ms();
+    read.epoch == number
+        && read.boot == boot()
+        && read.at_ms <= now
+        && now - read.at_ms < millis(fence)
+}
+
+/// G1167: a holder takes a push only while a read of the epoch that found it holding it started
+/// within the epoch's fence ([`fence_of`]), which a takeover waits out before its holder takes
+/// one. When the serve's last such read is older, the judge reads the epoch itself.
 ///
 /// # Errors
 ///
-/// The hosted remote did not answer, or its epoch is no epoch.
-fn read_epoch(git: &Git, url: &str, known: Option<&Epoch>) -> Result<Option<Epoch>, String> {
+/// The refusal: the epoch moved, or could not be read.
+fn confirm(git: &Git, dir: &Path, epoch: &Epoch) -> Result<(), String> {
+    let fence = fence_of(git, epoch);
+    if read_within(dir, epoch.number, fence) {
+        return Ok(());
+    }
+    let started = clock_ms();
+    let listed = config(git, UPSTREAM_KEY)
+        .and_then(|url| url.ok_or_else(|| format!("{UPSTREAM_KEY} is not set")))
+        .and_then(|url| listed_epoch(git, &url, ANSWERS_WITHIN));
+    match listed {
+        Ok(Some(oid)) if oid == epoch.oid => {
+            write_read(dir, epoch.number, started);
+            Ok(())
+        }
+        Ok(_) => Err(format!(
+            "bay origin: {} the epoch on the hosted remote is no longer epoch {}, which this origin held, so it takes no push",
+            Reason::OriginNotHolder.code(),
+            epoch.number
+        )),
+        Err(why) => Err(format!(
+            "bay origin: {} no read of the epoch in the last {} s found this origin holding it, so a takeover may have moved it and it takes no push: {why}",
+            Reason::OriginNotHolder.code(),
+            fence.as_secs()
+        )),
+    }
+}
+
+/// The epoch commit the hosted remote at `url` lists, read within `within`.
+///
+/// # Errors
+///
+/// The hosted remote did not answer.
+fn listed_epoch(git: &Git, url: &str, within: Duration) -> Result<Option<String>, String> {
     let (code, out, err) = git
-        .run_status_for(
-            &["ls-remote", "--refs", url, names::ORIGIN_EPOCH],
-            GIT_NETWORK_TIMEOUT,
-        )
+        .run_status_for(&["ls-remote", "--refs", url, names::ORIGIN_EPOCH], within)
         .map_err(|error| error.message())?;
     if code != 0 {
         return Err(format!(
@@ -283,12 +416,20 @@ fn read_epoch(git: &Git, url: &str, known: Option<&Epoch>) -> Result<Option<Epoc
             err.trim()
         ));
     }
-    let Some(oid) = out
+    Ok(out
         .lines()
         .filter_map(|line| line.split_once('\t'))
         .find(|(_, name)| *name == names::ORIGIN_EPOCH)
-        .map(|(oid, _)| oid.to_owned())
-    else {
+        .map(|(oid, _)| oid.to_owned()))
+}
+
+/// The epoch the hosted remote at `url` holds; `known`, the one last read, is not fetched again.
+///
+/// # Errors
+///
+/// The hosted remote did not answer, or its epoch is no epoch.
+fn read_epoch(git: &Git, url: &str, known: Option<&Epoch>) -> Result<Option<Epoch>, String> {
+    let Some(oid) = listed_epoch(git, url, GIT_NETWORK_TIMEOUT)? else {
         return Ok(None);
     };
     if let Some(known) = known.filter(|known| known.oid == oid) {
@@ -472,6 +613,7 @@ pub(super) fn round(
             .is_none_or(|at| now.duration_since(at) >= every);
     if polled {
         peering.read = Some(now);
+        let started = clock_ms();
         let known = stored.as_ref().and_then(|stored| stored.epoch.as_ref());
         match read_epoch(git, url, known) {
             Ok(epoch) => {
@@ -479,10 +621,18 @@ pub(super) fn round(
                     crate::stderr_line!("bay origin: the epoch is read again");
                 }
                 peering.unread = false;
-                if epoch.as_ref().is_some_and(|epoch| epoch.holder == me) {
+                let mine = epoch
+                    .as_ref()
+                    .filter(|epoch| epoch.holder == me)
+                    .map(|epoch| epoch.number);
+                if mine.is_some() {
                     peering.confirmed = Some(now);
                 }
                 stored = Some(settle(git, dir, &me, stored.as_ref(), epoch)?);
+                // G1167: the hook takes pushes for the epoch's fence from the start of this read.
+                if let Some(number) = mine {
+                    write_read(dir, number, started);
+                }
             }
             Err(why) => {
                 if !peering.unread {
@@ -509,7 +659,7 @@ pub(super) fn round(
     match role {
         Role::Alone => Ok(Turn::Serve(None)),
         Role::Holder(epoch) => {
-            let fence = every * FENCE_POLLS;
+            let fence = fence_of(git, &epoch);
             if peering
                 .confirmed
                 .is_some_and(|at| now.duration_since(at) < fence)
@@ -738,7 +888,8 @@ fn move_epoch(
 ) -> Result<Epoch, String> {
     let number = other.map_or(1, |held| held.number + 1);
     let parents: Vec<&str> = other.iter().map(|held| held.oid.as_str()).collect();
-    let commit = super::mark_commit(git, &parents, &Epoch::message(number, me))?;
+    let fence = super::seconds(git, POLL_KEY, 5) * FENCE_POLLS;
+    let commit = super::mark_commit(git, &parents, &Epoch::message(number, me, fence))?;
     let update = Update {
         name: names::ORIGIN_EPOCH.to_owned(),
         old: other.map(|held| held.oid.clone()).unwrap_or_default(),
@@ -755,6 +906,7 @@ fn move_epoch(
         number,
         holder: me.to_owned(),
         oid: commit,
+        fence_s: Some(fence.as_secs()),
     };
     settle(git, path, me, stored, Some(epoch.clone()))?;
     Ok(epoch)
@@ -821,8 +973,10 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
     // A takeover that stopped after it moved the epoch reads the holder it moved it from.
     let before = before.or_else(|| parent_epoch(&git, &taking).filter(|held| held.holder != me));
     if let Some(held) = &before {
-        // The old holder reads the new epoch within a poll and sends nothing after it.
-        let fence = super::seconds(&git, POLL_KEY, 5) * FENCE_POLLS;
+        // G1167: the old holder's last read of its own epoch started before this one moved it, so
+        // past its fence it sends and takes nothing; one poll more covers a push it judged just
+        // before then and had not yet taken.
+        let fence = fence_of(&git, held) + super::seconds(&git, POLL_KEY, 5);
         std::thread::sleep(fence);
         detail["fenced_s"] = json!(fence.as_secs());
         detail["reconciled"] = reconcile(&git, &url, taking.number)?;
@@ -1003,6 +1157,7 @@ mod tests {
             number,
             holder: holder.to_owned(),
             oid: format!("{number:040}"),
+            fence_s: None,
         }
     }
 
@@ -1010,13 +1165,53 @@ mod tests {
     fn an_epoch_reads_as_its_commit_wrote_it() {
         let text = format!(
             "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor a <a@b> 1 +0000\ncommitter a <a@b> 1 +0000\n\n{}",
-            Epoch::message(7, "ssh://box/srv/origin.git")
+            Epoch::message(7, "ssh://box/srv/origin.git", Duration::from_secs(15))
         );
         let read = Epoch::parse("abc", &text).unwrap();
         assert_eq!(read.number, 7);
         assert_eq!(read.holder, "ssh://box/srv/origin.git");
         assert_eq!(read.oid, "abc");
+        assert_eq!(read.fence_s, Some(15));
         assert_eq!(Epoch::parse("abc", "tree x\n\nbay origin tails\n"), None);
+        // G1167: an epoch from before names no fence.
+        let older = "tree x\n\nbay origin epoch 2\n\nholder ssh://a/o.git\n";
+        assert_eq!(Epoch::parse("abc", older).unwrap().fence_s, None);
+    }
+
+    /// G1167: the uptime clock reads `/proc/uptime`'s first field to the millisecond.
+    #[test]
+    fn the_uptime_clock_reads_seconds_and_hundredths() {
+        assert_eq!(uptime_ms("12345.67 54321.00\n"), Some(12_345_670));
+        assert_eq!(uptime_ms("7 1\n"), Some(7_000));
+        assert_eq!(uptime_ms("3.5"), Some(3_500));
+        assert_eq!(uptime_ms("x.5"), None);
+        assert_eq!(uptime_ms(""), None);
+    }
+
+    /// G1167: a holder's read counts only for its epoch, on this boot, within the fence, and
+    /// never when it is stamped ahead of the clock.
+    #[test]
+    fn a_read_counts_for_its_own_epoch_within_the_fence_only() {
+        let dir = std::env::temp_dir().join(format!("bay-g1167-read-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bay")).unwrap();
+        let fence = Duration::from_secs(60);
+        assert!(!read_within(&dir, 4, fence));
+        let now = clock_ms();
+        write_read(&dir, 4, now);
+        assert!(read_within(&dir, 4, fence));
+        assert!(!read_within(&dir, 5, fence));
+        write_read(&dir, 4, now.saturating_sub(61_000));
+        assert!(!read_within(&dir, 4, fence));
+        write_read(&dir, 4, now + 3_600_000);
+        assert!(!read_within(&dir, 4, fence));
+        let other = Read {
+            epoch: 4,
+            at_ms: clock_ms(),
+            boot: format!("{}-before", boot()),
+        };
+        std::fs::write(dir.join(READ_FILE), serde_json::to_string(&other).unwrap()).unwrap();
+        assert!(!read_within(&dir, 4, fence));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

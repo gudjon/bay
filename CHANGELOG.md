@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.120
+
+- An origin with a peer takes a push only while a read within its fence found it holding the epoch.
+- The fence is three polls of the origin that took the epoch; the takeover writes it into the epoch.
+- Its hook judges this when a push starts and again when it ends.
+- A landing moved in place judges it again just before its refs move.
+- A takeover waits out the old holder's fence and one poll more before the new holder takes a push.
+- So an origin cut off from the hosted remote, whose clients still reach it, lands nothing after a takeover.
+
 ## 0.7.119
 
 - A check run on a view asks the view's server less: the kernel keeps what the view answered.

@@ -177,6 +177,9 @@ fn in_place(repo: &Repo, at: &Path, args: &[&str]) -> Result<Option<String>, Str
     if let Some(refused) = judge(at, &input, taking.bound)? {
         return Ok(Some(refused));
     }
+    // G1167: and holds the epoch still, after the judge: a takeover waits out the old holder's
+    // fence, and this read is inside it.
+    crate::origin::peer::judge(&origin, at)?;
     let transaction = updates
         .iter()
         .fold(String::new(), |mut text, (name, old, new)| {
