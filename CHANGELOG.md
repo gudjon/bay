@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.115
+
+- `bay status --checks` counts, for each check, the changes it refused in the last 30 days.
+- It counts flaky refusals apart, and names each check's newest refusal: when, which change and why.
+- A refusal whose record names no failing check is counted in `unnamed`.
+
 ## 0.7.114
 
 - A `git` call bay makes after its own working directory was removed now runs.

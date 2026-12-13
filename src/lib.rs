@@ -15,6 +15,7 @@ pub mod bisect;
 pub mod canonical;
 pub mod change;
 pub mod check;
+pub mod check_refusals;
 pub mod claims;
 pub mod clock;
 pub mod comments;

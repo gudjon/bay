@@ -104,8 +104,11 @@ use support::TestBox;
 /// - 0.7.106, one flag (`abandon --adopt`, G1142): giving up a change whose actor was gone took
 ///   `start <change> --adopt`, which made a view, then `abandon`; now one command takes the
 ///   change over and gives it up, and makes no view.
+/// - 0.7.115, one flag (`status --checks`, G1164): learning which checks refuse changes, and
+///   how often, took reading every runner's event log by hand; now one read counts each check's
+///   refusals over a month, its flaky ones apart, and names its newest.
 const COMMANDS: usize = 33;
-const FLAGS: usize = 111;
+const FLAGS: usize = 112;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,

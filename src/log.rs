@@ -914,6 +914,60 @@ pub fn published_of(git: &Git, changes: &BTreeSet<&str>) -> Result<Vec<Value>, S
         .collect())
 }
 
+/// G1164: the refusal events of every executor log this repository holds, from the log commits
+/// made at or after `since` (Unix seconds): the `check_failed` and `refused` ones, read as
+/// [`published_of`] reads, in three `git` spawns however long the logs are. Each id once
+/// ([`one_per_id`]).
+///
+/// # Errors
+///
+/// A git fault.
+pub fn refusals_since(git: &Git, since: u64) -> Result<Vec<Value>, String> {
+    let tips = tips(git)?;
+    if tips.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec![
+        "log".to_owned(),
+        "--format=%H %s".to_owned(),
+        format!("--since={}", crate::clock::rfc3339_of(since)),
+    ];
+    args.extend(tips.into_values());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let listed = git.run(&args).map_err(|error| error.message())?;
+    let commits: Vec<&str> = listed
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(_, subject)| {
+            subject.starts_with("event check_failed ") || subject.starts_with("event refused ")
+        })
+        .map(|(commit, _)| commit)
+        .collect();
+    Ok(one_per_id(
+        records(git, &commits)?
+            .into_iter()
+            .flatten()
+            .filter_map(|text| serde_json::from_str::<Value>(&text).ok())
+            .filter(|record| record["schema"] == EVENT_SCHEMA),
+    ))
+}
+
+/// Each event id of `events` once. Two runners may write one event, and a later pass writes one
+/// a log lacked with no `detail` (`crate::publish::recover_events`): a copy that holds a
+/// `detail` is kept over one that does not.
+fn one_per_id(events: impl Iterator<Item = Value>) -> Vec<Value> {
+    let mut kept: BTreeMap<String, Value> = BTreeMap::new();
+    for event in events {
+        let Some(id) = event["id"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        if kept.get(&id).is_none_or(|held| held["detail"].is_null()) {
+            kept.insert(id, event);
+        }
+    }
+    kept.into_values().collect()
+}
+
 /// G786: the published terminal records of every change, from every executor log this
 /// repository holds, published at or after `since` (Unix seconds). It reads the logs as
 /// [`records_for`] does, once per state of the logs, so a status that described a change has
@@ -1146,5 +1200,25 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_event_id_is_kept_once_and_its_copy_with_a_detail_wins() {
+        // GIVEN one event written twice, the later copy by a recovering pass with no detail,
+        // and another written first with no detail and then with one
+        let events = vec![
+            json!({"id": "evt_a", "detail": {"checks": []}}),
+            json!({"id": "evt_a", "detail": null}),
+            json!({"id": "evt_b", "detail": null}),
+            json!({"id": "evt_b", "detail": {"checks": []}}),
+        ];
+        // WHEN each id is kept once
+        let kept = super::one_per_id(events.into_iter());
+        // THEN both ids are kept, each with its detail
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert!(
+            kept.iter().all(|event| !event["detail"].is_null()),
+            "{kept:?}"
+        );
     }
 }

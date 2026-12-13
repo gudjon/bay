@@ -195,6 +195,10 @@ enum Command {
         /// it requires unanswered; fetches main and the evidence notes
         #[arg(long, conflicts_with_all = ["change", "all", "lineage", "branches", "since", "deadline"])]
         green_tip: bool,
+        /// How often each check of the policy at main's tip refused a change in the last 30
+        /// days, its flaky refusals apart, and its newest refusal; reads every runner's log
+        #[arg(long, conflicts_with_all = ["change", "all", "lineage", "branches", "since", "deadline", "green_tip"])]
+        checks: bool,
     },
     /// The live line, head first: each place's change, intent, actor, paths, wait, operation
     /// state and runner, as one `bay.queue/1` document in `detail`. Reads the live places and
@@ -822,6 +826,7 @@ fn saved_listing(cli: &Cli) -> Option<BayResult> {
         since: None,
         deadline,
         green_tip: false,
+        checks: false,
         ..
     } = &cli.command
     else {
@@ -1417,12 +1422,16 @@ fn status(dir: &std::path::Path, command: Command) -> BayResult {
         merged,
         deadline,
         green_tip,
+        checks,
     } = command
     else {
         unreachable!("status takes a status command");
     };
     if green_tip {
         return bay::green_tip::green_tip(dir);
+    }
+    if checks {
+        return bay::check_refusals::checks(dir);
     }
     if every_branch {
         return heads(dir, false, stale_days);

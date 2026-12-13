@@ -1813,6 +1813,7 @@ impl BayResult {
             // G684: a stale read says so whatever it found, a read of one change too.
             Decision::Ok => match (
                 preview_say(self)
+                    .or_else(|| checks_say(self))
                     .or_else(|| queue_say(self))
                     .or_else(|| change_say(self))
                     .or_else(|| status_say(self))
@@ -2043,6 +2044,36 @@ fn status_say(result: &BayResult) -> Option<String> {
         (Some(said), Some(fleet)) => Some(format!("{said} {fleet}")),
         (said, fleet) => said.or(fleet),
     }
+}
+
+/// G1164: the sentence of `bay status --checks`: how many of the checks refused a change in
+/// its window, and how many refusals name no check.
+fn checks_say(result: &BayResult) -> Option<String> {
+    let detail = result.detail.as_ref()?;
+    let unnamed = detail.get("unnamed")?.as_u64()?;
+    let days = detail.get("days")?.as_u64()?;
+    let checks = detail.get("checks")?.as_array()?;
+    let refused = checks
+        .iter()
+        .filter(|row| row["refused"].as_u64().is_some_and(|n| n > 0))
+        .count();
+    let total = match checks.len() {
+        1 => "Of 1 check".to_owned(),
+        n => format!("Of {n} checks"),
+    };
+    let mut said = if refused == 0 || refused == checks.len() {
+        format!("{total}, {refused} refused a change in the last {days} days.")
+    } else {
+        format!(
+            "{total}, {refused} refused a change in the last {days} days; the rest refused none."
+        )
+    };
+    match unnamed {
+        0 => {}
+        1 => said.push_str(" 1 refusal names no check."),
+        n => said.push_str(&format!(" {n} refusals name no check.")),
+    }
+    Some(said)
 }
 
 /// G667 (2026-11-06: a box behind by days read "Done; nothing else is needed." from a store with no
@@ -3727,6 +3758,29 @@ mod tests {
             Reason::PathNotWritable
                 .say(None)
                 .contains("Ask someone allowed to")
+        );
+    }
+
+    /// G1164: `bay status --checks` says how many checks refused a change, and the refusals
+    /// that name none.
+    #[test]
+    fn a_checks_read_says_how_many_checks_refused_a_change() {
+        let said = |refused: [u64; 3], unnamed: u64| {
+            let checks: Vec<serde_json::Value> =
+                refused.iter().map(|n| json!({"refused": n})).collect();
+            BayResult::ok(json!({"days": 30, "checks": checks, "unnamed": unnamed})).say()
+        };
+        assert_eq!(
+            said([2, 0, 0], 0),
+            "Of 3 checks, 1 refused a change in the last 30 days; the rest refused none."
+        );
+        assert_eq!(
+            said([0, 0, 0], 1),
+            "Of 3 checks, 0 refused a change in the last 30 days. 1 refusal names no check."
+        );
+        assert_eq!(
+            said([1, 4, 1], 2),
+            "Of 3 checks, 3 refused a change in the last 30 days. 2 refusals name no check."
         );
     }
 }
