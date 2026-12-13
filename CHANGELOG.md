@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.123
+
+- The host's hook closes a generation whose change landed with no marker, by its commit on main.
+- A start after such a landing claims the next generation, and the host takes the claim.
+
 ## 0.7.122
 
 - Retention cuts a change that ended with no effect, and a landed one whose record names no published commit.
