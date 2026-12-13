@@ -116,7 +116,7 @@ fn refused(test_box: &TestBox, repo: &Path, refspecs: &[&str]) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-fn blob_tree(test_box: &TestBox, repo: &Path, name: &str, text: &str) -> String {
+pub fn blob_tree(test_box: &TestBox, repo: &Path, name: &str, text: &str) -> String {
     files_tree(test_box, repo, &[(name, text)])
 }
 

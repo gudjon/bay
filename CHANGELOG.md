@@ -14,6 +14,7 @@
 - A takeover from an epoch marked `alone` needs `--accept-loss`; `bay doctor` names an `alone` epoch.
 - Once the peer answers again, the holder sends it every ref that differs and clears `alone`.
 - An origin takes push options, so a copy can say its epoch.
+- Fixed a machine's live ref sent by its relay: the origin takes a newer summary under its own value.
 
 ## 0.7.119
 

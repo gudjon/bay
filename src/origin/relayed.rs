@@ -185,7 +185,7 @@ pub(super) fn apply(git: &Git, dir: &Path, url: &str) -> Result<Relayed, String>
             relayed.replayed += 1;
             continue;
         }
-        match apply_one(git, dir, &answer, value, &message) {
+        match apply_one(git, dir, &answer, value, &message, machine_of(name)) {
             Ok(true) => relayed.taken += 1,
             Ok(false) => relayed.refused += 1,
             Err(why) => crate::stderr_line!("bay origin: the relay did not apply {name}: {why}"),
@@ -214,7 +214,14 @@ pub(super) fn apply(git: &Git, dir: &Path, url: &str) -> Result<Relayed, String>
 /// Git could not write the answer, the origin took neither the writes nor the refusal, or the
 /// push of the writes failed without a refusal (the origin's disk, its time): then no answer is
 /// given, and the next pass applies the request again.
-fn apply_one(git: &Git, dir: &Path, answer: &str, id: &str, message: &str) -> Result<bool, String> {
+fn apply_one(
+    git: &Git,
+    dir: &Path,
+    answer: &str,
+    id: &str,
+    message: &str,
+    machine: Option<&str>,
+) -> Result<bool, String> {
     let origin = dir.to_string_lossy();
     let request = match Request::read(message) {
         Ok(request) => request,
@@ -237,15 +244,30 @@ fn apply_one(git: &Git, dir: &Path, answer: &str, id: &str, message: &str) -> Re
         "--atomic".to_owned(),
     ];
     let mut specs = Vec::with_capacity(request.writes.len() + 1);
+    let own = machine.map(crate::live::live_ref);
     // Each write goes as the machine pushed it: under its lease, else forced or a fast-forward.
     for write in &request.writes {
-        if let Some(old) = &write.old {
+        let mut lease = write.old.clone();
+        // G1171: the origin keeps each live ref to itself, so the machine's lease on its own
+        // live ref is the hosted remote's value, never the origin's: it goes under the origin's
+        // value now, when it summarises a later time than that value does.
+        if own.as_deref() == Some(write.name.as_str()) && !absent(&write.new) {
+            let Some(old) = own_lease(git, &write.name, &write.new)? else {
+                let refusal = Answer {
+                    said: vec![format!("{}: the origin holds a summary as new", write.name)],
+                    ..Answer::default()
+                };
+                return give(git, &origin, answer, id, &refusal).map(|()| false);
+            };
+            lease = Some(old);
+        }
+        if let Some(old) = &lease {
             let expect = if absent(old) { "" } else { old };
             args.push(format!("--force-with-lease={}:{expect}", write.name));
         }
         specs.push(if absent(&write.new) {
             format!(":{}", write.name)
-        } else if write.force && write.old.is_none() {
+        } else if write.force && lease.is_none() {
             format!("+{}:{}", write.new, write.name)
         } else {
             format!("{}:{}", write.new, write.name)
@@ -576,6 +598,27 @@ fn commit_message(git: &Git, what: &str) -> Result<Option<String>, String> {
         Ok(_) => Ok(None),
         Err(error) => Err(error.message()),
     }
+}
+
+/// G1171: the machine that wrote the request `name`, `refs/bay-relay/<machine>/<id>`.
+fn machine_of(name: &str) -> Option<&str> {
+    let (machine, _) = name.strip_prefix(names::RELAY)?.rsplit_once('/')?;
+    (!machine.is_empty()).then_some(machine)
+}
+
+/// G1171: the lease a write of the live ref `name` to `new` goes under at the origin `git`:
+/// the origin's value now, empty when it holds none; `None` when that value's summary is as
+/// new as `new`'s or newer, so a request applied late never takes a summary back.
+fn own_lease(git: &Git, name: &str, new: &str) -> Result<Option<String>, String> {
+    let Some(old) = held(git, &[name])?.remove(name) else {
+        return Ok(Some(String::new()));
+    };
+    let at =
+        |commit: &str| -> Result<Option<u64>, String> {
+            Ok(crate::live::summary_at(git, commit)?
+                .and_then(|summary| crate::live::unix_at(&summary)))
+        };
+    Ok((at(new)? > at(&old)?).then_some(old))
 }
 
 /// The answer to the request `name`.
