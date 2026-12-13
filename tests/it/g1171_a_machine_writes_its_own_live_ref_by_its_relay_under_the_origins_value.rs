@@ -14,7 +14,8 @@ use std::path::Path;
 use serde_json::json;
 
 use crate::g33_executors_publish_without_agent_keys_under_the_scoped_hook::blob_tree;
-use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::{fleet, serve_once, value};
+use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::{serve_once, value};
+use crate::g1003_a_landing_never_waits_on_the_hosted_remote::mirroring;
 use crate::g1073_a_machine_that_cannot_reach_its_origin_writes_through_its_relay::{
     answer, request,
 };
@@ -30,7 +31,8 @@ fn live_at(test_box: &TestBox, repo: &Path, machine: &str, at: &str) -> String {
 #[test]
 fn a_machines_own_live_ref_goes_under_the_origins_value_and_never_back() {
     let test_box = TestBox::new();
-    let (hosted, origin, repo) = fleet(&test_box);
+    // The fleet's origins mirror: in `through` mode the hook would send the live ref on.
+    let (hosted, origin, repo) = mirroring(&test_box);
     let mine = "refs/bay/live/laptop-a";
     let first = live_at(&test_box, &repo, "laptop-a", "2026-12-13T10:00:00Z");
     let at = format!("{first}:{mine}");
