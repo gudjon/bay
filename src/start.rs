@@ -828,13 +828,10 @@ fn open(repo: &Repo, request: &StartRequest) -> Result<BayResult, String> {
                                     up; bay start {intent} without --new adopts it")})));
                     }
                     (false, false) => {
-                        if let Some(record) = record
-                            && let Some(refused) =
-                                own_abandoned(repo, request, &me, &intent, change, record)?
-                        {
-                            return Ok(refused);
-                        }
-                        return adopt_or_refuse(repo, request, &me, change, &base, limit, 1);
+                        return match own_abandoned(repo, request, &me, &intent, change, record)? {
+                            Some(refused) => Ok(refused),
+                            None => adopt_or_refuse(repo, request, &me, change, &base, limit, 1),
+                        };
                     }
                 }
             }
@@ -1143,8 +1140,11 @@ fn own_abandoned(
     me: &Actor,
     intent: &str,
     change: &str,
-    record: &ChangeRecord,
+    record: Option<&ChangeRecord>,
 ) -> Result<Option<BayResult>, String> {
+    let Some(record) = record else {
+        return Ok(None);
+    };
     if record.state != ChangeState::Abandoned || record.actor != *me || request.saved.is_some() {
         return Ok(None);
     }
