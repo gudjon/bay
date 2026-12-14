@@ -1014,6 +1014,13 @@ struct LastRun {
 /// no answer on main's newest 64 landings, so both runners of its environment ran it on one tip,
 /// 587 s each, 4 s apart): with no answer there, the check goes to its owner too, until a landing
 /// that wakes it is as old as its timeout ([`overdue`], read only when the owner is another).
+///
+/// G1176 (a fleet finding, 2026-12-14: 64 landings after a periodic check's last answer, a
+/// second runner of its environment ran it on a new tip while its owner had run it 2,228 s on an
+/// older one; the second run found the first run's tree held and answered nothing): with no
+/// answer on main's newest landings, [`overdue`] handed the check on even while its owner ran it.
+/// An owner whose presence says it runs the check now ([`runs_within`]) keeps it, whatever
+/// answered it, until that run ends; the runner cuts a run at the check's timeout.
 fn left_to(
     entry: &crate::policy::CheckEntry,
     (me, live): (&str, &[Value]),
@@ -1024,6 +1031,12 @@ fn left_to(
     let owner = owner_of(entry, me, live);
     if owner == me {
         return None;
+    }
+    if live
+        .iter()
+        .any(|record| record["executor"].as_str() == Some(owner) && runs_within(record, entry))
+    {
+        return Some(owner.to_owned());
     }
     match last {
         Some(last) => {
@@ -1157,12 +1170,30 @@ fn busy_in(record: &Value, environment: &str) -> bool {
 
 /// G981: presence `record` says its runner runs `entry` now.
 fn runs(record: &Value, entry: &crate::policy::CheckEntry) -> bool {
-    posting(record).any(|piece| {
-        piece["environment"] == entry.environment.as_str()
-            && piece["checks"]
-                .as_array()
-                .is_some_and(|checks| checks.iter().any(|id| id == entry.id.as_str()))
-    })
+    posting(record).any(|piece| piece_runs(piece, entry))
+}
+
+/// G1176: presence `record` says its runner runs `entry` now, for less than the check's
+/// timeout by the presence's own `at`: the runner cuts a run at that timeout, so an older piece
+/// is a run that ended. A piece that says no start, or a presence with no `at`, runs it.
+fn runs_within(record: &Value, entry: &crate::policy::CheckEntry) -> bool {
+    let at = record["at"].as_str().and_then(crate::clock::unix_of);
+    posting(record)
+        .filter(|piece| piece_runs(piece, entry))
+        .any(|piece| {
+            let since = piece["since"].as_str().and_then(crate::clock::unix_of);
+            at.zip(since)
+                .is_none_or(|(at, since)| at.saturating_sub(since) < entry.timeout_s)
+        })
+}
+
+/// G981: post piece `piece` of a presence runs `entry`: its environment, and its check among
+/// the piece's checks.
+fn piece_runs(piece: &Value, entry: &crate::policy::CheckEntry) -> bool {
+    piece["environment"] == entry.environment.as_str()
+        && piece["checks"]
+            .as_array()
+            .is_some_and(|checks| checks.iter().any(|id| id == entry.id.as_str()))
 }
 
 /// G822: `entry` lists the producer that the presence `record` names, or lists no producer.
@@ -2785,6 +2816,55 @@ mod tests {
         assert_eq!(owner_of(&entry, me, &[long, idle.clone()]), other);
         // A piece that says no start, from before G1122: as G981.
         assert_eq!(owner_of(&entry, me, &[busy(None), idle]), other);
+    }
+
+    /// G1176: an owner that runs the check now keeps it when no answer is on main's newest
+    /// landings and the check is overdue; an owner idle there, or one whose piece is as old as the
+    /// check's timeout, leaves it to `me` as G1019 does.
+    #[test]
+    fn an_owner_that_runs_the_check_keeps_it_when_it_is_overdue() {
+        let entry: crate::policy::CheckEntry = toml::from_str(
+            "id = \"suite\"\nenvironment = \"lab\"\nstage = \"post\"\ncommand = \"c\"\n\
+             adapter = [\"c\"]\nexpected_minimum = 1\ntimeout_s = 3360\n",
+        )
+        .unwrap();
+        let names = ["runner-a", "runner-b"];
+        let heavy = *names
+            .iter()
+            .max_by_key(|runner| (weight(&entry, runner), **runner))
+            .unwrap();
+        let me = *names.iter().find(|it| **it != heavy).unwrap();
+        let presence = |posting: Value| {
+            json!({
+                "executor": heavy,
+                "environments": {"source": "default"},
+                "at": "2026-12-14T01:42:51Z",
+                "cadence_s": 10,
+                "posting": posting,
+            })
+        };
+        let running = |since: &str| {
+            presence(
+                json!([{"environment": "lab", "kind": "post", "checks": ["suite"], "since": since}]),
+            )
+        };
+        let now = crate::clock::unix_of("2026-12-14T01:42:51Z").unwrap();
+        let ask =
+            |live: &[Value]| left_to(&entry, (me, live), None, (Some(now - 60), now), || true);
+        // 2,228 s into its run (the fleet case): it keeps the check.
+        assert_eq!(
+            ask(&[running("2026-12-14T01:05:43Z")]).as_deref(),
+            Some(heavy)
+        );
+        // A run as old as the check's timeout has ended: `me` runs it, as G1019.
+        assert_eq!(ask(&[running("2026-12-14T00:46:51Z")]), None);
+        // An idle owner, and the check overdue: `me` runs it, as G1019.
+        assert_eq!(ask(&[presence(json!([]))]), None);
+        // An owner that runs another check of the environment does not stand (G981): `me` runs it.
+        let other = presence(
+            json!([{"environment": "lab", "kind": "post", "checks": ["slow"], "since": "2026-12-14T01:05:43Z"}]),
+        );
+        assert_eq!(ask(&[other]), None);
     }
 
     /// The heavier of `a` and `b` for `entry`, by hand.
