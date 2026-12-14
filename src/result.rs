@@ -1267,10 +1267,10 @@ impl Reason {
                 "Do nothing: bay sends the call to the origin that holds main, or tries again shortly. If it keeps happening, run `bay doctor`."
             }
             Self::PeerAnswers => {
-                "Do nothing: the origin that holds main answers. A takeover runs only while that origin's machine or address does not answer: then run `bay host takeover` again."
+                "Do nothing: the origin that holds main answers. Run `bay host takeover` again only once that origin's machine or address stops answering."
             }
             Self::PeerCopyStale => {
-                "Run `bay doctor` here: its origin row's `peer` says whether this origin made its first copy, and whether the epoch says `alone`. Use `--accept-loss` only if the user accepts losing newer work."
+                "Run `bay doctor` here: its origin row's `peer` says why this origin may lack work. Use `--accept-loss` only if the user accepts losing it."
             }
             Self::HooksMissing => {
                 "Do what the hooks row's `recovery` says: merge the tracked settings file, or run `bay install`."
