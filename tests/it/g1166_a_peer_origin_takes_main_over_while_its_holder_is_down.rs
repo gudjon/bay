@@ -36,17 +36,23 @@ pub const ORIGIN: &str = "origin.test";
 pub const PEER: &str = "peer.test";
 
 /// One ssh for every store of the box: it runs the command here, as Git does for a local path,
-/// and no one answers at a host while `<box>/down/<host>` exists.
+/// and no one answers at a host while `<box>/down/<host>` exists, nor (G1181) to the one store
+/// whose directory `<box>/cut/<host>` names: bay runs Git in the store it works on, and a bare
+/// store's hook runs in it.
 fn ssh(test_box: &TestBox) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let ssh = test_box.path().join("box-ssh");
     let down = test_box.path().join("down");
+    let cut = test_box.path().join("cut");
     std::fs::create_dir_all(&down).unwrap();
+    std::fs::create_dir_all(&cut).unwrap();
     std::fs::write(
         &ssh,
         format!(
-            "#!/bin/sh\nhost=\"$1\"\nshift\nif [ -e '{}/'\"$host\" ]; then\n  echo \"ssh: connect to host $host port 22: Connection refused\" >&2\n  exit 255\nfi\ncommand=\"$*\"\nexec sh -c \"git ${{command#git-}}\"\n",
-            down.display()
+            "#!/bin/sh\nhost=\"$1\"\nshift\nif [ -e '{}/'\"$host\" ]; then\n  echo \"ssh: connect to host $host port 22: Connection refused\" >&2\n  exit 255\nfi\nif [ -e '{}/'\"$host\" ] && [ \"$(pwd -P)\" = \"$(cat '{}/'\"$host\")\" ]; then\n  echo \"ssh: connect to host $host port 22: Connection timed out\" >&2\n  exit 255\nfi\ncommand=\"$*\"\nexec sh -c \"git ${{command#git-}}\"\n",
+            down.display(),
+            cut.display(),
+            cut.display()
         ),
     )
     .unwrap();
@@ -65,6 +71,21 @@ pub fn down(test_box: &TestBox, host: &str) {
 
 pub fn up(test_box: &TestBox, host: &str) {
     std::fs::remove_file(test_box.path().join("down").join(host)).unwrap();
+}
+
+/// G1181: the store `from` reaches no one at `host`; every other store still does.
+pub fn cut(test_box: &TestBox, host: &str, from: &Path) {
+    let from = std::fs::canonicalize(from).unwrap();
+    std::fs::write(
+        test_box.path().join("cut").join(host),
+        from.to_str().unwrap(),
+    )
+    .unwrap();
+}
+
+/// G1181: every store reaches `host` again.
+pub fn mend(test_box: &TestBox, host: &str) {
+    std::fs::remove_file(test_box.path().join("cut").join(host)).unwrap();
 }
 
 /// Sends the calls of the store `dir` that name an ssh URL to the box's ssh.

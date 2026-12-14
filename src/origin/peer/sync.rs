@@ -22,6 +22,15 @@
 //!   compare-and-swap, so of the two the later one stands.
 //! - A takeover from an epoch that says `alone`, or by a follower that never copied, is refused
 //!   (`PEER_COPY_STALE`) unless `--accept-loss` ([`super::takeover`]).
+//! - G1181: the holder records each comparison in [`COMPARED_FILE`]. Its doctor says the peer has
+//!   DIVERGED when no comparison sent all for [`DIVERGED_SWEEPS`] sweeps ([`compared`]). Writers that
+//!   move the holder's refs and send the peer no copy: the tail's adoption of what another writer
+//!   put on the hosted remote (`adopted::take`), its intake of the hosted trunk (`intake::intake`),
+//!   the hook's take of the hosted values after the forward was refused as stale (`mirror`), and
+//!   the serve's poll of the hosted branches (`mirror`). A copy that a hook past its bound started
+//!   can still reach the peer when the hook took nothing: the peer then holds a value the holder
+//!   lacks, and the comparison sends the holder's over it. Only the comparison sees all of them, so
+//!   the doctor reads it, not each writer.
 //!
 //! What this accepts: a copy the peer took of a push the holder then refused stays on the peer
 //! until the next comparison sends the holder's value; a client push that is not atomic can be
@@ -35,7 +44,7 @@ use serde_json::{Value, json};
 
 use super::super::{
     FORWARD_MARGIN, FORWARDING, HEADS, Mark, Pushed, SAYS, SWEEP_KEY, UPSTREAM_KEY, Update, absent,
-    collateral, held, mark_commit, marks, push, push_with, seconds, trunk_ref, updates,
+    collateral, held, mark_commit, marks, push, push_with, seconds, trunk_ref, unix_now, updates,
 };
 use super::{
     COPIED_FILE, DEMOTED_FILE, Epoch, PEER_KEY, Peering, RESUMING_FILE, Role, SENDING, answers,
@@ -53,6 +62,10 @@ const SEND_WITHIN: Duration = Duration::from_secs(10);
 const SCOPE: [&str; 3] = [HEADS, names::BAY, names::NOTES];
 /// How many refs one push of a comparison sends.
 const REPAIR_BATCH: usize = 500;
+/// G1181: the holder's record of its comparisons with its peer in its epoch ([`Compared`]).
+const COMPARED_FILE: &str = "bay/peer-compared";
+/// G1181: how many sweeps with no comparison that sent all make the doctor say the peer diverged.
+const DIVERGED_SWEEPS: u64 = 3;
 
 /// [`RESUMING_FILE`]: the holder of `epoch`, which says `alone`, copies to its peer again.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -574,12 +587,90 @@ impl Repaired {
 
 /// Compares the peer `peer` with the holder: sends it each ref under [`SCOPE`] whose value differs and
 /// that no push moves now, by compare-and-swap on the peer's value, and the holder's tail state as
-/// the peer's copy of it, as copies of epoch `number`.
+/// the peer's copy of it, as copies of epoch `number`. G1181: records what it found
+/// ([`COMPARED_FILE`]).
 ///
 /// # Errors
 ///
 /// The peer did not list its refs, or the holder's could not be read.
 fn repair(git: &Git, dir: &Path, peer: &str, number: u64) -> Result<Repaired, String> {
+    let repaired = compare(git, dir, peer, number);
+    let why = match &repaired {
+        Ok(repaired) if repaired.clean() => None,
+        Ok(repaired) => Some(
+            repaired
+                .why
+                .clone()
+                .unwrap_or_else(|| "the peer did not take every ref that differed".to_owned()),
+        ),
+        Err(why) => Some(why.clone()),
+    };
+    record(dir, number, unix_now(), why);
+    repaired
+}
+
+/// G1181: what the holder found when it compared its peer with itself in an epoch.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Compared {
+    epoch: u64,
+    /// Unix seconds: the epoch's first comparison, its last, and its last that sent all.
+    since_s: u64,
+    at_s: u64,
+    synced_s: Option<u64>,
+    /// Why the last comparison did not send all.
+    why: Option<String>,
+}
+
+fn read_compared(dir: &Path) -> Option<Compared> {
+    let text = std::fs::read_to_string(dir.join(COMPARED_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Records a comparison of epoch `number` at Unix second `now` that sent all, or did not, for
+/// `why`. A record it cannot write leaves the doctor's read to age: it says DIVERGED, as it does for
+/// a serve that stopped.
+fn record(dir: &Path, number: u64, now: u64, why: Option<String>) {
+    let before = read_compared(dir).filter(|before| before.epoch == number);
+    let compared = Compared {
+        epoch: number,
+        since_s: before.as_ref().map_or(now, |before| before.since_s),
+        at_s: now,
+        synced_s: if why.is_none() {
+            Some(now)
+        } else {
+            before.and_then(|before| before.synced_s)
+        },
+        why,
+    };
+    if let Ok(text) = serde_json::to_string(&compared) {
+        let _ = write_file(dir, COMPARED_FILE, &text);
+    }
+}
+
+/// G1181: the doctor's read of [`COMPARED_FILE`] on the holder of epoch `number` at Unix second
+/// `now`, the sweep being `sweep_s`: how long ago it last compared its peer with itself and last
+/// sent it all, and whether its peer has DIVERGED: no comparison sent all for [`DIVERGED_SWEEPS`]
+/// sweeps, so the peer may lack what the holder holds. `None` before the epoch's first comparison.
+pub(super) fn compared(dir: &Path, number: u64, now: u64, sweep_s: u64) -> Option<(Value, bool)> {
+    let compared = read_compared(dir).filter(|compared| compared.epoch == number)?;
+    Some(judge_compared(&compared, now, sweep_s))
+}
+
+fn judge_compared(compared: &Compared, now: u64, sweep_s: u64) -> (Value, bool) {
+    let for_s = now.saturating_sub(compared.synced_s.unwrap_or(compared.since_s));
+    let diverged = for_s > sweep_s.saturating_mul(DIVERGED_SWEEPS);
+    let mut row = json!({
+        "compared_s_ago": now.saturating_sub(compared.at_s),
+        "synced_s_ago": compared.synced_s.map(|at| now.saturating_sub(at)),
+    });
+    if diverged {
+        row["diverged"] = json!({"for_s": for_s, "why": compared.why});
+    }
+    (row, diverged)
+}
+
+/// [`repair`]'s comparison.
+fn compare(git: &Git, dir: &Path, peer: &str, number: u64) -> Result<Repaired, String> {
     let theirs = listed(git, peer, GIT_NETWORK_TIMEOUT)?;
     let before = held(git, &SCOPE)?;
     let busy: HashSet<String> = marks(dir, SENDING)
@@ -691,6 +782,38 @@ mod tests {
             mark_names(&dir).into_iter().collect::<Vec<_>>(),
             vec!["12-34".to_owned()]
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// G1181: a peer has diverged once no comparison of the epoch sent all for three sweeps; a
+    /// comparison that did not send all keeps the last one that did.
+    #[test]
+    fn a_peer_diverges_when_no_comparison_sent_all_for_three_sweeps() {
+        let dir = std::env::temp_dir().join(format!("bay-g1181-compared-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bay")).unwrap();
+        assert!(compared(&dir, 4, 1_000, 60).is_none());
+        record(&dir, 4, 1_000, None);
+        let (row, diverged) = compared(&dir, 4, 1_180, 60).unwrap();
+        assert!(!diverged, "{row}");
+        assert_eq!(row["synced_s_ago"], 180);
+        let (row, diverged) = compared(&dir, 4, 1_181, 60).unwrap();
+        assert!(diverged, "{row}");
+        record(&dir, 4, 1_100, Some("the peer did not answer".to_owned()));
+        let (row, diverged) = compared(&dir, 4, 1_181, 60).unwrap();
+        assert!(diverged, "{row}");
+        assert_eq!(row["compared_s_ago"], 81);
+        assert_eq!(row["diverged"]["for_s"], 181);
+        assert_eq!(row["diverged"]["why"], "the peer did not answer");
+        assert!(
+            compared(&dir, 5, 1_181, 60).is_none(),
+            "another epoch's record"
+        );
+        // A new epoch counts from its first comparison.
+        record(&dir, 5, 1_200, Some("the peer did not answer".to_owned()));
+        let (row, diverged) = compared(&dir, 5, 1_380, 60).unwrap();
+        assert!(!diverged, "{row}");
+        assert!(row["synced_s_ago"].is_null(), "{row}");
+        assert!(compared(&dir, 5, 1_381, 60).unwrap().1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

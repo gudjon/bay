@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.129
+
+- A takeover moves the new holder's main to the hosted remote's when that holds it, before any push.
+- So the first landing after a takeover goes on what the old holder sent, not beside it.
+- `bay doctor` on a holder says its peer diverged when no comparison sent it all for three sweeps.
+
 ## 0.7.128
 
 - `bay abandon` says the change was given up; one that took a view over said "Ready; make your edits".

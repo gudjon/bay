@@ -33,8 +33,11 @@
 //! G1167b, the copy is older than `bay.lagRedS`; unless `--accept-loss` says to lose it. It moves the epoch, waits out the
 //! old holder's fence and one poll more, so the old holder sends and takes no more, takes from
 //! the hosted remote each of bay's refs the old holder sent after the copy ([`reconcile`]), and
-//! tails from there. Its tail reads the trunk as the old holder last said it sent it, so a hosted
-//! trunk past that goes through [`super::intake`], as one another writer moved does.
+//! tails from there. While it still takes no push, it moves its trunk to the hosted remote's when
+//! that holds it (G1181, [`catch_up`]): the old holder's tail sent what it took after the copy,
+//! so the first landing here goes on it and not beside it. Else its tail reads the trunk as the
+//! old holder last said it sent it, so a hosted trunk past that goes through [`super::intake`],
+//! as one another writer moved does.
 //!
 //! What the takeover can lose (red-team, 2026-12-13): what the old holder took and had not sent
 //! when it stopped. It is in the old holder's kept refs once that machine is back. A holder copies
@@ -1070,6 +1073,7 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
     detail["epoch"] = json!(taking.number);
     // A takeover that stopped after it moved the epoch reads the holder it moved it from.
     let before = before.or_else(|| parent_epoch(&git, &taking).filter(|held| held.holder != me));
+    let mut caught_up = false;
     if let Some(held) = &before {
         // G1167: the old holder's last read of its own epoch started before this one moved it, so
         // past its fence it sends and takes nothing; one poll more covers a push it judged just
@@ -1078,6 +1082,9 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
         std::thread::sleep(fence);
         detail["fenced_s"] = json!(fence.as_secs());
         detail["reconciled"] = reconcile(&git, &url, taking.number)?;
+        let (moved, row) = catch_up(&git, &url, &trunk)?;
+        caught_up = moved;
+        detail["caught_up"] = row;
         detail["from"] = json!({"epoch": held.number, "holder": super::shown(&held.holder)});
     }
     // An origin that took the epoch from no holder and already works in its mode keeps its tail
@@ -1087,8 +1094,11 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
         if upstream.configured == Mode::Mirror {
             super::enter_mirror(&git, path, &url, &trunk)?;
             // The trunk the old holder last said it sent: the tail reads a hosted trunk past it as
-            // one another writer moved, and takes it in as G1099 does, or leaves it a STRAY.
-            if let Some(sent) = copied_state(&git).and_then(|sent| sent.get(&trunk).cloned()) {
+            // one another writer moved, and takes it in as G1099 does, or leaves it a STRAY. A
+            // trunk caught up holds the hosted one, which the tail state holds now (G1181).
+            if !caught_up
+                && let Some(sent) = copied_state(&git).and_then(|sent| sent.get(&trunk).cloned())
+            {
                 let state = path.join(TAIL_STATE);
                 let mut tailed = super::read_state(&state).unwrap_or_default();
                 tailed.insert(trunk.clone(), sent);
@@ -1099,6 +1109,51 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
     write_file(path, TAKEN_FILE, &format!("{}\n", taking.number))?;
     let _ = std::fs::remove_file(path.join(COPIED_FILE));
     Ok(BayResult::ok(detail))
+}
+
+/// G1181 (BACKLOG 523, red-team): moves this origin's trunk to the hosted remote's at `url` when
+/// that holds it, by compare-and-swap. The old holder's tail sent the hosted remote what it took
+/// after this origin's last copy, a landing it took alone among it. The takeover runs this while
+/// the origin takes no push, so its first landing goes on that. A hosted trunk that does not hold
+/// this origin's is left to the tail ([`super::intake`]), and so is a trunk a write moved first.
+/// Whether it moved the trunk, and the row that says what it found.
+///
+/// # Errors
+///
+/// The hosted remote did not answer or send its trunk, or git could not read or move the trunk.
+fn catch_up(git: &Git, url: &str, trunk: &str) -> Result<(bool, Value), String> {
+    let Some(there) = super::listing(git, url, true)?.remove(trunk) else {
+        return Ok((false, json!({"left": "the hosted remote has no trunk"})));
+    };
+    let Some(mine) = git.ref_target(trunk).map_err(|error| error.message())? else {
+        return Ok((false, json!({"left": "this origin has no trunk"})));
+    };
+    if there == mine {
+        return Ok((false, json!({"left": "the same"})));
+    }
+    super::fetch_by_id(git, url, &BTreeSet::from([there.as_str()]))?;
+    if !git.is_ancestor(&mine, &there)? {
+        let left = if git.is_ancestor(&there, &mine)? {
+            "the hosted trunk is behind this origin's"
+        } else {
+            "the hosted trunk does not hold this origin's"
+        };
+        return Ok((false, json!({"left": left, "hosted": there})));
+    }
+    let (code, _, err) = git
+        .run_status(&["update-ref", trunk, &there, &mine])
+        .map_err(|error| error.message())?;
+    if code != 0 {
+        let now = git.ref_target(trunk).map_err(|error| error.message())?;
+        if now.as_deref() == Some(mine.as_str()) {
+            return Err(format!("the takeover did not move {trunk}: {err}"));
+        }
+        return Ok((
+            false,
+            json!({"left": "a write moved the trunk first", "hosted": there}),
+        ));
+    }
+    Ok((true, json!({"from": mine, "to": there})))
 }
 
 /// The epoch before `epoch`, its commit's parent.
@@ -1202,7 +1257,8 @@ pub struct Doctor {
     /// alone.
     pub stale: Option<&'static str>,
     /// The origin takes no push until it reads the epoch, or until its takeover finishes; or
-    /// (G1167b) it holds the epoch and takes landings its peer lacks.
+    /// (G1167b) it holds the epoch and takes landings its peer lacks; or (G1181) it holds the
+    /// epoch and no comparison sent its peer all for three sweeps (`bay.sweepS`).
     pub degraded: bool,
     /// The origin follows its peer.
     pub follows: bool,
@@ -1233,6 +1289,23 @@ pub fn doctor(git: &Git, dir: &Path) -> Option<Doctor> {
     if alone {
         row["alone"] = json!(true);
     }
+    // G1181: a holder whose peer may lack what it holds, though no landing went alone, says so.
+    let mut diverged = false;
+    if let Role::Holder(epoch) = &role
+        && epoch.sync
+        && !epoch.alone
+    {
+        let sweep_s = super::seconds(git, SWEEP_KEY, 60).as_secs();
+        if let Some((compared, late)) =
+            sync::compared(dir, epoch.number, super::unix_now(), sweep_s)
+            && let Some(fields) = compared.as_object()
+        {
+            for (key, value) in fields {
+                row[key] = value.clone();
+            }
+            diverged = late;
+        }
+    }
     let mut stale = None;
     if follows {
         let red = super::seconds(git, LAG_RED_KEY, 900).as_secs();
@@ -1259,7 +1332,7 @@ pub fn doctor(git: &Git, dir: &Path) -> Option<Doctor> {
     Some(Doctor {
         row,
         stale,
-        degraded: alone || matches!(role, Role::Unread | Role::Taking(_)),
+        degraded: alone || diverged || matches!(role, Role::Unread | Role::Taking(_)),
         follows,
     })
 }
