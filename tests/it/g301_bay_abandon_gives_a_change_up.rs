@@ -20,8 +20,8 @@
 //!   there was none), or the return of an ended change (it is adopted and given up again):
 //!   `bay_abandon_adopt_takes_over_and_gives_up_in_one_step` fails.
 //! - G1180, `src/result.rs` `ok_say`: drop the arm of an `abandoned` event (the give-up that
-//!   took the view here over says "Ready; make your edits"), or of `already_ended`:
-//!   `bay_abandon_adopt_takes_over_and_gives_up_in_one_step` fails.
+//!   took the view here over says "Ready; make your edits"): every case here fails; or of
+//!   `already_ended`: `bay_abandon_adopt_takes_over_and_gives_up_in_one_step` fails.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -53,10 +53,15 @@ fn started(test_box: &TestBox, repo: &Path, intent: &str) -> (String, PathBuf) {
     (id, view)
 }
 
+/// G1180: the say of a give-up, and of a give-up of a change that already ended.
+const GIVEN_UP: &str = "Given up; nothing more happens to this change.";
+const ENDED: &str = "This change had already ended; nothing was written.";
+
 /// Asserts `abandoned` gave change `id` up, and `bay status` says so.
 fn assert_abandoned(test_box: &TestBox, repo: &Path, id: &str, abandoned: &serde_json::Value) {
     assert_eq!(abandoned["change"], id, "{abandoned}");
     assert_eq!(abandoned["detail"]["state"], "abandoned", "{abandoned}");
+    assert_eq!(abandoned["say"], GIVEN_UP, "{abandoned}");
     let status = test_box.bay_ok(repo, &["status", id]);
     let change = &status["detail"]["changes"][0];
     assert_eq!(change["state"], "abandoned", "{status}");
@@ -193,10 +198,6 @@ fn bay_abandon_adopt_takes_over_and_gives_up_in_one_step() {
         began.elapsed()
     );
     assert_abandoned(&test_box, &repo, &here_id, &abandoned);
-    assert_eq!(
-        abandoned["say"], "Given up; nothing more happens to this change.",
-        "{abandoned}"
-    );
     let detail = &abandoned["detail"];
     assert_eq!(detail["adopted_from"]["name"], "agent", "{abandoned}");
     assert_eq!(detail["view"], here_view.as_str(), "{abandoned}");
@@ -230,10 +231,7 @@ fn bay_abandon_adopt_takes_over_and_gives_up_in_one_step() {
     // THEN nothing is written
     assert_eq!(code, 0, "{again}");
     assert_eq!(again["detail"]["event"], "already_ended", "{again}");
-    assert_eq!(
-        again["say"], "This change had already ended; nothing was written.",
-        "{again}"
-    );
+    assert_eq!(again["say"], ENDED, "{again}");
     assert_eq!(chain_head(&test_box, &remote, &here_id), before);
 
     // AND --adopt with no reason is refused before anything is read
