@@ -323,14 +323,20 @@ still waits while the origin sends it to the hosted remote; in `tail` mode only 
    machine. Make it as in step 1, with the same mode. In each origin set `git config bay.originUrl <url>`,
    the URL its clients reach it at (the first one's is `[origin] url`), and `git config bay.peer <url>`,
    the other's. Run `bay host takeover <path>` once in the origin that serves now: an epoch on the hosted
-   remote then names it as the one that holds main. Serve both. The peer takes no push
-   (`ORIGIN_NOT_HOLDER`) and copies the holder every poll; a client sends its calls to the holder the
-   epoch names. While the holder's machine is down, run `bay host takeover <path>` in the peer. It is
-   refused while the holder answers (`PEER_ANSWERS`), and while its copy is older than `bay.lagRedS`
-   (`PEER_COPY_STALE`): `--accept-loss` takes over all the same, and loses what the copy lacks. A merge
-   the old holder made and had not sent when it stopped is not on main until that machine is back:
-   it then follows, and keeps each ref the new holder lacks at `refs/bay-origin/kept/<epoch>/`.
-   `bay doctor` in each origin shows its `peer`: role, epoch, holder, and the age of a follower's copy.
+   remote then names it as the one that holds main. Serve both: the peer's first serve copies the
+   holder. The peer takes no push (`ORIGIN_NOT_HOLDER`); a client sends its calls to the holder the
+   epoch names. The holder copies each merge to the peer before it takes it, so a merge it acks is on
+   both machines; each `bay.sweepS` it also sends the peer any ref that differs. When the peer does
+   not take a copy, the holder marks the epoch `alone` and takes the merge; once the peer is level
+   again, it clears `alone`. A holder takes a push only while a read within its fence (three polls,
+   15 s at the default `bay.pollS`) found it holding the epoch. While the holder's machine is down,
+   run `bay host takeover <path>` in the peer. It is refused while the holder answers
+   (`PEER_ANSWERS`), and while the epoch says `alone` or the peer never made its first copy
+   (`PEER_COPY_STALE`): `--accept-loss` takes over all the same, and loses what the copy lacks. The
+   new holder waits out the old one's fence and one poll more before it takes a push. The old holder,
+   once back, follows, and keeps each ref the new holder lacks at `refs/bay-origin/kept/<epoch>/`.
+   bay never moves the epoch to another holder on its own. `bay doctor` in each origin shows its
+   `peer`: role, epoch, holder, `alone`, and the age of a follower's copy.
 
 ## What bay guards, and when
 
