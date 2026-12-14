@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::{serve_once, value};
 use crate::g1166_a_peer_origin_takes_main_over_while_its_holder_is_down::{
-    MAIN, ORIGIN, PEER, cut, down, land, mend, pair, takeover, up,
+    MAIN, ORIGIN, PEER, cut, down, land, mend, pair, up,
 };
 use crate::support;
 
@@ -48,6 +48,22 @@ fn origin_row(test_box: &TestBox, bare: &Path) -> serde_json::Value {
     row(&doctor, "origin").clone()
 }
 
+/// One serve pass of the origin `bare`, run in its store as on its own machine: the box's ssh
+/// cuts a call by the directory it is made from, and `bay -C` makes bay's calls from there.
+fn serve_in(test_box: &TestBox, bare: &Path) -> serde_json::Value {
+    test_box.bay_ok(bare, &["host", "serve", bare.to_str().unwrap(), "--once"])
+}
+
+/// `bay host takeover` of the origin `bare`, run in its store as on its own machine.
+fn takeover_in(test_box: &TestBox, bare: &Path, accept_loss: bool) -> (i32, serde_json::Value) {
+    let mut cmd = test_box.bay(bare);
+    cmd.args(["host", "takeover", bare.to_str().unwrap()]);
+    if accept_loss {
+        cmd.arg("--accept-loss");
+    }
+    result_json(&mut cmd)
+}
+
 #[test]
 fn a_cut_between_the_origins_leaves_one_main_after_a_takeover() {
     let test_box = TestBox::new();
@@ -63,18 +79,19 @@ fn a_cut_between_the_origins_leaves_one_main_after_a_takeover() {
     let alone = land(&test_box, &repo);
     assert_eq!(value(&test_box, &origin, MAIN), Some(alone.clone()));
     assert_eq!(value(&test_box, &peer, MAIN), Some(first.clone()));
-    serve_once(&test_box, &origin);
+    serve_in(&test_box, &origin);
     assert_eq!(value(&test_box, &hosted, MAIN), Some(alone.clone()));
+    assert_eq!(value(&test_box, &peer, MAIN), Some(first.clone()));
 
     // The peer does not reach the holder. The epoch says the holder landed alone, so the takeover
     // is refused unless the loss is accepted.
-    let (code, stale) = takeover(&test_box, &peer, false);
+    let (code, stale) = takeover_in(&test_box, &peer, false);
     assert_eq!(code, 10, "{stale}");
     assert_eq!(stale["reason"], "PEER_COPY_STALE", "{stale}");
     assert_eq!(stale["detail"]["alone"], true, "{stale}");
 
     // With --accept-loss the peer holds main as the hosted remote has it before it takes a push.
-    let (code, took) = takeover(&test_box, &peer, true);
+    let (code, took) = takeover_in(&test_box, &peer, true);
     assert_eq!(code, 0, "{took}");
     assert_eq!(took["detail"]["epoch"], 2, "{took}");
     assert_eq!(
@@ -93,13 +110,13 @@ fn a_cut_between_the_origins_leaves_one_main_after_a_takeover() {
     assert!(holds(&test_box, &peer, &next, &alone));
 
     // The peer's tail sends main as a fast-forward: one line, and no merge of two.
-    serve_once(&test_box, &peer);
+    serve_in(&test_box, &peer);
     assert_eq!(value(&test_box, &hosted, MAIN), Some(next.clone()));
 
     // Mended, the old holder follows, takes main from the peer and keeps nothing apart.
     mend(&test_box, PEER);
     mend(&test_box, ORIGIN);
-    let served = serve_once(&test_box, &origin);
+    let served = serve_in(&test_box, &origin);
     assert_eq!(served["detail"]["peer"]["role"], "follower", "{served}");
     assert_eq!(served["detail"]["peer"]["epoch"], 2, "{served}");
     assert_eq!(value(&test_box, &origin, MAIN), Some(next.clone()));

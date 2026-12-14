@@ -36,9 +36,9 @@ pub const ORIGIN: &str = "origin.test";
 pub const PEER: &str = "peer.test";
 
 /// One ssh for every store of the box: it runs the command here, as Git does for a local path,
-/// and no one answers at a host while `<box>/down/<host>` exists, nor (G1181) to the one store
-/// whose directory `<box>/cut/<host>` names: bay runs Git in the store it works on, and a bare
-/// store's hook runs in it.
+/// and no one answers at a host while `<box>/down/<host>` exists, nor (G1181) to a call made from
+/// the directory `<box>/cut/<host>` names: a bare store's hook runs in its store, and bay in the
+/// directory its `-C` names (Git runs a bare store by `--git-dir` and keeps that directory).
 fn ssh(test_box: &TestBox) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let ssh = test_box.path().join("box-ssh");
