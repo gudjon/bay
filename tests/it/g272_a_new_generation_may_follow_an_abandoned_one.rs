@@ -24,7 +24,8 @@
 //!   the third case's `bay start` of the abandoned change succeeds.
 //! - start side, `src/start.rs` `add_behind`: the fourth case's `behind` is missing.
 //! - start side, `src/start.rs` `adopt_or_refuse`: `let reopens = previous == *me && ..` (make it
-//!   `false`): the fourth case's change stays abandoned.
+//!   `false`): the fourth case's change, which one session abandons and adopts again, stays
+//!   abandoned.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -251,14 +252,35 @@ fn a_closed_change_behind_a_newer_generation_is_never_re_opened() {
 #[test]
 fn re_opening_an_abandoned_change_says_how_far_behind_it_is() {
     let (test_box, _host, repo, _) = hosted();
-    let abandoned = start_and_abandon(&test_box, &repo, "CARD-275", "src/half.rs");
+    // One session of the actor starts the change, abandons it and adopts it again: no other
+    // actor is in its chain, so the adoption reopens it.
+    let one = [("BAY_SESSION", "s-g272-one")];
+    let (code, started) = result_json(
+        test_box
+            .bay(&repo)
+            .envs(one)
+            .args(["start", "CARD-275", "--paths", "src/"]),
+    );
+    assert_eq!(code, 0, "{started}");
+    let abandoned = started["change"].as_str().unwrap().to_owned();
+    let view = view_of(&started);
+    std::fs::write(view.join("src/half.rs"), "fn half() {}\n").unwrap();
+    let (code, ended) = result_json(test_box.bay(&view).envs(one).args(["abandon"]));
+    assert_eq!(code, 0, "{ended}");
+    assert_eq!(ended["detail"]["state"], "abandoned", "{ended}");
 
     // Trunk moves past the abandoned change's base.
     let (_, other) = test_box.start_and_edit(&repo);
     let (code, landed) = result_json(test_box.bay(&other).args(["merge", "--wait"]));
     assert_eq!(code, 0, "{landed}");
 
-    let (code, reopened) = start(&test_box, &repo, &[&abandoned, "--adopt"]);
+    let (code, reopened) =
+        result_json(
+            test_box
+                .bay(&repo)
+                .envs(one)
+                .args(["start", abandoned.as_str(), "--adopt"]),
+        );
     assert_eq!(code, 0, "{reopened}");
     assert_eq!(reopened["change"], abandoned.as_str(), "{reopened}");
     let state = test_box.bay_ok(&repo, &["status", &abandoned])["detail"]["changes"][0]["state"]
