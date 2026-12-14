@@ -13451,14 +13451,22 @@ pub fn end_merged(repo: &Repo, id: &str) -> Result<Option<String>, String> {
 /// published, when none is; another operation of a revision main holds has no effect; any other
 /// is refused as already merged, as a visit would refuse it, and finally, as nothing runs on an
 /// ended change. The record is signed by an executor key, as [`end_merged`]'s is. The answer
-/// names the publication; `None`: no such change at the remote, a record too new, or main holds
-/// no publication of it, and then this process scans it again only once its chain moves
-/// ([`left_unfound`]).
+/// names the publication ([`Left::Ended`]); `None`: no such change at the remote, a record too
+/// new, or main holds no publication of it, and then this process scans it again only once its
+/// chain moves ([`left_unfound`]).
+///
+/// G1175 (a record read, 2026-12-14: change lehfbaok had read `landed` for 21 days, its landed
+/// operation put back to `admitted` 46 s after the landing by a runner that had not seen it, and
+/// main never held its commit; its actor's session had ended, so no land of its author came to
+/// open it again as G931 does): when main holds no publication of a change whose record says it
+/// landed, names no published operation, and whose landing commit main lacks and the remote marks
+/// nowhere, that landing never happened. [`reopen_left`] opens the change again as G931 would,
+/// and the answer names the landing commit main never took ([`Left::Reopened`]).
 ///
 /// # Errors
 ///
 /// Main cannot be scanned, or the record cannot be signed, saved or pushed.
-pub fn end_left(repo: &Repo, id: &str) -> Result<Option<String>, String> {
+pub fn end_left(repo: &Repo, id: &str) -> Result<Option<Left>, String> {
     let step = Step::new("landed");
     let mut ctx = Ctx::load(repo, &step, id)?;
     if ctx.refetch().is_err()
@@ -13477,6 +13485,9 @@ pub fn end_left(repo: &Repo, id: &str) -> Result<Option<String>, String> {
     };
     let found = scan(&repo.git, &ctx.record.base_first, &trunk, id)?.publications;
     let Some(first) = found.first() else {
+        if let Some(commit) = never_taken(repo, &ctx.record, id, &trunk) {
+            return reopen_left(&mut ctx, &commit).map(Some);
+        }
         UNFOUND
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -13527,11 +13538,82 @@ pub fn end_left(repo: &Repo, id: &str) -> Result<Option<String>, String> {
     if !ctx.push_chain() {
         return Err(format!("the end of {id} could not be pushed"));
     }
-    Ok(Some(link))
+    Ok(Some(Left::Ended(link)))
+}
+
+/// What [`end_left`] did with a change that ended but still named an operation that waits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Left {
+    /// G1151: it ended landed, at the publication on main named here.
+    Ended(String),
+    /// G1175: it is ready again, as main never took the landing commit named here.
+    Reopened(String),
+}
+
+/// G1175: the commit of the last attempt of `record`, the record of change `id`, when that record
+/// says it landed, names no published operation, and neither `trunk` holds that commit nor the
+/// remote a landed marker of `id`: a landing that never happened. `None` for any other record, or
+/// when the remote cannot be read.
+fn never_taken(repo: &Repo, record: &ChangeRecord, id: &str, trunk: &str) -> Option<String> {
+    if record.state != ChangeState::Landed
+        || record
+            .operations
+            .iter()
+            .any(|op| op.state == OpState::Published)
+    {
+        return None;
+    }
+    let commit = record
+        .operations
+        .iter()
+        .rev()
+        .find_map(|op| op.attempts.last())
+        .map(|attempt| attempt.commit.clone())?;
+    if !matches!(repo.git.is_ancestor(&commit, trunk), Ok(false)) {
+        return None;
+    }
+    matches!(crate::undo::marker(repo, id), Ok(None)).then_some(commit)
+}
+
+/// G1175: opens change `ctx` again, as G931's [`landed_if_on_main`] does for its author's land,
+/// when main never took its landing `commit` ([`never_taken`]): each operation that is not
+/// terminal ends failed `MERGE_OUTCOME_UNKNOWN`, and the change is ready, so its author or one who
+/// adopts it may merge it again or give it up. The record is signed by an executor key.
+///
+/// # Errors
+///
+/// The record cannot be signed, saved or pushed.
+fn reopen_left(ctx: &mut Ctx, commit: &str) -> Result<Left, String> {
+    let id = ctx.id.clone();
+    let Some(draft) = ctx.record.operations.last().map(|op| op.revision.clone()) else {
+        return Err(format!("{id} names no operation"));
+    };
+    for op in &mut ctx.record.operations {
+        if !op.state.is_terminal() {
+            op.state = OpState::Failed;
+            op.outcome = Some(Reason::PublishOutcomeUnknown.code().to_owned());
+        }
+    }
+    ctx.record.state = ChangeState::Ready;
+    let repo = ctx.repo;
+    repo.fetch_registry();
+    ctx.registry = Registry::current(&repo.git)?;
+    let executor = ctx.executor_signer()?;
+    ctx.chain.sign_with(executor);
+    ctx.save(
+        &draft,
+        None,
+        &format!("reopened {id}: main never took its landing {commit}"),
+    )?;
+    if !ctx.push_chain() {
+        return Err(format!("the reopening of {id} could not be pushed"));
+    }
+    Ok(Left::Reopened(commit.to_owned()))
 }
 
 /// G1151: the changes, each at its chain head, whose scan by [`end_left`] found no publication on
-/// main. Only its actor's land ends such a change (G931), and that moves its chain.
+/// main and that it did not open again ([`never_taken`]). Only its actor's land ends such a
+/// change (G931), and that moves its chain.
 static UNFOUND: std::sync::Mutex<BTreeSet<(String, String)>> =
     std::sync::Mutex::new(BTreeSet::new());
 
@@ -13561,7 +13643,9 @@ const REOPEN_AFTER_S: u64 = 600;
 /// could carry that intent on): a landing main lacks once fetched again, which the remote marks
 /// nowhere, and whose record is older than [`REOPEN_AFTER_S`] ([`recorded_at`]), never happened. Its operation
 /// ends failed `MERGE_OUTCOME_UNKNOWN`, the change is ready again, and `None` tells the land
-/// to go on as for any ready change. Only the author's land reopens: a runner's pass never does.
+/// to go on as for any ready change. Only the author's land reopens such a change, except one whose
+/// landed operation a later write put back on the line, which a runner's idle pass opens again
+/// (G1175, [`reopen_left`]).
 ///
 /// # Errors
 ///

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.124
+
+- An idle runner pass opens again a landed change whose commit main never took and whose operation waits.
+
 ## 0.7.123
 
 - The host's hook closes a generation whose change landed with no marker, by its commit on main.

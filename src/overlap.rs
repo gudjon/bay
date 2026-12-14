@@ -113,7 +113,8 @@ pub(crate) fn refused_as_merged(record: &ChangeRecord) -> bool {
 /// still names an operation that is not terminal, which no visit runs and no retention cut takes:
 /// a revision an older bay requested beside a published one, or a landed operation that a later
 /// write, of a runner that had not seen the landing, put back on the line. A runner's idle pass
-/// ends such a change for good ([`crate::publish::end_left`]).
+/// ends such a change for good ([`crate::publish::end_left`]), or opens it again when main never
+/// took its landing (G1175).
 pub(crate) fn left_waiting(record: &ChangeRecord) -> bool {
     !record.retention_cut
         && record.ended()

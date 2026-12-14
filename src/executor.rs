@@ -1333,7 +1333,8 @@ fn pass(
         }
     }
     // G1151: and ends for good, at most [`ENDS_A_PASS`] of them, a change that ended but still
-    // names an operation that waits, which no visit runs and no retention cut takes.
+    // names an operation that waits, which no visit runs and no retention cut takes; G1175: or
+    // opens it again, when main never took the landing its record names.
     let left = chains
         .iter()
         .filter(|held| {
@@ -1346,8 +1347,11 @@ fn pass(
             break;
         }
         match publish::end_left(repo, &held.id) {
-            Ok(Some(publication)) => {
+            Ok(Some(publish::Left::Ended(publication))) => {
                 ran.push(json!({"change": held.id, "ended_left": publication}));
+            }
+            Ok(Some(publish::Left::Reopened(commit))) => {
+                ran.push(json!({"change": held.id, "reopened_left": commit}));
             }
             Ok(None) => {}
             Err(error) => {
