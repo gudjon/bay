@@ -1,16 +1,17 @@
 //! G745 (a fleet finding, 2026-11-15: after `bay abandon`, its own actor's `bay start` of the same
 //! intent answered ready with the change still abandoned, and the same start released its view as
-//! an ended change's, so the folder it named was gone). A start by a change's own actor reopens it
-//! when it was abandoned, as an adoption does: the change is open again and its view stays.
+//! an ended change's, so the folder it named was gone). A start of a change by its own actor
+//! reopens it when it was abandoned, as an adoption does: the change is open again and its view
+//! stays. A plain start of its intent never does (G1177): the change stays abandoned.
 //!
-//! Guard to mutate: in `src/start.rs`, drop `reopens` from the choice of the adoption branch, and
-//! the change stays abandoned.
+//! Guard to mutate: in `src/start.rs` `resume`, `let reopens = record.state ==
+//! ChangeState::Abandoned;` (make it `false`), and the change stays abandoned.
 
 use crate::support;
 
 use std::path::PathBuf;
 
-use support::{TestBox, unchecked_files};
+use support::{TestBox, result_json, unchecked_files};
 
 fn state(test_box: &TestBox, repo: &std::path::Path, id: &str) -> String {
     test_box.bay_ok(repo, &["status", id])["detail"]["changes"][0]["state"]
@@ -31,8 +32,8 @@ fn a_start_after_its_own_abandon_reopens_the_change_and_keeps_its_view() {
     test_box.bay_ok(&view, &["abandon"]);
     assert_eq!(state(&test_box, &repo, &id), "abandoned");
 
-    // WHEN the same actor starts the same intent again
-    let again = test_box.bay_ok(&repo, &["start", "CARD-1", "--paths", "src/"]);
+    // WHEN the same actor starts the change again
+    let again = test_box.bay_ok(&repo, &["start", &id]);
 
     // THEN it is the same change, open again, and the folder it names is there
     assert_eq!(again["change"], id.as_str(), "{again}");
@@ -40,8 +41,13 @@ fn a_start_after_its_own_abandon_reopens_the_change_and_keeps_its_view() {
     let named = PathBuf::from(again["detail"]["view"].as_str().unwrap());
     assert!(named.exists(), "the view it named is gone: {again}");
 
-    // AND a start by its id after another abandon does the same
+    // AND after another abandon, a plain start of its intent leaves it abandoned (G1177)
     test_box.bay_ok(&named, &["abandon"]);
-    test_box.bay_ok(&repo, &["start", &id]);
-    assert_eq!(state(&test_box, &repo, &id), "open");
+    let (code, refused) = result_json(
+        test_box
+            .bay(&repo)
+            .args(["start", "CARD-1", "--paths", "src/"]),
+    );
+    assert_eq!(code, 10, "{refused}");
+    assert_eq!(state(&test_box, &repo, &id), "abandoned");
 }

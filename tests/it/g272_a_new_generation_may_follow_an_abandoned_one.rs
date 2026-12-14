@@ -7,8 +7,9 @@
 //! generation's change is live, `--new` is refused `CHANGE_SUPERSEDED`, and the refusal says the
 //! change is live and how to give it up or adopt it. A closed change behind a newer generation
 //! is never re-opened: `bay start` of it is refused naming the newer change, and the
-//! host refuses a chain update that turns it live again. Plain `bay start` re-opening an
-//! abandoned change says how many trunk commits it is behind, and how to bring them in.
+//! host refuses a chain update that turns it live again. `bay start <change> --adopt` re-opening
+//! an abandoned change says how many trunk commits it is behind, and how to bring them in (a
+//! plain start of its intent is refused, G1177).
 //!
 //! Guards to mutate:
 //! - start side, `src/start.rs` `opens_next`: `request.new` (make it `false`): the first case's
@@ -22,6 +23,8 @@
 //! - start side, `src/start.rs` `resume`: `if let Some(newer) = newer_generation(repo, &record)?`:
 //!   the third case's `bay start` of the abandoned change succeeds.
 //! - start side, `src/start.rs` `add_behind`: the fourth case's `behind` is missing.
+//! - start side, `src/start.rs` `adopt_or_refuse`: `let reopens = previous == *me && ..` (make it
+//!   `false`): the fourth case's change stays abandoned.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -255,9 +258,14 @@ fn re_opening_an_abandoned_change_says_how_far_behind_it_is() {
     let (code, landed) = result_json(test_box.bay(&other).args(["merge", "--wait"]));
     assert_eq!(code, 0, "{landed}");
 
-    let (code, reopened) = start(&test_box, &repo, &["CARD-275", "--paths", "src/"]);
+    let (code, reopened) = start(&test_box, &repo, &[&abandoned, "--adopt"]);
     assert_eq!(code, 0, "{reopened}");
     assert_eq!(reopened["change"], abandoned.as_str(), "{reopened}");
+    let state = test_box.bay_ok(&repo, &["status", &abandoned])["detail"]["changes"][0]["state"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(state, "open", "{reopened}");
     let behind = reopened["detail"]["behind"].as_u64().unwrap_or_default();
     assert!(behind > 0, "{reopened}");
     let recovery = reopened["detail"]["recovery"].as_str().unwrap_or_default();

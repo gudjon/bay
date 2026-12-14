@@ -117,6 +117,28 @@ pub fn uncheckpointed(view: &Path, latest_draft: &str) -> Result<bool, GitError>
         .is_empty())
 }
 
+/// G1177: the paths whose files in `view` differ from `latest_draft`'s tree, with the view's
+/// untracked files, sorted: the work a checkpoint of the view would add to its change.
+///
+/// # Errors
+///
+/// A git fault.
+pub fn unsaved_paths(view: &Path, latest_draft: &str) -> Result<Vec<String>, GitError> {
+    let git = Git::new(view);
+    let tree = format!("{latest_draft}^{{tree}}");
+    let changed = git.run(&["diff", "--name-only", "-z", "--no-renames", &tree])?;
+    let untracked = git.run(&["ls-files", "-z", "--others", "--exclude-standard"])?;
+    let mut paths: Vec<String> = changed
+        .split('\0')
+        .chain(untracked.split('\0'))
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect();
+    paths.sort_unstable();
+    paths.dedup();
+    Ok(paths)
+}
+
 /// G735: a stamp of what a view's check reads that a writer moves: its index file and `HEAD`
 /// (a checkpoint, a commit or `git add` rewrites them by rename) and its root directory (a file
 /// made or removed there); `None` for a view whose Git directory cannot be found.

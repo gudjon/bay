@@ -151,7 +151,10 @@ const FLAGS: usize = 114;
 ///   fleet whose origin's machine was down landed nothing until it was back; now a peer origin
 ///   copies it and takes over, a push to the one that does not hold main goes to the one that
 ///   does, and a takeover that could lose work says so first.
-const REASONS: usize = 71;
+/// - 0.7.125, one reason (`CHANGE_ABANDONED`, G1177): a start after its own abandon took the
+///   abandoned edits back with no word, and the next merge landed them; now the start stops and
+///   names both ways on: take the work up, or start fresh.
+const REASONS: usize = 72;
 const WORDS: usize = 7;
 
 /// The commands of the contract that are not hidden, nor under a hidden command.

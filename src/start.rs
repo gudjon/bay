@@ -828,6 +828,12 @@ fn open(repo: &Repo, request: &StartRequest) -> Result<BayResult, String> {
                                     up; bay start {intent} without --new adopts it")})));
                     }
                     (false, false) => {
+                        if let Some(record) = record
+                            && let Some(refused) =
+                                own_abandoned(repo, request, &me, &intent, change, record)?
+                        {
+                            return Ok(refused);
+                        }
                         return adopt_or_refuse(repo, request, &me, change, &base, limit, 1);
                     }
                 }
@@ -1113,12 +1119,58 @@ fn remote_claims(
 
 /// Whether `state` ends a change without a landing (G272): abandoned, superseded or no effect.
 /// Such a change closes its generation, so `start --new` may claim the next one; a plain start
-/// adopts it, unless it ended with nothing to add ([`opens_next`]).
+/// adopts it, unless it ended with nothing to add ([`opens_next`]) or its own actor abandoned it
+/// ([`own_abandoned`]).
 fn ended_unlanded(state: ChangeState) -> bool {
     matches!(
         state,
         ChangeState::Abandoned | ChangeState::Superseded | ChangeState::NoEffect
     )
+}
+
+/// G1177 (a fleet finding, 2026-12-14: after `bay abandon`, its own actor's `bay start` of the
+/// same intent answered ok with the abandoned change in its old view; the reopen's checkpoint took
+/// the view's abandoned edits into the change, and its merge landed them, with no word in either
+/// result): a plain start by intent never takes up its own actor's abandoned change. It is refused
+/// `CHANGE_ABANDONED`, naming the change, its view, the paths its draft changes (`drafted`) and
+/// the view's edits no checkpoint records (`unsaved`); nothing is written, so the change and its
+/// view stay as they were. `bay start <change>` takes it up with that work (G745), and
+/// `bay start <intent> --new` opens a fresh change (G272). Another actor's start still adopts a
+/// change given up (G40), and its result says `adopted`. A save is left to [`adopt_or_refuse`].
+fn own_abandoned(
+    repo: &Repo,
+    request: &StartRequest,
+    me: &Actor,
+    intent: &str,
+    change: &str,
+    record: &ChangeRecord,
+) -> Result<Option<BayResult>, String> {
+    if record.state != ChangeState::Abandoned || record.actor != *me || request.saved.is_some() {
+        return Ok(None);
+    }
+    let draft = newest_draft(&Chain::new(&repo.git), change)?;
+    let drafted = crate::check::changed_paths(&repo.git, &record.base, &draft)?;
+    let path = repo.view_path(change);
+    let held = view::exists(&path);
+    let unsaved = if held {
+        view::unsaved_paths(&path, &draft).map_err(|error| error.message())?
+    } else {
+        Vec::new()
+    };
+    Ok(Some(
+        BayResult::blocked(Reason::ChangeAbandoned)
+            .with_change(change)
+            .with_detail(json!({
+                "intent": intent,
+                "state": record.state,
+                "view": held.then(|| path.display().to_string()),
+                "drafted": drafted,
+                "unsaved": unsaved,
+                "why": format!("you abandoned change {change}: a plain start never reopens it"),
+                "recovery": format!("bay start {change} takes it up with its work; bay start \
+                    {intent} --new opens a fresh change"),
+            })),
+    ))
 }
 
 /// Whether a start claims the generation after the newest change of its intent, which did not

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.125
+
+- A plain `bay start <intent>` after your own abandon is refused `CHANGE_ABANDONED`, naming the change and its work.
+- `bay start <change>` takes that work up again; `bay start <intent> --new` opens a fresh change.
+
 ## 0.7.124
 
 - An idle runner pass opens again a landed change whose commit main never took and whose operation waits.

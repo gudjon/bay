@@ -127,6 +127,9 @@ reasons! {
     // Ruled 2026-10-19 (rulings-open-questions.md Q8): another live session of the same actor
     // name holds the change.
     ChangeHeld => "CHANGE_HELD", ["read", "wait"], "after_wait", false;
+    // G1177; not yet in INTERFACES § 2: a plain start by intent of its own actor's abandoned
+    // change, which it never takes up again unasked.
+    ChangeAbandoned => "CHANGE_ABANDONED", ["read"], "never", false;
     AbandonRefused => "ABANDON_REFUSED", ["read"], "after_wait", false;
     // G152; not yet in INTERFACES § 2: the policy at the base sets `[agent] require_actor` and
     // the actor's name came from a default, not `BAY_ACTOR`.
@@ -1217,6 +1220,9 @@ impl Reason {
             Self::ChangeHeld => {
                 "Another live session holds this change: wait until it ends, or work on another change. `bay status --all` shows the holder."
             }
+            Self::ChangeAbandoned => {
+                "You abandoned this change: `bay start <change>` takes it up with its work; `bay start <intent> --new` opens a fresh change."
+            }
             Self::AbandonRefused => {
                 "Ask the change's owner (`detail.owner`) to abandon it; if that owner is gone, run `bay start <change> --adopt` first, then abandon it."
             }
@@ -1431,6 +1437,9 @@ impl Reason {
             }
             Self::ChangeHeld => {
                 "Not now: another session is working on this change. Wait for it to finish."
+            }
+            Self::ChangeAbandoned => {
+                "Nothing was started: you gave this work up before. Take it up again with its edits, or start it fresh."
             }
             Self::AbandonRefused => {
                 "Nothing was given up: only the change's owner can give it up. If the owner is gone, take the change over first."
@@ -3418,7 +3427,7 @@ mod tests {
             );
             assert!(!reason.retry_when().is_empty(), "{code} has no retry_when");
         }
-        assert_eq!(Reason::ALL.len(), 71);
+        assert_eq!(Reason::ALL.len(), 72);
     }
 
     #[test]

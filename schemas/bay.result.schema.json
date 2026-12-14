@@ -63,6 +63,7 @@
         "CHANGE_ALREADY_MERGED",
         "CHANGE_SUPERSEDED",
         "CHANGE_HELD",
+        "CHANGE_ABANDONED",
         "ABANDON_REFUSED",
         "ACTOR_UNNAMED",
         "ACTOR_UNPROVEN",
