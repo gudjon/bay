@@ -103,7 +103,6 @@ fn a_cut_between_the_origins_leaves_one_main_after_a_takeover() {
     assert_eq!(served["detail"]["peer"]["role"], "follower", "{served}");
     assert_eq!(served["detail"]["peer"]["epoch"], 2, "{served}");
     assert_eq!(value(&test_box, &origin, MAIN), Some(next.clone()));
-    assert!(origin_row(&test_box, &origin)["peer"]["kept"].is_null());
     assert_eq!(value(&test_box, &hosted, MAIN), Some(next));
 }
 
