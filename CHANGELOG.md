@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.127
+
+- `bay status` of a change bay opened again tells its author to merge it again or give it up.
+- It no longer says bay looks at it again by itself: no pass of bay's does.
+
 ## 0.7.126
 
 - A tailing origin now sends each runner's presence to its hosted remote, at most every 30 seconds.

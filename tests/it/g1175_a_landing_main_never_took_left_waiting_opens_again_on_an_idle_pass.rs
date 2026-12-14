@@ -12,6 +12,15 @@
 //! change stays landed with its operation admitted); in `reopen_left`, the operation left as it
 //! was (it stays admitted) or the change left landed; in `end_left`, the age test dropped (the
 //! young landing opens again under a push that may still land it).
+//!
+//! G1179 (a record read, 2026-12-14: change lehfbaok, opened again so, read in `bay status` that
+//! bay would look at it again on its next pass, with `retry_when` `by_itself`; no pass of bay's
+//! does). Its status now sends its author to merge it again or give it up (`reopened` and
+//! `advise_reopened` in `src/result.rs`, and `ended_say`).
+//!
+//! Guards to mutate: `reopened` false for every operation (the say and the advice are the
+//! reason's own again); in `src/status.rs`, the `advise_reopened` call dropped (the row keeps
+//! `by_itself`); in `ended_say`, the `reopened` arm dropped ("Not known yet").
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -198,6 +207,22 @@ fn a_landing_main_never_took_left_waiting_opens_again_on_an_idle_pass() {
     let again = test_box.bay_ok(&executor, &["runner", "run", "--once"]);
     assert!(rows(&again, &id, "reopened_left").is_empty(), "{again}");
     assert_eq!(remote_git(&["rev-parse", &name]), tip);
+
+    // AND (G1179) its status sends its author to merge it again or give it up, never to wait
+    let status = test_box.bay_ok(&executor, &["status", &id]);
+    let said = status["say"].as_str().unwrap_or_default();
+    assert!(said.contains("opened it again"), "{status}");
+    assert!(said.contains("bay abandon"), "{status}");
+    assert!(!said.contains("next pass"), "{status}");
+    let operation = &status["detail"]["changes"][0]["operation"];
+    assert_eq!(operation["state"], "failed", "{status}");
+    assert_eq!(operation["retry_when"], "after_fix", "{status}");
+    assert_eq!(operation["asked_again"], false, "{status}");
+    let next = operation["next_step"].as_str().unwrap_or_default();
+    assert!(
+        next.contains("bay merge") && next.contains("bay abandon"),
+        "{status}"
+    );
 
     // AND its author merges it again, and a runner lands it, once
     let (code, merged) = result_json(test_box.bay(&view).arg("merge"));

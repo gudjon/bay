@@ -2542,7 +2542,8 @@ fn unable_say(op: &Value) -> String {
     }
 }
 
-/// The sentence of a change whose state ends its work: added to main, or given up.
+/// The sentence of a change whose state ends its work: added to main, or given up; or whose
+/// landing ended with main never taking it, so bay opened it again (G1179).
 fn ended_say(id: &str, row: &Value) -> Option<String> {
     // G437: the row's state is bay's own word (`landed`), read before the printed word
     // (`merged`) replaces it; the sentence never matched what status writes.
@@ -2554,6 +2555,10 @@ fn ended_say(id: &str, row: &Value) -> Option<String> {
         )),
         Some("landed") => Some(format!("{id} is on main.")),
         Some("abandoned") => Some(format!("{id} was given up; nothing more happens to it.")),
+        // G1179: it waits for its author, never for a pass of bay's.
+        _ if reopened(&row["operation"]) => Some(format!(
+            "{id} is not on main: main never took it, so bay opened it again. Run bay merge on it again, or give it up with bay abandon."
+        )),
         _ => None,
     }
 }
@@ -2682,6 +2687,28 @@ fn change_state_say(result: &BayResult) -> Option<String> {
         })
         .flatten();
     Reason::from_code(outcome).map(|reason| format!("{id}: {}", reason.say(failed.as_ref())))
+}
+
+/// G1179 (a record read, 2026-12-14: change lehfbaok, which a runner's idle pass had opened
+/// again (G1175), read "It looks again on its next pass" with `retry_when` `by_itself`, while no
+/// pass of bay's looks at it again): an operation that ended `failed` with `MERGE_OUTCOME_UNKNOWN`
+/// is a landing main never took, whose change bay opened again (G931, G1175). Only its author, or
+/// one who adopts it, goes on, by merging it again or giving it up. An operation still `blocked`
+/// on that outcome is the one the reason's own advice is for: a runner reads it again (G621).
+fn reopened(op: &Value) -> bool {
+    op["state"] == "failed" && op["outcome"] == Reason::PublishOutcomeUnknown.code()
+}
+
+/// G1179: the advice of an operation bay opened again ([`reopened`]) in its status row, in place
+/// of its reason's: its author acts now, and nothing of bay's acts by itself.
+pub fn advise_reopened(operation: &mut Value) {
+    if reopened(operation) {
+        operation["allowed"] = serde_json::json!(["refresh", "repair"]);
+        operation["retry_when"] = serde_json::json!("after_fix");
+        operation["next_step"] = serde_json::json!(
+            "Main never took its last landing: run `bay merge <change>` again, or give it up with `bay abandon <change> --why <reason>`."
+        );
+    }
 }
 
 /// G603 (a fleet finding, 2026-10-31: status of a change whose operation a fault stopped read

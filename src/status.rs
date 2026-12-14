@@ -2831,7 +2831,8 @@ pub fn approval_pending(
 }
 
 /// What an operation carries beside its state: G658, the work a refused operation would undo;
-/// G915, the machines whose check gave no answer and handed it on, when there are any.
+/// G915, the machines whose check gave no answer and handed it on, when there are any; G1179, the
+/// advice of one bay opened again.
 fn carried(op: &crate::change::Operation, operation: &mut Value) {
     if let Some(undoes) = &op.undoes {
         operation["undoes"] = json!(undoes);
@@ -2839,6 +2840,8 @@ fn carried(op: &crate::change::Operation, operation: &mut Value) {
     if !op.unable.is_empty() {
         operation["unable"] = json!(op.unable);
     }
+    // G1179: one bay opened again sends its author to merge it again or give it up.
+    crate::result::advise_reopened(operation);
 }
 
 /// What an operation under way waits on, besides its place: § 7, a worker for the
