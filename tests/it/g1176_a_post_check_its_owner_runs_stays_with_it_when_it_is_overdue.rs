@@ -22,10 +22,13 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use support::{EXECUTOR, TestBox, check_files, passing_result, result_json};
 
-/// The check's timeout, and how far the other runner's clock runs ahead: its waking landing is
-/// then as old as the timeout, while the owner's presence (a 10 s heartbeat, live for 60 s) still
-/// reads live.
+/// The check's timeout. The runner cuts a run at it, so the owner's run is younger than it.
 const TIMEOUT_S: u64 = 40;
+
+/// How far the other runner's clock runs ahead. A test box's runner beats every second, so its
+/// presence reads live for 33 s (three cadences and half a minute): a reader 20 s ahead still
+/// reads the owner live, and reads a landing 20 s old as old as the check's timeout.
+const SKEW_S: u64 = 20;
 
 /// A runner's weight for the post check `suite` in the environment `local` (G822).
 fn weight(runner: &str) -> u64 {
@@ -200,6 +203,7 @@ fn a_post_check_its_owner_runs_stays_with_it_when_it_is_overdue() {
     let release = Release(go);
     let said = || std::fs::read_to_string(&said_path).unwrap_or_default();
     land(&test_box, &owner, "src", "src/s0.rs");
+    let landed = Instant::now();
     assert!(
         within(Duration::from_secs(90), || runs_of(&runs) >= 1),
         "the owner never ran suite: {}",
@@ -214,9 +218,14 @@ fn a_post_check_its_owner_runs_stays_with_it_when_it_is_overdue() {
     );
 
     // AND the runner that does not own it comes once that landing is as old as the check's
-    // timeout, while the owner still reads live
+    // timeout by its clock, while the owner still reads live and its run is younger than that
+    // timeout
+    let wait = Duration::from_secs(TIMEOUT_S - SKEW_S + 1);
+    if let Some(left) = wait.checked_sub(landed.elapsed()) {
+        std::thread::sleep(left);
+    }
     // THEN it leaves the check to the owner that runs it
-    let (ran, pass) = ran_post_said(&test_box, &other, TIMEOUT_S);
+    let (ran, pass) = ran_post_said(&test_box, &other, SKEW_S);
     assert_eq!(
         ran,
         "",
