@@ -330,9 +330,10 @@ still waits while the origin sends it to the hosted remote; in `tail` mode only 
    not take a copy, the holder marks the epoch `alone` and takes the merge; once the peer is level
    again, it clears `alone`. A holder takes a push only while a read within its fence (three polls,
    15 s at the default `bay.pollS`) found it holding the epoch. While the holder's machine is down,
-   run `bay host takeover <path>` in the peer. It is refused while the holder answers
-   (`PEER_ANSWERS`), and while the epoch says `alone` or the peer never made its first copy
-   (`PEER_COPY_STALE`): `--accept-loss` takes over all the same, and loses what the copy lacks. The
+   run `bay host takeover <path>` in the peer. It is refused while the holder's machine or URL
+   answers (`PEER_ANSWERS`; a stopped serve still answers), and while the epoch says `alone` or the
+   peer never made its first copy (`PEER_COPY_STALE`). `--accept-loss` overrides only the second, and
+   loses what the copy lacks. The
    new holder waits out the old one's fence and one poll more before it takes a push. The old holder,
    once back, follows, and keeps each ref the new holder lacks at `refs/bay-origin/kept/<epoch>/`.
    bay never moves the epoch to another holder on its own. `bay doctor` in each origin shows its

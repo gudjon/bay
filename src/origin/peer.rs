@@ -4,8 +4,9 @@
 //!
 //! The authority is an epoch: [`names::ORIGIN_EPOCH`] on the hosted remote, a commit whose message
 //! names its number and the URL of the origin that holds it (that origin's `bay.originUrl`).
-//! Only `bay host takeover` moves it there, by compare-and-swap on the value it read, so two
-//! origins that take over at once cannot both hold it. An origin with a peer (`bay.peer`) reads
+//! Only `bay host takeover` gives it to an origin, with a new number, by compare-and-swap on the
+//! value it read, so two origins that take over at once cannot both hold it. The holder marks it
+//! `alone` and clears that in place, by compare-and-swap with the same number (G1167b, [`sync`]). An origin with a peer (`bay.peer`) reads
 //! the epoch every poll (`bay.pollS`):
 //!
 //! - The holder serves. It keeps its tail state at [`names::ORIGIN_TAILED`], so its peer knows
@@ -1193,8 +1194,9 @@ fn reconcile(git: &Git, url: &str, number: u64) -> Result<Value, String> {
 /// G1166: the peer's part of `bay doctor` on an origin.
 pub struct Doctor {
     pub row: Value,
-    /// Why the follower's copy may lack what its holder took: it is older than `bay.lagRedS`,
-    /// there is none, or (G1167b) the holder took a landing alone.
+    /// Why the follower's copy may lack what its holder took: there is none, it is older than
+    /// `bay.lagRedS` under an epoch written before G1167b, or (G1167b) the holder took a landing
+    /// alone.
     pub stale: Option<&'static str>,
     /// The origin takes no push until it reads the epoch, or until its takeover finishes; or
     /// (G1167b) it holds the epoch and takes landings its peer lacks.
@@ -1236,7 +1238,9 @@ pub fn doctor(git: &Git, dir: &Path) -> Option<Doctor> {
         let synced = role.epoch().is_some_and(|epoch| epoch.sync);
         stale = if alone {
             Some("the origin that holds main took landings this origin may lack")
-        } else if ago.is_none() || (!synced && ago.is_some_and(|ago| ago > red)) {
+        } else if ago.is_none() {
+            Some("this origin has made no copy of the origin that holds main")
+        } else if !synced && ago.is_some_and(|ago| ago > red) {
             Some("this origin's copy of the origin that holds main is older than bay.lagRedS")
         } else {
             None

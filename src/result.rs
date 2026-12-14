@@ -172,8 +172,10 @@ reasons! {
     OriginNotHolder => "ORIGIN_NOT_HOLDER", [], "by_itself", true;
     // G1166: `bay host takeover` refused while the holder answers.
     PeerAnswers => "PEER_ANSWERS", ["read"], "after_setup", false;
-    // G1166: a follower's copy of its holder is older than `bay.lagRedS`: doctor is red, and a
-    // takeover is refused unless `--accept-loss` says to lose what the copy lacks.
+    // G1166, G1167b: a follower may lack a landing of its holder: it never copied, or the epoch
+    // says its holder took one alone, or, under an epoch written before G1167b, its copy is older
+    // than `bay.lagRedS`. Doctor is red, and a takeover is refused unless `--accept-loss` says
+    // to lose what the copy lacks.
     PeerCopyStale => "PEER_COPY_STALE", ["read"], "after_setup", false;
     HooksMissing => "HOOKS_MISSING", ["read"], "after_setup", false;
     SkillMismatch => "SKILL_MISMATCH", ["read"], "after_setup", false;
@@ -1265,10 +1267,10 @@ impl Reason {
                 "Do nothing: bay sends the call to the origin that holds main, or tries again shortly. If it keeps happening, run `bay doctor`."
             }
             Self::PeerAnswers => {
-                "Do nothing: the origin that holds main answers. To move it here, stop that origin's serve first, then run `bay host takeover` again."
+                "Do nothing: the origin that holds main answers. A takeover runs only while that origin's machine or address does not answer: then run `bay host takeover` again."
             }
             Self::PeerCopyStale => {
-                "Run `bay doctor` here: its origin row says why the copy is old. Use `--accept-loss` only if the user accepts losing newer work."
+                "Run `bay doctor` here: its origin row's `peer` says whether this origin made its first copy, and whether the epoch says `alone`. Use `--accept-loss` only if the user accepts losing newer work."
             }
             Self::HooksMissing => {
                 "Do what the hooks row's `recovery` says: merge the tracked settings file, or run `bay install`."
@@ -1469,7 +1471,7 @@ impl Reason {
                 "Nothing was changed: the machine that keeps main still answers, so this one does not take over."
             }
             Self::PeerCopyStale => {
-                "Nothing was changed: this machine's copy of main is old, so taking over could lose recent work. Ask whoever runs bay."
+                "Nothing was changed: this machine may lack recent work of the machine that keeps main, so taking over could lose it. Ask whoever runs bay."
             }
             Self::HooksMissing => {
                 "Not guarded yet: bay's safety settings are missing here. Run bay install."

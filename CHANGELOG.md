@@ -3,6 +3,9 @@
 ## 0.7.124
 
 - An idle runner pass opens again a landed change whose commit main never took and whose operation waits.
+- A refused takeover's advice names the causes since 0.7.120: no first copy, or an epoch marked alone.
+- `PEER_ANSWERS` advice says the holder's machine must not answer; stopping its serve is not enough.
+- The skill's peer origin step names the fence, copy before take, and the alone epoch.
 
 ## 0.7.123
 
