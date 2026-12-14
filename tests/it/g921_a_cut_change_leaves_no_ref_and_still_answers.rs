@@ -9,7 +9,8 @@
 //! Guards to mutate: in `src/compact.rs`, `names_of` leaving out the chain and the request (they
 //! stay on the host); in `src/status.rs`, `held_records` without its fall back to
 //! `compact::kept` (a status of the old change cannot read it); `compact::forget` deleting
-//! nothing (the agent's store keeps the chain).
+//! nothing (the agent's store keeps the chain); G1180, in `src/start.rs` `adopt`, the fetch
+//! error returned before the shard is read (a give-up of the cut change fails).
 
 #![cfg(unix)]
 
@@ -171,4 +172,16 @@ fn a_cut_abandoned_change_leaves_no_ref_and_its_intent_opens_the_next_generation
         Some(format!("{}/2", intent.strip_suffix("/1").unwrap()).as_str()),
         "{next}"
     );
+    // AND (G1180) another actor's give-up of it says it had ended, and writes nothing
+    let (code, given_up) = result_json(test_box.bay(&fresh).env("BAY_ACTOR", "agent-b").args([
+        "abandon",
+        &id,
+        "--adopt",
+        "--why",
+        "its card left main",
+    ]));
+    assert_eq!(code, 0, "{given_up}");
+    assert_eq!(given_up["detail"]["event"], "already_ended", "{given_up}");
+    assert_eq!(given_up["detail"]["state"], "abandoned", "{given_up}");
+    assert_eq!(held(&test_box, &host, &names), Vec::<String>::new());
 }

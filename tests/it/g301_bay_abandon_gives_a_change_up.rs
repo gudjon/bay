@@ -19,6 +19,9 @@
 //!   (the actor at its limit is refused), or before the view's `create` (a view is made where
 //!   there was none), or the return of an ended change (it is adopted and given up again):
 //!   `bay_abandon_adopt_takes_over_and_gives_up_in_one_step` fails.
+//! - G1180, `src/result.rs` `ok_say`: drop the arm of an `abandoned` event (the give-up that
+//!   took the view here over says "Ready; make your edits"), or of `already_ended`:
+//!   `bay_abandon_adopt_takes_over_and_gives_up_in_one_step` fails.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -190,6 +193,10 @@ fn bay_abandon_adopt_takes_over_and_gives_up_in_one_step() {
         began.elapsed()
     );
     assert_abandoned(&test_box, &repo, &here_id, &abandoned);
+    assert_eq!(
+        abandoned["say"], "Given up; nothing more happens to this change.",
+        "{abandoned}"
+    );
     let detail = &abandoned["detail"];
     assert_eq!(detail["adopted_from"]["name"], "agent", "{abandoned}");
     assert_eq!(detail["view"], here_view.as_str(), "{abandoned}");
@@ -223,6 +230,10 @@ fn bay_abandon_adopt_takes_over_and_gives_up_in_one_step() {
     // THEN nothing is written
     assert_eq!(code, 0, "{again}");
     assert_eq!(again["detail"]["event"], "already_ended", "{again}");
+    assert_eq!(
+        again["say"], "This change had already ended; nothing was written.",
+        "{again}"
+    );
     assert_eq!(chain_head(&test_box, &remote, &here_id), before);
 
     // AND --adopt with no reason is refused before anything is read

@@ -2923,6 +2923,15 @@ fn ok_say(result: &BayResult) -> &'static str {
     if detail.is_some_and(|detail| detail.get("scope") == Some(&Value::from("machine"))) {
         return "bay and its guide are installed on this computer; safety settings come with the project itself.";
     }
+    // G1180 (a fleet finding, 2026-12-14: a give-up that took a view over said "Ready; make
+    // your edits"): a give-up says so, whatever view it names.
+    match detail.and_then(|detail| detail["event"].as_str()) {
+        Some("abandoned") => return "Given up; nothing more happens to this change.",
+        Some(crate::start::ALREADY_ENDED) => {
+            return "This change had already ended; nothing was written.";
+        }
+        _ => {}
+    }
     let view = detail.is_some_and(|detail| detail.get("view").is_some());
     let nothing_saved = detail
         .and_then(|detail| detail.get("saved"))

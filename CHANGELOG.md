@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.128
+
+- `bay abandon` says the change was given up; one that took a view over said "Ready; make your edits".
+- `bay abandon <change> --adopt` of a change retention cut says it had ended, and writes nothing.
+- It failed on a fetch of the chain the cut had moved.
+
 ## 0.7.127
 
 - `bay status` of a change bay opened again tells its author to merge it again or give it up.

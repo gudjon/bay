@@ -2600,6 +2600,27 @@ fn already_on_main(repo: &Repo, id: &str, record: &ChangeRecord) -> Option<BayRe
     })
 }
 
+/// G1180 (a fleet finding, 2026-12-14: `bay abandon <CHANGE> --adopt` of a change retention
+/// had cut failed on the fetch of its chain, and changed nothing): a change whose chain moved
+/// into its shard index ended for good (G921), and `record` is the record kept there. One on
+/// main is refused as such; a give-up of any other writes nothing, as of any change that ended
+/// (G1142).
+fn ended_for_good(
+    repo: &Repo,
+    id: &str,
+    request: &StartRequest,
+    record: &ChangeRecord,
+) -> Option<BayResult> {
+    if let Some(refused) = already_on_main(repo, id, record) {
+        return Some(refused);
+    }
+    request.give_up.then(|| {
+        BayResult::ok(json!({"state": record.state, "event": ALREADY_ENDED,
+            "actor": record.actor}))
+        .with_change(id)
+    })
+}
+
 /// G520: `bay start <CHANGE> --adopt`, the one explicit take-over of a change and its view. It
 /// adopts the change as `bay start <intent>` adopts its intent's live change ([`adopt_or_refuse`]:
 /// at once from the same actor or a change given up, else after the takeover window while its
@@ -2608,9 +2629,15 @@ fn already_on_main(repo: &Repo, id: &str, record: &ChangeRecord) -> Option<BayRe
 /// its intent replaced, is never adopted.
 fn adopt(repo: &Repo, id: &str, request: &StartRequest) -> Result<BayResult, String> {
     let chain = Chain::new(&repo.git);
-    if chain.head(id).map_err(|error| error.message())?.is_none() {
-        repo.fetch_refs(&[change_ref(id)])
-            .map_err(|error| error.message())?;
+    if chain.head(id).map_err(|error| error.message())?.is_none()
+        && let Err(error) = repo.fetch_refs(&[change_ref(id)])
+    {
+        if let Some(record) = crate::compact::remote_kept(repo, id)?
+            && let Some(ended) = ended_for_good(repo, id, request, &record)
+        {
+            return Ok(ended);
+        }
+        return Err(error.message());
     }
     let _ = repo.remote_chain(id);
     let (_, record) = chain.read(id).map_err(|error| error.message())?;
