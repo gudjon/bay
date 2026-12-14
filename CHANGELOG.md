@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.126
+
+- A tailing origin now sends each runner's presence to its hosted remote, at most every 30 seconds.
+- A clone that reads bay from the hosted remote then sees the runners that serve, not all retired.
+
 ## 0.7.125
 
 - A plain `bay start <intent>` after your own abandon is refused `CHANGE_ABANDONED`, naming the change and its work.

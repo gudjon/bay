@@ -20,7 +20,8 @@
 //!   other refs, main among them, so a landing is still a compare-and-swap on the hosted
 //!   remote's main. `bay host serve` sends bay's refs to the hosted remote after the origin
 //!   takes them, except the refs that say what is live on a machine now, and mirrors the hosted
-//!   remote's branches into the origin. G1079: each sweep it also takes into the origin a create
+//!   remote's branches into the origin. G1178: a runner's presence goes too, at most once every
+//!   [`PRESENCE_TAIL`], so a clone that reads the hosted remote sees the runners that serve. G1079: each sweep it also takes into the origin a create
 //!   or a fast-forward of bay's refs that another writer made on the hosted remote alone, and
 //!   keeps any other such write apart ([`adopted`]).
 //!
@@ -127,12 +128,12 @@ const LARGE_FETCH_TIMEOUT: Duration = Duration::from_secs(7200);
 const OWNED: [&str; 2] = [names::BAY, names::NOTES];
 /// Owned refs the origin keeps to itself: they say what is live on a machine now, or (G1028)
 /// how far the hosted remote lags the origin.
-const LOCAL: [&str; 4] = [
-    names::LEASE,
-    names::LIVE,
-    names::EXECUTOR,
-    names::ORIGIN_LAG,
-];
+const LOCAL: [&str; 3] = [names::LEASE, names::LIVE, names::ORIGIN_LAG];
+/// G1178 (a fleet finding, 2026-12-14: a clone that read bay from the hosted remote listed every
+/// runner retired, its last pass three days before, while four served): how often at most the
+/// tail sends the runners' presence ([`current`]). A runner at the default cadence is live for
+/// a minute after its pass ([`crate::presence::live_window_s`]), so a reader there sees it live.
+const PRESENCE_TAIL: Duration = Duration::from_secs(30);
 /// Branches.
 const HEADS: &str = "refs/heads/";
 /// G1003: the mark of an origin in `mirror` mode (module docs), written once the tail state holds
@@ -318,6 +319,20 @@ fn owned(name: &str) -> bool {
 /// Whether the tail sends `name` to the hosted remote.
 fn tailed(name: &str) -> bool {
     owned(name) && !LOCAL.iter().any(|prefix| name.starts_with(prefix))
+}
+
+/// G1178: whether `name` is a runner's presence, which holds only its last pass: the tail sends
+/// it at most once every [`PRESENCE_TAIL`], and keeps no other value of it, hosted or its own.
+fn current(name: &str) -> bool {
+    name.starts_with(names::EXECUTOR)
+}
+
+/// G1178: drops each runner's presence from `due` while the tail last sent one, at `sent`, less
+/// than [`PRESENCE_TAIL`] before `now`.
+fn hold_presence(due: &mut Vec<Update>, sent: Option<Instant>, now: Instant) {
+    if sent.is_some_and(|at| now.duration_since(at) < PRESENCE_TAIL) {
+        due.retain(|update| !current(&update.name));
+    }
 }
 
 /// BACKLOG 445 (a fleet reading, 2026-12-03: an origin in `through` mode mirrored 19,537 strays
@@ -1122,7 +1137,7 @@ fn take_hosted(
 ) -> Result<(), String> {
     let strays: BTreeSet<&String> = moved
         .iter()
-        .filter(|name| is_stray(git, hosted.get(*name), origin.get(*name)))
+        .filter(|name| !current(name) && is_stray(git, hosted.get(*name), origin.get(*name)))
         .collect();
     let kept: BTreeSet<&str> = strays
         .iter()
@@ -1208,6 +1223,8 @@ struct Tail {
     replaced: Replaced,
     /// G1003: what the tail knows of the hosted trunk in `mirror` mode.
     trunk: TrunkTail,
+    /// G1178: when the hosted remote last took a runner's presence from the tail.
+    presence_at: Option<Instant>,
 }
 
 /// G1116: [`Tail::replaced`].
@@ -1413,6 +1430,7 @@ impl Tail {
             Reach::Poll => Ok(()),
         };
         let mut due = differences(&origin, &state, &self.refused);
+        hold_presence(&mut due, self.presence_at, now);
         if sent.is_ok()
             && let Some(trunk) = trunk
         {
@@ -1455,8 +1473,10 @@ impl Tail {
             self.publish_lag(git);
         }
         sent?;
-        tailed.pending = differences(&origin, &state, &self.refused).len();
-        if tailed.pending == 0 {
+        let left = differences(&origin, &state, &self.refused);
+        // G1178: a presence held back is not pending; the pass that sends it reads its value then.
+        tailed.pending = left.iter().filter(|update| !current(&update.name)).count();
+        if left.is_empty() {
             self.seen = tables;
         }
         Ok(tailed)
@@ -1494,6 +1514,9 @@ impl Tail {
             }
             let sent: HashSet<&String> = pushed.taken.iter().collect();
             for update in batch.iter().filter(|update| sent.contains(&update.name)) {
+                if current(&update.name) {
+                    self.presence_at = Some(now);
+                }
                 let was = (!absent(&update.old)).then(|| update.old.clone());
                 self.replaced.insert(update.name.clone(), (was, now));
                 if absent(&update.new) {
@@ -2602,8 +2625,33 @@ mod tests {
         assert!(tailed("refs/notes/bay/evidence/x"));
         assert!(!tailed("refs/bay/live/m"));
         assert!(!tailed("refs/bay/lease/l"));
-        assert!(!tailed("refs/bay/executor/e"));
+        // G1178: a runner's presence goes, at most once every PRESENCE_TAIL.
+        assert!(tailed("refs/bay/executor/e"));
         assert!(!tailed("refs/heads/main"));
+    }
+
+    #[test]
+    fn the_tail_holds_a_presence_back_for_half_a_minute_after_it_sent_one() {
+        let update = |name: &str| Update {
+            name: name.to_owned(),
+            old: String::new(),
+            new: "abc".to_owned(),
+        };
+        let all = vec![update("refs/bay/executor/e"), update("refs/bay/changes/a")];
+        let now = Instant::now();
+        let names = |sent: Option<Instant>| {
+            let mut due = all.clone();
+            hold_presence(&mut due, sent, now);
+            due.into_iter()
+                .map(|update| update.name)
+                .collect::<Vec<_>>()
+        };
+        // Never sent, or sent half a minute before: it goes with the rest.
+        assert_eq!(names(None).len(), 2);
+        let long_ago = now.checked_sub(PRESENCE_TAIL).unwrap();
+        assert_eq!(names(Some(long_ago)).len(), 2);
+        // Sent less than that before: only the rest goes.
+        assert_eq!(names(Some(now)), ["refs/bay/changes/a"]);
     }
 
     #[test]

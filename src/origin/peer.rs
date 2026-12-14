@@ -897,7 +897,8 @@ fn keep_own(git: &Git, number: &str, before: &BTreeMap<String, String>) -> Resul
     let mut input = String::new();
     let mut kept = 0;
     for (name, old) in before {
-        if LOCAL.iter().any(|prefix| name.starts_with(prefix)) {
+        // G1178: a runner's presence holds only its last pass: an older one is not kept.
+        if LOCAL.iter().any(|prefix| name.starts_with(prefix)) || super::current(name) {
             continue;
         }
         if let Some(new) = after.get(name)
@@ -1119,7 +1120,8 @@ fn parent_epoch(git: &Git, epoch: &Epoch) -> Option<Epoch> {
 /// tailed refs whose value there is not the one the old holder's tail state held when this
 /// origin last copied it: the old holder sent it after the copy. A value of this origin's that
 /// descends from the hosted one stands, since it is newer; any other this origin held is kept
-/// at [`names::ORIGIN_KEPT`]`<number>/<name>`. Branches are left to the tail ([`super::intake`]).
+/// at [`names::ORIGIN_KEPT`]`<number>/<name>`. Branches are left to the tail ([`super::intake`]),
+/// and so (G1178) is a runner's presence, which its next pass writes here.
 ///
 /// # Errors
 ///
@@ -1128,7 +1130,8 @@ fn reconcile(git: &Git, url: &str, number: u64) -> Result<Value, String> {
     let hosted = super::listing(git, url, false)?;
     let sent = copied_state(git);
     let local = super::held(git, &OWNED)?;
-    let tracked = |name: &str| super::tailed(name) && !name.starts_with(HEADS);
+    let tracked =
+        |name: &str| super::tailed(name) && !name.starts_with(HEADS) && !super::current(name);
     let names: BTreeSet<&String> = hosted
         .keys()
         .chain(local.keys())
