@@ -6,8 +6,8 @@
 //! and its view stay as they were. `bay start <intent> --new` opens a fresh change without that
 //! work (G272); `bay start <change>` takes it up with it (G745).
 //!
-//! Guard to mutate: in `src/start.rs` `own_abandoned`, `record.actor != *me` (make it `true`):
-//! the plain start reopens the abandoned change.
+//! Guard to mutate: in `src/start.rs` `own_abandoned`, `record.actor.name != me.name` (make it
+//! `true`): the plain start reopens the abandoned change.
 
 use crate::support;
 

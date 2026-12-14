@@ -1145,7 +1145,11 @@ fn own_abandoned(
     let Some(record) = record else {
         return Ok(None);
     };
-    if record.state != ChangeState::Abandoned || record.actor != *me || request.saved.is_some() {
+    // The actor's name, not its session: each process of one actor opens a session of its own.
+    if record.state != ChangeState::Abandoned
+        || record.actor.name != me.name
+        || request.saved.is_some()
+    {
         return Ok(None);
     }
     let draft = newest_draft(&Chain::new(&repo.git), change)?;
