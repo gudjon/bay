@@ -14,6 +14,7 @@
 use crate::g822_a_post_check_runs_on_one_live_runner::{land, ran_post};
 use crate::support;
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -125,9 +126,10 @@ fn a_post_check_its_owner_runs_stays_with_it_when_it_is_overdue() {
     );
     for (path, text) in &mut files {
         if path == ".bay/policy.toml" {
-            text.push_str(&format!(
+            let _ = write!(
+                text,
                 "\n[[check]]\nid = \"suite\"\nenvironment = \"local\"\nstage = \"post\"\ncommand = \"scripts/bay-check suite\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\ntimeout_s = {TIMEOUT_S}\nwhen_paths = [\"src/**\"]\n"
-            ));
+            );
         }
     }
     files.push((
