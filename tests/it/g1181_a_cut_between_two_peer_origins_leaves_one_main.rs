@@ -49,15 +49,24 @@ fn origin_row(test_box: &TestBox, bare: &Path) -> serde_json::Value {
 }
 
 /// One serve pass of the origin `bare`, run in its store as on its own machine: the box's ssh
-/// cuts a call by the directory it is made from, and `bay -C` makes bay's calls from there.
+/// cuts a call by the directory it is made from, and bay's Git calls are made from bay's own
+/// directory (`--git-dir` and bay's `-C` move none).
 fn serve_in(test_box: &TestBox, bare: &Path) -> serde_json::Value {
-    test_box.bay_ok(bare, &["host", "serve", bare.to_str().unwrap(), "--once"])
+    let (code, served) = result_json(test_box.bay(bare).current_dir(bare).args([
+        "host",
+        "serve",
+        bare.to_str().unwrap(),
+        "--once",
+    ]));
+    assert_eq!(code, 0, "{served}");
+    served
 }
 
 /// `bay host takeover` of the origin `bare`, run in its store as on its own machine.
 fn takeover_in(test_box: &TestBox, bare: &Path, accept_loss: bool) -> (i32, serde_json::Value) {
     let mut cmd = test_box.bay(bare);
-    cmd.args(["host", "takeover", bare.to_str().unwrap()]);
+    cmd.current_dir(bare)
+        .args(["host", "takeover", bare.to_str().unwrap()]);
     if accept_loss {
         cmd.arg("--accept-loss");
     }
