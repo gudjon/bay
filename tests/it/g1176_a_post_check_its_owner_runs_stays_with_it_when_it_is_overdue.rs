@@ -11,7 +11,7 @@
 // Each case runs shell scripts (adapters), so these run on Unix only.
 #![cfg(unix)]
 
-use crate::g822_a_post_check_runs_on_one_live_runner::{land, ran_post};
+use crate::g822_a_post_check_runs_on_one_live_runner::land;
 use crate::support;
 
 use std::fmt::Write as _;
@@ -20,7 +20,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use support::{EXECUTOR, TestBox, check_files, passing_result};
+use support::{EXECUTOR, TestBox, check_files, passing_result, result_json};
 
 /// The check's timeout, and how far the other runner's clock runs ahead: its waking landing is
 /// then as old as the timeout, while the owner's presence (a 10 s heartbeat, live for 60 s) still
@@ -98,6 +98,42 @@ fn says_it_runs(test_box: &TestBox, remote: &Path, name: &str) -> bool {
                 .as_array()
                 .is_some_and(|checks| checks.iter().any(|id| id == "suite"))
         })
+}
+
+/// One pass of runner `repo` with the reader's clock `skew_s` ahead: the post check it ran, or
+/// `""`, and, for a failure to show, the pass's result and each presence that store held after it.
+fn ran_post_said(test_box: &TestBox, repo: &Path, skew_s: u64) -> (String, String) {
+    let (code, ran) = result_json(
+        test_box
+            .bay(repo)
+            .args(["runner", "run", "--once"])
+            .env("BAY_TEST_PRESENCE_CLOCK_SKEW_S", skew_s.to_string()),
+    );
+    assert_eq!(code, 0, "{ran}");
+    let check = ran["detail"]["ran"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|row| row.get("post"))
+        .and_then(|post| post[0]["check"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let mut said = format!("the pass: {ran}\n");
+    let listed = test_box.git_ok(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/bay/executor/",
+        ],
+    );
+    for (name, commit) in listed.lines().filter_map(|line| line.split_once(' ')) {
+        let text = test_box.git_ok(
+            repo,
+            &["cat-file", "blob", &format!("{commit}:presence.json")],
+        );
+        let _ = writeln!(said, "{name}: {text}");
+    }
+    (check, said)
 }
 
 #[test]
@@ -180,10 +216,11 @@ fn a_post_check_its_owner_runs_stays_with_it_when_it_is_overdue() {
     // AND the runner that does not own it comes once that landing is as old as the check's
     // timeout, while the owner still reads live
     // THEN it leaves the check to the owner that runs it
+    let (ran, pass) = ran_post_said(&test_box, &other, TIMEOUT_S);
     assert_eq!(
-        ran_post(&test_box, &other, TIMEOUT_S),
+        ran,
         "",
-        "a runner ran an overdue post check beside the owner that runs it: {}",
+        "a runner ran an overdue post check beside the owner that runs it: {}\n{pass}",
         said()
     );
     assert_eq!(runs_of(&runs), 1, "one tip, one run: {}", said());
