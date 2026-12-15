@@ -8,6 +8,12 @@
 - Background work on Windows opens no console for each Git call, so reads end sooner.
 - `bay.exe` starts on a Windows with no Visual C++ runtime.
 - A release now has a Windows build, `bay-x86_64-pc-windows-msvc.zip`, which `bay update` installs.
+- A landing on an origin reached by ssh moves main on the origin's machine, as on a local origin.
+- bay sends one request over the ssh Git uses; `bay host take` there judges it and moves the refs.
+- It works with Git's URL forms and ssh settings, and needs no setting of its own.
+- `git config bay.landInPlace false` sends each landing as a push again.
+- An origin's machine with no bay on its search path takes a push, as before.
+- `git config bay.originProgram <path>` names bay there when it is elsewhere.
 
 ## 0.7.130
 

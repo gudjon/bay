@@ -326,6 +326,14 @@ for the hosted remote; in `tail` mode only a write of main waits; in `mirror` mo
 sends main on in its next pass. A machine that cannot reach the origin sends its refs through the hosted remote
 as a relay request. `bay status` shows how far the hosted main lags (`detail.origin.main`).
 
+**Land on the origin's machine.** When the origin is an ssh URL (`ssh://host/path` or `host:path`) and
+its machine has bay on the search path, a landing goes there as one request over the ssh your Git pushes
+use: `GIT_SSH_COMMAND`, `core.sshCommand` and your ssh config (a key, a jump host, a port). `bay host take`
+there judges it with the origin's own hook and moves the refs in one transaction, so main moves on the
+origin's machine. Anything else lands as a push, as before. Nothing needs setting: `git config
+bay.landInPlace false` turns it off on one machine, and `git config bay.originProgram <path>` names bay on
+the origin's machine when it is not on that machine's search path.
+
 ## Results an agent can read
 
 Each command prints a `bay.result/1` document. At a terminal, a person reads its `say` sentence. Through

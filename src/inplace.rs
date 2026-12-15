@@ -7,6 +7,10 @@
 //! linked into it, the origin's own judge ([`crate::host::judge_push`]) judges the push in this
 //! process, and the refs move in one transaction that checks each old value. When anything before
 //! that transaction does not hold, the push goes as before, and its own words answer it.
+//!
+//! G1184: a landing whose push goes to a bay origin over ssh moves the refs on the origin's own
+//! machine in the same way ([`ssh`]): `bay host take` there takes the objects and the moves, and
+//! judges and moves them as this module does here.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
@@ -15,6 +19,8 @@ use std::time::Duration;
 
 use crate::git::Git;
 use crate::repo::Repo;
+
+pub mod ssh;
 
 /// The reflog message of a ref a landing moved in place.
 pub const MESSAGE: &str = "bay: landed in place";
@@ -120,14 +126,36 @@ fn words<'a>(args: &[&'a str]) -> Option<Words<'a>> {
 /// (`None` is no ref).
 type Update = (String, Option<String>, Option<String>);
 
+/// One ref a landing moves, its new value read in the pushing store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Resolved {
+    name: String,
+    /// The new value; `None` deletes the ref.
+    new: Option<String>,
+    /// The spec carries `+`.
+    forced: bool,
+    /// The `--force-with-lease` on the ref: the value it expects, `Some(None)` for no ref.
+    lease: Option<Option<String>>,
+}
+
 /// Moves the refs of the landing push `args` of `repo` in place when the push goes to a bare
-/// origin on this machine; otherwise says why the push goes.
+/// origin on this machine, or to an origin bay reaches by ssh ([`ssh`]); otherwise says why the
+/// push goes.
 #[must_use]
 pub fn land(repo: &Repo, args: &[&str]) -> Moved {
-    let Some(at) = repo.git.local_origin(args) else {
+    let Some(origin) = repo.git.origin_of_push(args) else {
         return Moved::Push(None);
     };
-    match in_place(repo, &at, args) {
+    let moved = if let Some(at) = crate::git::local_bare(&origin) {
+        in_place(repo, &at, args)
+    } else if let Some(address) = ssh::Address::parse(&origin)
+        && ssh::wanted(&repo.git, &origin)
+    {
+        ssh::land(repo, &origin, &address, args)
+    } else {
+        return Moved::Push(None);
+    };
+    match moved {
         Ok(None) => Moved::InPlace,
         Ok(Some(refused)) => Moved::Refused(refused),
         Err(why) => Moved::Push(Some(why)),
@@ -147,8 +175,17 @@ fn in_place(repo: &Repo, at: &Path, args: &[&str]) -> Result<Option<String>, Str
     let names: Vec<&str> = words.moves.iter().map(|one| one.name.as_str()).collect();
     let taking = Taking::read(&origin, at, &names)?;
     let fetches = fetch_specs(&repo.git, words.remote)?;
-    let updates = updates(&repo.git, &origin, &words)?;
-    let objects = objects(repo, &updates)?;
+    let moves = resolve(&repo.git, &words)?;
+    let updates = judged(&repo.git, &origin, &moves)?;
+    let tips: Vec<&str> = updates
+        .iter()
+        .filter_map(|(_, _, new)| new.as_deref())
+        .collect();
+    let bases: Vec<&str> = updates
+        .iter()
+        .filter_map(|(_, old, _)| old.as_deref())
+        .collect();
+    let objects = objects(&repo.git, &tips, &bases, &repo.trunk_tracking_ref())?;
     let there = held(&origin, objects.keys().map(String::as_str))?;
     let missing: Vec<&str> = objects
         .iter()
@@ -173,15 +210,32 @@ fn in_place(repo: &Repo, at: &Path, args: &[&str]) -> Result<Option<String>, Str
         &missing,
         taking.sync,
     )?;
-    let input = input(&updates);
+    let taken = take(&origin, at, &taking, &updates, MESSAGE)?;
+    if taken.is_none() {
+        track(&repo.git, &fetches, &updates);
+    }
+    Ok(taken)
+}
+
+/// Judges `updates` with the judge of the origin `at` and moves them in one transaction that
+/// checks each old value, its reflog saying `message`: `Ok(None)` moved, `Ok(Some(refusal))`
+/// refused, `Err(why)` the push goes.
+fn take(
+    origin: &Git,
+    at: &Path,
+    taking: &Taking,
+    updates: &[Update],
+    message: &str,
+) -> Result<Option<String>, String> {
+    let input = input(updates);
     if let Some(refused) = judge(at, &input, taking.bound)? {
         return Ok(Some(refused));
     }
     // G1167: and holds the epoch still, after the judge: a takeover waits out the old holder's
     // fence, and this read is inside it.
-    crate::origin::peer::judge(&origin, at)?;
+    crate::origin::peer::judge(origin, at)?;
     // G1167b: a holder copies the landing to its peer before it takes it.
-    crate::origin::peer::send(&origin, at, &input, taking.bound)?;
+    crate::origin::peer::send(origin, at, &input, taking.bound)?;
     let transaction = updates
         .iter()
         .fold(String::new(), |mut text, (name, old, new)| {
@@ -195,16 +249,15 @@ fn in_place(repo: &Repo, at: &Path, args: &[&str]) -> Result<Option<String>, Str
         });
     origin
         .run_with(
-            &["update-ref", "-m", MESSAGE, "--stdin"],
+            &["update-ref", "-m", message, "--stdin"],
             &[],
             Some(transaction.as_bytes()),
         )
         .map_err(|error| format!("the origin's ref transaction failed: {}", error.message()))?;
     // As the origin's post-receive hook ends the forwards this push completes.
     crate::origin::post_receive(at, &input);
-    track(&repo.git, &fetches, &updates);
     if taking.autogc {
-        maintain(&origin);
+        maintain(origin);
     }
     Ok(None)
 }
@@ -408,9 +461,8 @@ fn tracked(spec: &str, name: &str) -> Option<String> {
     }
 }
 
-/// The refs the push moves, judged as the push would judge them against the origin's values
-/// now: each lease holds, a deleted ref exists, an update with neither lease nor `+` fast-forwards.
-fn updates(git: &Git, origin: &Git, words: &Words) -> Result<Vec<Update>, String> {
+/// The refs of the push's words, each new value read in the store of `git`.
+fn resolve(git: &Git, words: &Words) -> Result<Vec<Resolved>, String> {
     let sources: Vec<&str> = words
         .moves
         .iter()
@@ -418,72 +470,87 @@ fn updates(git: &Git, origin: &Git, words: &Words) -> Result<Vec<Update>, String
         .filter(|source| !crate::compact::is_object_id(source))
         .collect();
     let resolved = git.ref_targets(&sources).map_err(|error| error.message())?;
-    let names: Vec<&str> = words.moves.iter().map(|one| one.name.as_str()).collect();
+    words
+        .moves
+        .iter()
+        .map(|one| {
+            let new = match &one.source {
+                None => None,
+                Some(oid) if crate::compact::is_object_id(oid) => Some(oid.clone()),
+                Some(name) => Some(
+                    resolved
+                        .get(name)
+                        .cloned()
+                        .ok_or_else(|| format!("{name} is no ref of this store"))?,
+                ),
+            };
+            Ok(Resolved {
+                name: one.name.clone(),
+                new,
+                forced: one.forced,
+                lease: words.leases.get(&one.name).cloned(),
+            })
+        })
+        .collect()
+}
+
+/// The refs a landing moves, judged as a push would judge them against the values of `origin`
+/// now: each lease holds, a deleted ref exists, an update with neither lease nor `+`
+/// fast-forwards in the history `ancestry` holds.
+fn judged(ancestry: &Git, origin: &Git, moves: &[Resolved]) -> Result<Vec<Update>, String> {
+    let names: Vec<&str> = moves.iter().map(|one| one.name.as_str()).collect();
     let current = origin
         .ref_targets(&names)
         .map_err(|error| error.message())?;
     let mut updates = Vec::new();
     let mut fast = Vec::new();
-    for one in &words.moves {
-        let new = match &one.source {
-            None => None,
-            Some(oid) if crate::compact::is_object_id(oid) => Some(oid.clone()),
-            Some(name) => Some(
-                resolved
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| format!("{name} is no ref of this store"))?,
-            ),
-        };
+    for one in moves {
         let old = current.get(&one.name).cloned();
-        let lease = words.leases.get(&one.name);
-        if let Some(expect) = lease
+        if let Some(expect) = &one.lease
             && *expect != old
         {
             return Err(format!("{} moved on the origin: its lease fails", one.name));
         }
-        if new.is_none() && old.is_none() {
+        if one.new.is_none() && old.is_none() {
             return Err(format!("{} is no ref of the origin to delete", one.name));
         }
-        if new == old {
+        if one.new == old {
             continue;
         }
-        if let (Some(old), Some(new), None, false) = (&old, &new, lease, one.forced) {
+        if let (Some(old), Some(new), None, false) = (&old, &one.new, &one.lease, one.forced) {
             fast.push((one.name.clone(), old.clone(), new.clone()));
         }
-        updates.push((one.name.clone(), old, new));
+        updates.push((one.name.clone(), old, one.new.clone()));
     }
     if updates.is_empty() {
         return Err("the push moves no ref".to_owned());
     }
     let ancestors: Vec<&str> = fast.iter().map(|(_, old, _)| old.as_str()).collect();
-    let here = held(git, ancestors.iter().copied())?;
+    let here = held(ancestry, ancestors.iter().copied())?;
     for (name, old, new) in &fast {
         // A store holds every commit of its own history, so an old value it lacks is no
         // ancestor of the new one.
-        if !here.contains(old.as_str()) || !git.is_ancestor(old, new)? {
+        if !here.contains(old.as_str()) || !ancestry.is_ancestor(old, new)? {
             return Err(format!("{name} moved on the origin: not a fast-forward"));
         }
     }
     Ok(updates)
 }
 
-/// The objects the new values reach that the old ones and this store's trunk tracking ref do
-/// not, each with whether this store holds it (a partial clone lacks blobs it never read).
-fn objects(repo: &Repo, updates: &[Update]) -> Result<BTreeMap<String, bool>, String> {
-    let tips: BTreeSet<&str> = updates
-        .iter()
-        .filter_map(|(_, _, new)| new.as_deref())
-        .collect();
+/// The objects the `tips` reach that the `bases` the store of `git` holds and its ref
+/// `tracking` do not, each with whether the store holds it (a partial clone lacks blobs it never
+/// read).
+fn objects(
+    git: &Git,
+    tips: &[&str],
+    bases: &[&str],
+    tracking: &str,
+) -> Result<BTreeMap<String, bool>, String> {
+    let tips: BTreeSet<&str> = tips.iter().copied().collect();
     if tips.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let bases: Vec<&str> = updates
-        .iter()
-        .filter_map(|(_, old, _)| old.as_deref())
-        .collect();
-    let here = held(&repo.git, bases.iter().copied())?;
-    let tracking = repo.trunk_tracking_ref();
+    let here = held(git, bases.iter().copied())?;
     let mut args = vec![
         "rev-list",
         "--objects",
@@ -493,8 +560,8 @@ fn objects(repo: &Repo, updates: &[Update]) -> Result<BTreeMap<String, bool>, St
     args.extend(tips.iter().copied());
     args.push("--not");
     args.extend(bases.iter().copied().filter(|base| here.contains(*base)));
-    args.push(&tracking);
-    let listed = repo.git.run(&args).map_err(|error| error.message())?;
+    args.push(tracking);
+    let listed = git.run(&args).map_err(|error| error.message())?;
     Ok(listed
         .lines()
         .filter_map(|line| line.split(' ').next())

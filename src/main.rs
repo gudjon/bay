@@ -601,6 +601,12 @@ enum HostAction {
         #[arg(long)]
         once: bool,
     },
+    /// Take one landing sent by ssh into this origin (`bay merge` on another machine runs it)
+    #[command(hide = true)]
+    Take {
+        /// The origin's bare repository
+        path: String,
+    },
     /// Make this origin the one that holds main, in place of its peer (`bay.peer`)
     Takeover {
         /// The origin's bare repository
@@ -896,6 +902,7 @@ fn host(dir: &std::path::Path, args: HostArgs) -> Result<BayResult, ExitCode> {
         Some(HostAction::Takeover { path, accept_loss }) => {
             Ok(bay::origin::peer::takeover(&path, accept_loss))
         }
+        Some(HostAction::Take { path }) => Err(ExitCode::from(bay::inplace::ssh::serve(&path))),
         None => {
             let path = args
                 .path

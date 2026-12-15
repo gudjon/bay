@@ -2163,20 +2163,14 @@ impl Git {
         }
     }
 
-    /// G1152: the bare origin on this machine that the push `args` of this store goes to now, by
-    /// its path ([`crate::inplace`]); `None` when the push goes to another place.
+    /// G1152, G1184: the URL of the bay origin that the push `args` of this store goes to now
+    /// ([`crate::inplace`]); `None` when the push goes to another place.
     #[must_use]
-    pub fn local_origin(&self, args: &[&str]) -> Option<PathBuf> {
-        let Ok(Way::Origin(route)) = self.way_for(args) else {
-            return None;
-        };
-        let path = PathBuf::from(
-            route
-                .origin
-                .strip_prefix("file://")
-                .unwrap_or(&route.origin),
-        );
-        (path.is_absolute() && is_bare_dir(&path)).then_some(path)
+    pub fn origin_of_push(&self, args: &[&str]) -> Option<String> {
+        match self.way_for(args) {
+            Ok(Way::Origin(route)) => Some(route.origin),
+            _ => None,
+        }
     }
 
     /// G1085 (a fleet finding, 2026-12-07: once a fleet's origin tailed, the status reads of its
@@ -3700,6 +3694,12 @@ fn ref_families(args: &[&str]) -> String {
     families.join("+")
 }
 
+/// G1184: records a call bay makes past Git, by its `name` (the ssh landing's `take`), as a Git
+/// command's time is recorded, so a step's line and the process's times name it.
+pub fn record_call(name: &str, spent: std::time::Duration) {
+    record_as(name.to_owned(), name.to_owned(), spent);
+}
+
 fn record_time(args: &[&str], spent: std::time::Duration) {
     // G1157 (a runner's line, 2026-12-12: `-c 3.1s x1`, a fetch with a `-c` setting first): the
     // call is named by its command, past the `-c` and `-C` pairs and options, so such a fetch
@@ -3720,6 +3720,12 @@ fn record_time(args: &[&str], spent: std::time::Duration) {
         entry.0 += spent;
         entry.1 += 1;
     }
+    record_as(command, named, spent);
+}
+
+/// Adds `spent` to the step's times under `named`, and to the process's and the thread's under
+/// `command`.
+fn record_as(command: String, named: String, spent: std::time::Duration) {
     let step = STEP.get();
     STEP_TIMES.with_borrow_mut(|times| {
         let entry = times.entry((step, named)).or_default();
@@ -4361,8 +4367,15 @@ fn command_at(args: &[&str]) -> Option<usize> {
     None
 }
 
+/// G1152: the bare repository on this machine that the origin URL `origin` names, by its path.
+#[must_use]
+pub fn local_bare(origin: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(origin.strip_prefix("file://").unwrap_or(origin));
+    (path.is_absolute() && is_bare_dir(&path)).then_some(path)
+}
+
 /// A bare repository holds `HEAD` and `objects/` at its top and has no `.git`.
-fn is_bare_dir(dir: &Path) -> bool {
+pub(crate) fn is_bare_dir(dir: &Path) -> bool {
     dir.join("HEAD").is_file() && dir.join("objects").is_dir() && !dir.join(".git").exists()
 }
 
