@@ -200,8 +200,7 @@ fn enter(
     read_set: &Path,
     command: &[String],
 ) -> Result<(), String> {
-    let program = std::env::current_exe()
-        .map_err(|error| format!("bay cannot name its own program: {error}"))?;
+    let program = crate::update::own_binary().ok_or("bay cannot name its own program")?;
     let mut inside = Command::new("unshare");
     inside
         .args(["-Urm", "--propagation", "private"])

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.130
+
+- A runner whose binary an update replaced starts each view from its version's kept file.
+- Such a view started from "<path> (deleted)", which no longer opens, and its check read unknown.
+- Sweeps, compactions, red undos and asset stores a process starts run that file too.
+
 ## 0.7.129
 
 - A takeover moves the new holder's main to the hosted remote's when that holds it, before any push.

@@ -96,7 +96,7 @@ pub fn leave_running(dir: &Path) -> Value {
 /// `until`, or for as long as it takes with `None`.
 #[must_use]
 pub fn start(dir: &Path, change: Option<&str>, until: Option<Instant>) -> Answer {
-    let Ok(bay) = std::env::current_exe() else {
+    let Some(bay) = crate::update::own_binary() else {
         return Answer::Unserved;
     };
     let mut cmd = Command::new(bay);

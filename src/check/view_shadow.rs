@@ -340,8 +340,7 @@ impl View {
             .filter(|_| crate::version::TEST_HOOKS)
             .unwrap_or_else(|| commit.to_owned());
         Ok(Self {
-            program: std::env::current_exe()
-                .map_err(|error| format!("bay cannot name its own program: {error}"))?,
+            program: crate::update::own_binary().ok_or("bay cannot name its own program")?,
             repo: git.dir().to_path_buf(),
             commit: served,
             mount: mount.to_path_buf(),

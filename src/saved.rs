@@ -509,7 +509,7 @@ pub fn refresh(dir: &Path, change: Option<&str>) {
     if std::fs::write(&lock, std::process::id().to_string()).is_err() {
         return;
     }
-    let Ok(bay) = std::env::current_exe() else {
+    let Some(bay) = crate::update::own_binary() else {
         return;
     };
     // Below the reads people wait for, as the store's own compaction runs (G762).

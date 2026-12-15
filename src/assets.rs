@@ -373,8 +373,7 @@ impl Plugin<'_> {
             let url = self.store.as_deref().ok_or(
                 "[plugin.assets] names no command, and the remote has no URL to keep a store at",
             )?;
-            let exe = std::env::current_exe()
-                .map_err(|error| format!("cannot find the running bay: {error}"))?;
+            let exe = crate::update::own_binary().ok_or("cannot find the running bay")?;
             let mut cmd = std::process::Command::new(exe);
             cmd.args(["assets", "store"])
                 .arg(url)

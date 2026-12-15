@@ -415,8 +415,7 @@ pub(crate) fn as_runner(
     args: &[&str],
     bound: Duration,
 ) -> Result<Value, String> {
-    let program =
-        std::env::current_exe().map_err(|error| format!("bay cannot find its program: {error}"))?;
+    let program = crate::update::own_binary().ok_or("bay cannot find its program")?;
     let mut cmd = Command::new(program);
     cmd.arg("-C")
         .arg(&repo.work_root)
