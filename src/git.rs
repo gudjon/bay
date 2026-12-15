@@ -961,7 +961,7 @@ fn git_identity() -> Option<String> {
         .get_or_init(|| {
             let path = std::env::var_os("PATH")?;
             let git = std::env::split_paths(&path)
-                .map(|dir| dir.join("git"))
+                .map(|dir| dir.join(format!("git{}", std::env::consts::EXE_SUFFIX)))
                 .find(|candidate| candidate.is_file())?;
             let meta = std::fs::metadata(&git).ok()?;
             let modified = meta

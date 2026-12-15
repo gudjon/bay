@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.131
+
+- bay runs on Windows without WSL: start, merge, save, undo and a runner work there.
+- A check's `path` may name a Windows directory; `/usr/bin` there is Git for Windows' own.
+- A policy with a check is no longer invalid on Windows.
+- Background work on Windows opens no console for each Git call, so reads end sooner.
+- `bay.exe` starts on a Windows with no Visual C++ runtime.
+
 ## 0.7.130
 
 - A runner whose binary an update replaced starts each view from its version's kept file.

@@ -3090,6 +3090,7 @@ fn run_one(
         .env("PATH", check_path(&entry.path, place.tools))
         // `policy::load_at` refuses an `env` name of the baseline, so none overrides it.
         .envs(declared);
+    crate::platform::system_env(&mut cmd);
     let (status, output, stderr) =
         match exchange(hooks, cmd, &request, (timeout, heartbeat), place.stop) {
             Ok(output) => output,
@@ -3920,10 +3921,13 @@ fn make_writable(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{NO_SANDBOX, Sandbox, check_path, masked};
+    #[cfg(unix)]
+    use super::check_path;
+    use super::{NO_SANDBOX, Sandbox, masked};
 
     /// On macOS the developer tools' `bin` goes just ahead of `/usr/bin`, where the shims that
     /// start them are; a path without `/usr/bin`, or no tools, is the policy's own.
+    #[cfg(unix)]
     #[test]
     fn the_developer_tools_come_just_ahead_of_the_shims() {
         let path = ["/usr/local/bin", "/usr/bin", "/bin"].map(str::to_owned);
@@ -3939,6 +3943,7 @@ mod tests {
 
     /// G1107: a box that names one read path twice (globally and in the clone, or as `~/` and
     /// as its absolute path, with or without a last `/`) keeps it once, in the order first named.
+    #[cfg(unix)]
     #[test]
     fn a_read_path_named_twice_is_kept_once() {
         use std::path::{Path, PathBuf};
@@ -3968,6 +3973,7 @@ mod tests {
 
     /// G285: a box read path is absolute, or `~/` under HOME; anything else is refused by name,
     /// and one that would show a hidden path (the repository, a key) is refused too.
+    #[cfg(unix)]
     #[test]
     fn a_box_read_path_is_absolute_and_never_overlaps_a_hidden_path() {
         use std::path::{Path, PathBuf};

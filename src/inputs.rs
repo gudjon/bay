@@ -437,6 +437,7 @@ fn run_provider(
             crate::check::sandbox::tmp_dir(sandbox.kind, scratch),
         )
         .env("LANG", "C.UTF-8");
+    crate::platform::system_env(&mut cmd);
     if !entry.path.is_empty() {
         cmd.env("PATH", crate::platform::search_path(&entry.path));
     }

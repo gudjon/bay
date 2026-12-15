@@ -126,7 +126,9 @@ mod tests {
     use std::time::{Duration, Instant};
 
     fn sh(script: &str) -> Command {
-        let mut cmd = Command::new("sh");
+        // Windows has no `sh` on PATH; Git for Windows brings one.
+        let sh = crate::platform::git_sh().filter(|_| cfg!(windows));
+        let mut cmd = Command::new(sh.unwrap_or_else(|| "sh".into()));
         cmd.args(["-c", script])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -137,12 +139,12 @@ mod tests {
     #[test]
     fn exit_zero_is_delivered_and_anything_else_is_lost() {
         assert!(deliver(
-            sh("cat >/dev/null"),
+            sh("while read -r _; do :; done"),
             b"{}\n",
             Duration::from_secs(5)
         ));
         assert!(!deliver(
-            sh("cat >/dev/null; exit 1"),
+            sh("while read -r _; do :; done; exit 1"),
             b"{}\n",
             Duration::from_secs(5)
         ));
@@ -164,6 +166,8 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
+    // The shell of Git for Windows numbers processes its own way, so `$!` names none there.
+    #[cfg(unix)]
     #[test]
     fn a_child_of_a_slow_adapter_dies_with_it() {
         let dir = std::env::temp_dir().join(format!("bay-notify-{}", std::process::id()));

@@ -349,7 +349,13 @@ fn read_tree(
             } else {
                 None
             };
-            found.insert(relative.to_string_lossy().into_owned(), bytes);
+            let name = relative.to_string_lossy();
+            let name = if cfg!(windows) {
+                name.replace('\\', "/")
+            } else {
+                name.into_owned()
+            };
+            found.insert(name, bytes);
         }
     }
     Ok(())

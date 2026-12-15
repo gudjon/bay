@@ -1,0 +1,4 @@
+# bay.exe carries the C runtime: a Windows with no Visual C++ runtime installed lacks
+# vcruntime140.dll, and a bay.exe that loads it would not start there.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

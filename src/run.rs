@@ -120,6 +120,7 @@ pub fn command(work_root: &Path, command: &str) -> Option<Result<Command, String
         // bay's environment (an agent socket, key paths, `GIT_*`) is not the adapter's: it gets
         // only `PATH` and `HOME`.
         cmd.env_clear();
+        crate::platform::system_env(&mut cmd);
         for name in ["PATH", "HOME"] {
             if let Some(value) = std::env::var_os(name) {
                 cmd.env(name, value);

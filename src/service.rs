@@ -352,7 +352,9 @@ fn install_in(dir: &Path, request: &Request) -> Result<BayResult, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, load_command, name_for, service, systemd_word};
+    #[cfg(unix)]
+    use super::{Kind, load_command, service};
+    use super::{name_for, systemd_word};
     use std::path::Path;
 
     #[test]
@@ -371,6 +373,7 @@ mod tests {
         assert_eq!(systemd_word("100%"), "100%%");
     }
 
+    #[cfg(unix)]
     #[test]
     fn each_service_restarts_and_logs_and_loads_by_one_command() {
         let (bay, repo, home) = (
