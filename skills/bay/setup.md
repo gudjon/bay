@@ -317,6 +317,12 @@ still waits while the origin sends it to the hosted remote; in `tail` mode only 
    and red past `bay.lagRedS` (900). To go back to `tail`: when doctor's origin row shows
    `main.lag_s` 0 and no merge runs, set `git config bay.upstreamMode tail`, then remove the file
    `bay/mirror` in the origin.
+   Optional, so that the hosted remote holds only main, the other branches and the tags: run
+   `git config bay.upstreamMode main` in an origin that mirrors. It mirrors until no machine wrote
+   bay's records to the hosted remote for `bay.mainQuietS` seconds (seven days); doctor's origin row
+   names each such machine under `main_only.writers`. Then the serve deletes each of bay's refs there
+   once the origin holds it, and writes `refs/bay-origin/trunk` there. Set `mirror` again to send
+   the records back from the next pass.
 7. `bay doctor` in the origin names its hosted remote (never a credential in its URL), the mode it works
    in and the mode its config names, and goes red when its hook is missing.
 8. Optional, so the fleet still merges while the origin's machine is down: a peer origin on another

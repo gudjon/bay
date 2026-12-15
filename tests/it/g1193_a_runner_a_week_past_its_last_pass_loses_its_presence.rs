@@ -90,7 +90,11 @@ fn a_runner_a_week_past_its_last_pass_loses_its_presence_until_it_comes_back() {
         "{look}"
     );
 
-    // AND `bay status --all` lists the first runner alone, neither live nor retired
+    // AND `bay status --all`, after the fetch of `bay status`, lists the first runner alone,
+    // neither live nor retired
+    let (code, status) = result_json(test_box.bay(&repo).arg("status"));
+    assert_eq!(code, 0, "{status}");
+    support::sweeps_ended(&repo);
     let (code, all) = result_json(test_box.bay(&repo).args(["status", "--all"]));
     assert_eq!(code, 0, "{all}");
     let mut listed = Vec::new();

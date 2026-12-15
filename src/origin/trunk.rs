@@ -1,30 +1,30 @@
 //! G1192 (asked 2026-12-15: the hosted remote holds only the trunk and the releases): an origin
-//! in `trunk` mode keeps bay's records off its hosted remote. It works as one in `mirror` mode
+//! in `main` mode keeps bay's records off its hosted remote. It works as one in `mirror` mode
 //! does ([`super`]), except that its tail sends the hosted remote none of bay's refs and notes:
 //! it deletes each one the hosted remote holds, by compare-and-swap on the value it read there,
 //! [`super::TAIL_BATCH`] to a push. The hosted remote keeps the trunk, which the tail sends, and
 //! the tags and every other branch, which the origin's hook sends as it takes them.
 //!
-//! No write is lost on the way. A sweep in `trunk` mode judges each bay ref the hosted remote
+//! No write is lost on the way. A sweep in `main` mode judges each bay ref the hosted remote
 //! holds against the origin's value ([`super::adopted`]): the origin takes a create or a
 //! fast-forward, keeps any other value it does not hold at [`names::ORIGIN_STRAY`], and only
 //! then does the tail delete it there.
 //!
-//! A machine that reads bay's records from the hosted remote reads none in `trunk` mode. So a
+//! A machine that reads bay's records from the hosted remote reads none in `main` mode. So a
 //! tailing origin keeps a record of the writers it sees there, [`WRITERS`]: each machine whose
 //! relay request it read ([`super::relayed`]), and each bay ref another writer wrote there that
 //! the origin took or kept apart, by the runner or namespace its name gives. An origin whose
 //! config says `trunk` mirrors until the record has looked for [`QUIET_KEY`] (seven days by
 //! default) and names no writer in that time; then it writes [`names::ORIGIN_TRUNK`] on the
-//! hosted remote, then [`TRUNK`] in its own directory, and its next pass works in `trunk` mode.
+//! hosted remote, then [`TRUNK`] in its own directory, and its next pass works in `main` mode.
 //! `bay doctor` on the origin names each writer of that time. A machine that only reads the
 //! hosted remote, and never writes there, is not seen: [`names::ORIGIN_TRUNK`] there says where
 //! the records are.
 //!
-//! An origin in `trunk` mode whose config names another mode mirrors again from its next pass:
+//! An origin in `main` mode whose config names another mode mirrors again from its next pass:
 //! it removes the hosted mark, then [`TRUNK`], and its tail sends bay's refs again. That is safe
 //! at any time: the tail state says what the hosted remote holds, and the tail only sends more.
-//! An origin that takes over from its peer (`bay host takeover`) works in `trunk` mode at once
+//! An origin that takes over from its peer (`bay host takeover`) works in `main` mode at once
 //! when its config says `trunk` and the hosted remote holds [`names::ORIGIN_TRUNK`]: the old
 //! holder waited out the quiet time.
 
@@ -39,7 +39,7 @@ use crate::git::Git;
 use crate::names;
 use crate::result::GIT_NETWORK_TIMEOUT;
 
-/// The file in an origin's git directory that keeps it in `trunk` mode while [`super::MIRROR`]
+/// The file in an origin's git directory that keeps it in `main` mode while [`super::MIRROR`]
 /// keeps it mirroring.
 pub(super) const TRUNK: &str = "bay/trunk";
 /// The record of the writers a tailing origin saw on its hosted remote: a first line
@@ -47,8 +47,8 @@ pub(super) const TRUNK: &str = "bay/trunk";
 /// it was last seen.
 const WRITERS: &str = "bay/hosted-writers";
 /// Git config on the origin: how long, in seconds, the record must look and name no writer
-/// before the origin works in `trunk` mode. `0` makes it work in `trunk` mode at its next pass.
-pub const QUIET_KEY: &str = "bay.trunkQuietS";
+/// before the origin works in `main` mode. `0` makes it work in `main` mode at its next pass.
+pub const QUIET_KEY: &str = "bay.mainQuietS";
 /// [`QUIET_KEY`] when unset: seven days, so a machine that writes once a week is seen.
 const QUIET_S: u64 = 7 * 24 * 3600;
 
@@ -163,7 +163,7 @@ fn quiet_s(git: &Git) -> u64 {
         .unwrap_or(QUIET_S)
 }
 
-/// Whether the mirroring origin at `dir` may work in `trunk` mode now: its record has looked for
+/// Whether the mirroring origin at `dir` may work in `main` mode now: its record has looked for
 /// [`QUIET_KEY`] and names no writer in that time. It begins the record when there is none.
 ///
 /// # Errors
@@ -174,7 +174,7 @@ pub(super) fn due(git: &Git, dir: &Path) -> Result<bool, String> {
     Ok(read(dir).is_some_and(|record| record.waits(unix_now(), quiet_s(git)) == 0))
 }
 
-/// Makes the mirroring origin at `dir` work in `trunk` mode: it writes [`names::ORIGIN_TRUNK`] on
+/// Makes the mirroring origin at `dir` work in `main` mode: it writes [`names::ORIGIN_TRUNK`] on
 /// the hosted remote at `url` first, so the hosted remote says where the records are before the
 /// tail deletes the first of them, then [`TRUNK`].
 ///
@@ -247,13 +247,13 @@ pub(super) fn drop_mark(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// Makes the origin at `dir`, in `trunk` mode, mirror again: it removes the hosted mark from
+/// Makes the origin at `dir`, in `main` mode, mirror again: it removes the hosted mark from
 /// the hosted remote at `url`, then [`TRUNK`], so the tail sends bay's refs from the next pass.
 ///
 /// # Errors
 ///
 /// The hosted remote did not remove the mark, or the file could not be removed: the origin stays
-/// in `trunk` mode until a later pass.
+/// in `main` mode until a later pass.
 pub(super) fn leave(git: &Git, dir: &Path, url: &str) -> Result<(), String> {
     unmark(git, url)?;
     drop_mark(dir)
@@ -289,16 +289,16 @@ fn held(git: &Git, dir: &Path, url: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// What `bay doctor` says of the `trunk` mode of an origin.
+/// What `bay doctor` says of the `main` mode of an origin.
 pub struct Doctor {
-    /// The `trunk_only` field of the origin row: `on`, `quiet_s`, `writers` (each writer seen
+    /// The `main_only` field of the origin row: `on`, `quiet_s`, `writers` (each writer seen
     /// in the quiet time, with `seen_s_ago`), and `waits_s` while the origin mirrors.
     pub row: Value,
     /// Whether the record names a writer in the quiet time.
     pub named: bool,
 }
 
-/// What `bay doctor` says of the `trunk` mode of the origin at `git`, `dir` its git directory,
+/// What `bay doctor` says of the `main` mode of the origin at `git`, `dir` its git directory,
 /// whose upstream is `upstream`: `None` unless its config says `trunk` or it works in it.
 #[must_use]
 pub fn doctor(git: &Git, dir: &Path, upstream: &Upstream) -> Option<Doctor> {

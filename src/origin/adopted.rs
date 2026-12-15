@@ -29,13 +29,13 @@
 //! a value there that only another writer put goes to the trunk's intake ([`super::intake`]). As a sweep in `through` mode does, the origin takes the
 //! hosted value as the hosted remote holds it: its hook judged no write that never reached it.
 //!
-//! G1192: in `trunk` mode the hosted remote keeps none of bay's records, so the sweep judges a
+//! G1192: in `main` mode the hosted remote keeps none of bay's records, so the sweep judges a
 //! write there against the origin's value, not against the one the tail last saw there
 //! ([`found_kept`]): the origin takes a create or a fast-forward of its own value, keeps any other
 //! value apart, and the tail state takes each, so the tail deletes it there. A write the origin
 //! holds already, the tail state takes as it is; a delete there it only notes. In every mode the
 //! sweep notes each other writer it found in [`super::trunk`]'s record, by the runner or
-//! namespace the name gives, as `trunk` mode waits until none is seen.
+//! namespace the name gives, as `main` mode waits until none is seen.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -70,9 +70,9 @@ enum Found {
     /// G1116: a name its shard records at the target the hosted remote lists: the tail deletes it
     /// there.
     Compacted,
-    /// G1192: in `trunk` mode, a value there the origin holds too: the tail deletes it there.
+    /// G1192: in `main` mode, a value there the origin holds too: the tail deletes it there.
     Held,
-    /// G1192: in `trunk` mode, a delete there: the tail state takes it.
+    /// G1192: in `main` mode, a delete there: the tail state takes it.
     Gone,
 }
 
@@ -100,7 +100,7 @@ fn found(
     })
 }
 
-/// G1192: [`found`] of an origin in `trunk` mode, whose hosted remote keeps none of bay's records:
+/// G1192: [`found`] of an origin in `main` mode, whose hosted remote keeps none of bay's records:
 /// a hosted value that is not the one the tail last saw there (`seen`) is judged against the
 /// origin's value (`origin`).
 fn found_kept(
@@ -144,7 +144,7 @@ fn lags(replaced: &Replaced, name: &str, hosted: Option<&String>) -> bool {
 /// write is kept apart, and `state` takes its hosted value, so the tail sends the origin's value
 /// over it. G1116: a ref whose hosted value `replaced` keeps it leaves, and a compacted name
 /// listed again at the target its shard records `state` takes, so the tail deletes it there.
-/// G1099: with `kept.trunk`, the trunk of an origin in `mirror` or `trunk` mode, it returns the
+/// G1099: with `kept.trunk`, the trunk of an origin in `mirror` or `main` mode, it returns the
 /// hosted trunk's value. G1192: without `kept.records` it judges each write by [`found_kept`].
 ///
 /// # Errors
@@ -201,7 +201,7 @@ pub(super) fn sweep(
     };
     let mut taking = Vec::new();
     let mut strays = Vec::new();
-    // G1192: each write another writer made there, for `trunk` mode's record.
+    // G1192: each write another writer made there, for `main` mode's record.
     let writers: BTreeSet<String> = seen_now
         .iter()
         .map(|(name, _)| trunk::wrote(name))
@@ -238,7 +238,7 @@ pub(super) fn sweep(
 
 /// Takes into the origin each of `taking` that is a create or a fast-forward to its value in
 /// `hosted`, by compare-and-swap on the value the origin holds, which `state` holds too unless
-/// the origin is in `trunk` mode; returns the rest, which are strays. A ref a write on the origin
+/// the origin is in `main` mode; returns the rest, which are strays. A ref a write on the origin
 /// moved first is left to the next pass.
 fn take(
     git: &Git,
@@ -321,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn in_trunk_mode_a_write_there_is_judged_against_the_origins_value() {
+    fn in_main_mode_a_write_there_is_judged_against_the_origins_value() {
         let (a, b) = (Some("a".to_owned()), Some("b".to_owned()));
         let (chain, place) = ("refs/bay/changes/x", "refs/bay/queue/7");
         // What the tail last saw there is no news.

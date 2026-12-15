@@ -958,7 +958,7 @@ fn arrives_with_main(git: &Git, config: &Config, missing: &[&str]) -> bool {
     missing.iter().all(|event| !on_main.contains(event))
 }
 
-/// G1192: the `trunk_only` field of the origin row `row`, when the origin's config says `trunk` or
+/// G1192: the `main_only` field of the origin row `row`, when the origin's config says `main` or
 /// it works in it ([`crate::origin::trunk`]). A machine that wrote bay's records on the hosted
 /// remote in the quiet time keeps the origin mirroring: the row is degraded and names it.
 fn trunk_only(git: &Git, dir: &Path, upstream: &crate::origin::Upstream, row: &mut Value) {
@@ -968,10 +968,10 @@ fn trunk_only(git: &Git, dir: &Path, upstream: &crate::origin::Upstream, row: &m
     if trunk.named && row["state"] == "green" {
         row["state"] = json!("degraded");
         row["recovery"] = json!(
-            "give each machine trunk_only.writers names a route to the origin (bay doctor there), or set bay.upstreamMode to mirror; the origin keeps only the trunk on the hosted remote once it sees no writer there for trunk_only.quiet_s"
+            "give each machine main_only.writers names a route to the origin (bay doctor there), or set bay.upstreamMode to mirror; the origin keeps only main on the hosted remote once it sees no writer there for main_only.quiet_s"
         );
     }
-    row["trunk_only"] = trunk.row;
+    row["main_only"] = trunk.row;
 }
 
 /// 0.7.0: an origin's hosted remote, the mode it works in and the mode its config names, and

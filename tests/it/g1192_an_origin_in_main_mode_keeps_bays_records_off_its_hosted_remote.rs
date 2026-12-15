@@ -1,11 +1,11 @@
-//! G1192. An origin in `trunk` mode keeps bay's records off its hosted remote.
+//! G1192. An origin in `main` mode keeps bay's records off its hosted remote.
 //!
-//! In `trunk` mode (`git config bay.upstreamMode trunk` on the origin) the origin mirrors as in
+//! In `main` mode (`git config bay.upstreamMode main` on the origin) the origin mirrors as in
 //! `mirror` mode, except that the hosted remote keeps only the trunk and the releases: the tail
 //! sends the trunk and deletes each of bay's refs and notes there. A write an older client puts
 //! there the sweep judges against the origin's value: the origin takes a create or a
 //! fast-forward, keeps any other value apart, and the tail deletes it there. The origin mirrors
-//! until no machine wrote bay's records there for `bay.trunkQuietS` (seven days unless set), and
+//! until no machine wrote bay's records there for `bay.mainQuietS` (seven days unless set), and
 //! `bay doctor` on it names each machine seen in that time. Another mode in the config makes it
 //! mirror again, and its tail sends the records again.
 //!
@@ -17,7 +17,7 @@
 //! state, and the older client's create and fast-forward are deleted, not taken); `take` there
 //! swaps on the origin's value (swap on the tail state's, and the fast-forward is refused);
 //! `Writers::waits` in `src/origin/trunk.rs` waits out each writer (wait out none, and the origin
-//! that saw a writer leaves `mirror` mode); `trunk_turn` in `src/origin.rs` leaves `trunk` mode
+//! that saw a writer leaves `mirror` mode); `trunk_turn` in `src/origin.rs` leaves `main` mode
 //! when the config names another (leave it out, and the records never go back); `ready` in
 //! `src/origin/relayed.rs` sends at once the answer to a relayed write of bay's records alone
 //! (wait for the tail to send them, and the answer never goes, as the tail sends none).
@@ -37,7 +37,7 @@ use crate::g1073_a_machine_that_cannot_reach_its_origin_writes_through_its_relay
 use crate::support::{TestBox, result_json, row};
 
 const MAIN: &str = "refs/heads/main";
-/// The mark of an origin in `trunk` mode on its hosted remote.
+/// The mark of an origin in `main` mode on its hosted remote.
 const MARK: &str = "refs/bay-origin/trunk";
 
 /// The names of bay's refs and notes `bare` holds that an origin's tail sends: not those it
@@ -70,7 +70,7 @@ fn put(test_box: &TestBox, repo: &Path, remote: &Path, spec: &str) {
 }
 
 #[test]
-fn a_trunk_mode_origin_keeps_the_records_and_sends_them_again_back_in_mirror_mode() {
+fn a_main_mode_origin_keeps_the_records_and_sends_them_again_back_in_mirror_mode() {
     let test_box = TestBox::new();
     let (hosted, origin, repo) = mirroring(&test_box);
     let trunk = value(&test_box, &origin, MAIN).unwrap();
@@ -80,13 +80,13 @@ fn a_trunk_mode_origin_keeps_the_records_and_sends_them_again_back_in_mirror_mod
     serve_once(&test_box, &origin);
     assert_eq!(value(&test_box, &hosted, chain), Some(first.clone()));
 
-    // With no quiet time to wait, the origin works in `trunk` mode from its next pass: the
+    // With no quiet time to wait, the origin works in `main` mode from its next pass: the
     // hosted remote holds the mark first, then none of bay's records; the origin keeps them.
-    test_box.git_bare(&origin, &["config", "bay.upstreamMode", "trunk"]);
-    test_box.git_bare(&origin, &["config", "bay.trunkQuietS", "0"]);
+    test_box.git_bare(&origin, &["config", "bay.upstreamMode", "main"]);
+    test_box.git_bare(&origin, &["config", "bay.mainQuietS", "0"]);
     let served = serve_once(&test_box, &origin);
-    assert_eq!(served["detail"]["mode"], "trunk", "{served}");
-    assert_eq!(served["detail"]["trunk_mark"], "written", "{served}");
+    assert_eq!(served["detail"]["mode"], "main", "{served}");
+    assert_eq!(served["detail"]["main_mark"], "written", "{served}");
     assert_eq!(served["detail"]["tailed"]["pending"], 0, "{served}");
     assert!(value(&test_box, &hosted, MARK).is_some());
     assert!(origin.join("bay/trunk").exists());
@@ -109,8 +109,8 @@ fn a_trunk_mode_origin_keeps_the_records_and_sends_them_again_back_in_mirror_mod
     let (_, doctor) = result_json(test_box.bay(&origin).arg("doctor"));
     let origin_row = row(&doctor, "origin");
     assert_eq!(origin_row["state"], "green", "{doctor}");
-    assert_eq!(origin_row["mode"], "trunk", "{doctor}");
-    let only = &origin_row["trunk_only"];
+    assert_eq!(origin_row["mode"], "main", "{doctor}");
+    let only = &origin_row["main_only"];
     assert_eq!(only["on"], true, "{doctor}");
     assert_eq!(only["writers"], serde_json::json!([]), "{doctor}");
 
@@ -118,7 +118,7 @@ fn a_trunk_mode_origin_keeps_the_records_and_sends_them_again_back_in_mirror_mod
     test_box.git_bare(&origin, &["config", "bay.upstreamMode", "mirror"]);
     let served = serve_once(&test_box, &origin);
     assert_eq!(served["detail"]["mode"], "mirror", "{served}");
-    assert_eq!(served["detail"]["trunk_mark"], "removed", "{served}");
+    assert_eq!(served["detail"]["main_mark"], "removed", "{served}");
     assert_eq!(value(&test_box, &hosted, MARK), None);
     assert!(!origin.join("bay/trunk").exists());
     assert_eq!(records(&test_box, &hosted), records(&test_box, &origin));
@@ -130,7 +130,7 @@ fn a_trunk_mode_origin_keeps_the_records_and_sends_them_again_back_in_mirror_mod
 }
 
 #[test]
-fn a_trunk_mode_origin_takes_what_an_older_client_wrote_there_before_it_deletes_it() {
+fn a_main_mode_origin_takes_what_an_older_client_wrote_there_before_it_deletes_it() {
     let test_box = TestBox::new();
     let (hosted, origin, repo) = mirroring(&test_box);
     let trunk = value(&test_box, &origin, MAIN).unwrap();
@@ -142,10 +142,10 @@ fn a_trunk_mode_origin_takes_what_an_older_client_wrote_there_before_it_deletes_
     let first = commit_on(&test_box, &repo, &trunk, "first");
     put(&test_box, &repo, &origin, &format!("{first}:{chain}"));
     put(&test_box, &repo, &origin, &format!("{first}:{side}"));
-    test_box.git_bare(&origin, &["config", "bay.upstreamMode", "trunk"]);
-    test_box.git_bare(&origin, &["config", "bay.trunkQuietS", "0"]);
+    test_box.git_bare(&origin, &["config", "bay.upstreamMode", "main"]);
+    test_box.git_bare(&origin, &["config", "bay.mainQuietS", "0"]);
     let served = serve_once(&test_box, &origin);
-    assert_eq!(served["detail"]["mode"], "trunk", "{served}");
+    assert_eq!(served["detail"]["mode"], "main", "{served}");
     assert_eq!(records(&test_box, &hosted), Vec::<String>::new());
 
     // A client that writes the hosted remote alone creates a ref, moves the chain forward from
@@ -172,34 +172,34 @@ fn a_trunk_mode_origin_takes_what_an_older_client_wrote_there_before_it_deletes_
     assert_eq!(value(&test_box, &origin, &at), Some(beside));
     assert_eq!(records(&test_box, &hosted), Vec::<String>::new());
 
-    // A person reads the kept value and removes it. In `trunk` mode a writer seen there is named
+    // A person reads the kept value and removes it. In `main` mode a writer seen there is named
     // too, once the quiet time holds it: the origin row is degraded, and the origin stays in
-    // `trunk` mode.
+    // `main` mode.
     test_box.git_bare(&origin, &["update-ref", "-d", &at]);
-    test_box.git_bare(&origin, &["config", "bay.trunkQuietS", "3600"]);
+    test_box.git_bare(&origin, &["config", "bay.mainQuietS", "3600"]);
     let (_, doctor) = result_json(test_box.bay(&origin).arg("doctor"));
     let origin_row = row(&doctor, "origin");
     assert_eq!(origin_row["state"], "degraded", "{doctor}");
-    assert_eq!(origin_row["trunk_only"]["on"], true, "{doctor}");
+    assert_eq!(origin_row["main_only"]["on"], true, "{doctor}");
     assert_eq!(
-        origin_row["trunk_only"]["writers"][0]["writer"], "wrote test",
+        origin_row["main_only"]["writers"][0]["writer"], "wrote test",
         "{doctor}"
     );
     let served = serve_once(&test_box, &origin);
-    assert_eq!(served["detail"]["mode"], "trunk", "{served}");
+    assert_eq!(served["detail"]["mode"], "main", "{served}");
 }
 
 #[test]
-fn an_origin_whose_config_says_trunk_mirrors_while_its_quiet_time_runs() {
+fn an_origin_whose_config_says_main_mirrors_while_its_quiet_time_runs() {
     let test_box = TestBox::new();
     let (hosted, origin, repo) = mirroring(&test_box);
     let trunk = value(&test_box, &origin, MAIN).unwrap();
-    test_box.git_bare(&origin, &["config", "bay.upstreamMode", "trunk"]);
+    test_box.git_bare(&origin, &["config", "bay.upstreamMode", "main"]);
 
     // The record begins now, so the origin mirrors and keeps bay's records on the hosted remote.
     let served = serve_once(&test_box, &origin);
     assert_eq!(served["detail"]["mode"], "mirror", "{served}");
-    assert!(served["detail"]["trunk_mark"].is_null(), "{served}");
+    assert!(served["detail"]["main_mark"].is_null(), "{served}");
     assert_eq!(value(&test_box, &hosted, MARK), None);
     assert_eq!(records(&test_box, &hosted), records(&test_box, &origin));
 
@@ -213,7 +213,7 @@ fn an_origin_whose_config_says_trunk_mirrors_while_its_quiet_time_runs() {
     assert_eq!(value(&test_box, &origin, made), Some(other));
     let (_, doctor) = result_json(test_box.bay(&origin).arg("doctor"));
     let origin_row = row(&doctor, "origin");
-    let only = &origin_row["trunk_only"];
+    let only = &origin_row["main_only"];
     assert_eq!(only["on"], false, "{doctor}");
     assert_eq!(only["quiet_s"], 604_800, "{doctor}");
     assert_eq!(only["writers"][0]["writer"], "wrote test", "{doctor}");
@@ -221,7 +221,7 @@ fn an_origin_whose_config_says_trunk_mirrors_while_its_quiet_time_runs() {
     assert_eq!(origin_row["state"], "degraded", "{doctor}");
 
     // A quiet time that the writer is still inside keeps the origin mirroring.
-    test_box.git_bare(&origin, &["config", "bay.trunkQuietS", "3600"]);
+    test_box.git_bare(&origin, &["config", "bay.mainQuietS", "3600"]);
     let served = serve_once(&test_box, &origin);
     assert_eq!(served["detail"]["mode"], "mirror", "{served}");
     assert_eq!(
@@ -231,17 +231,17 @@ fn an_origin_whose_config_says_trunk_mirrors_while_its_quiet_time_runs() {
 }
 
 #[test]
-fn a_trunk_mode_origin_answers_a_relayed_record_in_the_pass_that_takes_it() {
+fn a_main_mode_origin_answers_a_relayed_record_in_the_pass_that_takes_it() {
     let test_box = TestBox::new();
     let (hosted, origin, repo) = mirroring(&test_box);
     let trunk = value(&test_box, &origin, MAIN).unwrap();
-    test_box.git_bare(&origin, &["config", "bay.upstreamMode", "trunk"]);
-    test_box.git_bare(&origin, &["config", "bay.trunkQuietS", "0"]);
+    test_box.git_bare(&origin, &["config", "bay.upstreamMode", "main"]);
+    test_box.git_bare(&origin, &["config", "bay.mainQuietS", "0"]);
     let served = serve_once(&test_box, &origin);
-    assert_eq!(served["detail"]["mode"], "trunk", "{served}");
+    assert_eq!(served["detail"]["mode"], "main", "{served}");
 
     // A machine that cannot reach the origin writes a record by the relay. The hosted remote
-    // holds no record in `trunk` mode, so the answer waits for no tail: it goes in the pass
+    // holds no record in `main` mode, so the answer waits for no tail: it goes in the pass
     // that takes the request.
     let chain = "refs/bay/test/chain";
     let made = commit_on(&test_box, &repo, &trunk, "made");

@@ -355,7 +355,7 @@ fn an_unknown_mode_is_refused_and_a_plain_host_is_no_origin() {
     ]));
     assert_ne!(code, 0, "{served}");
     assert!(
-        served.to_string().contains("through, tail or mirror"),
+        served.to_string().contains("through, tail, mirror or main"),
         "{served}"
     );
 

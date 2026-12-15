@@ -35,7 +35,7 @@
 //!   [`MIRROR_LAG`] holds how far the hosted trunk lags, and (G1028) the serve publishes it at
 //!   [`names::ORIGIN_LAG`], which the tail never sends, so a clone's `bay status` shows it as
 //!   `detail.origin.main`.
-//! - `trunk` (G1192): as `mirror`, but the hosted remote holds none of bay's refs and notes. The
+//! - `main` (G1192): as `mirror`, but the hosted remote holds none of bay's refs and notes. The
 //!   tail sends the trunk alone, and deletes each of bay's refs there once the origin holds what
 //!   it holds ([`trunk`]). The tags and every other branch go as in `mirror` mode.
 //!
@@ -47,7 +47,7 @@
 //! to `tail`, then removes the file, and only when `bay doctor` shows the trunk's lag at 0 and
 //! no landing runs: a forward of the trunk to a hosted remote that lags is refused as moved, and
 //! the origin would then take the hosted remote's older trunk. An origin whose config says
-//! `trunk` mirrors first, and works in `trunk` mode once no machine used bay's records on the
+//! `main` mirrors first, and works in `main` mode once no machine used bay's records on the
 //! hosted remote for [`trunk::QUIET_KEY`]; it mirrors again from the pass after its config names
 //! another mode.
 //!
@@ -180,11 +180,11 @@ impl Mode {
             Self::Through => "through",
             Self::Tail => "tail",
             Self::Mirror => "mirror",
-            Self::Trunk => "trunk",
+            Self::Trunk => "main",
         }
     }
 
-    /// G1192: whether the origin is the authority for its trunk too: `mirror` or `trunk` mode.
+    /// G1192: whether the origin is the authority for its trunk too: `mirror` or `main` mode.
     #[must_use]
     pub fn mirrors(self) -> bool {
         matches!(self, Self::Mirror | Self::Trunk)
@@ -225,17 +225,17 @@ pub fn upstream(git: &Git, dir: &Path) -> Result<Option<Upstream>, String> {
         None | Some("through") => Mode::Through,
         Some("tail") => Mode::Tail,
         Some("mirror") => Mode::Mirror,
-        Some("trunk") => Mode::Trunk,
+        Some("main") => Mode::Trunk,
         Some(other) => {
             return Err(format!(
-                "{MODE_KEY} is {other:?}: it is through, tail, mirror or trunk"
+                "{MODE_KEY} is {other:?}: it is through, tail, mirror or main"
             ));
         }
     };
     // BACKLOG 290: an origin tails only once its tail state is written, after its hosted remote
     // said so ([`enter_tail`]); until then it works through, whatever its config says.
     // G1003: an origin mirrors once [`enter_mirror`] wrote its mark, and only while it tails.
-    // G1192: one that mirrors works in `trunk` mode once [`trunk::enter`] wrote its own mark.
+    // G1192: one that mirrors works in `main` mode once [`trunk::enter`] wrote its own mark.
     let mode = match (dir.join(TAIL_STATE).exists(), dir.join(MIRROR).exists()) {
         (false, _) => Mode::Through,
         (true, true) if dir.join(trunk::TRUNK).exists() => Mode::Trunk,
@@ -385,7 +385,7 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
     let Some(upstream) = upstream(git, dir)? else {
         return Ok(());
     };
-    // G1003: in `mirror` and `trunk` mode the trunk is the origin's too, so a landing never waits
+    // G1003: in `mirror` and `main` mode the trunk is the origin's too, so a landing never waits
     // on the hosted remote.
     let trunk = upstream.mode.mirrors().then(|| trunk_ref(git));
     let sent: Vec<Update> = updates(input)
@@ -463,7 +463,7 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
 }
 
 /// Whether an origin whose hosted remote is `upstream` sends a pushed ref `name` to it before it
-/// takes the push ([`forward`]); `trunk` is its trunk ref in `mirror` and `trunk` mode.
+/// takes the push ([`forward`]); `trunk` is its trunk ref in `mirror` and `main` mode.
 fn sends(upstream: &Upstream, trunk: Option<&str>, name: &str) -> bool {
     // G1073 (BACKLOG 505 R4): an answer of the relay goes to the hosted remote only once the
     // refs it answers are there (`crate::relay`).
@@ -1230,7 +1230,7 @@ struct Tailed {
     trunk_lag_s: Option<u64>,
 }
 
-/// The tail of an origin in `tail`, `mirror` or `trunk` mode, kept across passes.
+/// The tail of an origin in `tail`, `mirror` or `main` mode, kept across passes.
 #[derive(Default)]
 struct Tail {
     /// The origin's table list when a pass last left nothing to send.
@@ -1381,7 +1381,7 @@ impl<'a> Reach<'a> {
 /// G1192: what a tail pass keeps on the hosted remote, besides what the origin's hook sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Kept<'a> {
-    /// The trunk, in `mirror` and `trunk` mode.
+    /// The trunk, in `mirror` and `main` mode.
     trunk: Option<&'a str>,
     /// Whether it keeps bay's records there: in every mode but `trunk`, where the tail deletes
     /// each one the hosted remote holds.
@@ -2156,7 +2156,7 @@ impl Pass {
             "configured": upstream.configured.name(),
             "tails_mark": self.tails_mark,
             "relay_mark": self.relay_mark,
-            "trunk_mark": self.trunk_mark,
+            "main_mark": self.trunk_mark,
             "relay": self.relay.map(relayed::Relayed::detail),
             "peer": self.peer,
             "mirrored": self.mirrored.as_ref().map(|m| json!({
@@ -2380,7 +2380,7 @@ fn mark_relay(git: &Git, url: &str, relay: bool, due: &mut Due, pass: &mut Pass)
     }
 }
 
-/// G1192: moves the origin at `path` into `trunk` mode once its config says so and its record is
+/// G1192: moves the origin at `path` into `main` mode once its config says so and its record is
 /// quiet ([`trunk::due`]), or back to `mirror` mode once its config names another mode, in a round
 /// that `reached` the hosted remote: `written` or `removed`, as it wrote or removed
 /// [`names::ORIGIN_TRUNK`]. A pass in the new mode has work whatever the origin's table list

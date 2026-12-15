@@ -167,7 +167,7 @@ pub(super) fn apply(git: &Git, dir: &Path, url: &str) -> Result<Relayed, String>
         ..Relayed::default()
     };
     let mut malformed = Vec::new();
-    // G1192: each machine that wrote a request there, for `trunk` mode's record.
+    // G1192: each machine that wrote a request there, for `main` mode's record.
     let mut machines = Vec::new();
     for (name, value) in &requests {
         let answer = answer_name(name);
@@ -534,7 +534,7 @@ fn ready(
         .writes
         .iter()
         .map(|write| write.name.as_str())
-        // G1192: in `trunk` mode the hosted remote keeps none of bay's records, so only the trunk
+        // G1192: in `main` mode the hosted remote keeps none of bay's records, so only the trunk
         // waits for the tail.
         .filter(|name| (mode != Mode::Trunk && tailed(name)) || (mode.mirrors() && *name == trunk))
         .collect();

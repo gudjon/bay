@@ -93,7 +93,7 @@ pub const ORIGIN_MARKS: &str = "refs/bay-origin/";
 /// writes it, in any mode, while `bay.relay` is not `false`, so the machines write through the
 /// relay before the origin tails.
 pub const RELAY_SERVED: &str = "refs/bay-origin/relay";
-/// G1192: `refs/bay-origin/trunk` on a hosted remote: its bay origin works in `trunk` mode, so
+/// G1192: `refs/bay-origin/trunk` on a hosted remote: its bay origin works in `main` mode, so
 /// the hosted remote holds none of bay's refs and notes; they are at the origin
 /// (`crate::origin::trunk`). The origin writes it before its tail deletes the first of them, and
 /// removes it when it leaves the mode.
