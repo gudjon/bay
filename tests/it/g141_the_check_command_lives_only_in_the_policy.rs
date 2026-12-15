@@ -53,9 +53,8 @@ fn land_runs_only_the_policys_command_and_doctor_names_the_retired_key() {
     ));
     test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
 
-    // The config loads: status answers, not a config error.
-    let status = test_box.bay_ok(&repo, &["status"]);
-    assert_ne!(status["reason"], "CONFIG_INVALID", "{status}");
+    // The config loads: status answers with exit 0, where a config that does not parse fails.
+    test_box.bay_ok(&repo, &["status"]);
 
     let (id, view) = test_box.start_and_edit(&repo);
     let (code, landed) = result_json(test_box.bay(&view).args(["merge", "--wait"]));

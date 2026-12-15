@@ -100,7 +100,7 @@ fn a_landed_change_whose_marker_is_missing_counts_as_landed_and_gets_its_marker_
         &["CARD-8692", "--paths", "src/", "--fixes", &first],
     );
     assert_eq!(code, 0, "{fix}");
-    assert_ne!(fix["reason"], "CHANGE_NOT_LANDED", "{fix}");
+    assert_ne!(fix["reason"], "CHANGE_NOT_MERGED", "{fix}");
 
     // A change after it lands after it, and its landing brings the marker back.
     let (second, second_view) = start_writing(
