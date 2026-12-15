@@ -657,15 +657,15 @@ impl Pool {
         }
         let answer = ask(&mut store);
         note(seen, |seen| seen.reading -= 1);
-        let mut stores = lock(&self.stores);
+        let mut kept = lock(&self.stores);
         let closed = if answer.is_ok() {
-            stores.idle.push(store);
+            kept.idle.push(store);
             None
         } else {
-            stores.open -= 1;
+            kept.open -= 1;
             Some(store)
         };
-        drop(stores);
+        drop(kept);
         self.freed.notify_one();
         drop(closed);
         answer
@@ -674,22 +674,22 @@ impl Pool {
     /// A store no request holds: an idle one, a new one while fewer than `most` are open, or
     /// the first one given back.
     fn take(&self) -> Result<Store, String> {
-        let mut stores = lock(&self.stores);
+        let mut kept = lock(&self.stores);
         loop {
-            if let Some(store) = stores.idle.pop() {
+            if let Some(store) = kept.idle.pop() {
                 return Ok(store);
             }
-            if stores.open < stores.most {
-                stores.open += 1;
-                drop(stores);
+            if kept.open < kept.most {
+                kept.open += 1;
+                drop(kept);
                 return Store::open(&self.git).inspect_err(|_| {
                     lock(&self.stores).open -= 1;
                     self.freed.notify_one();
                 });
             }
-            stores = self
+            kept = self
                 .freed
-                .wait(stores)
+                .wait(kept)
                 .unwrap_or_else(PoisonError::into_inner);
         }
     }
