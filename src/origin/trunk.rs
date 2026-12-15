@@ -372,10 +372,10 @@ mod tests {
             vec![("relay desk-1", 5 * DAY)]
         );
         assert_eq!(record.waits(8 * DAY, quiet), 4 * DAY);
-        assert!(record.named(12 * DAY, quiet).is_empty());
+        assert_eq!(record.named(12 * DAY, quiet), Vec::<(&str, u64)>::new());
         assert_eq!(record.waits(12 * DAY, quiet), 0);
         // A quiet time of 0 names no writer and waits for nothing.
-        assert!(record.named(5 * DAY, 0).is_empty());
+        assert_eq!(record.named(5 * DAY, 0), Vec::<(&str, u64)>::new());
         assert_eq!(record.waits(5 * DAY, 0), 0);
     }
 }
