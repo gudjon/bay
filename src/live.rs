@@ -931,19 +931,26 @@ pub fn push(dir: &Path, paced: bool) -> BayResult {
     let now = unix_now();
     let current = current_rows(&repo, &store, now, window);
     if due(published.as_ref(), &current, now, window, keep_alive) != Due::UpToDate {
-        start_pusher(dir);
+        start_pusher(&repo.work_root);
     }
     BayResult::ok(detail)
 }
 
-/// Starts one detached paced `bay live push` in `cwd`. Never waits.
-fn start_pusher(cwd: &Path) {
+/// Starts one detached paced `bay live push` in `work_root`, the store's main work tree. Never
+/// waits.
+///
+/// G1183 (a fleet finding, 2026-12-15): the pusher serves the whole store and outlives the session
+/// whose hook started it, so it runs in no session's home, neither as its `-C` nor as its
+/// working directory. A home a pusher ran in stayed in use after its session ended, a successor
+/// took the same home, and on a busy machine the seat home could never be released.
+fn start_pusher(work_root: &Path) {
     let Some(bay) = crate::update::own_binary() else {
         return;
     };
     let mut cmd = Command::new(bay);
     cmd.arg("-C")
-        .arg(cwd)
+        .arg(work_root)
+        .current_dir(work_root)
         .args(["--json", "live", "push", "--paced"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -970,7 +977,7 @@ pub fn after_event(dir: &Path, input: &str) {
     if lock_is_held(&lock, stale) {
         return;
     }
-    start_pusher(&cwd);
+    start_pusher(&repo.work_root);
 }
 
 /// Whether `summary` holds a fresh row of `change` by `actor`: a row naming both whose own time

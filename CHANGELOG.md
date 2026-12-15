@@ -5,6 +5,8 @@
 - A runner whose binary an update replaced starts each view from its version's kept file.
 - Such a view started from "<path> (deleted)", which no longer opens, and its check read unknown.
 - Sweeps, compactions, red undos and asset stores a process starts run that file too.
+- The live pusher a hook starts works in the main work tree, never in the session's home.
+- A seat home whose session ended stayed in use by the pusher and its successors.
 
 ## 0.7.129
 
