@@ -39,8 +39,8 @@ bay is free and MIT-licensed. It is 0.x, so a minor release can still change a c
 
 ## Quick start
 
-**1. Install bay.** On macOS and Linux, ARM and Intel. On Windows, run it inside WSL for now: a native port is
-close, and Windows developers can help finish it ([Windows](#windows-help-finish-the-port)).
+**1. Install bay.** On macOS and Linux, ARM and Intel. On Windows, follow [Windows](#windows) for
+this step.
 
 ```sh
 curl -fsSL https://getbay.io/install.sh | sh
@@ -366,8 +366,8 @@ that hangs or fails lets the call through within its deadline. [Agents and hooks
   or `BAY_DISABLE_AUTOUPDATE=1`.
 - **Checks in a sandbox.** `bwrap` on Linux and `sandbox-exec` on macOS. A check sees only its
   candidate, its own files and system files. It has no network unless its entry says `network = true`.
-- **Windows.** There is no Windows build yet; use WSL, or [help finish the port](#windows-help-finish-the-port).
-  On a machine with no check sandbox, no check runs unless the machine's owner sets
+- **Windows.** bay runs there natively, with no check sandbox yet ([Windows](#windows)). On a machine with no
+  check sandbox, no check runs unless the machine's owner sets
   `git config --global bay.runnerSandbox none`.
 - **Programs a repository names.** A repository's `.bay/config.toml` can name plugins (hold, notify, wake,
   prune, runtime, assets) and a runner command (`[runner] command`); these run outside the check sandbox.
@@ -449,20 +449,41 @@ cargo build --release
 
 For agents, each docs page is also at its own `.md` address, and the index is at `https://getbay.io/llms.txt`.
 
-## Windows: help finish the port
+## Windows
 
-bay is open source, and a native Windows port is close. Windows developers are welcome to join and make it a
-proper one. The code already compiles for Windows: each release's gate checks the Windows build, with no
-warning allowed. bay already handles what differs there, such as replacing a running `bay.exe` and ending a
-check's process tree on a timeout. One fork has ported more, and we have asked to bring it in. What a native
-port still needs:
+bay runs natively on Windows, without WSL, from 0.7.131. It needs [Git for Windows](https://gitforwindows.org).
+There is a build for 64-bit Intel and AMD, and no install script yet:
+
+1. From the [newest release](https://github.com/gudjon/bay/releases/latest), download
+   `bay-x86_64-pc-windows-msvc.zip`, `SHA256SUMS` and `SHA256SUMS.sig`.
+2. [Verify them](SECURITY.md#verify-a-release-yourself) in Git Bash. `bay.exe` carries no Windows code
+   signature, so Windows may warn about it.
+3. In PowerShell, in the same folder, unpack the archive and let bay install itself:
+
+   ```powershell
+   Expand-Archive bay-x86_64-pc-windows-msvc.zip -DestinationPath bay
+   .\bay\bay.exe install
+   ```
+
+4. bay is now at `%USERPROFILE%\.local\bin\bay.exe`. Add that folder to your `PATH`.
+
+Windows has no check sandbox yet, so a check runs only after `git config --global bay.runnerSandbox none`.
+A check can then read what your account can read, and use the network.
+
+### Help finish the port
+
+Windows developers are welcome to join. One fork has ported more, and we have asked to bring it in. What is
+still missing:
 
 - **A check sandbox.** bay runs checks under `bwrap` on Linux and `sandbox-exec` on macOS. Windows has none
-  yet, so a check runs there only with `bay.runnerSandbox none`.
+  yet.
 - **Views for checks.** `bay.viewRun` and `bay.viewShadow` serve their view over FUSE, on Linux only.
-- **A runner service.** `bay runner install` writes a launchd agent or a systemd user unit. Windows needs its own.
-- **Releases and an installer.** Releases carry macOS and Linux builds, and `install.sh` is a shell script.
-- **Tests on Windows.** The gate compiles bay for Windows, but it does not run the tests there.
+- **A runner service.** `bay runner install` writes a launchd agent or a systemd user unit. Windows needs its own;
+  until then, keep `bay runner run` going in a terminal.
+- **An installer.** `install.sh` installs the macOS and Linux builds only.
+- **Tests on Windows.** The gate compiles bay for Windows, but it does not run the tests there. The unit tests
+  run on Windows; the integration tests are Unix-only.
+- **Captured output.** A program that captures bay's output can wait until bay's background work ends.
 
 Take one, and send a pull request: [CONTRIBUTING.md](CONTRIBUTING.md) has the commands. Or write to
 [hello@getbay.io](mailto:hello@getbay.io).
