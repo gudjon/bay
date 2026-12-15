@@ -2550,6 +2550,20 @@ fn validate_declared_inputs(entry: &CheckEntry) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `dir` may stand in a check's `path`: an absolute directory that the platform's
+/// separator does not split. A `/` path is absolute on every platform, so a policy written for
+/// one machine is valid on all of them (Windows calls `/usr/bin` relative to a drive). Windows
+/// also takes a path of its own, whose drive letter is the one place it may hold a `:`.
+fn is_search_dir(dir: &str) -> bool {
+    if dir.starts_with('/') {
+        return !dir.contains(':') && (cfg!(unix) || !dir.contains(';'));
+    }
+    cfg!(windows)
+        && Path::new(dir).is_absolute()
+        && !dir.contains(';')
+        && !dir.chars().skip(2).any(|c| c == ':')
+}
+
 /// The environment rules of one `[[check]]` (ruling 8b): `path` lists absolute directories,
 /// and `env` names variables outside the fixed baseline.
 fn validate_environment(entry: &CheckEntry) -> Result<(), String> {
@@ -2562,11 +2576,7 @@ fn validate_environment(entry: &CheckEntry) -> Result<(), String> {
             DEFAULT_PATH.join(", ")
         ));
     }
-    if let Some(relative) = entry
-        .path
-        .iter()
-        .find(|dir| !Path::new(dir.as_str()).is_absolute() || dir.contains(':'))
-    {
+    if let Some(relative) = entry.path.iter().find(|dir| !is_search_dir(dir)) {
         return Err(format!(
             "check {} has the path entry {relative}; path takes absolute directories, each without ':'",
             entry.id
@@ -4050,6 +4060,23 @@ mod tests {
         ] {
             assert!(check(&bad).is_err(), "{bad}");
         }
+    }
+
+    /// One policy serves every platform: a `/` directory is absolute on each, Windows takes its
+    /// own as well, and nothing relative, or that a separator splits, is taken anywhere.
+    #[test]
+    fn a_check_path_is_absolute_on_every_platform() {
+        for dir in super::DEFAULT_PATH {
+            assert!(super::is_search_dir(dir), "{dir}");
+        }
+        for dir in ["", "bin", "./bin", "/usr/bin:/bin", r"\tools", "C:tools"] {
+            assert!(!super::is_search_dir(dir), "{dir}");
+        }
+        for dir in [r"C:\tools", "C:/tools"] {
+            assert_eq!(super::is_search_dir(dir), cfg!(windows), "{dir}");
+        }
+        assert!(!super::is_search_dir(r"C:\tools;D:\other"));
+        assert!(!super::is_search_dir(r"C:\tools:x"));
     }
 
     /// The fixed test vector of G26: this policy and these adapter object ids give this

@@ -414,7 +414,9 @@ pub fn macos_profile(
 
 #[cfg(test)]
 mod tests {
-    use super::{bwrap_args, macos_profile, unseen_on_path};
+    #[cfg(unix)]
+    use super::unseen_on_path;
+    use super::{bwrap_args, macos_profile};
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
@@ -507,6 +509,7 @@ mod tests {
 
     /// G978: a `path` directory the sandbox does not show is named; one a read path shows (or a
     /// read path above it), one this box lacks, and every one with no sandbox are not.
+    #[cfg(unix)]
     #[test]
     fn a_path_directory_outside_the_sandbox_is_named() {
         let home = tempfile::tempdir().unwrap();

@@ -83,7 +83,8 @@ pub fn resolve(name: &str, path: Option<&OsStr>, pathext: Option<&OsStr>) -> Opt
 }
 
 /// Detaches `cmd` from the caller as a process of its own that outlives it: on Unix the leader
-/// of a new process group, on Windows a detached process in a new process group.
+/// of a new process group, on Windows a process in a new process group with a console of its own
+/// that no one sees.
 pub fn detach(cmd: &mut Command) {
     #[cfg(unix)]
     {
@@ -93,14 +94,17 @@ pub fn detach(cmd: &mut Command) {
     detach_windows(cmd);
 }
 
-/// [`detach`] for a process bay started detached on Windows only: on Unix nothing changes.
+/// [`detach`] for a process bay started detached on Windows only: on Unix nothing changes. The
+/// process gets a hidden console rather than none (`DETACHED_PROCESS`): every Git call of a
+/// process with no console opens a console of its own, which took seconds a call and could show a
+/// window.
 pub fn detach_windows(cmd: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     }
     #[cfg(not(windows))]
     let _ = cmd;
@@ -116,10 +120,61 @@ pub fn reap(mut child: Child) {
 }
 
 /// A search path from `dirs`, joined with this platform's separator: `;` on Windows, where a
-/// directory holds a `:` after its drive letter, `:` elsewhere.
+/// directory holds a `:` after its drive letter, `:` elsewhere. On Windows a `/` directory is
+/// Git for Windows' own ([`git_dir`]): `/usr/bin` is where its `sh`, `grep` and `sed` are.
 #[must_use]
 pub fn search_path(dirs: &[String]) -> String {
-    dirs.join(if cfg!(windows) { ";" } else { ":" })
+    if !cfg!(windows) {
+        return dirs.join(":");
+    }
+    let root = git_sh().as_deref().and_then(git_root);
+    dirs.iter()
+        .map(|dir| match &root {
+            Some(root) => git_dir(root, dir),
+            None => dir.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// The directory Git for Windows is installed in, from its `sh.exe`: the parent of `bin` or
+/// of `usr/bin` ([`sh_candidates`]).
+fn git_root(sh: &Path) -> Option<PathBuf> {
+    let above = sh.parent()?.parent()?;
+    if above.file_name().is_some_and(|name| name == "usr") {
+        above.parent().map(Path::to_path_buf)
+    } else {
+        Some(above.to_path_buf())
+    }
+}
+
+/// `dir` of a policy as Windows reads it: a `/` directory under `root`, Git for Windows' own,
+/// as its shell sees it, where `/bin` is `/usr/bin`. Any other directory is as it is.
+fn git_dir(root: &Path, dir: &str) -> String {
+    if !dir.starts_with('/') {
+        return dir.to_owned();
+    }
+    let inside = match dir.trim_matches('/') {
+        "bin" => "usr/bin",
+        inside => inside,
+    };
+    inside
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .fold(root.to_path_buf(), |at, part| at.join(part))
+        .display()
+        .to_string()
+}
+
+/// Gives `cmd`, whose environment was cleared, what any program needs to start here. On Windows
+/// that is `SystemRoot`: without it a program cannot load its sockets or its random source. It
+/// names where Windows is, and nothing of the caller. On Unix a program needs nothing.
+pub fn system_env(cmd: &mut Command) {
+    if cfg!(windows)
+        && let Some(root) = std::env::var_os("SystemRoot")
+    {
+        cmd.env("SystemRoot", root);
+    }
 }
 
 /// How an adapter's program starts, read from its first line (plan W6).
@@ -218,7 +273,7 @@ pub fn script(program: &Path) -> Result<Command, String> {
 }
 
 /// Git for Windows' `sh.exe`, found once from `git --exec-path`.
-fn git_sh() -> Option<PathBuf> {
+pub(crate) fn git_sh() -> Option<PathBuf> {
     static SH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     SH.get_or_init(|| {
         let mut cmd = Command::new("git");
@@ -356,6 +411,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_posix_directory_is_git_s_own_on_windows() {
+        let at = |parts: &[&str]| parts.iter().collect::<std::path::PathBuf>();
+        // GIVEN the two places Git for Windows keeps sh.exe
+        for sh in [
+            at(&["Git", "bin", "sh.exe"]),
+            at(&["Git", "usr", "bin", "sh.exe"]),
+        ] {
+            let root = super::git_root(&sh).unwrap();
+            assert_eq!(root, at(&["Git"]), "{}", sh.display());
+            // WHEN a policy names a directory THEN a `/` one is under that root
+            let usr_bin = at(&["Git", "usr", "bin"]).display().to_string();
+            assert_eq!(super::git_dir(&root, "/usr/bin"), usr_bin);
+            assert_eq!(super::git_dir(&root, "/bin"), usr_bin);
+            // AND Windows' own stays as it is
+            assert_eq!(super::git_dir(&root, r"C:\tools"), r"C:\tools");
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_search_path_takes_this_platform_s_separator() {
         let dirs = ["/usr/bin".to_owned(), "/bin".to_owned()];
