@@ -27,7 +27,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use support::{TestBox, result_json};
+use support::{TestBox, result_json, unchecked_files};
 
 /// The hits and misses of `tier` summed over `lines`.
 fn counted(lines: &[Value], tier: &str) -> (u64, u64) {
@@ -144,7 +144,9 @@ fn doctor_sums_the_stores_lines_of_the_last_day_by_tier() {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let common = repo.join(".git");
-    // GIVEN a store with no origin and a full clone, whose own commands count no tier
+    // GIVEN a full clone of a seeded trunk, with no origin route in its config, whose own
+    // commands count no tier
+    test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &unchecked_files());
     test_box.bay_ok(&repo, &["status"]);
     let today = lines(&common)
         .iter()
