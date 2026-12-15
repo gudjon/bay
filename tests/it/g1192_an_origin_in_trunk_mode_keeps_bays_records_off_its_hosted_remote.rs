@@ -18,7 +18,9 @@
 //! swaps on the origin's value (swap on the tail state's, and the fast-forward is refused);
 //! `Writers::waits` in `src/origin/trunk.rs` waits out each writer (wait out none, and the origin
 //! that saw a writer leaves `mirror` mode); `trunk_turn` in `src/origin.rs` leaves `trunk` mode
-//! when the config names another (leave it out, and the records never go back).
+//! when the config names another (leave it out, and the records never go back); `ready` in
+//! `src/origin/relayed.rs` sends at once the answer to a relayed write of bay's records alone
+//! (wait for the tail to send them, and the answer never goes, as the tail sends none).
 
 // The origin's hooks are shell scripts, so these run on Unix only.
 #![cfg(unix)]
@@ -29,6 +31,9 @@ use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::{
     commit_on, serve_once, value,
 };
 use crate::g1003_a_landing_never_waits_on_the_hosted_remote::mirroring;
+use crate::g1073_a_machine_that_cannot_reach_its_origin_writes_through_its_relay::{
+    answer, request,
+};
 use crate::support::{TestBox, result_json, row};
 
 const MAIN: &str = "refs/heads/main";
@@ -223,4 +228,34 @@ fn an_origin_whose_config_says_trunk_mirrors_while_its_quiet_time_runs() {
         value(&test_box, &hosted, made),
         value(&test_box, &origin, made)
     );
+}
+
+#[test]
+fn a_trunk_mode_origin_answers_a_relayed_record_in_the_pass_that_takes_it() {
+    let test_box = TestBox::new();
+    let (hosted, origin, repo) = mirroring(&test_box);
+    let trunk = value(&test_box, &origin, MAIN).unwrap();
+    test_box.git_bare(&origin, &["config", "bay.upstreamMode", "trunk"]);
+    test_box.git_bare(&origin, &["config", "bay.trunkQuietS", "0"]);
+    let served = serve_once(&test_box, &origin);
+    assert_eq!(served["detail"]["mode"], "trunk", "{served}");
+
+    // A machine that cannot reach the origin writes a record by the relay. The hosted remote
+    // holds no record in `trunk` mode, so the answer waits for no tail: it goes in the pass
+    // that takes the request.
+    let chain = "refs/bay/test/chain";
+    let made = commit_on(&test_box, &repo, &trunk, "made");
+    let writes = [(chain, "", made.as_str())];
+    let id = request(&test_box, &repo, &hosted, "laptop-a", &writes);
+    let served = serve_once(&test_box, &origin);
+    let relay = &served["detail"]["relay"];
+    assert_eq!(relay["taken"], 1, "{served}");
+    assert_eq!(relay["answered"], 1, "{served}");
+    assert_eq!(relay["deleted"], 1, "{served}");
+    assert_eq!(value(&test_box, &origin, chain), Some(made));
+    assert_eq!(records(&test_box, &hosted), Vec::<String>::new());
+    let said = answer(&test_box, &hosted, "laptop-a", &id).unwrap();
+    assert_eq!(said["taken"], true, "{said}");
+    let asked = format!("refs/bay-relay/laptop-a/{id}");
+    assert_eq!(value(&test_box, &hosted, &asked), None);
 }
