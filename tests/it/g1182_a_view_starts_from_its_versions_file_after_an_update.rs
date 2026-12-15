@@ -132,10 +132,16 @@ fn every_child_bay_is_started_from_its_versions_file() {
                 dirs.push(path);
                 continue;
             }
-            let file = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            let file = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
             if path.extension().is_some_and(|ext| ext == "rs")
                 && !NAMES_THE_RUNNING_FILE.contains(&file.as_str())
-                && std::fs::read_to_string(&path).unwrap().contains("current_exe()")
+                && std::fs::read_to_string(&path)
+                    .unwrap()
+                    .contains("current_exe()")
             {
                 named.push(file);
             }
@@ -174,7 +180,10 @@ fn held(at: &PathBuf, child: &mut Reaped, said: &Path) {
     let start = Instant::now();
     while !at.exists() {
         if let Some(status) = child.0.try_wait().unwrap() {
-            panic!("the runner ended ({status}) before its first Git call: {}", read(said));
+            panic!(
+                "the runner ended ({status}) before its first Git call: {}",
+                read(said)
+            );
         }
         assert!(
             start.elapsed() < Duration::from_secs(60),
