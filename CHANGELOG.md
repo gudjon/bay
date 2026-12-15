@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.132
+
+- A view answers reads at once: a thread a core, two to eight, each with its own `git cat-file`.
+- Reads that need one directory or file at once wait for one read of it from the store.
+- A view lets the kernel read files ahead and look up names in one directory at once.
+- A view's read set counts `at_once`, the most reads its store answered at once.
+- The view shadow line shows it after `fetched`.
+
 ## 0.7.131
 
 - bay runs on Windows without WSL: start, merge, save, undo and a runner work there.
