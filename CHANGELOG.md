@@ -7,7 +7,7 @@
 - A policy with a check is no longer invalid on Windows.
 - Background work on Windows opens no console for each Git call, so reads end sooner.
 - `bay.exe` starts on a Windows with no Visual C++ runtime.
-- A release now has a Windows build, `bay-x86_64-pc-windows-msvc.zip`, which `bay update` installs.
+- A release can carry a Windows build, `bay-x86_64-pc-windows-msvc.zip`, which `bay update` installs; this one does not.
 - A landing on an origin reached by ssh moves main on the origin's machine, as on a local origin.
 - bay sends one request over the ssh Git uses; `bay host take` there judges it and moves the refs.
 - It works with Git's URL forms and ssh settings, and needs no setting of its own.
