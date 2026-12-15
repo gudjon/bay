@@ -10,6 +10,10 @@
 - `bay doctor` on the origin names each such machine, under `trunk_only.writers` in the origin row.
 - The hosted remote holds `refs/bay-origin/trunk` while the origin keeps the records.
 - Another mode in the config makes the origin mirror again from its next pass.
+- A runner's presence is dropped from the remote a week after its last pass.
+- Another runner's pass deletes it, once an hour at most.
+- The host refuses a delete of a younger presence.
+- A runner that comes back writes its presence again.
 
 ## 0.7.132
 

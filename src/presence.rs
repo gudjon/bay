@@ -24,6 +24,12 @@
 //! older, and a stale presence is a warning, never a refusal. It is stale past three of its own
 //! cadences or the takeover window, whichever is longer, plus the progress deadline while it
 //! names an operation it holds, since an executor inside an operation writes nothing.
+//!
+//! G1193: a week after its own last pass a presence is dropped ([`DROPPED_AFTER_S`]). The
+//! host's hook takes a delete of it from any writer and refuses one of a younger presence, and
+//! each runner, at most once an hour, deletes on the remote the other runners' presences it holds
+//! that are that old, by compare-and-swap on the value it read ([`drop_gone`]). A runner that
+//! comes back writes its presence again at its next pass.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -48,10 +54,17 @@ const STALE_CADENCES: u64 = 3;
 /// G995 (BACKLOG 416, a fleet finding, 2026-11-30: a runner drained and disabled the day before
 /// kept its presence on the remote, and with it 28 of its store's 256 compaction shards, which the
 /// live runners took last): how long after its own last pass a presence reads as retired, a day,
-/// far over any pass, hold or takeover window. A presence is never deleted (G67), so a runner gone
-/// for good leaves it; once it is retired, `bay status --all` lists it apart (`retired_runners`)
-/// and compaction gives it no shard.
+/// far over any pass, hold or takeover window. A runner gone for good leaves its presence until it
+/// is dropped a week on ([`DROPPED_AFTER_S`]); once it is retired, `bay status --all` lists it
+/// apart (`retired_runners`) and compaction gives it no shard.
 pub const RETIRED_AFTER_S: u64 = 24 * 3600;
+/// G1193: how long after its own last pass a presence is dropped ([`dropped`]): a week, far past
+/// [`RETIRED_AFTER_S`], so only a runner gone for good loses it.
+pub const DROPPED_AFTER_S: u64 = 7 * 24 * 3600;
+/// G1193: the least time between two looks of a runner for presences to drop, on its clock.
+const DROP_EVERY_S: u64 = 3600;
+/// The file the last look's time and outcome are kept in, under `<git-common-dir>/bay/`.
+const DROP_FILE: &str = "presence-drop.json";
 /// The file the last write's outcome is kept in, under `<git-common-dir>/bay/`.
 const OUTCOME_FILE: &str = "presence-push.json";
 
@@ -345,12 +358,122 @@ fn ended_before(
     true
 }
 
-/// Writes `record` as this executor's presence and pushes it; keeps and gives the outcome.
+/// Writes `record` as this executor's presence and pushes it; keeps and gives the outcome. G1193:
+/// then drops the other runners' presences a week past their last pass ([`drop_gone`]).
 fn written(repo: &Repo, keys: &Keys, record: &Value) -> Value {
     let outcome = write(repo, keys, record).and_then(|(name, commit)| push(repo, &name, &commit));
     let kept = outcome.unwrap_or_else(|why| json!({"pushed": false, "why": why}));
     keep(repo, &kept);
+    drop_gone(repo, &keys.executor_name);
     kept
+}
+
+/// G1193 (a fleet reading, 2026-12-15: the presence of a runner last seen on 2026-11-27 was still
+/// on the remote, and a delete by hand on an origin came back from its hosted remote): at most
+/// once every [`DROP_EVERY_S`], deletes on the remote each presence of another runner that this
+/// store holds and that is [`dropped`], by compare-and-swap on the value this store read, so a
+/// runner that came back meanwhile keeps the one it wrote. The delete is a push like any other, so
+/// an origin sends it on to its hosted remote. A copy the remote no longer holds goes from this
+/// store too. Best effort: the outcome is kept in [`DROP_FILE`] and stops nothing.
+fn drop_gone(repo: &Repo, own: &str) {
+    let now = reader_now();
+    let dir = repo.common_dir.join("bay");
+    let path = dir.join(DROP_FILE);
+    let last = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|kept| kept["at_s"].as_u64());
+    if last.is_some_and(|at| now.saturating_sub(at) < DROP_EVERY_S) {
+        return;
+    }
+    let mut kept = dropping(repo, own, now).unwrap_or_else(|why| json!({"why": why}));
+    kept["at_s"] = json!(now);
+    let tmp = path.with_extension("tmp");
+    if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&tmp, kept.to_string()).is_ok() {
+        let _ = crate::durable::rename(&tmp, &path);
+    }
+}
+
+/// [`drop_gone`]'s look at `now`: the presences it deleted on the remote (`dropped`), the copies
+/// it deleted here because the remote holds them no more (`gone_there`), and, when the remote
+/// refused the delete, what it refused and why.
+fn dropping(repo: &Repo, own: &str, now: u64) -> Result<Value, String> {
+    let git = &repo.git;
+    let mine = presence_ref(own);
+    let listed = git
+        .run(&[
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            PRESENCE_PREFIX,
+        ])
+        .map_err(|error| error.message())?;
+    let held: Vec<(&str, &str)> = listed
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|&(_, name)| name != mine)
+        .collect();
+    let commits: Vec<String> = held.iter().map(|&(commit, _)| commit.to_owned()).collect();
+    let reads = crate::live::files_at(git, &commits, PRESENCE_FILE, PRESENCE_MAX_BYTES)?;
+    let gone: Vec<(&str, &str)> = held
+        .into_iter()
+        .zip(reads)
+        .filter(|(_, read)| matches!(read, Ok(Some(record)) if dropped(record, now)))
+        .map(|(held, _)| held)
+        .collect();
+    if gone.is_empty() {
+        return Ok(json!({"dropped": [], "gone_there": []}));
+    }
+    let remote = git
+        .run(&["ls-remote", repo.remote(), &format!("{PRESENCE_PREFIX}*")])
+        .map_err(|error| error.message())?;
+    let there = |name: &str| {
+        remote
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find(|&(_, listed)| listed == name)
+            .map(|(commit, _)| commit.to_owned())
+    };
+    let mut deleting = Vec::new();
+    let mut gone_there = Vec::new();
+    for (commit, name) in gone {
+        match there(name) {
+            Some(value) if value == commit => deleting.push((commit, name)),
+            // Another value: the runner came back, and the next fetch brings what it wrote.
+            Some(_) => {}
+            None => {
+                if git.run(&["update-ref", "-d", name, commit]).is_ok() {
+                    gone_there.push(name);
+                }
+            }
+        }
+    }
+    if deleting.is_empty() {
+        return Ok(json!({"dropped": [], "gone_there": gone_there}));
+    }
+    let mut args = vec!["push".to_owned(), "-q".to_owned()];
+    args.extend(
+        deleting
+            .iter()
+            .map(|(commit, name)| format!("--force-with-lease={name}:{commit}")),
+    );
+    args.push(repo.remote().to_owned());
+    args.extend(deleting.iter().map(|(_, name)| format!(":{name}")));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let names: Vec<&str> = deleting.iter().map(|&(_, name)| name).collect();
+    Ok(match git.run(&args) {
+        Ok(_) => {
+            for &(commit, name) in &deleting {
+                let _ = git.run(&["update-ref", "-d", name, commit]);
+            }
+            json!({"dropped": names, "gone_there": gone_there})
+        }
+        Err(error) => json!({
+            "dropped": [],
+            "gone_there": gone_there,
+            "refused": names,
+            "why": error.message(),
+        }),
+    })
 }
 
 /// Writes `record` as this executor's presence commit and points the local presence ref at it:
@@ -696,6 +819,14 @@ pub fn stale_after_s(record: &Value, window: u64, deadline: u64) -> u64 {
 #[must_use]
 pub fn retired(record: &Value, now: u64) -> bool {
     crate::live::unix_at(record).is_some_and(|at| now.saturating_sub(at) >= RETIRED_AFTER_S)
+}
+
+/// G1193: whether `record`, read at `now`, is dropped: its own last pass is [`DROPPED_AFTER_S`]
+/// or more before `now`. The host's hook takes a delete of such a presence and no other, and a
+/// runner's pass makes one ([`drop_gone`]). A record without its own time is not.
+#[must_use]
+pub fn dropped(record: &Value, now: u64) -> bool {
+    crate::live::unix_at(record).is_some_and(|at| now.saturating_sub(at) >= DROPPED_AFTER_S)
 }
 
 /// One presence a reader holds: the executor it is named for, its commit, and when this reader
@@ -1047,6 +1178,19 @@ mod tests {
     use serde_json::json;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
+
+    /// G1193: a presence is dropped a week after its own last pass, and never one without its time.
+    #[test]
+    fn a_presence_a_week_past_its_own_pass_is_dropped() {
+        // 2023-11-14T22:13:20Z
+        let at = 1_700_000_000;
+        let record = json!({"at": "2023-11-14T22:13:20Z"});
+        let week = super::DROPPED_AFTER_S;
+        assert!(!super::dropped(&record, at + week - 1));
+        assert!(super::dropped(&record, at + week));
+        assert!(!super::dropped(&json!({}), at + 2 * week));
+        assert!(super::retired(&record, at + week - 1));
+    }
 
     /// BACKLOG 277b: work that ends during a slow write does not wait for it; the write stays
     /// to be taken later, and one that ended is taken at once.

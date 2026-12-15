@@ -1,9 +1,9 @@
 //! G995 (BACKLOG 416, a fleet finding, 2026-11-30: a runner drained and disabled the day before
 //! kept its presence on the remote, and with it 28 of its store's 256 compaction shards, which the
-//! live runners took last). A presence is never deleted (G67); a day after its runner's last pass
-//! it is retired. `bay status --all` lists it in `retired_runners`, not `runners`, and compaction
-//! gives it no shard: inside its hold, a runner moves the names of the shards a retired runner
-//! owned, which it leaves to their owner while that runner reads as a runner.
+//! live runners took last). A day after its runner's last pass a presence is retired (and a week
+//! after it, dropped: G1193). `bay status --all` lists it in `retired_runners`, not `runners`,
+//! and compaction gives it no shard: inside its hold, a runner moves the names of the shards a
+//! retired runner owned, which it leaves to their owner while that runner reads as a runner.
 //!
 //! Guard to mutate, in `src/compact.rs`: `retired_presences` answering none.
 

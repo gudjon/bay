@@ -1833,13 +1833,23 @@ impl Judge<'_> {
         Ok(())
     }
 
-    /// G67: an executor's presence ref (`crate::presence`): never deleted; one parentless
-    /// commit whose tree is `presence.json` alone, at most
-    /// [`crate::presence::PRESENCE_MAX_BYTES`], a `bay.executor/1` record naming the executor
-    /// the ref is named for and signed by that executor's key, so no executor speaks for another.
+    /// G67: an executor's presence ref (`crate::presence`): one parentless commit whose tree is
+    /// `presence.json` alone, at most [`crate::presence::PRESENCE_MAX_BYTES`], a `bay.executor/1`
+    /// record naming the executor the ref is named for and signed by that executor's key, so no
+    /// executor speaks for another. G1193: it is deleted only once the record it holds is a week
+    /// past its runner's last pass on this host's clock ([`crate::presence::dropped`]), by any
+    /// writer, since a runner that comes back writes it again.
     fn presence(&self, update: &Update, executor: &str) -> Result<(), String> {
         if is_zero(&update.new) {
-            return Err("a runner presence ref is never deleted".to_owned());
+            let now = crate::presence::reader_now();
+            let record = crate::presence::record_at(self.git, &update.old)?;
+            if record.is_some_and(|record| crate::presence::dropped(&record, now)) {
+                return Ok(());
+            }
+            return Err(format!(
+                "a runner presence ref is deleted only {} days after its runner's last pass",
+                crate::presence::DROPPED_AFTER_S / 86_400
+            ));
         }
         match self.signer(&update.new, &[KeyClass::Runner])? {
             Some((_, principal)) if principal == executor => {}
