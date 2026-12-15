@@ -101,7 +101,7 @@ fn reads_at_once_are_answered_at_once_and_each_object_is_read_once() {
     let test_box = TestBox::new();
     let (repo, commit) = trunk(&test_box);
     // WHEN a command reads the eight files at once
-    let script = format!("{}; wait", each_file("cat {f} >/dev/null &", " "));
+    let script = format!("{} wait", each_file("cat {f} >/dev/null &", " "));
     let record = read_set(&test_box, (&repo, &commit), "at-once", &script);
     // THEN the store answered more than one request at once
     assert!(count(&record, "at_once") >= 2, "{record}");
