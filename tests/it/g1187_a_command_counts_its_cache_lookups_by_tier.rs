@@ -8,7 +8,8 @@
 //!
 //! Guards to mutate: drop the miss count in `with_absent` (`src/git.rs`), and the first test
 //! fails; drop its hit count, and it fails as well. Drop the `caches` row from `src/doctor.rs`,
-//! or make `lines_since` (`src/spent.rs`) read older days, and the second test fails.
+//! or the time filter or the day filter of `lines_since` (`src/spent.rs`), and the second test
+//! fails.
 
 use crate::g104b_metadata_reads_never_fetch_lazily::{cache_and_view, move_trunk};
 use crate::g738_a_command_records_where_its_time_went::lines;
@@ -103,7 +104,7 @@ fn doctor_sums_the_stores_lines_of_the_last_day_by_tier() {
         .iter()
         .find_map(|line| line["at"].as_str().map(str::to_owned))
         .expect("a line of the status");
-    // AND lines of the last day that count three tiers, and a line of a day long gone
+    // AND lines of the last day that count three tiers
     let line =
         |cache: Value, tiers: Value| json!({"at": today, "cache": cache, "network_by_tier": tiers});
     append(
@@ -119,16 +120,23 @@ fn doctor_sums_the_stores_lines_of_the_last_day_by_tier() {
         &today[..10],
         &line(json!({"refs": [9, 0]}), json!([])),
     );
+    // AND a line of a day long gone in today's file, and a day file from before the last day,
+    // which is not read whatever its lines say
+    append(
+        &common,
+        &today[..10],
+        &json!({"at": "2000-01-01T00:00:00Z", "cache": {"refs": [0, 1000]}}),
+    );
     append(
         &common,
         "2000-01-01",
-        &json!({"at": "2000-01-01T00:00:00Z", "cache": {"refs": [0, 1000]}}),
+        &line(json!({"refs": [0, 1000]}), json!([])),
     );
 
     // WHEN doctor runs
     let row = caches(&test_box, &repo);
 
-    // THEN its row sums each tier of the last day, and the old day is not read
+    // THEN its row sums each tier of the last day, and nothing older
     assert_eq!(
         row["tiers"]["refs"],
         json!({"hits": 99, "misses": 1, "share": 0.99}),
