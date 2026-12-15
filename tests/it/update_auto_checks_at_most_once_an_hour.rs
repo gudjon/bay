@@ -34,13 +34,16 @@ fn doctor(fixture: &Fixture, repo: &std::path::Path, disabled: bool) -> (i32, St
     )
 }
 
-/// `text` with the sizes doctor measures of bay's own folders taken out (G767): doctor writes
-/// there itself, so they change from one run to the next whatever the update check does.
+/// `text` with the sizes doctor measures of bay's own folders taken out (G767), and its caches
+/// row (G1187), which counts the lines bay's commands wrote in the store, the doctor's own among
+/// them: doctor writes there itself, so these change from one run to the next whatever the update
+/// check does.
 fn steady(text: &str) -> String {
     let Ok(mut value) = serde_json::from_str::<serde_json::Value>(text) else {
         return text.to_owned();
     };
     if let Some(rows) = value["detail"]["rows"].as_array_mut() {
+        rows.retain(|row| row["name"] != "caches");
         for row in rows.iter_mut().filter(|row| row["name"] == "storage") {
             if let Some(row) = row.as_object_mut() {
                 row.remove("bay_bytes");
