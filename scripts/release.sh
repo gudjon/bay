@@ -16,13 +16,17 @@
 #
 # A release is only made from a commit whose gate evidence verifies (scripts/gate.sh --verify),
 # so every binary is built from a tree that passed every check. The assets are one
-# bay-<target>.tar.gz per target (`bay` at its root), VERSION (the version and a newline),
+# bay-<target>.tar.gz per target (`bay` at its root), or bay-<target>.zip for a Windows target
+# (`bay.exe` at its root), the names `bay update` asks for; VERSION (the version and a newline),
 # SHA256SUMS over all of them, and SHA256SUMS.sig: an SSH signature in the namespace bay-release
 # by the release key, a key of its own that signs nothing else. A version with a suffix
 # (0.1.0-pilot.1), or whose CHANGELOG.md section starts with the line "Pre-release.", is a
 # pre-release. Every version needs its "## <version>" section in CHANGELOG.md; that section is
 # the release's notes. BAY_RELEASE_TARGETS narrows the target list (a release may ship fewer
 # platforms; the changelog says which).
+#
+# The Windows target builds natively on Windows, and with cargo-xwin anywhere else; a host without
+# cargo-xwin is told so before anything is built.
 #
 # Configuration (git config, per clone): bay.releaseKey (the SSH private key), unless the signer
 # is external. scripts/release/allowed_signers lists every release key under the principal
@@ -32,7 +36,7 @@ set -eu
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 allowed="$root/scripts/release/allowed_signers"
-targets="${BAY_RELEASE_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl}"
+targets="${BAY_RELEASE_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-msvc}"
 
 usage() { echo "usage: scripts/release.sh setup | build <version> | attach-sig <version> <file> | publish <version>" >&2; exit 2; }
 
@@ -76,6 +80,41 @@ notes() {
     git show "$2:CHANGELOG.md" | awk -v head="## $1" '$0 == head { on = 1; next } on && /^## / { exit } on'
 }
 
+# The cargo command that builds target $1 on this host. A macOS host builds its own targets
+# natively, and so does Windows (under Git for Windows' sh). Elsewhere a Windows target builds with
+# cargo-xwin, which brings the Windows SDK, and every other target with cargo-zigbuild.
+builder() {
+    case "$(uname -s):$1" in
+        Darwin:*-apple-darwin | MINGW*:*-windows-msvc | MSYS*:*-windows-msvc) echo build ;;
+        *-windows-msvc) echo "xwin build" ;;
+        *) echo zigbuild ;;
+    esac
+}
+
+# The system's own tar on a Windows host: it writes a zip, which Git for Windows' tar does not.
+windows_tar="${SYSTEMROOT:-}/System32/tar.exe"
+
+# Refuses before the first build when this host cannot build or package a Windows target it was asked for.
+check_windows_tools() {
+    case " $targets " in *-windows-msvc" "*) ;; *) return 0 ;; esac
+    for target in $targets; do
+        [ "$(builder "$target")" = "xwin build" ] || continue
+        cargo xwin --version >/dev/null 2>&1 ||
+            { echo "release: $target needs cargo-xwin on this host (cargo install --locked cargo-xwin), or name the other targets in BAY_RELEASE_TARGETS" >&2; exit 1; }
+    done
+    command -v zip >/dev/null 2>&1 || [ -x "$windows_tar" ] ||
+        { echo "release: a Windows target needs zip on this host" >&2; exit 1; }
+}
+
+# Packages bay.exe in directory $1 as the zip $2.
+zip_exe() {
+    if command -v zip >/dev/null 2>&1; then
+        (cd "$1" && zip -q -X "$2" bay.exe)
+    else
+        "$windows_tar" -a -cf "$2" -C "$1" bay.exe
+    fi
+}
+
 key() {
     git config bay.releaseKey || { echo "release: set git config bay.releaseKey (scripts/release.sh setup)" >&2; exit 1; }
 }
@@ -101,29 +140,39 @@ build)
     git diff --quiet HEAD || { echo "release: tracked files differ from HEAD" >&2; exit 1; }
     test -z "$(git ls-files --others --exclude-standard -- '*.rs' Cargo.toml Cargo.lock)" ||
         { echo "release: untracked Rust sources would be built" >&2; exit 1; }
+    check_windows_tools
     scripts/gate.sh --verify HEAD
     out="$root/target/release/$version"
     rm -rf "$out"
     mkdir -p "$out"
     for target in $targets; do
-        # A macOS host builds its own targets natively; every other target, and macOS targets
-        # from a Linux host, build with cargo-zigbuild.
-        case "$(uname -s):$target" in
-            Darwin:*-apple-darwin) build="build" ;;
-            *) build="zigbuild" ;;
-        esac
-        BAY_RELEASE_VERSION=$version cargo "$build" -q --release --locked --target "$target"
+        # Unquoted: "xwin build" is two words.
+        BAY_RELEASE_VERSION=$version cargo $(builder "$target") -q --release --locked --target "$target"
         stage=$(mktemp -d)
-        cp "target/$target/release/bay" "$stage/bay"
-        # No extended attributes: macOS tar adds com.apple.provenance headers, which GNU tar
-        # on Linux warns about while unpacking.
-        COPYFILE_DISABLE=1 tar --no-xattrs -C "$stage" -czf "$out/bay-$target.tar.gz" bay
+        case "$target" in
+            *-windows-msvc)
+                cp "target/$target/release/bay.exe" "$stage/bay.exe"
+                # .cargo/config.toml links the C runtime in. A builder that dropped that setting
+                # makes a bay.exe that does not start on a Windows without the Visual C++ runtime.
+                if grep -aqi 'vcruntime[0-9]*\.dll' "$stage/bay.exe"; then
+                    echo "release: $target's bay.exe needs the Visual C++ runtime; it must be linked in (.cargo/config.toml)" >&2
+                    exit 1
+                fi
+                zip_exe "$stage" "$out/bay-$target.zip"
+                ;;
+            *)
+                cp "target/$target/release/bay" "$stage/bay"
+                # No extended attributes: macOS tar adds com.apple.provenance headers, which GNU
+                # tar on Linux warns about while unpacking.
+                COPYFILE_DISABLE=1 tar --no-xattrs -C "$stage" -czf "$out/bay-$target.tar.gz" bay
+                ;;
+        esac
         rm -rf "$stage"
     done
     printf '%s\n' "$version" > "$out/VERSION"
     # The built commit: publish tags it and reads its notes there, whatever HEAD is by then.
     git rev-parse HEAD > "$out/COMMIT"
-    (cd "$out" && shasum -a 256 VERSION bay-*.tar.gz > SHA256SUMS)
+    (cd "$out" && shasum -a 256 VERSION bay-* > SHA256SUMS)
     if [ "$external" = 1 ]; then
         echo "release: $version built from $(git rev-parse --short HEAD) in $out, unsigned"
         echo "release: sign $out/SHA256SUMS (ssh-keygen -Y sign -n bay-release -f <key> SHA256SUMS), then: scripts/release.sh attach-sig $version <SHA256SUMS.sig>"
@@ -175,7 +224,7 @@ publish)
     { notes "$version" "$commit"; printf '\nBuilt from %s. Verify SHA256SUMS with SHA256SUMS.sig (ssh-keygen -Y verify, namespace bay-release).\n' "$commit"; } > "$notes_file"
     gh release create "v$version" --target "$commit" $pre --title "bay $version" \
         --notes-file "$notes_file" \
-        "$out/VERSION" "$out/SHA256SUMS" "$out/SHA256SUMS.sig" "$out"/bay-*.tar.gz
+        "$out/VERSION" "$out/SHA256SUMS" "$out/SHA256SUMS.sig" "$out"/bay-*
     ;;
 *) usage ;;
 esac

@@ -8,6 +8,10 @@
 //!
 //! Guard to mutate for the release line: `scripts/release.sh` `publish`: drop the
 //! `origin/release-$minor` alternative (a patch of an older minor is refused).
+//!
+//! `build` packages a Windows target as `bay-<target>.zip` with `bay.exe` at its root, the archive
+//! `bay update` asks for, and `publish` uploads it. Guards to mutate: `check_windows_tools` (a host
+//! without cargo-xwin finds out after the other builds), and the `vcruntime` refusal in `build`.
 
 #![cfg(unix)]
 
@@ -122,6 +126,45 @@ impl Release {
     }
 
     fn script(&self, args: &[&str]) -> (i32, String) {
+        self.script_with(args, &[])
+    }
+
+    /// Stand-ins for what `build` runs: a gate that passes, a `cargo` that logs its arguments and
+    /// writes the binary it was asked for, and a `zip` whose archive names its one entry. They
+    /// read `FAKE_XWIN_EXIT` (the exit of `cargo xwin --version`) and `FAKE_IMPORTS` (text in the
+    /// built binary).
+    fn fake_build_tools(&self) {
+        let log = self.root.path().display();
+        let bin = self.root.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let cargo = format!(
+            r#"#!/bin/sh
+echo "$*" >> {log}/cargo-args
+[ "$1 $2" = "xwin --version" ] && exit "${{FAKE_XWIN_EXIT:-0}}"
+while [ $# -gt 0 ]; do [ "$1" = --target ] && target=$2; shift; done
+mkdir -p "target/$target/release"
+case $target in *-windows-*) name=bay.exe ;; *) name=bay ;; esac
+echo "$target ${{FAKE_IMPORTS:-}}" > "target/$target/release/$name"
+"#
+        );
+        let zip = "#!/bin/sh\n[ $# -eq 4 ] && { echo \"$4\"; cat \"$4\"; } > \"$3\"\n";
+        for (path, text) in [
+            (bin.join("cargo"), cargo.as_str()),
+            (bin.join("zip"), zip),
+            (self.repo().join("scripts/gate.sh"), "#!/bin/sh\n"),
+        ] {
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+        }
+    }
+
+    /// The arguments of every `cargo` the script ran, one line each.
+    fn cargo_args(&self) -> String {
+        std::fs::read_to_string(self.root.path().join("cargo-args")).unwrap()
+    }
+
+    fn script_with(&self, args: &[&str], envs: &[(&str, &str)]) -> (i32, String) {
         // A `gh` that records its arguments and the notes file, in place of the real one.
         let bin = self.root.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -144,6 +187,7 @@ impl Release {
             .env("HOME", self.root.path())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .envs(envs.iter().copied())
             .output()
             .unwrap();
         (
@@ -294,4 +338,90 @@ fn publish_takes_a_commit_on_its_minors_release_line() {
     ]);
     let (code, stderr) = release.script(&["publish", VERSION]);
     assert_eq!(code, 0, "{stderr}");
+}
+
+const WINDOWS: &str = "x86_64-pc-windows-msvc";
+const TARGETS: (&str, &str) = (
+    "BAY_RELEASE_TARGETS",
+    "x86_64-unknown-linux-musl x86_64-pc-windows-msvc",
+);
+const EXTERNAL: (&str, &str) = ("BAY_RELEASE_EXTERNAL_SIGNER", "1");
+
+#[test]
+fn a_windows_target_is_built_signed_and_published_as_a_zip() {
+    let release = Release::new();
+    release.fake_build_tools();
+    let (code, stderr) = release.script_with(&["build", VERSION], &[TARGETS, EXTERNAL]);
+    assert_eq!(code, 0, "{stderr}");
+    let built = release.cargo_args();
+    assert!(
+        built.contains(&format!(
+            "xwin build -q --release --locked --target {WINDOWS}"
+        )),
+        "{built}"
+    );
+    let zip = std::fs::read_to_string(release.out().join(format!("bay-{WINDOWS}.zip"))).unwrap();
+    assert!(zip.starts_with("bay.exe\n"), "{zip}");
+    let sums = std::fs::read_to_string(release.out().join("SHA256SUMS")).unwrap();
+    let names: Vec<&str> = sums
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "VERSION",
+            "bay-x86_64-pc-windows-msvc.zip",
+            "bay-x86_64-unknown-linux-musl.tar.gz"
+        ]
+    );
+
+    let origin = release.root.path().join("origin.git");
+    ok(Command::new("git")
+        .args(["init", "-q", "--bare"])
+        .arg(&origin));
+    release.git(&["remote", "add", "origin", origin.to_str().unwrap()]);
+    release.git(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    let a = release.root.path().join("keys/a");
+    let (code, stderr) = release.script(&[
+        "attach-sig",
+        VERSION,
+        release.signed_by(&a).to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    let (code, stderr) = release.script(&["publish", VERSION]);
+    assert_eq!(code, 0, "{stderr}");
+    let args = std::fs::read_to_string(release.root.path().join("gh-args")).unwrap();
+    for name in names {
+        assert!(
+            args.lines().any(|arg| arg.ends_with(name)),
+            "{name}: {args}"
+        );
+    }
+}
+
+#[test]
+fn a_host_without_cargo_xwin_is_told_before_anything_is_built() {
+    let release = Release::new();
+    release.fake_build_tools();
+    let (code, stderr) = release.script_with(
+        &["build", VERSION],
+        &[TARGETS, EXTERNAL, ("FAKE_XWIN_EXIT", "101")],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("needs cargo-xwin"), "{stderr}");
+    assert_eq!(release.cargo_args(), "xwin --version\n");
+}
+
+#[test]
+fn a_windows_build_that_needs_the_visual_c_runtime_is_refused() {
+    let release = Release::new();
+    release.fake_build_tools();
+    let (code, stderr) = release.script_with(
+        &["build", VERSION],
+        &[TARGETS, EXTERNAL, ("FAKE_IMPORTS", "VCRUNTIME140.dll")],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("Visual C++ runtime"), "{stderr}");
+    assert!(!release.out().join("SHA256SUMS").exists());
 }
