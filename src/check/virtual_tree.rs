@@ -20,9 +20,17 @@
 //! root, which is the caller outside. The mount goes with the namespace when the command ends:
 //! there is no unmount step, and no mount is left behind.
 //!
-//! Objects come from one `git cat-file --batch-command`, read when the kernel first asks: a
+//! Objects come from `git cat-file --batch-command`, read when the kernel first asks: a
 //! directory when a lookup or a listing reaches it, a size when a lookup finds a file, the bytes
 //! when an opened file is first read. The store fetches nothing (`GIT_NO_LAZY_FETCH`).
+//!
+//! A view answers requests at once (G1188). One thread a core, two at least and eight at most,
+//! reads the device, and each request the store answers takes a `cat-file` no other request
+//! holds, opened when the requests need it. No thread holds the view's nodes while the store
+//! answers, and a directory or a file that several requests need at once is read from the store
+//! once. The kernel may read files ahead and look up names in one directory at once
+//! (`FUSE_ASYNC_READ`, `FUSE_PARALLEL_DIROPS`). The set counts the most requests the store
+//! answered at once (`at_once`).
 //!
 //! A walk costs one request a directory, not one an entry (G1088). A listing gives each entry
 //! with its attributes (READDIRPLUS), so the kernel asks no lookup of it, and the sizes of a
@@ -56,7 +64,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -87,6 +97,12 @@ const FOPEN_CACHE_DIR: u32 = 8;
 const FUSE_DO_READDIRPLUS: u32 = 1 << 13;
 /// INIT: the kernel keeps the target of a link: it never changes.
 const FUSE_CACHE_SYMLINKS: u32 = 1 << 23;
+/// INIT: the kernel may read a file ahead while a read of it waits (G1188).
+const FUSE_ASYNC_READ: u32 = 1;
+/// INIT: the kernel may look up names and list in one directory at once (G1188).
+const FUSE_PARALLEL_DIROPS: u32 = 1 << 18;
+/// The most threads that serve a view, and stores they read from (G1188).
+const SERVERS: usize = 8;
 /// INIT, from the kernel: it opens a directory without asking once `OPENDIR` is answered
 /// `ENOSYS`, and keeps its listing as [`FOPEN_CACHE_DIR`] asks (Linux 5.1). A kernel that does
 /// not offer it fails such an opening, so the view answers `OPENDIR` there.
@@ -282,6 +298,7 @@ fn write_record(path: &Path, exit: Option<i32>, seen: &Seen) -> bool {
         "ready_ms": seen.ready_ms,
         "asked": seen.asked,
         "fetched": seen.fetched,
+        "at_once": seen.at_once,
     });
     std::fs::write(path, format!("{record}\n")).is_ok()
 }
@@ -334,27 +351,38 @@ fn start(repo: &Path, rev: &str, dir: &Path, seen: &Arc<Mutex<Seen>>) -> Result<
             dir.display()
         ));
     }
-    let mut server = Server {
-        nodes: vec![Node {
-            parent: 1,
-            path: String::new(),
-            kind: Kind::Dir,
-            oid: tree.clone(),
-            size: None,
-            children: None,
-        }],
-        files: Vec::new(),
-        no_opendir: false,
-        store,
+    let threads = servers();
+    let server = Arc::new(Server {
+        state: Mutex::new(State {
+            nodes: vec![Node::new(1, String::new(), Kind::Dir, tree.clone())],
+            files: Vec::new(),
+        }),
+        no_opendir: AtomicBool::new(false),
+        pool: Pool::new(git, store, threads),
         raw: tree.len() / 2,
         time,
         seen: Arc::clone(seen),
-    };
-    std::thread::Builder::new()
-        .name("virtual-tree".to_owned())
-        .spawn(move || server.serve(&device))
-        .map(drop)
-        .map_err(|error| format!("the view's server could not start: {error}"))
+    });
+    // The device gives each read one whole request and takes each answer in one write, so each
+    // thread reads a request and answers it, beside the others (G1188).
+    let device = Arc::new(device);
+    for at in 0..threads {
+        let (server, device) = (Arc::clone(&server), Arc::clone(&device));
+        std::thread::Builder::new()
+            .name(format!("virtual-tree-{at}"))
+            .spawn(move || server.serve(&device))
+            .map(drop)
+            .map_err(|error| format!("the view's server could not start: {error}"))?;
+    }
+    Ok(())
+}
+
+/// How many threads serve a view: one a core, two at least, so that a request the store is slow
+/// to answer holds up no other, and [`SERVERS`] at most (G1188).
+fn servers() -> usize {
+    std::thread::available_parallelism()
+        .map_or(2, usize::from)
+        .clamp(2, SERVERS)
 }
 
 /// The directories of `layer`, made: the view's mount point, the overlay's upper directory,
@@ -428,6 +456,10 @@ struct Seen {
     asked: u64,
     /// The objects whose bytes were read from the store: trees, files and link targets (G1170).
     fetched: u64,
+    /// The requests the store answers now (G1188).
+    reading: u64,
+    /// The most requests the store answered at once (G1188).
+    at_once: u64,
 }
 
 impl Seen {
@@ -564,6 +596,109 @@ impl Drop for Store {
     }
 }
 
+/// The stores a view reads from. A request the store answers holds a store no other request
+/// holds, and one more is opened only while each open one is held, up to the view's threads
+/// (G1188).
+struct Pool {
+    git: Git,
+    stores: Mutex<Stores>,
+    /// Told each time a store is given back or closed.
+    freed: Condvar,
+    /// How long each answer of the store waits first: a test build honours
+    /// `BAY_TEST_VIEW_READ_MS`, which holds requests in the store at once.
+    pause: Option<Duration>,
+}
+
+/// The open stores no request holds, and how many are open in all.
+struct Stores {
+    idle: Vec<Store>,
+    open: usize,
+    most: usize,
+}
+
+impl Pool {
+    /// A pool of `store`, which may grow to `most` stores.
+    fn new(git: Git, store: Store, most: usize) -> Self {
+        let pause = if crate::version::TEST_HOOKS {
+            std::env::var("BAY_TEST_VIEW_READ_MS")
+                .ok()
+                .and_then(|ms| ms.parse().ok())
+                .map(Duration::from_millis)
+        } else {
+            None
+        };
+        Self {
+            git,
+            stores: Mutex::new(Stores {
+                idle: vec![store],
+                open: 1,
+                most,
+            }),
+            freed: Condvar::new(),
+            pause,
+        }
+    }
+
+    /// Answers `ask` with a store no other request holds, counted among the requests the store
+    /// answers at once. A store that faulted may answer out of step: it is closed, not given
+    /// back.
+    fn with<T>(
+        &self,
+        seen: &Mutex<Seen>,
+        ask: impl FnOnce(&mut Store) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut store = self.take()?;
+        note(seen, |seen| {
+            seen.reading += 1;
+            seen.at_once = seen.at_once.max(seen.reading);
+        });
+        if let Some(pause) = self.pause {
+            std::thread::sleep(pause);
+        }
+        let answer = ask(&mut store);
+        note(seen, |seen| seen.reading -= 1);
+        let mut stores = lock(&self.stores);
+        let closed = if answer.is_ok() {
+            stores.idle.push(store);
+            None
+        } else {
+            stores.open -= 1;
+            Some(store)
+        };
+        drop(stores);
+        self.freed.notify_one();
+        drop(closed);
+        answer
+    }
+
+    /// A store no request holds: an idle one, a new one while fewer than `most` are open, or
+    /// the first one given back.
+    fn take(&self) -> Result<Store, String> {
+        let mut stores = lock(&self.stores);
+        loop {
+            if let Some(store) = stores.idle.pop() {
+                return Ok(store);
+            }
+            if stores.open < stores.most {
+                stores.open += 1;
+                drop(stores);
+                return Store::open(&self.git).inspect_err(|_| {
+                    lock(&self.stores).open -= 1;
+                    self.freed.notify_one();
+                });
+            }
+            stores = self
+                .freed
+                .wait(stores)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// What a tree entry is in the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -619,6 +754,22 @@ struct Node {
     size: Option<u64>,
     /// A directory's entries, by name, read at the first lookup or listing in it.
     children: Option<Vec<(Vec<u8>, u64)>>,
+    /// A directory's tree while the store reads it for the requests that wait for it (G1188).
+    tree: Option<Once<Vec<TreeEntry>>>,
+}
+
+impl Node {
+    fn new(parent: u64, path: String, kind: Kind, oid: String) -> Self {
+        Self {
+            parent,
+            path,
+            kind,
+            oid,
+            size: None,
+            children: None,
+            tree: None,
+        }
+    }
 }
 
 /// The inode of the node at `index`.
@@ -693,7 +844,8 @@ fn frame(unique: u64, reply: &Reply) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The answer to `INIT`: protocol 7, at most minor [`MINOR`], no optional feature.
+/// The answer to `INIT`: protocol 7, at most minor [`MINOR`], and the features the view asks for
+/// of those the kernel offers.
 fn init(body: &[u8]) -> Reply {
     let (Some(major), Some(minor), Some(readahead)) =
         (u32_at(body, 0), u32_at(body, 4), u32_at(body, 8))
@@ -705,7 +857,8 @@ fn init(body: &[u8]) -> Reply {
     }
     let minor = minor.min(MINOR);
     // The flags the view asks for, of those the kernel offers.
-    let flags = u32_at(body, 12).unwrap_or(0) & (FUSE_DO_READDIRPLUS | FUSE_CACHE_SYMLINKS);
+    let flags = u32_at(body, 12).unwrap_or(0)
+        & (FUSE_DO_READDIRPLUS | FUSE_CACHE_SYMLINKS | FUSE_ASYNC_READ | FUSE_PARALLEL_DIROPS);
     let mut out = Vec::with_capacity(64);
     // major, minor, max_readahead (the kernel's), flags
     for value in [7, minor, readahead, flags] {
@@ -742,20 +895,46 @@ fn attr(ino: u64, size: u64, kind: Kind, time: u64) -> Vec<u8> {
     out
 }
 
-/// An opened file: its node, and its bytes once the kernel first read them.
+/// An object read from the store once, whatever the requests that need it at once, or the fault
+/// that it could not be read (G1188).
+type Once<T> = Arc<OnceLock<Result<T, String>>>;
+
+/// An opened file: its node, and its bytes, read at the kernel's first read of it.
 struct Opened {
     node: usize,
-    bytes: Option<Vec<u8>>,
+    bytes: Once<Vec<u8>>,
 }
 
-/// The server of one view: the nodes read so far, the opened files and the store.
-struct Server {
+/// What the threads of one view share: the nodes read so far and the opened files. No thread
+/// holds it while the store answers.
+struct State {
     nodes: Vec<Node>,
     /// Each opened file, by handle.
     files: Vec<Option<Opened>>,
+}
+
+impl State {
+    /// The index of inode `ino`, when it names a node.
+    fn index(&self, ino: u64) -> Option<usize> {
+        usize::try_from(ino)
+            .ok()?
+            .checked_sub(1)
+            .filter(|&index| index < self.nodes.len())
+    }
+
+    /// The handle of the opened file a request's `fh` names.
+    fn file(&self, body: &[u8]) -> Option<usize> {
+        let handle = usize::try_from(u64_at(body, 0)?).ok()?;
+        self.files.get(handle)?.as_ref().map(|_| handle)
+    }
+}
+
+/// The server of one view: its state, the stores it reads from and what it saw.
+struct Server {
+    state: Mutex<State>,
     /// Whether the kernel opens a directory without asking (`FUSE_NO_OPENDIR_SUPPORT`).
-    no_opendir: bool,
-    store: Store,
+    no_opendir: AtomicBool,
+    pool: Pool,
     /// The length of an object id in bytes: 20 (SHA-1) or 32 (SHA-256).
     raw: usize,
     time: u64,
@@ -763,9 +942,11 @@ struct Server {
 }
 
 impl Server {
-    /// Reads requests from `device` and answers each, until the mount is gone. The device takes
-    /// a whole answer in one write or none of it, so `write_all` writes once.
-    fn serve(&mut self, device: &File) {
+    /// Reads requests from `device` and answers each, until the mount is gone. The device gives
+    /// each read one whole request and takes a whole answer in one write or none of it, so
+    /// `write_all` writes once, and threads that serve one device each answer the requests they
+    /// read.
+    fn serve(&self, device: &File) {
         let mut buffer = vec![0_u8; BUFFER];
         let (mut reader, mut writer) = (device, device);
         loop {
@@ -801,11 +982,13 @@ impl Server {
         }
     }
 
-    fn answer(&mut self, opcode: u32, nodeid: u64, body: &[u8]) -> Reply {
+    fn answer(&self, opcode: u32, nodeid: u64, body: &[u8]) -> Reply {
         match opcode {
+            // The kernel sends no other request before INIT is answered.
             op::INIT => {
-                self.no_opendir =
+                let no_opendir =
                     u32_at(body, 12).is_some_and(|offered| offered & FUSE_NO_OPENDIR_SUPPORT != 0);
+                self.no_opendir.store(no_opendir, Ordering::Relaxed);
                 init(body)
             }
             op::LOOKUP => self.lookup(nodeid, body),
@@ -815,7 +998,7 @@ impl Server {
             op::READ => self.read(body),
             op::RELEASE => self.release(body),
             // The kernel then opens and closes each directory without asking.
-            op::OPENDIR if self.no_opendir => Reply::Error(ENOSYS),
+            op::OPENDIR if self.no_opendir.load(Ordering::Relaxed) => Reply::Error(ENOSYS),
             op::OPENDIR => self.opendir(nodeid),
             op::READDIR => self.list(nodeid, body, false),
             op::READDIRPLUS => self.list(nodeid, body, true),
@@ -829,93 +1012,121 @@ impl Server {
         }
     }
 
+    fn state(&self) -> MutexGuard<'_, State> {
+        lock(&self.state)
+    }
+
     /// Notes the first fault of the view; a store fault answers `EIO`.
     fn fail(&self, why: String) -> Reply {
         note(&self.seen, |seen| seen.fail(why));
         Reply::Error(EIO)
     }
 
-    /// The index of inode `ino`, when it names a node.
-    fn index(&self, ino: u64) -> Option<usize> {
-        usize::try_from(ino)
-            .ok()?
-            .checked_sub(1)
-            .filter(|&index| index < self.nodes.len())
-    }
-
-    /// The bytes of the node at `index`, an object of type `kind`, read from the store.
-    fn fetch(&mut self, index: usize, kind: &str) -> Result<Vec<u8>, String> {
+    /// The bytes of object `oid`, of type `kind`, read from the store.
+    fn fetch(&self, oid: &str, kind: &str) -> Result<Vec<u8>, String> {
         note(&self.seen, |seen| seen.fetched += 1);
-        self.store.contents(&self.nodes[index].oid, kind)
+        self.pool
+            .with(&self.seen, |store| store.contents(oid, kind))
     }
 
-    /// Reads the entries of the directory at `index` once.
-    fn load(&mut self, index: usize) -> Result<(), String> {
-        if self.nodes[index].children.is_some() {
+    /// The index of the directory inode `ino` names, or the error to answer.
+    fn dir(&self, ino: u64) -> Result<usize, i32> {
+        let state = self.state();
+        let index = state.index(ino).ok_or(ENOENT)?;
+        if state.nodes[index].kind.is_dir() {
+            Ok(index)
+        } else {
+            Err(ENOTDIR)
+        }
+    }
+
+    /// Reads the entries of the directory at `index` once: requests that need them while
+    /// the store answers wait for that one answer.
+    fn load(&self, index: usize) -> Result<(), String> {
+        let (tree, oid) = {
+            let mut state = self.state();
+            let node = &mut state.nodes[index];
+            if node.children.is_some() {
+                return Ok(());
+            }
+            if node.kind != Kind::Dir {
+                node.children = Some(Vec::new());
+                return Ok(());
+            }
+            (
+                Arc::clone(node.tree.get_or_insert_default()),
+                node.oid.clone(),
+            )
+        };
+        let entries = tree
+            .get_or_init(|| {
+                let bytes = self.fetch(&oid, "tree")?;
+                parse_tree(&bytes, self.raw).ok_or_else(|| format!("tree {oid} is malformed"))
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let mut state = self.state();
+        if state.nodes[index].children.is_some() {
             return Ok(());
         }
-        let entries = if self.nodes[index].kind == Kind::Dir {
-            let bytes = self.fetch(index, "tree")?;
-            parse_tree(&bytes, self.raw)
-                .ok_or_else(|| format!("tree {} is malformed", self.nodes[index].oid))?
-        } else {
-            Vec::new()
-        };
         let parent = ino_of(index);
+        let dir = state.nodes[index].path.clone();
         let mut children = Vec::with_capacity(entries.len());
         for (mode, name, oid) in entries {
-            let path = join(&self.nodes[index].path, &name);
-            self.nodes.push(Node {
-                parent,
-                path,
-                kind: Kind::of(&mode),
-                oid,
-                size: None,
-                children: None,
-            });
-            children.push((name, ino_of(self.nodes.len() - 1)));
+            let path = join(&dir, name);
+            state
+                .nodes
+                .push(Node::new(parent, path, Kind::of(mode), oid.clone()));
+            children.push((name.clone(), ino_of(state.nodes.len() - 1)));
         }
         // Git sorts a directory's name as if it ended with '/'; a lookup searches plain order. A
         // tree holds each name once, so the inode never decides the order.
         children.sort_unstable();
-        self.nodes[index].children = Some(children);
+        let node = &mut state.nodes[index];
+        node.children = Some(children);
+        node.tree = None;
         Ok(())
     }
 
-    /// The attributes of the node at `index`; a blob's size is read once.
-    fn attr_of(&mut self, index: usize) -> Result<Vec<u8>, String> {
-        let kind = self.nodes[index].kind;
-        let size = match (kind.is_dir(), self.nodes[index].size) {
+    /// The attributes of the node at `index`; a blob's size is read until one request has it.
+    fn attr_of(&self, index: usize) -> Result<Vec<u8>, String> {
+        let (kind, known) = {
+            let state = self.state();
+            (state.nodes[index].kind, state.nodes[index].size)
+        };
+        let size = match (kind.is_dir(), known) {
             (true, _) => 0,
             (false, Some(size)) => size,
             (false, None) => {
-                let size = self.store.size(&self.nodes[index].oid)?;
-                self.nodes[index].size = Some(size);
+                let oid = self.state().nodes[index].oid.clone();
+                let size = self.pool.with(&self.seen, |store| store.size(&oid))?;
+                self.state().nodes[index].size = Some(size);
                 size
             }
         };
         Ok(attr(ino_of(index), size, kind, self.time))
     }
 
-    fn lookup(&mut self, parent: u64, body: &[u8]) -> Reply {
+    fn lookup(&self, parent: u64, body: &[u8]) -> Reply {
         let name = body.split(|&byte| byte == 0).next().unwrap_or_default();
-        let Some(index) = self.index(parent) else {
-            return Reply::Error(ENOENT);
+        let index = match self.dir(parent) {
+            Ok(index) => index,
+            Err(errno) => return Reply::Error(errno),
         };
-        if !self.nodes[index].kind.is_dir() {
-            return Reply::Error(ENOTDIR);
-        }
         if let Err(why) = self.load(index) {
             return self.fail(why);
         }
-        let path = join(&self.nodes[index].path, name);
-        let found = self.nodes[index].children.as_ref().and_then(|children| {
-            children
-                .binary_search_by(|(child, _)| child.as_slice().cmp(name))
-                .ok()
-                .map(|at| children[at].1)
-        });
-        let Some(child) = found.and_then(|ino| self.index(ino)) else {
+        let (path, found) = {
+            let state = self.state();
+            let found = state.nodes[index].children.as_ref().and_then(|children| {
+                children
+                    .binary_search_by(|(child, _)| child.as_slice().cmp(name))
+                    .ok()
+                    .and_then(|at| state.index(children[at].1))
+            });
+            (join(&state.nodes[index].path, name), found)
+        };
+        let Some(child) = found else {
             note(&self.seen, |seen| {
                 seen.absent.insert(path);
             });
@@ -945,8 +1156,8 @@ impl Server {
         Reply::Data(out)
     }
 
-    fn getattr(&mut self, ino: u64) -> Reply {
-        let Some(index) = self.index(ino) else {
+    fn getattr(&self, ino: u64) -> Reply {
+        let Some(index) = self.state().index(ino) else {
             return Reply::Error(ENOENT);
         };
         match self.attr_of(index) {
@@ -962,16 +1173,20 @@ impl Server {
         }
     }
 
-    fn readlink(&mut self, ino: u64) -> Reply {
-        let Some(index) = self.index(ino) else {
-            return Reply::Error(ENOENT);
+    fn readlink(&self, ino: u64) -> Reply {
+        let (oid, path) = {
+            let state = self.state();
+            let Some(index) = state.index(ino) else {
+                return Reply::Error(ENOENT);
+            };
+            let node = &state.nodes[index];
+            if node.kind != Kind::Link {
+                return Reply::Error(EINVAL);
+            }
+            (node.oid.clone(), node.path.clone())
         };
-        if self.nodes[index].kind != Kind::Link {
-            return Reply::Error(EINVAL);
-        }
-        match self.fetch(index, "blob") {
+        match self.fetch(&oid, "blob") {
             Ok(target) => {
-                let path = self.nodes[index].path.clone();
                 note(&self.seen, |seen| {
                     seen.read.insert(path);
                 });
@@ -981,34 +1196,36 @@ impl Server {
         }
     }
 
-    fn open(&mut self, ino: u64, body: &[u8]) -> Reply {
-        let Some(index) = self.index(ino) else {
+    fn open(&self, ino: u64, body: &[u8]) -> Reply {
+        let mut state = self.state();
+        let Some(index) = state.index(ino) else {
             return Reply::Error(ENOENT);
         };
-        if self.nodes[index].kind.is_dir() {
+        if state.nodes[index].kind.is_dir() {
             return Reply::Error(EISDIR);
         }
         // O_WRONLY or O_RDWR: the view takes no write.
         if u32_at(body, 0).is_some_and(|flags| flags & 3 != 0) {
             return Reply::Error(EROFS);
         }
-        let path = self.nodes[index].path.clone();
-        note(&self.seen, |seen| {
-            seen.read.insert(path);
-        });
+        let path = state.nodes[index].path.clone();
         // The bytes are read at the first read: a file opened again is read from the kernel's
         // pages, and asks for none.
         let opened = Opened {
             node: index,
-            bytes: None,
+            bytes: Once::default(),
         };
-        let handle = if let Some(free) = self.files.iter().position(Option::is_none) {
-            self.files[free] = Some(opened);
+        let handle = if let Some(free) = state.files.iter().position(Option::is_none) {
+            state.files[free] = Some(opened);
             free
         } else {
-            self.files.push(Some(opened));
-            self.files.len() - 1
+            state.files.push(Some(opened));
+            state.files.len() - 1
         };
+        drop(state);
+        note(&self.seen, |seen| {
+            seen.read.insert(path);
+        });
         // fh, open_flags, a pad
         let mut out = Vec::with_capacity(16);
         out.extend(u64::try_from(handle).unwrap_or(u64::MAX).to_le_bytes());
@@ -1017,37 +1234,29 @@ impl Server {
         Reply::Data(out)
     }
 
-    /// The opened file a request's `fh` names.
-    fn file(&self, body: &[u8]) -> Option<usize> {
-        let handle = usize::try_from(u64_at(body, 0)?).ok()?;
-        self.files.get(handle)?.as_ref().map(|_| handle)
-    }
-
-    fn read(&mut self, body: &[u8]) -> Reply {
-        let (Some(handle), Some(offset), Some(size)) =
-            (self.file(body), u64_at(body, 8), u32_at(body, 16))
-        else {
+    /// A read of an opened file: its bytes are read from the store at the first read of the
+    /// handle, and reads of it while the store answers wait for that one answer.
+    fn read(&self, body: &[u8]) -> Reply {
+        let (Some(offset), Some(size)) = (u64_at(body, 8), u32_at(body, 16)) else {
             return Reply::Error(EBADF);
         };
-        let Some((node, unread)) = self.files[handle]
-            .as_ref()
-            .map(|opened| (opened.node, opened.bytes.is_none()))
-        else {
-            return Reply::Error(EBADF);
-        };
-        if unread {
-            let bytes = match self.fetch(node, "blob") {
-                Ok(bytes) => bytes,
-                Err(why) => return self.fail(why),
+        let (bytes, oid) = {
+            let state = self.state();
+            let Some(opened) = state
+                .file(body)
+                .and_then(|handle| state.files[handle].as_ref())
+            else {
+                return Reply::Error(EBADF);
             };
-            if let Some(opened) = self.files[handle].as_mut() {
-                opened.bytes = Some(bytes);
-            }
-        }
-        let bytes = self.files[handle]
-            .as_ref()
-            .and_then(|opened| opened.bytes.as_deref())
-            .unwrap_or_default();
+            (
+                Arc::clone(&opened.bytes),
+                state.nodes[opened.node].oid.clone(),
+            )
+        };
+        let bytes = match bytes.get_or_init(|| self.fetch(&oid, "blob")) {
+            Ok(bytes) => bytes,
+            Err(why) => return self.fail(why.clone()),
+        };
         let start = usize::try_from(offset).map_or(bytes.len(), |offset| offset.min(bytes.len()));
         let end = usize::try_from(size).map_or(bytes.len(), |size| {
             start.saturating_add(size).min(bytes.len())
@@ -1055,20 +1264,19 @@ impl Server {
         Reply::Data(bytes[start..end].to_vec())
     }
 
-    fn release(&mut self, body: &[u8]) -> Reply {
-        if let Some(handle) = self.file(body) {
-            self.files[handle] = None;
+    fn release(&self, body: &[u8]) -> Reply {
+        let mut state = self.state();
+        if let Some(handle) = state.file(body) {
+            state.files[handle] = None;
         }
         Reply::Data(Vec::new())
     }
 
-    fn opendir(&mut self, ino: u64) -> Reply {
-        let Some(index) = self.index(ino) else {
-            return Reply::Error(ENOENT);
+    fn opendir(&self, ino: u64) -> Reply {
+        let index = match self.dir(ino) {
+            Ok(index) => index,
+            Err(errno) => return Reply::Error(errno),
         };
-        if !self.nodes[index].kind.is_dir() {
-            return Reply::Error(ENOTDIR);
-        }
         if let Err(why) = self.load(index) {
             return self.fail(why);
         }
@@ -1081,27 +1289,26 @@ impl Server {
     /// A listing (READDIR), or with `plus` a listing whose entries carry their attributes
     /// (READDIRPLUS): the kernel then asks no lookup of them, so the read set names each entry
     /// it gave `present`, as a lookup that found it would.
-    fn list(&mut self, ino: u64, body: &[u8], plus: bool) -> Reply {
+    fn list(&self, ino: u64, body: &[u8], plus: bool) -> Reply {
         let (Some(offset), Some(size)) = (u64_at(body, 8), u32_at(body, 16)) else {
             return Reply::Error(EINVAL);
         };
-        let Some(index) = self.index(ino) else {
-            return Reply::Error(ENOENT);
+        let index = match self.dir(ino) {
+            Ok(index) => index,
+            Err(errno) => return Reply::Error(errno),
         };
-        if !self.nodes[index].kind.is_dir() {
-            return Reply::Error(ENOTDIR);
-        }
         if let Err(why) = self.load(index) {
             return self.fail(why);
         }
         if plus && let Err(why) = self.sizes(index) {
             return self.fail(why);
         }
-        let path = self.nodes[index].path.clone();
+        let state = self.state();
+        let node = &state.nodes[index];
+        let path = node.path.clone();
         note(&self.seen, |seen| {
             seen.listed.insert(path);
         });
-        let node = &self.nodes[index];
         // The dots carry no attributes (node 0): the kernel links neither.
         let dots = [
             (b".".as_slice(), ino, None),
@@ -1111,7 +1318,7 @@ impl Server {
         let entries = dots.into_iter().chain(
             children
                 .iter()
-                .map(|(name, child)| (name.as_slice(), *child, self.index(*child))),
+                .map(|(name, child)| (name.as_slice(), *child, state.index(*child))),
         );
         let skip = usize::try_from(offset).unwrap_or(usize::MAX);
         let limit = usize::try_from(size).unwrap_or(usize::MAX);
@@ -1125,9 +1332,9 @@ impl Server {
             if out.len() + whole > limit {
                 break;
             }
-            let kind = found.map_or(DT_DIR, |entry| self.nodes[entry].kind.dirent());
+            let kind = found.map_or(DT_DIR, |entry| state.nodes[entry].kind.dirent());
             if plus && let Some(at_node) = found {
-                let entry = &self.nodes[at_node];
+                let entry = &state.nodes[at_node];
                 let size = if entry.kind.is_dir() {
                     Some(0)
                 } else {
@@ -1155,6 +1362,7 @@ impl Server {
             out.extend_from_slice(name);
             out.resize(out.len() + whole - head - 24 - name.len(), 0);
         }
+        drop(state);
         note(&self.seen, |seen| seen.present.extend(given));
         Reply::Data(out)
     }
@@ -1162,23 +1370,25 @@ impl Server {
     /// Reads the size of each file of the directory at `index` that has none yet, [`BATCH`]
     /// at a time: a listing with attributes needs them all, and one request a file costs a
     /// round trip to the store each.
-    fn sizes(&mut self, index: usize) -> Result<(), String> {
-        let wanted: Vec<usize> = self.nodes[index]
-            .children
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|(_, child)| self.index(*child))
-            .filter(|&at| !self.nodes[at].kind.is_dir() && self.nodes[at].size.is_none())
-            .collect();
-        for batch in wanted.chunks(BATCH) {
-            let oids: Vec<&str> = batch
+    fn sizes(&self, index: usize) -> Result<(), String> {
+        let wanted: Vec<(usize, String)> = {
+            let state = self.state();
+            state.nodes[index]
+                .children
+                .as_deref()
+                .unwrap_or_default()
                 .iter()
-                .map(|&at| self.nodes[at].oid.as_str())
-                .collect();
-            let sizes = self.store.sizes(&oids)?;
-            for (&at, size) in batch.iter().zip(sizes) {
-                self.nodes[at].size = Some(size);
+                .filter_map(|(_, child)| state.index(*child))
+                .filter(|&at| !state.nodes[at].kind.is_dir() && state.nodes[at].size.is_none())
+                .map(|at| (at, state.nodes[at].oid.clone()))
+                .collect()
+        };
+        for batch in wanted.chunks(BATCH) {
+            let oids: Vec<&str> = batch.iter().map(|(_, oid)| oid.as_str()).collect();
+            let sizes = self.pool.with(&self.seen, |store| store.sizes(&oids))?;
+            let mut state = self.state();
+            for ((at, _), size) in batch.iter().zip(sizes) {
+                state.nodes[*at].size = Some(size);
             }
         }
         Ok(())
@@ -1187,7 +1397,7 @@ impl Server {
     /// `fuse_kstatfs` (80 bytes): no free space, one file per node read so far.
     fn statfs(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(80);
-        let files = u64::try_from(self.nodes.len()).unwrap_or(u64::MAX);
+        let files = u64::try_from(self.state().nodes.len()).unwrap_or(u64::MAX);
         // blocks, bfree, bavail, files, ffree
         for value in [0, 0, 0, files, 0_u64] {
             out.extend(value.to_le_bytes());
@@ -1246,7 +1456,8 @@ mod tests {
         ));
     }
 
-    /// G1088: INIT asks for listings with attributes and kept links, of what the kernel offers.
+    /// G1088, G1188: INIT asks for listings with attributes, kept links, reads ahead and lookups in
+    /// one directory at once, of what the kernel offers.
     #[test]
     fn init_asks_for_listings_with_attributes_only_when_the_kernel_offers_them() {
         let flags = |offered: u32| {
@@ -1256,8 +1467,8 @@ mod tests {
             };
             out[12..16].to_vec()
         };
-        let both: u32 = (1 << 13) | (1 << 23);
-        assert_eq!(flags(u32::MAX), both.to_le_bytes());
+        let all: u32 = (1 << 13) | (1 << 23) | 1 | (1 << 18);
+        assert_eq!(flags(u32::MAX), all.to_le_bytes());
         assert_eq!(flags(1 << 13), (1_u32 << 13).to_le_bytes());
         assert_eq!(flags(0), 0_u32.to_le_bytes());
     }

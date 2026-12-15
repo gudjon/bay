@@ -508,7 +508,7 @@ fn cpu_text(cpu_s: Option<f64>) -> String {
 }
 
 /// What a read set says its view saw: `ready <ms> ms; read <r> listed <l> absent <a> present <p>
-/// asked <q> fetched <f>`.
+/// asked <q> fetched <f> at once <n>`, `<n>` the most requests its store answered at once (G1188).
 fn seen(set: &Value) -> String {
     let count = |key: &str| set[key].as_array().map_or(0, Vec::len);
     let number = |key: &str| {
@@ -517,7 +517,7 @@ fn seen(set: &Value) -> String {
             .map_or_else(|| "?".to_owned(), |value| value.to_string())
     };
     format!(
-        "ready {} ms; read {} listed {} absent {} present {} asked {} fetched {}",
+        "ready {} ms; read {} listed {} absent {} present {} asked {} fetched {} at once {}",
         number("ready_ms"),
         count("read"),
         count("listed"),
@@ -525,6 +525,7 @@ fn seen(set: &Value) -> String {
         count("present"),
         number("asked"),
         number("fetched"),
+        number("at_once"),
     )
 }
 
@@ -759,7 +760,7 @@ mod tests {
             made_s: 0.3,
             read_set: Some(serde_json::json!({
                 "ready_ms": 41, "read": ["a"], "listed": ["", "b"], "absent": [], "present": ["a", "b"],
-                "asked": 30, "fetched": 3, "fault": null,
+                "asked": 30, "fetched": 3, "at_once": 2, "fault": null,
             })),
         };
         // WHEN they are compared
@@ -767,7 +768,7 @@ mod tests {
         // THEN the line says same, and counts what the view saw
         assert_eq!(
             line,
-            "same (verdict pass/pass; units 2/2, 0 differ); ran 2.0s / view 2.0s; made 0.3s, ready 41 ms; read 1 listed 2 absent 0 present 2 asked 30 fetched 3; cpu ran 1.5s / view 1.5s"
+            "same (verdict pass/pass; units 2/2, 0 differ); ran 2.0s / view 2.0s; made 0.3s, ready 41 ms; read 1 listed 2 absent 0 present 2 asked 30 fetched 3 at once 2; cpu ran 1.5s / view 1.5s"
         );
     }
 
