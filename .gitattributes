@@ -1,0 +1,3 @@
+# bay embeds files of this tree (the skill, its golden outputs) byte for byte, so a checkout holds the
+# same bytes on every platform, whatever core.autocrlf says.
+* text=auto eol=lf
