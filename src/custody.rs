@@ -469,7 +469,7 @@ fn enrolled_files(git: &Git, named: &[Key], account: &Account) -> Result<Vec<Key
         else {
             continue;
         };
-        let mut key = Key::judge(None, *class, private, account);
+        let mut key = Key::judge(None, class, private, account);
         if key.file.is_some() {
             key.principal = Some(principal.clone());
             found.push(key);
