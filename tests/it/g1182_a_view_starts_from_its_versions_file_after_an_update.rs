@@ -15,7 +15,7 @@
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -176,7 +176,7 @@ fn once(test_box: &TestBox, installed: &Path, runner: &Path, go: &Path, said: &P
 }
 
 /// Waits until the runner's Git is held (`at` is there), for at most a minute.
-fn held(at: &PathBuf, child: &mut Reaped, said: &Path) {
+fn held(at: &Path, child: &mut Reaped, said: &Path) {
     let start = Instant::now();
     while !at.exists() {
         if let Some(status) = child.0.try_wait().unwrap() {
