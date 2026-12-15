@@ -332,7 +332,10 @@ pub(super) fn land(
             one_line(words)
         ));
     }
-    match lines.filter_map(|line| line.strip_prefix(ANSWER)).last() {
+    match lines
+        .filter_map(|line| line.strip_prefix(ANSWER))
+        .next_back()
+    {
         Some(MOVED) => {
             super::track(&repo.git, &fetches, &tracked(&moves));
             Ok(None)
@@ -716,12 +719,12 @@ fn connected(origin: &Git, moves: &[Resolved]) -> Result<(), String> {
 mod tests {
     use super::{Address, Request, Resolved, Variant, quote, request, ssh_args};
 
-    fn address(host: &str, port: Option<&str>, path: &str) -> Option<Address> {
-        Some(Address {
+    fn address(host: &str, port: Option<&str>, path: &str) -> Address {
+        Address {
             host: host.to_owned(),
             port: port.map(str::to_owned),
             path: path.to_owned(),
-        })
+        }
     }
 
     #[test]
@@ -729,41 +732,47 @@ mod tests {
         for (url, expected) in [
             (
                 "ssh://box/srv/repo.git",
-                address("box", None, "/srv/repo.git"),
+                Some(address("box", None, "/srv/repo.git")),
             ),
             (
                 "ssh://git@box:2222/srv/repo.git",
-                address("git@box", Some("2222"), "/srv/repo.git"),
+                Some(address("git@box", Some("2222"), "/srv/repo.git")),
             ),
             (
                 "git+ssh://box/srv/repo.git",
-                address("box", None, "/srv/repo.git"),
+                Some(address("box", None, "/srv/repo.git")),
             ),
             (
                 "ssh+git://box/srv/repo.git",
-                address("box", None, "/srv/repo.git"),
+                Some(address("box", None, "/srv/repo.git")),
             ),
-            ("ssh://box/~/repo.git", address("box", None, "~/repo.git")),
+            (
+                "ssh://box/~/repo.git",
+                Some(address("box", None, "~/repo.git")),
+            ),
             (
                 "ssh://[::1]:22/srv/repo.git",
-                address("::1", Some("22"), "/srv/repo.git"),
+                Some(address("::1", Some("22"), "/srv/repo.git")),
             ),
             (
                 "ssh://user@[fe80::1]/r",
-                address("user@fe80::1", None, "/r"),
+                Some(address("user@fe80::1", None, "/r")),
             ),
-            ("box:repo.git", address("box", None, "repo.git")),
+            ("box:repo.git", Some(address("box", None, "repo.git"))),
             (
                 "git@box:team/repo.git",
-                address("git@box", None, "team/repo.git"),
+                Some(address("git@box", None, "team/repo.git")),
             ),
-            ("box:/srv/repo.git", address("box", None, "/srv/repo.git")),
-            ("box:~/repo.git", address("box", None, "~/repo.git")),
+            (
+                "box:/srv/repo.git",
+                Some(address("box", None, "/srv/repo.git")),
+            ),
+            ("box:~/repo.git", Some(address("box", None, "~/repo.git"))),
             (
                 "[box:2222]:repo.git",
-                address("box", Some("2222"), "repo.git"),
+                Some(address("box", Some("2222"), "repo.git")),
             ),
-            ("[::1]:repo.git", address("::1", None, "repo.git")),
+            ("[::1]:repo.git", Some(address("::1", None, "repo.git"))),
             ("/srv/repo.git", None),
             ("./a:b", None),
             ("file:///srv/repo.git", None),

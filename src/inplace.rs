@@ -126,8 +126,10 @@ fn words<'a>(args: &[&'a str]) -> Option<Words<'a>> {
 /// (`None` is no ref).
 type Update = (String, Option<String>, Option<String>);
 
-/// One ref a landing moves, its new value read in the pushing store.
+/// One ref a landing moves, its new value read in the pushing store. `Option<Option<_>>` is Git's
+/// lease: none, the ref absent, or the ref at a value.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::option_option)]
 struct Resolved {
     name: String,
     /// The new value; `None` deletes the ref.
