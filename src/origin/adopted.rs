@@ -28,11 +28,19 @@
 //! G1099: in `mirror` mode the sweep also reads the hosted trunk:
 //! a value there that only another writer put goes to the trunk's intake ([`super::intake`]). As a sweep in `through` mode does, the origin takes the
 //! hosted value as the hosted remote holds it: its hook judged no write that never reached it.
+//!
+//! G1192: in `trunk` mode the hosted remote keeps none of bay's records, so the sweep judges a
+//! write there against the origin's value, not against the one the tail last saw there
+//! ([`found_kept`]): the origin takes a create or a fast-forward of its own value, keeps any other
+//! value apart, and the tail state takes each, so the tail deletes it there. A write the origin
+//! holds already, the tail state takes as it is; a delete there it only notes. In every mode the
+//! sweep notes each other writer it found in [`super::trunk`]'s record, by the runner or
+//! namespace the name gives, as `trunk` mode waits until none is seen.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
-use super::{Replaced, Tailed, fetch_by_id, listing, rejected, tailed, take_hosted};
+use super::{Kept, Replaced, Tailed, fetch_by_id, listing, rejected, tailed, take_hosted, trunk};
 use crate::compact;
 use crate::git::Git;
 use crate::names;
@@ -62,6 +70,15 @@ enum Found {
     /// G1116: a name its shard records at the target the hosted remote lists: the tail deletes it
     /// there.
     Compacted,
+    /// G1192: in `trunk` mode, a value there the origin holds too: the tail deletes it there.
+    Held,
+    /// G1192: in `trunk` mode, a delete there: the tail state takes it.
+    Gone,
+}
+
+/// Whether `name` is a claim ([`CLAIMS`]).
+fn claim(name: &str) -> bool {
+    CLAIMS.iter().any(|claim| name.starts_with(claim))
 }
 
 /// What the sweep makes of `name`, which the origin holds at `origin`, the tail last saw the
@@ -78,7 +95,28 @@ fn found(
     }
     Some(match (seen, hosted) {
         (None, _) => Found::Created,
-        (Some(_), Some(_)) if !CLAIMS.iter().any(|claim| name.starts_with(claim)) => Found::Moved,
+        (Some(_), Some(_)) if !claim(name) => Found::Moved,
+        _ => Found::Stray,
+    })
+}
+
+/// G1192: [`found`] of an origin in `trunk` mode, whose hosted remote keeps none of bay's records:
+/// a hosted value that is not the one the tail last saw there (`seen`) is judged against the
+/// origin's value (`origin`).
+fn found_kept(
+    name: &str,
+    origin: Option<&String>,
+    seen: Option<&String>,
+    hosted: Option<&String>,
+) -> Option<Found> {
+    if hosted == seen {
+        return None;
+    }
+    Some(match (origin, hosted) {
+        (_, None) => Found::Gone,
+        (origin, hosted) if origin == hosted => Found::Held,
+        (None, Some(_)) => Found::Created,
+        (Some(_), Some(_)) if !claim(name) => Found::Moved,
         _ => Found::Stray,
     })
 }
@@ -106,8 +144,8 @@ fn lags(replaced: &Replaced, name: &str, hosted: Option<&String>) -> bool {
 /// write is kept apart, and `state` takes its hosted value, so the tail sends the origin's value
 /// over it. G1116: a ref whose hosted value `replaced` keeps it leaves, and a compacted name
 /// listed again at the target its shard records `state` takes, so the tail deletes it there.
-/// G1099: with `trunk`, the trunk of an origin in `mirror` mode, it returns the hosted trunk's
-/// value.
+/// G1099: with `kept.trunk`, the trunk of an origin in `mirror` or `trunk` mode, it returns the
+/// hosted trunk's value. G1192: without `kept.records` it judges each write by [`found_kept`].
 ///
 /// # Errors
 ///
@@ -116,14 +154,14 @@ fn lags(replaced: &Replaced, name: &str, hosted: Option<&String>) -> bool {
 pub(super) fn sweep(
     git: &Git,
     url: &str,
-    trunk: Option<&str>,
+    kept: Kept,
     replaced: &Replaced,
     origin: &mut BTreeMap<String, String>,
     state: &mut BTreeMap<String, String>,
     tailed_now: &mut Tailed,
 ) -> Result<Option<String>, String> {
     let listed = listing(git, url, false)?;
-    let hosted_trunk = trunk.and_then(|trunk| listed.get(trunk).cloned());
+    let hosted_trunk = kept.trunk.and_then(|trunk| listed.get(trunk).cloned());
     let hosted: BTreeMap<String, String> = listed
         .into_iter()
         .filter(|(name, _)| tailed(name))
@@ -135,8 +173,9 @@ pub(super) fn sweep(
         .cloned()
         .collect();
     let mut seen_now = Vec::new();
+    let judge = if kept.records { found } else { found_kept };
     for name in names {
-        let Some(found) = found(
+        let Some(found) = judge(
             &name,
             origin.get(&name),
             state.get(&name),
@@ -162,15 +201,27 @@ pub(super) fn sweep(
     };
     let mut taking = Vec::new();
     let mut strays = Vec::new();
+    // G1192: each write another writer made there, for `trunk` mode's record.
+    let writers: BTreeSet<String> = seen_now
+        .iter()
+        .map(|(name, _)| trunk::wrote(name))
+        .collect();
     for (name, found) in seen_now {
-        match relisted(found, recorded.get(&name), hosted.get(&name)) {
+        let found = relisted(found, recorded.get(&name), hosted.get(&name));
+        match found {
             Found::Stray => strays.push(name),
             Found::Created | Found::Moved => taking.push(name),
-            Found::Compacted => {
+            Found::Compacted | Found::Held => {
+                tailed_now.compacted += usize::from(found == Found::Compacted);
                 state.insert(name.clone(), hosted[&name].clone());
-                tailed_now.compacted += 1;
+            }
+            Found::Gone => {
+                state.remove(&name);
             }
         }
+    }
+    if let Err(why) = trunk::note(git.dir(), writers) {
+        crate::stderr_line!("bay origin: {why}");
     }
     if !taking.is_empty() {
         let ids: BTreeSet<&str> = taking
@@ -186,8 +237,9 @@ pub(super) fn sweep(
 }
 
 /// Takes into the origin each of `taking` that is a create or a fast-forward to its value in
-/// `hosted`, by compare-and-swap on the value `state` holds, which the origin holds too; returns
-/// the rest, which are strays. A ref a write on the origin moved first is left to the next pass.
+/// `hosted`, by compare-and-swap on the value the origin holds, which `state` holds too unless
+/// the origin is in `trunk` mode; returns the rest, which are strays. A ref a write on the origin
+/// moved first is left to the next pass.
 fn take(
     git: &Git,
     hosted: &BTreeMap<String, String>,
@@ -201,7 +253,7 @@ fn take(
     let mut strays = Vec::new();
     for name in taking {
         let new = &hosted[&name];
-        match state.get(&name) {
+        match origin.get(&name) {
             None => {
                 let _ = writeln!(input, "create {name} {new}");
             }
@@ -241,7 +293,7 @@ fn take(
 mod tests {
     use std::time::Instant;
 
-    use super::{Found, Replaced, found, lags, relisted};
+    use super::{Found, Replaced, found, found_kept, lags, relisted};
 
     #[test]
     fn a_write_only_the_hosted_remote_holds_is_taken_when_it_loses_nothing() {
@@ -266,6 +318,39 @@ mod tests {
         );
         // A create of a claim the origin does not hold is taken.
         assert_eq!(found(place, None, None, b.as_ref()), Some(Found::Created));
+    }
+
+    #[test]
+    fn in_trunk_mode_a_write_there_is_judged_against_the_origins_value() {
+        let (a, b) = (Some("a".to_owned()), Some("b".to_owned()));
+        let (chain, place) = ("refs/bay/changes/x", "refs/bay/queue/7");
+        // What the tail last saw there is no news.
+        assert_eq!(found_kept(chain, a.as_ref(), None, None), None);
+        assert_eq!(found_kept(chain, a.as_ref(), b.as_ref(), b.as_ref()), None);
+        // A value the origin holds too: the tail state takes it, and the tail deletes it there.
+        assert_eq!(
+            found_kept(chain, a.as_ref(), None, a.as_ref()),
+            Some(Found::Held)
+        );
+        // A create, or a move from a value the tail never saw there: taken when the origin loses
+        // nothing.
+        assert_eq!(
+            found_kept(chain, None, None, b.as_ref()),
+            Some(Found::Created)
+        );
+        assert_eq!(
+            found_kept(chain, a.as_ref(), None, b.as_ref()),
+            Some(Found::Moved)
+        );
+        // A claim at another value is a stray; a delete there only leaves the tail state.
+        assert_eq!(
+            found_kept(place, a.as_ref(), None, b.as_ref()),
+            Some(Found::Stray)
+        );
+        assert_eq!(
+            found_kept(chain, a.as_ref(), a.as_ref(), None),
+            Some(Found::Gone)
+        );
     }
 
     #[test]

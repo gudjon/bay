@@ -1091,7 +1091,7 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
     // state; one that followed tails from what the hosted remote holds now.
     if before.is_some() || upstream.mode != upstream.configured {
         super::enter_tail(&git, path, &url)?;
-        if upstream.configured == Mode::Mirror {
+        if upstream.configured.mirrors() {
             super::enter_mirror(&git, path, &url, &trunk)?;
             // The trunk the old holder last said it sent: the tail reads a hosted trunk past it as
             // one another writer moved, and takes it in as G1099 does, or leaves it a STRAY. A
@@ -1104,6 +1104,10 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
                 tailed.insert(trunk.clone(), sent);
                 super::write_state(&state, &tailed)?;
             }
+        }
+        // G1192: the old holder waited out the quiet time when the hosted remote says `trunk`.
+        if upstream.configured == Mode::Trunk {
+            detail["trunk"] = json!(super::trunk::resume(&git, path, &url));
         }
     }
     write_file(path, TAKEN_FILE, &format!("{}\n", taking.number))?;

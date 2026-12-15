@@ -167,6 +167,8 @@ pub(super) fn apply(git: &Git, dir: &Path, url: &str) -> Result<Relayed, String>
         ..Relayed::default()
     };
     let mut malformed = Vec::new();
+    // G1192: each machine that wrote a request there, for `trunk` mode's record.
+    let mut machines = Vec::new();
     for (name, value) in &requests {
         let answer = answer_name(name);
         let message = match crate::relay::request_of(&answer) {
@@ -185,11 +187,15 @@ pub(super) fn apply(git: &Git, dir: &Path, url: &str) -> Result<Relayed, String>
             relayed.replayed += 1;
             continue;
         }
+        machines.extend(machine_of(name).map(super::trunk::relayed));
         match apply_one(git, dir, &answer, value, &message, machine_of(name)) {
             Ok(true) => relayed.taken += 1,
             Ok(false) => relayed.refused += 1,
             Err(why) => crate::stderr_line!("bay origin: the relay did not apply {name}: {why}"),
         }
+    }
+    if let Err(why) = super::trunk::note(dir, machines) {
+        crate::stderr_line!("bay origin: {why}");
     }
     // A name that is no request, or a request that is no commit, can be given no answer.
     if !malformed.is_empty() {
@@ -528,7 +534,9 @@ fn ready(
         .writes
         .iter()
         .map(|write| write.name.as_str())
-        .filter(|name| tailed(name) || (mode == Mode::Mirror && *name == trunk))
+        // G1192: in `trunk` mode the hosted remote keeps none of bay's records, so only the trunk
+        // waits for the tail.
+        .filter(|name| (mode != Mode::Trunk && tailed(name)) || (mode.mirrors() && *name == trunk))
         .collect();
     if sent.is_empty() {
         return Ok(true);

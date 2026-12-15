@@ -85,13 +85,19 @@ pub const REGISTRY: &str = "refs/bay/registry";
 /// tail or sweep of bay's refs moves it, and a peer reads it from the hosted remote.
 pub const ORIGIN_TAILS: &str = "refs/bay-origin/tails";
 /// The names a bay origin keeps about itself: on its hosted remote ([`ORIGIN_TAILS`],
-/// [`RELAY_SERVED`]) and in its own store ([`ORIGIN_STRAY`]). Only the origin writes them.
+/// [`RELAY_SERVED`], [`ORIGIN_TRUNK`]) and in its own store ([`ORIGIN_STRAY`]). Only the origin
+/// writes them.
 pub const ORIGIN_MARKS: &str = "refs/bay-origin/";
 /// G1073 (BACKLOG 505): `refs/bay-origin/relay` on a hosted remote: its bay origin applies the
 /// relay requests ([`RELAY`]) of a machine that cannot reach it (`crate::relay`). Every serve
 /// writes it, in any mode, while `bay.relay` is not `false`, so the machines write through the
 /// relay before the origin tails.
 pub const RELAY_SERVED: &str = "refs/bay-origin/relay";
+/// G1192: `refs/bay-origin/trunk` on a hosted remote: its bay origin works in `trunk` mode, so
+/// the hosted remote holds none of bay's refs and notes; they are at the origin
+/// (`crate::origin::trunk`). The origin writes it before its tail deletes the first of them, and
+/// removes it when it leaves the mode.
+pub const ORIGIN_TRUNK: &str = "refs/bay-origin/trunk";
 /// G1073 (BACKLOG 505 R2): `refs/bay-origin/stray/<oid>` in a bay origin: a value another writer
 /// wrote over a bay ref on the hosted remote, which the origin did not take, kept for a person to
 /// read. It is never sent to the hosted remote.

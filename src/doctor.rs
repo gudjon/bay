@@ -958,6 +958,22 @@ fn arrives_with_main(git: &Git, config: &Config, missing: &[&str]) -> bool {
     missing.iter().all(|event| !on_main.contains(event))
 }
 
+/// G1192: the `trunk_only` field of the origin row `row`, when the origin's config says `trunk` or
+/// it works in it ([`crate::origin::trunk`]). A machine that wrote bay's records on the hosted
+/// remote in the quiet time keeps the origin mirroring: the row is degraded and names it.
+fn trunk_only(git: &Git, dir: &Path, upstream: &crate::origin::Upstream, row: &mut Value) {
+    let Some(trunk) = crate::origin::trunk::doctor(git, dir, upstream) else {
+        return;
+    };
+    if trunk.named && row["state"] == "green" {
+        row["state"] = json!("degraded");
+        row["recovery"] = json!(
+            "give each machine trunk_only.writers names a route to the origin (bay doctor there), or set bay.upstreamMode to mirror; the origin keeps only the trunk on the hosted remote once it sees no writer there for trunk_only.quiet_s"
+        );
+    }
+    row["trunk_only"] = trunk.row;
+}
+
 /// 0.7.0: an origin's hosted remote, the mode it works in and the mode its config names, and
 /// whether its hook sends what it takes. A host with no upstream gets no row.
 fn origin_row(git: &Git, dir: &Path, report: &mut Report) -> Result<(), String> {
@@ -996,7 +1012,7 @@ fn origin_row(git: &Git, dir: &Path, report: &mut Report) -> Result<(), String> 
         row["peer"] = peer.row;
     }
     // G1003: an origin that mirrors is the only copy of its trunk until the tail sends it.
-    if !follows && upstream.mode == crate::origin::Mode::Mirror {
+    if !follows && upstream.mode.mirrors() {
         let (trunk, lagging) = crate::origin::trunk_lag(git, dir);
         row["trunk"] = trunk;
         match lagging {
@@ -1016,6 +1032,9 @@ fn origin_row(git: &Git, dir: &Path, report: &mut Report) -> Result<(), String> 
                 });
             }
         }
+    }
+    if !follows {
+        trunk_only(git, dir, &upstream, &mut row);
     }
     // G1073 (BACKLOG 505 R2): a value another writer put over a bay ref on the hosted remote,
     // which the origin keeps, waits for a person.

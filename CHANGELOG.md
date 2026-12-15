@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.133
+
+- `git config bay.upstreamMode trunk` on an origin keeps only the trunk and the releases on its hosted remote.
+- The origin keeps bay's refs and notes; its tail deletes each one the hosted remote holds.
+- The origin takes a write an older client puts there, or keeps it apart, before the delete.
+- The origin mirrors until no machine wrote bay's records there for seven days.
+- `git config bay.trunkQuietS <seconds>` sets that time; `0` switches at the next pass.
+- `bay doctor` on the origin names each such machine, under `trunk_only.writers` in the origin row.
+- The hosted remote holds `refs/bay-origin/trunk` while the origin keeps the records.
+- Another mode in the config makes the origin mirror again from its next pass.
+
 ## 0.7.132
 
 - A view answers reads at once: a thread a core, two to eight, each with its own `git cat-file`.
