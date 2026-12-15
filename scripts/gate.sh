@@ -124,10 +124,13 @@ else
         pin=$(echo "$cpus" | cut -s -d' ' -f"$half")
         half=$((half + 1))
         echo "gate: $name${pin:+ on CPUs $pin}$(loadavg)" >&2
+        # G1189: each test's line names its time (libtest's --report-time, which a stable
+        # toolchain's harness takes under RUSTC_BOOTSTRAP=1, set on this run alone), so the
+        # slowest tests can be named below. The test box clears it from every command it runs.
         (
             export BAY_TEST_FORMATS="$format"
             for binary in $binaries; do
-                ${pin:+taskset -c "$pin"} "$binary" -q || exit 1
+                ${pin:+taskset -c "$pin"} env RUSTC_BOOTSTRAP=1 "$binary" -Z unstable-options --report-time || exit 1
             done
             cargo test -q --doc
         ) >"$logs/$name.log" 2>&1 &
@@ -137,10 +140,14 @@ else
     for entry in $pids; do
         wait "${entry%%:*}" || failed="$failed ${entry#*:}"
     done
+    # The log keeps each passing test's line; the gate prints the rest (failures, summaries)
+    # and the 20 slowest tests of each format, for the next cut of the suite to start from.
     for format in $formats; do
         name="test-$(echo "$format" | tr / -)"
-        echo "gate: $name output" >&2
-        cat "$logs/$name.log" >&2
+        echo "gate: $name output (each test's line: $logs/$name.log)" >&2
+        grep -v '^test .* \.\.\. ok' "$logs/$name.log" >&2 || true
+        echo "gate: $name slowest tests" >&2
+        sed -n 's/^test \(.*\) \.\.\. ok <\([0-9.]*\)s>$/\2s \1/p' "$logs/$name.log" | sort -rn | head -20 >&2
     done
     test -z "$failed" || { echo "gate: failed:$failed" >&2; exit 1; }
     for format in $formats; do
