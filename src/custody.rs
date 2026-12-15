@@ -14,6 +14,11 @@
 //!
 //! The row reads paths, modes, ownership and public halves only. It never opens a private key
 //! or a token.
+//!
+//! G1190: a key no setting names still counts. Each private key file in this account's ssh
+//! directory (`$HOME/.ssh`) whose public half (`<file>.pub`) this repository's registry enrols
+//! in a class other than agent is judged as a configured key is, so unsetting a setting does not
+//! turn the row green while the file stays readable.
 
 use std::path::Path;
 #[cfg(unix)]
@@ -59,16 +64,28 @@ pub fn row(git: &Git, sessions: Option<&Path>) -> Custody {
             exposed: false,
         };
     };
-    let keys: Vec<Key> = SETTINGS
+    let mut keys: Vec<Key> = SETTINGS
         .iter()
         .filter_map(|(setting, class)| {
             let path = git
                 .run(&["config", "--type=path", "--get", setting])
                 .ok()
                 .filter(|value| !value.is_empty())?;
-            Some(Key::judge(setting, class, PathBuf::from(path), &account))
+            Some(Key::judge(
+                Some(setting),
+                class,
+                PathBuf::from(path),
+                &account,
+            ))
         })
         .collect();
+    let unread = match enrolled_files(git, &keys, &account) {
+        Ok(found) => {
+            keys.extend(found);
+            None
+        }
+        Err(why) => Some(why),
+    };
     let candidates = keys.iter().any(Key::exposable);
     let records = sessions.map_or(0, |dir| account.session_records(dir));
     // Asked only when a file could be exposed: it is the one probe this row runs.
@@ -109,6 +126,9 @@ pub fn row(git: &Git, sessions: Option<&Path>) -> Custody {
             "{} actors run sessions under this one OS account, which can read the agent keys: bay cannot prove which actor signed; give each actor its own OS account, or a hardware agent key",
             actors.len()
         ));
+    }
+    if let Some(why) = unread {
+        row["registry_unread"] = json!(why);
     }
     if exposed {
         row["note"] = json!(format!(
@@ -161,7 +181,7 @@ pub fn actor_proof(git: &Git, sessions: Option<&Path>) -> ActorProof {
         .run(&["config", "--type=path", "--get", "bay.agentKey"])
         .ok()
         .filter(|value| !value.is_empty())
-        .map(|path| Key::judge("bay.agentKey", "agent", PathBuf::from(path), &account));
+        .map(|path| Key::judge(Some("bay.agentKey"), "agent", PathBuf::from(path), &account));
     let actors = sessions.map(|dir| account.actors(dir)).unwrap_or_default();
     ActorProof {
         proof: proof_of(agent.as_ref(), actors.len()),
@@ -299,8 +319,11 @@ impl Account {
 /// One configured key, judged by its path's metadata.
 #[cfg(unix)]
 struct Key {
-    setting: &'static str,
+    /// The setting that names the key; `None` for one found by its enrolment (G1190).
+    setting: Option<&'static str>,
     class: &'static str,
+    /// The principal the registry enrols the key for, when it was found by its enrolment.
+    principal: Option<String>,
     path: PathBuf,
     /// `(mode, owner uid, readable)` when the file is there.
     file: Option<(u32, u32, bool)>,
@@ -311,7 +334,12 @@ struct Key {
 
 #[cfg(unix)]
 impl Key {
-    fn judge(setting: &'static str, class: &'static str, path: PathBuf, account: &Account) -> Self {
+    fn judge(
+        setting: Option<&'static str>,
+        class: &'static str,
+        path: PathBuf,
+        account: &Account,
+    ) -> Self {
         use std::os::unix::fs::MetadataExt;
         let file = std::fs::metadata(&path)
             .ok()
@@ -326,6 +354,7 @@ impl Key {
         Self {
             setting,
             class,
+            principal: None,
             path,
             file,
             hardware,
@@ -355,8 +384,110 @@ impl Key {
         if self.class == "agent" {
             value["note"] = json!("an agent key belongs to the session account");
         }
+        if let Some(principal) = &self.principal {
+            value["principal"] = json!(principal);
+            value["note"] = json!(
+                "no setting names this file; its public half is enrolled in this repository's registry"
+            );
+        }
         value
     }
+}
+
+/// G1190 (a reading on a box, 2026-12-15: with `bay.registryKey` unset the row read green, keys
+/// `[]`, while the file it had named stayed readable and enrolled as a registry key): the
+/// private key files in this account's ssh directory whose public half this repository's
+/// registry enrols in a class other than agent, each judged as a configured key and named by its
+/// class and principal. A file a setting already names (`named`) is not listed twice. Only the
+/// public halves are read. Outside a repository, or with no registry, there are none.
+///
+/// # Errors
+///
+/// The registry cannot be read.
+#[cfg(unix)]
+fn enrolled_files(git: &Git, named: &[Key], account: &Account) -> Result<Vec<Key>, String> {
+    use crate::registry::{KeyClass, Registry};
+    if git.run(&["rev-parse", "--git-dir"]).is_err() {
+        return Ok(Vec::new());
+    }
+    let Some(registry) = Registry::current(git)? else {
+        return Ok(Vec::new());
+    };
+    // (class, principal, key type, key blob) of each enrolled key a session must not hold.
+    let mut enrolled: Vec<(&'static str, String, String, String)> = Vec::new();
+    for class in KeyClass::ALL
+        .into_iter()
+        .filter(|&class| class != KeyClass::Agent)
+    {
+        for line in registry.text(class).lines().map(str::trim) {
+            if line.starts_with('#') {
+                continue;
+            }
+            let words: Vec<&str> = line.split_whitespace().collect();
+            if let [principal, kind, blob, ..] = words.as_slice() {
+                enrolled.push((
+                    class.file(),
+                    (*principal).to_owned(),
+                    (*kind).to_owned(),
+                    (*blob).to_owned(),
+                ));
+            }
+        }
+    }
+    let Some(dir) = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".ssh")) else {
+        return Ok(Vec::new());
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Ok(Vec::new());
+    };
+    let same = |a: &Path, b: &Path| {
+        a == b
+            || std::fs::canonicalize(a)
+                .is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
+    };
+    let mut publics: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "pub"))
+        .collect();
+    publics.sort();
+    let mut found = Vec::new();
+    for public in publics {
+        let private = public.with_extension("");
+        if named.iter().any(|key| same(&key.path, &private)) {
+            continue;
+        }
+        let Some((kind, blob)) = public_words(&public) else {
+            continue;
+        };
+        let Some((class, principal, _, _)) =
+            enrolled
+                .iter()
+                .find(|(_, _, enrolled_kind, enrolled_blob)| {
+                    *enrolled_kind == kind && *enrolled_blob == blob
+                })
+        else {
+            continue;
+        };
+        let mut key = Key::judge(None, *class, private, account);
+        if key.file.is_some() {
+            key.principal = Some(principal.clone());
+            found.push(key);
+        }
+    }
+    Ok(found)
+}
+
+/// The key type and key blob of the public half at `public`: the first two words of its first
+/// line, read from at most its first 16 KiB.
+#[cfg(unix)]
+fn public_words(public: &Path) -> Option<(String, String)> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(public).ok()?;
+    let mut text = String::new();
+    file.take(16 * 1024).read_to_string(&mut text).ok()?;
+    let mut words = text.lines().next()?.split_whitespace();
+    Some((words.next()?.to_owned(), words.next()?.to_owned()))
 }
 
 /// Whether the key's public half (`<path>.pub`) names a hardware key type (`sk-…`). Only the

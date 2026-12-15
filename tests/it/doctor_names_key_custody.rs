@@ -208,6 +208,42 @@ fn a_hardware_key_an_agent_key_or_no_key_is_green() {
     assert_eq!(listed["hardware"], true, "{custody}");
 }
 
+/// G1190 (a reading on a box, 2026-12-15: with `bay.registryKey` unset the row read green while
+/// the file it had named stayed readable): a private key file in `~/.ssh` whose public half the
+/// registry enrols is judged though no setting names it, and is red where agent sessions run; one
+/// the registry does not enrol is not listed. Guard to mutate, in `src/custody.rs`:
+/// `enrolled_files` answering none.
+#[test]
+fn an_enrolled_key_that_no_setting_names_is_still_red() {
+    let test_box = TestBox::new();
+    let repo = test_box.repo_any("repo");
+    let keys = test_box.keys();
+    test_box.enroll(&repo, &keys);
+    let ssh = test_box.home.join(".ssh");
+    std::fs::create_dir_all(&ssh).unwrap();
+    for (name, key) in [("bay-registry", &keys.registry), ("other", &keys.rogue)] {
+        std::fs::copy(key.with_extension("pub"), ssh.join(format!("{name}.pub"))).unwrap();
+        let private = ssh.join(name);
+        std::fs::write(&private, SECRET).unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    session_record(&repo);
+
+    let (code, result) = result_json(test_box.bay(&repo).arg("doctor"));
+    assert_eq!(code, 10, "{result}");
+    let custody = row(&result, "key-custody");
+    assert_eq!(custody["state"], "red", "{custody}");
+    let listed = custody["keys"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{custody}");
+    assert!(listed[0]["setting"].is_null(), "{custody}");
+    assert_eq!(listed[0]["class"], "registry", "{custody}");
+    assert_eq!(listed[0]["principal"], support::REGISTRAR, "{custody}");
+    let private = ssh.join("bay-registry");
+    assert_eq!(listed[0]["path"], private.to_str().unwrap(), "{custody}");
+    assert_eq!(listed[0]["readable"], true, "{custody}");
+    assert!(!result.to_string().contains(SECRET), "{result}");
+}
+
 /// G243: two actors run sessions under this account, which can read the agent key: bay cannot
 /// prove which actor signed, and says so. Advisory: the box is not refused. One actor, a hardware
 /// agent key, or no agent key at all leaves the row green.

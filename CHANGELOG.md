@@ -14,6 +14,8 @@
 - Another runner's pass deletes it, once an hour at most.
 - The host refuses a delete of a younger presence.
 - A runner that comes back writes its presence again.
+- `bay doctor` judges a private key in `~/.ssh` that the registry enrols, even when no setting names it.
+- Unsetting `bay.registryKey` no longer turns `key-custody` green while the key file stays readable.
 
 ## 0.7.132
 
