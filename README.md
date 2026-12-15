@@ -460,20 +460,27 @@ For agents, each docs page is also at its own `.md` address, and the index is at
 ## Windows
 
 bay runs natively on Windows, without WSL, from 0.7.131. It needs [Git for Windows](https://gitforwindows.org).
-There is a build for 64-bit Intel and AMD, and no install script yet:
+No release carries a Windows build yet, so build bay from source, in Git Bash:
 
-1. From the [newest release](https://github.com/gudjon/bay/releases/latest), download
-   `bay-x86_64-pc-windows-msvc.zip`, `SHA256SUMS` and `SHA256SUMS.sig`.
-2. [Verify them](SECURITY.md#verify-a-release-yourself) in Git Bash. `bay.exe` carries no Windows code
-   signature, so Windows may warn about it.
-3. In PowerShell, in the same folder, unpack the archive and let bay install itself:
+1. Install Rust with [rustup](https://rustup.rs), and the C++ build tools it asks for.
+2. Put `~/.local/bin` on your `PATH`. `bay install` refuses until it is there:
 
-   ```powershell
-   Expand-Archive bay-x86_64-pc-windows-msvc.zip -DestinationPath bay
-   .\bay\bay.exe install
+   ```sh
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+   export PATH="$HOME/.local/bin:$PATH"
    ```
 
-4. bay is now at `%USERPROFILE%\.local\bin\bay.exe`. Add that folder to your `PATH`.
+3. Build bay and let it install itself:
+
+   ```sh
+   git clone https://github.com/gudjon/bay.git
+   cd bay
+   cargo build --release
+   ./target/release/bay.exe install
+   ```
+
+bay is now at `~/.local/bin/bay.exe`. To run it from PowerShell too, add `%USERPROFILE%\.local\bin` to your
+user `PATH`.
 
 Windows has no check sandbox yet, so a check runs only after `git config --global bay.runnerSandbox none`.
 A check can then read what your account can read, and use the network.
@@ -488,6 +495,8 @@ still missing:
 - **Views for checks.** `bay.viewRun` and `bay.viewShadow` serve their view over FUSE, on Linux only.
 - **A runner service.** `bay runner install` writes a launchd agent or a systemd user unit. Windows needs its own;
   until then, keep `bay runner run` going in a terminal.
+- **A Windows build in each release.** `scripts/release.sh` packs `bay-x86_64-pc-windows-msvc.zip` with
+  `cargo-xwin`; no release carries one yet.
 - **An installer.** `install.sh` installs the macOS and Linux builds only.
 - **Tests on Windows.** The gate compiles bay for Windows, but it does not run the tests there. The unit tests
   run on Windows; the integration tests are Unix-only.
