@@ -12,6 +12,7 @@ pub mod approve;
 pub mod assets;
 pub mod awaiting;
 pub mod bisect;
+pub mod cache;
 pub mod canonical;
 pub mod change;
 pub mod check;

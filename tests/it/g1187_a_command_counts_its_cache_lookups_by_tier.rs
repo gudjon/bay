@@ -1,0 +1,160 @@
+//! G1187 (BACKLOG 447: cache tiers, each with more than 99 % hits; three tiers were not
+//! counted). A command's line in `bay/spent` counts its cache lookups by tier (`cache`,
+//! `{"<tier>": [hits, misses]}`): here the objects tier, a read by name in a blob-less store,
+//! which misses when bay fetches the object it names and hits when the store holds it. `bay
+//! doctor`'s `caches` row sums the store's lines of the last day by tier, with the LAN origin's
+//! calls read from `network_by_tier`, and is `advisory` for a tier under 99 % of at least 100
+//! lookups.
+//!
+//! Guards to mutate: drop the miss count in `with_absent` (`src/git.rs`), and the first test
+//! fails; drop its hit count, and it fails as well. Drop the `caches` row from `src/doctor.rs`,
+//! or make `lines_since` (`src/spent.rs`) read older days, and the second test fails.
+
+use crate::g104b_metadata_reads_never_fetch_lazily::{cache_and_view, move_trunk};
+use crate::g738_a_command_records_where_its_time_went::lines;
+use crate::support;
+
+use std::io::Write as _;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use support::{TestBox, result_json};
+
+/// The hits and misses of `tier` summed over `lines`.
+fn counted(lines: &[Value], tier: &str) -> (u64, u64) {
+    lines.iter().fold((0, 0), |(hits, misses), line| {
+        let pair = &line["cache"][tier];
+        (
+            hits + pair[0].as_u64().unwrap_or(0),
+            misses + pair[1].as_u64().unwrap_or(0),
+        )
+    })
+}
+
+/// The lines `common` holds past the first `before`, once `done` holds for them or 20 s pass:
+/// a status leaves its sweep to a child process, which writes its own line when it ends.
+fn lines_until(common: &Path, before: usize, done: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let new: Vec<Value> = lines(common).into_iter().skip(before).collect();
+        if done(&new) || Instant::now() > deadline {
+            return new;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_read_by_name_counts_a_miss_when_it_fetches_and_a_hit_when_the_store_holds_it() {
+    // GIVEN a blob-less store whose trunk moved bay's config
+    let (test_box, _remote, seed, cache, view) = cache_and_view();
+    let common = cache.join(".git");
+    move_trunk(&test_box, &seed, ".bay/config.toml", "moved");
+    let before = lines(&common).len();
+
+    // WHEN a status in a view reads it by name
+    test_box.bay_ok(&view, &["status"]);
+
+    // THEN a line counts a miss of the objects tier: the blob bay fetched by id
+    let new = lines_until(&common, before, |new| counted(new, "objects").1 >= 1);
+    assert!(counted(&new, "objects").1 >= 1, "{new:#?}");
+    assert!(new.iter().all(|line| line["cache"].is_object()), "{new:#?}");
+
+    // AND a status with nothing moved reads it from the store: a hit
+    let before = lines(&common).len();
+    test_box.bay_ok(&view, &["status"]);
+    let new = lines_until(&common, before, |new| counted(new, "objects").0 >= 1);
+    assert!(counted(&new, "objects").0 >= 1, "{new:#?}");
+}
+
+/// `bay doctor`'s `caches` row in `repo`.
+fn caches(test_box: &TestBox, repo: &Path) -> Value {
+    let (_, doctor) = result_json(test_box.bay(repo).arg("doctor"));
+    doctor["detail"]["rows"]
+        .as_array()
+        .expect("doctor rows")
+        .iter()
+        .find(|row| row["name"] == "caches")
+        .cloned()
+        .unwrap_or_else(|| panic!("no caches row: {doctor}"))
+}
+
+/// Appends `line` to the day file `day` of the store at `common`.
+fn append(common: &Path, day: &str, line: &Value) {
+    let folder = common.join("bay").join("spent");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(folder.join(format!("{day}.jsonl")))
+        .unwrap();
+    writeln!(file, "{line}").unwrap();
+}
+
+#[test]
+fn doctor_sums_the_stores_lines_of_the_last_day_by_tier() {
+    let test_box = TestBox::new();
+    let repo = test_box.repo_any("repo");
+    let common = repo.join(".git");
+    // GIVEN a store with no origin and a full clone, whose own commands count no tier
+    test_box.bay_ok(&repo, &["status"]);
+    let today = lines(&common)
+        .iter()
+        .find_map(|line| line["at"].as_str().map(str::to_owned))
+        .expect("a line of the status");
+    // AND lines of the last day that count three tiers, and a line of a day long gone
+    let line =
+        |cache: Value, tiers: Value| json!({"at": today, "cache": cache, "network_by_tier": tiers});
+    append(
+        &common,
+        &today[..10],
+        &line(
+            json!({"refs": [90, 1], "units": [5, 5]}),
+            json!([["origin", 10, 3], ["origin-down", 2000, 1]]),
+        ),
+    );
+    append(
+        &common,
+        &today[..10],
+        &line(json!({"refs": [9, 0]}), json!([])),
+    );
+    append(
+        &common,
+        "2000-01-01",
+        &json!({"at": "2000-01-01T00:00:00Z", "cache": {"refs": [0, 1000]}}),
+    );
+
+    // WHEN doctor runs
+    let row = caches(&test_box, &repo);
+
+    // THEN its row sums each tier of the last day, and the old day is not read
+    assert_eq!(
+        row["tiers"]["refs"],
+        json!({"hits": 99, "misses": 1, "share": 0.99}),
+        "{row}"
+    );
+    assert_eq!(
+        row["tiers"]["units"],
+        json!({"hits": 5, "misses": 5, "share": 0.5}),
+        "{row}"
+    );
+    assert_eq!(row["tiers"]["origin"]["hits"], 3, "{row}");
+    assert_eq!(row["tiers"]["origin"]["misses"], 1, "{row}");
+    assert!(row["tiers"].get("objects").is_none(), "{row}");
+    assert_eq!(row["whole"], true, "{row}");
+    // AND no tier with at least 100 lookups is under 99 %, so the row is green
+    assert_eq!(row["state"], "green", "{row}");
+
+    // WHEN the refs tier misses 100 more
+    append(
+        &common,
+        &today[..10],
+        &line(json!({"refs": [0, 100]}), json!([])),
+    );
+    let row = caches(&test_box, &repo);
+
+    // THEN the row is advisory and names it
+    assert_eq!(row["state"], "advisory", "{row}");
+    assert_eq!(row["below"], json!(["refs"]), "{row}");
+}

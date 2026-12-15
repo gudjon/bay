@@ -40,7 +40,7 @@ fn holds(test_box: &TestBox, cache: &Path, oid: &str) -> bool {
 }
 
 /// Appends a comment to `path` in the seed, commits and pushes it; returns the new blob.
-fn move_trunk(test_box: &TestBox, seed: &Path, path: &str, line: &str) -> String {
+pub fn move_trunk(test_box: &TestBox, seed: &Path, path: &str, line: &str) -> String {
     let full = seed.join(path);
     let mut text = std::fs::read_to_string(&full).unwrap();
     text.push_str("\n# ");
@@ -54,7 +54,7 @@ fn move_trunk(test_box: &TestBox, seed: &Path, path: &str, line: &str) -> String
 }
 
 /// A remote, its seed clone, a blob-less cache of it, and a view of `src/` in the cache.
-fn cache_and_view() -> (TestBox, PathBuf, PathBuf, PathBuf, PathBuf) {
+pub fn cache_and_view() -> (TestBox, PathBuf, PathBuf, PathBuf, PathBuf) {
     let test_box = TestBox::new();
     let seed = test_box.repo_any("seed");
     let remote = test_box.path().join("seed-remote.git");

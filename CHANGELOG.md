@@ -14,6 +14,11 @@
 - `git config bay.landInPlace false` sends each landing as a push again.
 - An origin's machine with no bay on its search path takes a push, as before.
 - `git config bay.originProgram <path>` names bay there when it is elsewhere.
+- `bay doctor` has a `caches` row: for the last day, the share of lookups each cache answered.
+- It reads the LAN origin, fetches answered by the refs a store holds, and reads by name.
+- Reads by name count in a blob-less store; test units count when a check reuses units.
+- Each command's line in `.git/bay/spent` counts its own hits and misses by tier (`cache`).
+- A tier under 99 % of at least 100 lookups makes the row advisory; it never fails doctor.
 
 ## 0.7.130
 

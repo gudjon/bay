@@ -3445,6 +3445,13 @@ fn judge(
         Ok(reused) => reused,
         Err(why) => return Judged::without_units(Verdict::Unknown, Some(why)),
     };
+    // G1187: each unit of a run that could reuse units (`reuse`, not a retry) is a lookup of the
+    // units tier: a hit when it was copied from the offered record, a miss when the run ran it.
+    if entry.reuse.is_some() && candidate.retry == 0 {
+        let copied = u64::try_from(reused.units.len()).unwrap_or(u64::MAX);
+        let ran = u64::try_from(units.len()).unwrap_or(u64::MAX);
+        crate::cache::count(crate::cache::UNITS, copied, ran);
+    }
     units.extend(reused.units);
     let failed = units
         .iter()

@@ -1935,11 +1935,22 @@ impl Git {
         if self.lazy_fetch {
             return Ok(output);
         }
-        let absent = named_absent(args, &output);
+        let Some(absent) = named_absent(args, &output) else {
+            return Ok(output);
+        };
+        // G1187: a read by name in a partial clone is a lookup of the objects tier, a miss when
+        // it fetches what it names.
         if absent.is_empty() {
+            if self.is_partial() {
+                crate::cache::lookup(crate::cache::OBJECTS, true);
+            }
             return Ok(output);
         }
-        match self.fetch_named(&absent, timeout) {
+        let fetched = self.fetch_named(&absent, timeout);
+        if fetched.is_some() {
+            crate::cache::lookup(crate::cache::OBJECTS, false);
+        }
+        match fetched {
             None => Ok(output),
             Some(Ok(())) => again(),
             // A `--batch` read answers `<name> missing` and exits 0 for a path its tree lacks and
@@ -1962,20 +1973,38 @@ impl Git {
     /// `ls-remote` of its sources there and one `for-each-ref` of the refs it writes
     /// ([`crate::fetch_unchanged`]). `None`, and the fetch runs, in a store that is not a partial
     /// clone, for a fetch that module does not judge, when either read fails, and when a ref
-    /// would change.
+    /// would change. G1187: a fetch it judges is a lookup of the refs tier
+    /// ([`crate::cache::REFS`]), a hit when the fetch does not run.
     fn fetch_unchanged(
         &self,
         args: &[&str],
         route: &Route,
         timeout: std::time::Duration,
     ) -> Option<Output> {
-        use crate::fetch_unchanged::{self as judge, Spec};
-        let plan = judge::plan(args)?;
+        let plan = crate::fetch_unchanged::plan(args)?;
         if !self.is_partial() {
             return None;
         }
+        let held = self.refs_held(&plan, route, timeout)?;
+        crate::cache::lookup(crate::cache::REFS, held);
+        held.then(|| Output {
+            status: std::process::ExitStatus::default(),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    }
+
+    /// G1097: whether every ref the fetch of `plan` writes is as `route` lists its source; false
+    /// when either read fails. `None` for a remote whose config that module does not judge.
+    fn refs_held(
+        &self,
+        plan: &crate::fetch_unchanged::Plan<'_>,
+        route: &Route,
+        timeout: std::time::Duration,
+    ) -> Option<bool> {
+        use crate::fetch_unchanged::{self as judge, Spec};
         let configured = judge::configured(plan.remote, &self.config_entries()?)?;
-        let prunes = judge::prunes(&plan, &configured)?;
+        let prunes = judge::prunes(plan, &configured)?;
         let mut listing = vec!["ls-remote", "--refs", plan.remote];
         listing.extend(plan.specs.iter().map(Spec::source));
         let probe = timeout.min(judge::PROBE_MOST);
@@ -1993,7 +2022,10 @@ impl Git {
             let spent = began.elapsed();
             record_time(&listing, spent);
             record_tier(&listing, true, unreached_by(true, &listed).is_none(), spent);
-            listed.ok().filter(|out| out.status.success())?
+            let Some(listed) = listed.ok().filter(|out| out.status.success()) else {
+                return Some(false);
+            };
+            listed
         };
         let remote = judge::refs(&listed.stdout);
         let mut reading = vec!["for-each-ref", "--format=%(objectname)%09%(refname)"];
@@ -2008,12 +2040,11 @@ impl Git {
         let began = Instant::now();
         let read = run_bounded_for(cmd, &reading.join(" "), None, GIT_CALL_TIMEOUT);
         record_time(&reading, began.elapsed());
-        let local = judge::refs(&read.ok().filter(|out| out.status.success())?.stdout);
-        judge::unchanged(&plan, &configured, prunes, &remote, &local).then(|| Output {
-            status: std::process::ExitStatus::default(),
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-        })
+        let Some(read) = read.ok().filter(|out| out.status.success()) else {
+            return Some(false);
+        };
+        let local = judge::refs(&read.stdout);
+        Some(judge::unchanged(plan, &configured, prunes, &remote, &local))
     }
 
     /// The answer of the call `args` that its route lets this process give without the call:
@@ -3610,8 +3641,8 @@ pub fn process_tiers() -> Vec<(&'static str, std::time::Duration, u32)> {
 }
 
 /// G1062: starts this process's counts again ([`process_times`], [`process_families`],
-/// [`process_tiers`], [`process_retries`]), so the next line a looping runner writes counts only
-/// its own time. A call that ends while the counts start again may be counted in neither line.
+/// [`process_tiers`], [`process_retries`], and G1187's [`crate::cache`] counts), so the next
+/// line a looping runner writes counts only its own time. A call that ends while the counts start again may be counted in neither line.
 pub fn restart_process_counts() {
     PROCESS_TIMES
         .lock()
@@ -3629,6 +3660,7 @@ pub fn restart_process_counts() {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clear();
+    crate::cache::restart();
 }
 
 /// BACKLOG 447: the tier of a Git call of `args` that `routed` sent to its store's origin or not,
@@ -3921,16 +3953,14 @@ pub(crate) fn config_true(value: &str) -> bool {
 /// G104b: the names a read of named objects found absent, from its `output`: the name of a
 /// failed `cat-file <type> <name>` whose object Git could not read, each `<name> missing`
 /// answer of `cat-file --batch` or `--batch-check`, or the note blob a failed `notes show`
-/// could not read. Empty for any other call, and for a call that asks Git itself
-/// (`--no-lazy-fetch`) which objects are absent.
-fn named_absent(args: &[&str], output: &Output) -> Vec<String> {
+/// could not read; empty when the read found each name. `None` for any other call, and for a
+/// call that asks Git itself (`--no-lazy-fetch`) which objects are absent.
+fn named_absent(args: &[&str], output: &Output) -> Option<Vec<String>> {
     if args.contains(&"--no-lazy-fetch") {
-        return Vec::new();
+        return None;
     }
     let words: Vec<Cow<'_, str>> = args.iter().map(|arg| Cow::Borrowed(*arg)).collect();
-    let Some(at) = subcommand_at(&words) else {
-        return Vec::new();
-    };
+    let at = subcommand_at(&words)?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     let failed = !output.status.success();
     match (args[at], &args[at + 1..]) {
@@ -3940,23 +3970,27 @@ fn named_absent(args: &[&str], output: &Output) -> Vec<String> {
             // A path the tree lacks says "does not exist"; an object the store lacks, these.
             let unreadable =
                 stderr.contains("bad file") || stderr.contains("could not get object info");
-            if failed && unreadable {
+            Some(if failed && unreadable {
                 vec![(*name).to_owned()]
             } else {
                 Vec::new()
-            }
+            })
         }
-        ("cat-file", ["--batch"]) => batch_missing(&output.stdout, true),
+        ("cat-file", ["--batch"]) => Some(batch_missing(&output.stdout, true)),
         ("cat-file", [batch]) if batch.starts_with("--batch-check") => {
-            batch_missing(&output.stdout, false)
+            Some(batch_missing(&output.stdout, false))
         }
         // A note whose blob the store lacks: `fatal: bad object <note blob>`.
-        ("notes", rest) if failed && rest.contains(&"show") => stderr
-            .lines()
-            .filter_map(|line| line.strip_prefix("fatal: bad object "))
-            .map(|oid| oid.trim().to_owned())
-            .collect(),
-        _ => Vec::new(),
+        ("notes", rest) if rest.contains(&"show") => Some(if failed {
+            stderr
+                .lines()
+                .filter_map(|line| line.strip_prefix("fatal: bad object "))
+                .map(|oid| oid.trim().to_owned())
+                .collect()
+        } else {
+            Vec::new()
+        }),
+        _ => None,
     }
 }
 

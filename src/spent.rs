@@ -10,11 +10,15 @@
 //! remote its time went to. BACKLOG 447: and that time by the tier each call went to
 //! (`network_by_tier`: `origin`, `origin-down` or `direct`), so a store's lines say what share of
 //! its calls the LAN tier served. G1062 (BACKLOG 491): a looping runner, which does not end,
-//! writes its line once an hour and as it returns (`crate::executor`'s `Roll`). One `write` of one line, so commands that end together never mix their lines. A day's file is removed after [`KEPT_DAYS`] days. Best
-//! effort: a store that cannot be written records nothing, and nothing ever reads it to decide.
+//! writes its line once an hour and as it returns (`crate::executor`'s `Roll`). G1187 (BACKLOG
+//! 447): and its cache lookups by tier (`cache`: `{"refs": [hits, misses]}`, [`crate::cache`]),
+//! which `bay doctor`'s `caches` row sums for the last day ([`lines_since`]). One `write` of
+//! one line, so commands that end together never mix their lines. A day's file is removed after
+//! [`KEPT_DAYS`] days. Best effort: a store that cannot be written records nothing, and nothing
+//! ever reads it to decide.
 
-use std::io::Write as _;
-use std::path::Path;
+use std::io::{Read as _, Seek as _, Write as _};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -128,6 +132,7 @@ pub fn record_parts(
         "network_by_refs": by_refs,
         "network_by_tier": by_tier,
         "retried": crate::git::process_retries(),
+        "cache": crate::cache::process_counts(),
         "stale_s": output.stale_s,
         "shown": {
             "as": output.how,
@@ -155,6 +160,74 @@ pub fn record_parts(
     if fresh {
         prune(&folder);
     }
+}
+
+/// G1187: the lines the store `dir` is in wrote at or after `since` (Unix seconds), oldest
+/// first, and whether they are all of them: at most `most` bytes are read, the newest first, so
+/// a cut leaves out the oldest. None when the store or its folder cannot be read.
+#[must_use]
+pub fn lines_since(dir: &Path, since: u64, most: u64) -> (Vec<String>, bool) {
+    let Some(folder) = common_of(dir).map(|common| common.join("bay").join("spent")) else {
+        return (Vec::new(), true);
+    };
+    let from = crate::clock::rfc3339_of(since);
+    let first_day = from.get(..10).unwrap_or_default();
+    let Ok(entries) = std::fs::read_dir(&folder) else {
+        return (Vec::new(), true);
+    };
+    let mut days: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "jsonl")
+                && path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .is_some_and(|day| day >= first_day)
+        })
+        .collect();
+    days.sort();
+    let (mut left, mut whole) = (most, true);
+    let mut newest_first: Vec<Vec<String>> = Vec::new();
+    for day in days.iter().rev() {
+        if left == 0 {
+            whole = false;
+            break;
+        }
+        let Some((text, cut)) = tail_of(day, left) else {
+            continue;
+        };
+        left = left.saturating_sub(u64::try_from(text.len()).unwrap_or(u64::MAX));
+        whole &= !cut;
+        let lines = text.lines().skip(usize::from(cut));
+        newest_first.push(
+            lines
+                // A line begins with its time (`{"at":"<time>"`); one in another form is kept.
+                .filter(|line| {
+                    line.strip_prefix("{\"at\":\"")
+                        .and_then(|rest| rest.get(..20))
+                        .is_none_or(|at| at >= from.as_str())
+                })
+                .map(str::to_owned)
+                .collect(),
+        );
+    }
+    (newest_first.into_iter().rev().flatten().collect(), whole)
+}
+
+/// The last `most` bytes of the file `path`, and whether that cut its start (its first line is
+/// then a part).
+fn tail_of(path: &Path, most: u64) -> Option<(String, bool)> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let cut = size > most;
+    if cut {
+        file.seek(std::io::SeekFrom::Start(size - most)).ok()?;
+    }
+    let mut bytes = Vec::new();
+    file.take(most).read_to_end(&mut bytes).ok()?;
+    Some((String::from_utf8_lossy(&bytes).into_owned(), cut))
 }
 
 /// The common directory of the store `dir` is in, found with no Git: `dir` itself when it is a
