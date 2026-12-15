@@ -42,7 +42,10 @@ fn a_runner_another_runner_took_over_stops_its_checks() {
     held.wait_held();
     // GIVEN runner A checks the head, and stops beating as a frozen runner does
     signal(&runner_a, "-STOP");
-    std::thread::sleep(Duration::from_secs(65));
+    // B takes A's claim over once A's chain and lease stay quiet for the lease (2 s here), counted
+    // from B's own first sighting of the head (`lease_expired` in src/publish.rs); 5 s lets A's
+    // last beat land first.
+    std::thread::sleep(Duration::from_secs(5));
     // AND runner B takes the head over, and its run of the head holds
     held.hold_run(2);
     let runner_b = held.spawn(&b);

@@ -43,7 +43,10 @@ fn a_head_taken_over_mid_run_is_still_published() {
     held.wait_held();
     // A stops beating: its chain and its presence go quiet, as a frozen runner's do.
     signal(&runner_a, "-STOP");
-    std::thread::sleep(Duration::from_secs(65));
+    // B takes A's claim over once A's chain and lease stay quiet for the lease (2 s here), counted
+    // from B's own first sighting of the head (`lease_expired` in src/publish.rs); 5 s lets A's
+    // last beat land first.
+    std::thread::sleep(Duration::from_secs(5));
     let runner_b = held.spawn(&b);
     let start = Instant::now();
     while held.requests().len() < 2 {
