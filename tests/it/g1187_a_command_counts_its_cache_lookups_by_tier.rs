@@ -6,13 +6,20 @@
 //! calls read from `network_by_tier`, and is `advisory` for a tier under 99 % of at least 100
 //! lookups.
 //!
+//! The refs tier is counted here too: a fetch through the origin in a blob-less store whose refs
+//! the store already holds (G1097) is a hit, and one whose ref moved on the origin is a miss. The
+//! units tier is counted in `g1046_`.
+//!
 //! Guards to mutate: drop the miss count in `with_absent` (`src/git.rs`), and the first test
 //! fails; drop its hit count, and it fails as well. Drop the `caches` row from `src/doctor.rs`,
 //! or the time filter or the day filter of `lines_since` (`src/spent.rs`), and the second test
-//! fails.
+//! fails. Drop the refs count in `fetch_unchanged` (`src/git.rs`), and the third test fails.
 
 use crate::g104b_metadata_reads_never_fetch_lazily::{cache_and_view, move_trunk};
 use crate::g738_a_command_records_where_its_time_went::lines;
+use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::{
+    commit_on, fleet, serve_once,
+};
 use crate::support;
 
 use std::io::Write as _;
@@ -67,6 +74,45 @@ fn a_read_by_name_counts_a_miss_when_it_fetches_and_a_hit_when_the_store_holds_i
     test_box.bay_ok(&view, &["status"]);
     let new = lines_until(&common, before, |new| counted(new, "objects").0 >= 1);
     assert!(counted(&new, "objects").0 >= 1, "{new:#?}");
+}
+
+#[test]
+fn a_fetch_through_the_origin_counts_a_hit_when_the_store_holds_its_refs_and_a_miss_when_one_moved()
+{
+    // GIVEN a store whose trunk sends bay's traffic to an origin, read as a blob-less store
+    let test_box = TestBox::new();
+    let (hosted, origin, repo) = fleet(&test_box);
+    test_box.git_ok(&repo, &["config", "remote.origin.promisor", "true"]);
+    test_box.git_ok(
+        &repo,
+        &["config", "remote.origin.partialclonefilter", "blob:none"],
+    );
+    let common = repo.join(".git");
+    let before = lines(&common).len();
+
+    // WHEN a status reads the origin, which holds what the store holds
+    test_box.bay_ok(&repo, &["status"]);
+
+    // THEN a line counts a hit of the refs tier: a fetch of refs the store holds did not run
+    let new = lines_until(&common, before, |new| counted(new, "refs").0 >= 1);
+    assert!(counted(&new, "refs").0 >= 1, "{new:#?}");
+
+    // AND after the trunk moved on the origin, a status counts a miss: the fetch of main ran
+    let moved = commit_on(&test_box, &repo, "HEAD", "moved");
+    test_box.git_ok(
+        &repo,
+        &[
+            "push",
+            "-q",
+            hosted.to_str().unwrap(),
+            &format!("{moved}:refs/heads/main"),
+        ],
+    );
+    serve_once(&test_box, &origin);
+    let before = lines(&common).len();
+    test_box.bay_ok(&repo, &["status"]);
+    let new = lines_until(&common, before, |new| counted(new, "refs").1 >= 1);
+    assert!(counted(&new, "refs").1 >= 1, "{new:#?}");
 }
 
 /// `bay doctor`'s `caches` row in `repo`.

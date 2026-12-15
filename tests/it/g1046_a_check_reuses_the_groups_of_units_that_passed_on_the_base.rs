@@ -19,14 +19,18 @@
 //! - `src/check/reuse.rs` `judged`: the `else` that returns "which bay did not offer" (make it
 //!   `continue`: the claim with no offer reaches the minimum and lands);
 //! - `src/timing.rs`: `"units_reused": record.units_reused(),` (drop it);
-//! - `src/flow.rs` `flow`: `"units": reused_units(&published),` (drop it).
+//! - `src/flow.rs` `flow`: `"units": reused_units(&published),` (drop it);
+//! - `src/check.rs` `judge`: `crate::cache::count(crate::cache::UNITS, copied, ran);` (drop it:
+//!   the store's lines count no unit of the units tier, G1187).
 
 // Each case runs shell scripts (the adapter), so these run on Unix only.
 #![cfg(unix)]
 
+use crate::g738_a_command_records_where_its_time_went::lines;
 use crate::support;
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use support::{TestBox, result_json};
@@ -158,6 +162,28 @@ impl Line {
             .unwrap_or_else(|| panic!("no runs: {record}"))
     }
 
+    /// G1187: the hits and misses of the units tier the lines of the store and its remote
+    /// count, once the hits reach `hits` or 20 s pass (a runner writes its line as it ends).
+    fn units_counted(&self, hits: u64) -> (u64, u64) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let counted = [self.repo.join(".git"), self.remote.clone()]
+                .iter()
+                .flat_map(|common| lines(common.as_path()))
+                .fold((0, 0), |(copied, ran), line| {
+                    let pair = &line["cache"]["units"];
+                    (
+                        copied + pair[0].as_u64().unwrap_or(0),
+                        ran + pair[1].as_u64().unwrap_or(0),
+                    )
+                });
+            if counted.0 >= hits || Instant::now() > deadline {
+                return counted;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// `detail.flow.units` of `bay status`.
     fn flow_units(&self) -> Value {
         let status = self.test_box.bay_ok(&self.repo, &["status"]);
@@ -199,6 +225,14 @@ fn a_check_reuses_the_groups_of_units_that_passed_on_the_base_and_runs_the_rest(
     let units = line.flow_units();
     assert_eq!(units["total"], 8, "{units}");
     assert_eq!(units["reused"], 2, "{units}");
+
+    // AND G1187: the lines of the commands count the 2 units copied as hits of the units tier,
+    // and the units run as misses
+    let (hits, misses) = line.units_counted(2);
+    assert!(
+        hits >= 2 && misses >= 2,
+        "units tier: {hits} hits, {misses} misses"
+    );
 }
 
 #[test]
