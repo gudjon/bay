@@ -73,6 +73,10 @@
 //!   E35: while it is `pending_fix`, the check holds the changes on its paths as a red does
 //!   ([`holding`]): a fix may answer one failure of several. G572: a repair of another red
 //!   passes it ([`blocking`]).
+//! - G1197 (a fleet finding, 2026-12-16): a landing newer than the newest failure that answers
+//!   `flaky`, where no run failed a unit the failing landings failed, answers the check as a
+//!   pass does (BACKLOG 340's rule, [`Answers::flaky_pass`]). A flake on a unit the red failed
+//!   answers nothing: the check waits for a run that passes.
 //!   Without a culprit the owner moves to each newer failure, so the red row names one stable
 //!   name for `--fixes` ([`Red::fixes`]: the first failure).
 //! - G584 (a fleet finding, 2026-10-30: a check that never passed read back to the reach, 545 s
@@ -1578,6 +1582,14 @@ fn decide<'a>(
             (Some((at, true)), NewCheck::Ran(false)) => Some((at, false)),
             (answer, _) => answer,
         };
+        // G1197: a newer landing flaky on units no failing landing failed passed theirs, and
+        // answers the check as a pass does.
+        let answer = match answer {
+            Some((at, true)) => answers
+                .flaky_pass(post, at)?
+                .map_or(answer, |pass| Some((pass, false))),
+            _ => answer,
+        };
         decided.push(Decided {
             check: post.id.clone(),
             environment: post.environment.clone(),
@@ -2264,6 +2276,41 @@ impl<'a> Answers<'a> {
             .iter()
             .filter_map(Value::as_str)
             .any(|unit| failed.iter().any(|ours| ours == unit)))
+    }
+
+    /// G1197 (a fleet finding, 2026-12-16: a check stayed `pending_fix` for an hour after the run
+    /// on its fix answered `flaky` on a unit the red never failed, and the line waited for a
+    /// slower run): the newest landing newer than `at`, the newest failure of `post`, that
+    /// answers `flaky` and passed the units the failing landings failed
+    /// ([`Self::passes_units`]). Those units are read back from `at` as [`Self::suspect`]
+    /// reads them, to a pass or the landing that added the check. `None` when no landing does,
+    /// or a failure names no unit.
+    fn flaky_pass(
+        &mut self,
+        post: &crate::policy::ManifestEntry,
+        at: usize,
+    ) -> Result<Option<usize>, String> {
+        let mut failed = self.failed_units(at, post)?;
+        for older in at + 1..self.line.window {
+            if failed.is_none() || self.unlisted(older, post)? {
+                break;
+            }
+            match self.decides(older, post)? {
+                Some(true) => failed = Self::union(failed, self.failed_units(older, post)?),
+                Some(false) => break,
+                None if self.passes_units(older, post, failed.as_deref())? => break,
+                None => {}
+            }
+        }
+        if failed.is_none() {
+            return Ok(None);
+        }
+        for newer in 0..at {
+            if self.passes_units(newer, post, failed.as_deref())? {
+                return Ok(Some(newer));
+            }
+        }
+        Ok(None)
     }
 
     /// NEW-6: the suspect range of `post`, red from landing `at`: older landings are read back

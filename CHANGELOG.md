@@ -3,6 +3,7 @@
 ## 0.7.134
 
 - A call whose origin path holds no repository goes past the origin, as a call that reaches no host does.
+- A run that is flaky on a red's fix, on units the red never failed, ends the red's wait.
 
 ## 0.7.133
 

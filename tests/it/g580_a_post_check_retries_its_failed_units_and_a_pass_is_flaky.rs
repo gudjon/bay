@@ -5,7 +5,8 @@
 //! `flaky`: it turns no main red, and `bay status` counts it in `flakes`. A retry that fails
 //! again opens the red as before, and one that does not report each unit it was asked for is
 //! `unknown`, whatever it names in `plan.gone`: the tree is the one that failed them. A flake
-//! on a fix of a red check ends no wait: the check stays `pending_fix` until a run passes.
+//! on a fix of a red check, on a unit the red failed, ends no wait: the check stays
+//! `pending_fix` until a run passes (a flake on another unit ends it, G1197).
 //!
 //! Guards to mutate: in `src/check.rs` `retry_of` (the first run's candidate on the retry: the
 //! adapter, asked no `retry`, runs every unit, and t2 is in the retry's record); `failed_ids`
@@ -280,8 +281,8 @@ fn a_retry_that_does_not_report_its_failed_units_is_unknown() {
         "a retry's plan.gone answers nothing"
     );
 
-    // A flake on the fix decides nothing: the check waits for a run that passes, and holds its
-    // paths until then (G568, E35).
+    // A flake on the fix, on t1, the red's unit, decides nothing: the check waits for a run that
+    // passes, and holds its paths until then (G568, E35, G1197).
     let fixes = owner();
     let (flake, ran) = land_and_run(
         &test_box,
