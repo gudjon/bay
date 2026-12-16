@@ -98,8 +98,9 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
     let mut waits_for: Option<String> = None;
     // G589: a stop `bay runner drain` asks of this clone's runner, between operations.
     let mut drain = Drain::of(dir);
-    // G1148: a looping runner moves its clone's refs to reftable as it starts, while it is the
-    // clone's one writer: before its lease watch and its first pass, and never while held.
+    // G1148: a looping runner moves its clone's refs to reftable as it starts: before its lease
+    // watch and its first pass, never while held, and only while no other bay process works in
+    // the clone (G1194; `reftable::migrate`).
     let mut ref_format = (!once && !drain.holds())
         .then(|| reftable::migrate(dir))
         .flatten();
