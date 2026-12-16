@@ -259,7 +259,9 @@ signed request and in bay's log. An ask bay cannot grant at submit waits its tur
 why (`EXPEDITE_REFUSED`). With no other change in line there is nothing to go before, and nothing is kept.
 
 **Promote main to other branches.** Branches after main are promotion targets. A target moves only to a
-checked commit on its source, and no agent may push one. With `green = true`, the commit must be green on
+checked commit on its source, and no agent may push one. A pull request
+merged on the forge by a rebase or a merge commit counts: bay judges its new commit by its tree. With
+`green = true`, the commit must be green on
 each post check, as `bay status --green-tip` reads it. With `advance = true` and `green` or `requires`, a
 runner moves it to the newest promotable commit. A repository with `dev`, `staging` and `production` and
 no `main` branch works as it is. [Promote main to other branches](https://getbay.io/docs/promote).

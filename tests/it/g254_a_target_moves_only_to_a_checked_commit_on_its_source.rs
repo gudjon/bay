@@ -26,17 +26,18 @@ use support::{TestBox, check_files, passing_result, result_json, unchecked_files
 const POST: &str = "\n[[check]]\nid = \"suite\"\nenvironment = \"local\"\nstage = \"post\"\ncommand = \"scripts/bay-check\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\ntimeout_s = 60\n";
 
 /// The `staging` target, requiring the post check.
-const STAGING: &str = "main = \"main\"\n\n[[target]]\nname = \"staging\"\nrequires = [\"suite\"]\n";
+pub(crate) const STAGING: &str =
+    "main = \"main\"\n\n[[target]]\nname = \"staging\"\nrequires = [\"suite\"]\n";
 
-struct Hosted {
-    test_box: TestBox,
-    repo: PathBuf,
+pub(crate) struct Hosted {
+    pub(crate) test_box: TestBox,
+    pub(crate) repo: PathBuf,
 }
 
 /// A bay host with a registry and trunk seeded under a policy with a pre check `tests` and the
 /// post check `suite`, and `config` committed on trunk. The repository's clone holds the agent,
 /// executor and producer keys.
-fn hosted(config: &str) -> Hosted {
+pub(crate) fn hosted(config: &str) -> Hosted {
     hosted_with(config, POST)
 }
 
@@ -65,7 +66,7 @@ fn hosted_with(config: &str, post: &str) -> Hosted {
 impl Hosted {
     /// Starts a change writing `path` (`--fixes <fixes>` when given), lands it and returns
     /// (change, landed commit).
-    fn land(&self, path: &str, fixes: Option<&str>) -> (String, String) {
+    pub(crate) fn land(&self, path: &str, fixes: Option<&str>) -> (String, String) {
         let intent = format!("CARD-{}", path.replace(['/', '.'], "-"));
         let mut args = vec!["start", intent.as_str(), "--paths", "src/"];
         if let Some(fixed) = fixes {
@@ -82,7 +83,7 @@ impl Hosted {
     }
 
     /// Records the post check `suite` as `verdict` for `commit`, signed by the producer key.
-    fn suite(&self, commit: &str, verdict: &str) {
+    pub(crate) fn suite(&self, commit: &str, verdict: &str) {
         let (code, written) = result_json(self.test_box.bay(&self.repo).args([
             "evidence",
             "record",
@@ -100,13 +101,13 @@ impl Hosted {
         assert_eq!(code, 0, "{written}");
     }
 
-    fn staging(&self) -> Value {
+    pub(crate) fn staging(&self) -> Value {
         target(&self.test_box, &self.repo, "staging")
     }
 }
 
 /// The `detail.targets` row of `name` in `bay status`.
-fn target(test_box: &TestBox, repo: &Path, name: &str) -> Value {
+pub(crate) fn target(test_box: &TestBox, repo: &Path, name: &str) -> Value {
     let status = test_box.bay_ok(repo, &["status"]);
     status["detail"]["targets"]
         .as_array()
@@ -118,7 +119,7 @@ fn target(test_box: &TestBox, repo: &Path, name: &str) -> Value {
 }
 
 /// Pushes `refspec` from `repo`: whether the remote took it, and its stderr.
-fn push(test_box: &TestBox, repo: &Path, refspec: &str) -> (bool, String) {
+pub(crate) fn push(test_box: &TestBox, repo: &Path, refspec: &str) -> (bool, String) {
     let out = test_box
         .git(repo)
         .args(["push", "origin", refspec])
@@ -130,13 +131,14 @@ fn push(test_box: &TestBox, repo: &Path, refspec: &str) -> (bool, String) {
     )
 }
 
-/// A commit on `parent` with `parent`'s tree, made here and on no branch: not on the trunk.
-fn side_commit(test_box: &TestBox, repo: &Path, parent: &str) -> String {
+/// A commit on `parent`, made here and on no branch: not on the trunk. Its tree is `parent`'s
+/// `src/` folder, which no trunk commit has, so it is no copy of a trunk commit either (G1200).
+pub(crate) fn side_commit(test_box: &TestBox, repo: &Path, parent: &str) -> String {
     test_box.git_ok(
         repo,
         &[
             "commit-tree",
-            &format!("{parent}^{{tree}}"),
+            &format!("{parent}:src"),
             "-p",
             parent,
             "-m",

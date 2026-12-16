@@ -6,6 +6,7 @@
 - A run that is flaky on a red's fix, on units the red never failed, ends the red's wait.
 - A queue head keeps its place when main's policy changes under it, and is rechecked under the new policy.
 - A runner that is leaving takes no queue head between operations, so it moves to a new release at once.
+- A target promoted by a forge's rebase or merge pull request is judged as the source commit with its tree.
 
 ## 0.7.133
 

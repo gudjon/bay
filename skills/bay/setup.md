@@ -150,6 +150,8 @@ would meet before opening it: `bay start <intent> --paths <paths> --dry-run`.
    A `dev → staging → production` repository serves `dev` (the remote's default branch), with
    `[[target]] name = "staging"` (from main) and `[[target]] name = "production"` with `from = "staging"`:
    changes merge into `dev`, and `bay status` names each target's promotable commit.
+   A pull request into a target, merged on the forge by a rebase or a merge commit, is judged as
+   the source commit with its tree.
    A host that deploys main only from an author it knows gets `[runner] author = "Name <email>"`:
    that author writes the commits bay makes on main, a person's own commits keep theirs, and bay
    stays the committer.

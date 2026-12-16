@@ -11,7 +11,10 @@
 //!
 //! - it is on the first-parent line of the source's tip, or (N-20) a bay landing an outside
 //!   merge on that line pushed off it ([`crate::trunkline::on_line`]), and moves the target by
-//!   a fast-forward;
+//!   a fast-forward. G1200: a commit with the tree of such a commit is promoted as that commit
+//!   is, judged at it by the rules below. A forge's pull request into the target, merged by a
+//!   rebase or a merge commit, writes new commits with the source's trees, and bay's records are
+//!   keyed by tree;
 //! - every `[[check]]` of `.bay/policy.toml` whose id the target `requires` combines to `pass`
 //!   for it, judged as a post check is (`crate::publish::post_answers`): its records on the
 //!   commit's tree, counted under the registry, under the manifest of the policy at its first
@@ -30,8 +33,9 @@
 //! so one lifted there is lifted at once.
 //!
 //! Detection (`bay status`, the fleet map, `bay status --since`) reads the remote's target refs into
-//! [`crate::names::TARGET`] and names, per target, its tip, whether that tip is on the source's
-//! first-parent line, the commits on it the source does not reach (`drift`), how far it lags,
+//! [`crate::names::TARGET`] and names, per target, its tip, whether that tip is on its source
+//! by line or by tree (`on_from`; `source_commit`, the commit it is judged as), the commits on
+//! it whose content the source lacks (`drift`), how far it lags,
 //! the required checks at its tip, the freeze in force, and the newest commit of the source
 //! that is promotable now. On a bay host the scoped hook (`crate::hook`) refuses a push that
 //! moves a target to a commit that is not promotable, with `PROMOTION_REFUSED`.
@@ -226,6 +230,100 @@ pub fn on_first_parent(git: &Git, tip: &str, commit: &str) -> Result<bool, Strin
             &format!("{tip}~{count}^{{commit}}"),
         ])
         .is_ok_and(|at| at == commit))
+}
+
+/// G1200: what a target's tip is on its source.
+struct Standing {
+    /// The commit of the source the tip is judged as: the tip itself on the source's landing
+    /// line ([`crate::trunkline::on_line`]), else the newest of the source commits read whose
+    /// tree is the tip's; `None` for a tip off its source.
+    source: Option<String>,
+    /// `(commit, tree)` of the source commits the tip's tree was looked for in, newest first:
+    /// the source's first-parent commits the tip does not reach, and the first one it does.
+    /// Empty for a tip on the source's landing line.
+    trees: Vec<(String, String)>,
+}
+
+/// G1200 (a fleet finding, 2026-12-16: a forge's pull requests promoted `staging` by rebase, so
+/// no commit of it was on `dev` and bay named none promotable): the [`Standing`] of a target
+/// at `tip` on the source whose tip is `from_tip`. A forge that promotes by a pull request
+/// writes new commits: a rebase copies the source's commits, and a merge commit joins them, each
+/// with a source commit's tree. bay's records are keyed by tree, so such a commit is judged as
+/// that source commit is. The source commits read are those a promotion of `tip` copied or
+/// merged: the first-parent commits `tip` does not reach, and the first one it does (a merge
+/// commit's second parent).
+fn standing_of(git: &Git, from_tip: &str, tip: &str) -> Result<Standing, String> {
+    if crate::trunkline::on_line(git, from_tip, tip)? {
+        return Ok(Standing {
+            source: Some(tip.to_owned()),
+            trees: Vec::new(),
+        });
+    }
+    let above = count(git, &["--first-parent", from_tip, &format!("^{tip}")])?;
+    let text = git
+        .run(&[
+            "log",
+            "--first-parent",
+            &format!("--max-count={}", above.saturating_add(1)),
+            "--format=%H %T",
+            from_tip,
+        ])
+        .map_err(|error| error.message())?;
+    let trees: Vec<(String, String)> = text.lines().filter_map(commit_and_tree).collect();
+    let tree = git
+        .run(&["rev-parse", &format!("{tip}^{{tree}}")])
+        .map_err(|error| error.message())?;
+    let source = trees
+        .iter()
+        .find(|(_, at)| *at == tree)
+        .map(|(commit, _)| commit.clone());
+    Ok(Standing { source, trees })
+}
+
+/// One `%H %T` line of `git log` as `(commit, tree)`.
+fn commit_and_tree(line: &str) -> Option<(String, String)> {
+    let (commit, tree) = line.trim().split_once(' ')?;
+    Some((commit.to_owned(), tree.to_owned()))
+}
+
+/// The `drift` of a target at `tip` whose source's tip is `from`, `standing` there: the
+/// commits on it whose content the source lacks, `{count, commits, on}`. None for a tip on its
+/// source. Else the first-parent commits of the tip above the newest one with the tree of a
+/// source commit `standing` read (G1200: a copy of a source commit is no drift), with that
+/// source commit as `on`; and when no commit of the tip has such a tree, every commit the
+/// source does not reach, with `on` null.
+fn drift(git: &Git, from: &str, tip: &str, standing: &Standing) -> Result<Value, String> {
+    if standing.source.is_some() {
+        return Ok(json!({"count": 0, "commits": [], "on": null}));
+    }
+    let mut by_tree = BTreeMap::new();
+    for (commit, tree) in &standing.trees {
+        by_tree.entry(tree.as_str()).or_insert(commit.as_str());
+    }
+    let range = format!("{from}..{tip}");
+    let text = git
+        .run(&["log", "--first-parent", "--format=%H %T", &range])
+        .map_err(|error| error.message())?;
+    let mut above = Vec::new();
+    for (commit, tree) in text.lines().filter_map(commit_and_tree) {
+        if let Some(on) = by_tree.get(tree.as_str()) {
+            let total = above.len();
+            above.truncate(DRIFT_NAMED);
+            return Ok(json!({"count": total, "commits": above, "on": on}));
+        }
+        above.push(commit);
+    }
+    let total = count(git, &[&range])?;
+    let named: Vec<String> = if total == 0 {
+        Vec::new()
+    } else {
+        git.run(&["rev-list", &format!("--max-count={DRIFT_NAMED}"), &range])
+            .map_err(|error| error.message())?
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    };
+    Ok(json!({"count": total, "commits": named, "on": null}))
 }
 
 fn count(git: &Git, args: &[&str]) -> Result<u64, String> {
@@ -518,7 +616,7 @@ fn off_source(rule: &Rule, commit: &str) -> Value {
     failure(
         "not_on_from",
         format!(
-            "{commit} is not on the first-parent line of {} ({})",
+            "{commit} is not on the first-parent line of {} ({}), and no commit of that line has its tree",
             rule.from, rule.from_ref
         ),
         json!({"from": rule.from}),
@@ -527,7 +625,8 @@ fn off_source(rule: &Rule, commit: &str) -> Value {
 
 /// Every rule that a move of the target from `old` (`None`: it does not exist yet) to `commit`
 /// fails, with `from_tip` the source's tip and `trunk` the trunk's: empty when the move is a
-/// promotion.
+/// promotion. G1200: a `commit` with the tree of a commit of the source's line is judged at
+/// that commit, on its checks, its soak and its hold.
 ///
 /// # Errors
 ///
@@ -545,9 +644,12 @@ pub fn judge(
 ) -> Result<Vec<Value>, String> {
     let mut failed = Vec::new();
     let reference = rule.target.reference();
-    match from_tip {
-        Some(tip) if crate::trunkline::on_line(git, tip, commit)? => {}
-        _ => failed.push(off_source(rule, commit)),
+    let source = match from_tip {
+        Some(tip) => standing_of(git, tip, commit)?.source,
+        None => None,
+    };
+    if source.is_none() {
+        failed.push(off_source(rule, commit));
     }
     if let Some(old) = old
         && old != commit
@@ -559,11 +661,12 @@ pub fn judge(
             json!({"old": old}),
         ));
     }
-    let Some(candidate) = candidates(git, &["-1", commit])?.into_iter().next() else {
-        return Err(format!("{commit} is not a commit here"));
+    let judged = source.as_deref().unwrap_or(commit);
+    let Some(candidate) = candidates(git, &["-1", judged])?.into_iter().next() else {
+        return Err(format!("{judged} is not a commit here"));
     };
     let mut green = match trunk {
-        Some(trunk) => green_line(git, trunk, registry, rule, commit, 0)?,
+        Some(trunk) => green_line(git, trunk, registry, rule, judged, 0)?,
         None => None,
     };
     failed.extend(time_and_checks(
@@ -714,17 +817,17 @@ struct Read<'a> {
 }
 
 impl<'a> Read<'a> {
-    /// G1195: the trunk's green line for `rule`, deep enough to read the target's `tip` when it
-    /// is on its source's line (`on_from`), else [`WINDOW`] commits past the source's tip.
+    /// G1195: the trunk's green line for `rule`, deep enough to read `source`, the commit of the
+    /// source the target's tip is judged as ([`Standing`]), else [`WINDOW`] commits past the
+    /// source's tip.
     fn green(
         &self,
         rule: &Rule,
         from_tip: Option<&str>,
-        tip: Option<&str>,
-        on_from: bool,
+        source: Option<&str>,
     ) -> Result<Option<crate::red::GreenLine<'a>>, String> {
-        let deepest = match (tip, from_tip) {
-            (Some(tip), _) if on_from => (tip, 0),
+        let deepest = match (source, from_tip) {
+            (Some(source), _) => (source, 0),
             (_, Some(from)) => (from, WINDOW),
             _ => return Ok(None),
         };
@@ -758,59 +861,58 @@ impl<'a> Read<'a> {
             "soak_s": rule.soak_s,
             "freeze": freeze,
             "on_from": null,
+            "source_commit": null,
             "drift": null,
             "lag": null,
             "checks": [],
             "tip_failures": [],
         });
-        let mut on_from = false;
+        let mut source = None;
         if let (Some(tip), Some(from)) = (tip, from_tip.as_deref()) {
-            on_from = crate::trunkline::on_line(git, from, tip)?;
-            let range = format!("{from}..{tip}");
-            let drift = count(git, &[&range])?;
-            let named: Vec<String> = if drift == 0 {
-                Vec::new()
-            } else {
-                git.run(&["rev-list", &format!("--max-count={DRIFT_NAMED}"), &range])
-                    .map_err(|error| error.message())?
-                    .lines()
-                    .map(str::to_owned)
-                    .collect()
-            };
-            row["on_from"] = json!(on_from);
-            row["drift"] = json!({"count": drift, "commits": named});
-            row["lag"] = json!(count(git, &["--first-parent", from, &format!("^{tip}")])?);
+            let standing = standing_of(git, from, tip)?;
+            let at = standing.source.as_deref().unwrap_or(tip);
+            row["on_from"] = json!(standing.source.is_some());
+            row["source_commit"] = json!(standing.source);
+            row["drift"] = drift(git, from, tip, &standing)?;
+            row["lag"] = json!(count(git, &["--first-parent", from, &format!("^{at}")])?);
+            source = standing.source;
         }
-        let mut green = self.green(&rule, from_tip.as_deref(), tip, on_from)?;
+        let mut green = self.green(&rule, from_tip.as_deref(), source.as_deref())?;
         if let Some(tip) = tip {
             // Detection, as G85 is for trunk: the rules the tip fails whatever the time of
-            // reading.
+            // reading, judged at the source commit it is judged as (G1200).
+            let judged = source.as_deref().unwrap_or(tip);
             let ids = required(&rule, green.as_ref());
-            let checks = checks(git, tip, &ids, self.registry, &mut green)?;
+            let checks = checks(git, judged, &ids, self.registry, &mut green)?;
             let mut failed = Vec::new();
-            if !on_from {
+            if source.is_none() {
                 failed.push(off_source(&rule, tip));
             }
-            failed.extend(check_failures(&rule, tip, &checks));
+            failed.extend(check_failures(&rule, judged, &checks));
             row["checks"] = json!(checks);
             row["tip_failures"] = json!(failed);
         }
-        row["promotable"] =
-            self.promotable(&rule, from_tip.as_deref(), tip, on_from, &mut green)?;
+        row["promotable"] = self.promotable(
+            &rule,
+            from_tip.as_deref(),
+            tip,
+            source.as_deref(),
+            &mut green,
+        )?;
         Ok(row)
     }
 
-    /// The newest commit of the source's first-parent line, above the target's tip and within
-    /// [`WINDOW`], that is promotable now: `{"commit", "behind_from"}`, or `{"commit": null,
-    /// "blocked_by"}` naming why the newest one is not, so the operator sees what to wait for.
-    /// A tip off its source's first-parent line (`on_from` false) is named instead: no commit
-    /// above it on that line is known to fast-forward it.
+    /// The newest commit of the source's first-parent line, above `source` (the commit the
+    /// target's `tip` is judged as, [`Standing`]) and within [`WINDOW`], that is promotable
+    /// now: `{"commit", "behind_from"}`, or `{"commit": null, "blocked_by"}` naming why the
+    /// newest one is not, so the operator sees what to wait for. A tip off its source (`source`
+    /// none) is named instead: no commit of that line is known to promote it.
     fn promotable(
         &self,
         rule: &Rule,
         from_tip: Option<&str>,
         tip: Option<&str>,
-        on_from: bool,
+        source: Option<&str>,
         green: &mut Option<crate::red::GreenLine<'_>>,
     ) -> Result<Value, String> {
         let Some(from_tip) = from_tip else {
@@ -819,12 +921,12 @@ impl<'a> Read<'a> {
                 json!({"commit": null, "blocked_by": [{"rule": "not_on_from", "why": why}]}),
             );
         };
-        if tip == Some(from_tip) {
+        if source == Some(from_tip) {
             return Ok(json!({"commit": null, "blocked_by": [], "at_from": true}));
         }
-        if tip.is_some() && !on_from {
+        if tip.is_some() && source.is_none() {
             let why = format!(
-                "{} is off the first-parent line of {}: no commit of that line is known to fast-forward it",
+                "{} is off the first-parent line of {}, and no commit of that line has its tree: no commit there is known to promote it",
                 rule.target.reference(),
                 rule.from
             );
@@ -833,7 +935,10 @@ impl<'a> Read<'a> {
             );
         }
         let mut newest = None;
-        for (behind, candidate) in line_candidates(self.git, from_tip, tip)?.iter().enumerate() {
+        for (behind, candidate) in line_candidates(self.git, from_tip, source)?
+            .iter()
+            .enumerate()
+        {
             // The newest candidate names every rule it fails; an older one only whether it
             // fails one.
             let failed = time_and_checks(
@@ -899,9 +1004,9 @@ pub fn advance(
         } else {
             tips.get(&rule.from).cloned().flatten()
         };
-        let on_from = match (tip.as_deref(), from_tip.as_deref()) {
-            (Some(tip), Some(from)) => crate::trunkline::on_line(git, from, tip)?,
-            _ => false,
+        let source = match (tip.as_deref(), from_tip.as_deref()) {
+            (Some(tip), Some(from)) => standing_of(git, from, tip)?.source,
+            _ => None,
         };
         let read = Read {
             git,
@@ -911,12 +1016,12 @@ pub fn advance(
             registry,
             now,
         };
-        let mut green = read.green(&rule, from_tip.as_deref(), tip.as_deref(), on_from)?;
+        let mut green = read.green(&rule, from_tip.as_deref(), source.as_deref())?;
         let promotable = read.promotable(
             &rule,
             from_tip.as_deref(),
             tip.as_deref(),
-            on_from,
+            source.as_deref(),
             &mut green,
         )?;
         let Some(commit) = promotable["commit"].as_str().map(str::to_owned) else {
@@ -928,7 +1033,9 @@ pub fn advance(
         let reference = target.reference();
         let mut row = json!({"target": target.name, "ref": reference, "from": tip, "to": commit});
         // The judgement the hook makes of an operator's push, made again: a fast-forward on the
-        // source's first-parent line, every required check green, soaked, and no freeze.
+        // source's first-parent line, every required check green, soaked, and no freeze. A tip a
+        // forge promoted by a copy (G1200) is no ancestor of the source commit, so this move is
+        // refused as no fast-forward: its operator promotes it as the copy was made.
         let failed = judge(
             git,
             &rule,
