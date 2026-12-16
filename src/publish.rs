@@ -5337,7 +5337,7 @@ fn after_trunk_moved(
         return enqueue(ctx, op_id, revision, Reason::Queued).map(Some);
     }
     if policy_identity(&ctx.repo.git, moved.base)? != policy_identity(&ctx.repo.git, moved.trunk)? {
-        return recheck_under_new_policy(ctx, op_id, revision, seq);
+        return recheck_under_new_policy(ctx, op_id, revision, *seq, moved);
     }
     ctx.op_mut(op_id).trunk_moved += 1;
     if let Some(at) = *seq
@@ -5711,21 +5711,34 @@ fn yield_head(
 }
 
 /// § 7: a candidate checked under an older policy is `POLICY_CHANGED` and rechecked under the new
-/// one. That is no `MAIN_MOVED` refusal. A queue head is released with `policy_changed`, which
-/// counts toward no limit (§ 6), and rejoins; any other operation rechecks at once (`None`).
+/// one. That is no `MAIN_MOVED` refusal, and it counts toward no limit (§ 6): an operation that
+/// holds no place rechecks at once (`None`). G1198 (a fleet finding, 2026-12-16: a repair that
+/// changed the policy landed while the head checked; the head, released and queued again at the
+/// back, lost its 52 minutes of checks and waited 35 more behind six changes): a head keeps its
+/// place, as a head main moved does (G768, G796). It builds again in this visit, at most
+/// [`PASSES_PER_ENTRY`] times, when the move stopped its checks or no pre-merge check covers it on
+/// the new main, and always in its own `merge --wait`; else it yields its turn ([`yield_head`]).
+/// No record checked under the older policy carries onto its next candidate ([`carry_over`]).
 fn recheck_under_new_policy(
     ctx: &mut Ctx,
     op_id: &str,
     revision: &str,
-    seq: &mut Option<u64>,
+    seq: Option<u64>,
+    moved: &Moved,
 ) -> Result<Option<BayResult>, String> {
     ctx.op_mut(op_id).policy_changed += 1;
-    let Some(at) = seq.take() else {
+    let Some(at) = seq else {
         return Ok(None);
     };
-    let signer = ctx.executor_signer().ok().flatten();
-    crate::queue::release(ctx.repo, signer.as_ref(), at, op_id, "policy_changed")?;
-    enqueue(ctx, op_id, revision, Reason::PolicyChanged).map(Some)
+    if ctx.visit == Visit::Own
+        || (ctx.op(op_id).policy_changed <= PASSES_PER_ENTRY
+            && (moved.stopped || needs_no_check(&ctx.repo.git, moved.trunk, revision)?))
+    {
+        return Ok(None);
+    }
+    let mut result = yield_head(ctx, op_id, revision, at, "policy changed")?;
+    result.reason = Some(Reason::PolicyChanged);
+    Ok(Some(result))
 }
 
 /// The acceptance policy at `commit`, by the two things that make a policy older (§ 7): its

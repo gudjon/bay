@@ -8,8 +8,8 @@
 //! three times becomes `QUEUE_DEADLINE_EXCEEDED`; the hook refuses a reservation number that is
 //! not above every existing one; a `HOOK_TIMEOUT` retries the same candidate, and five
 //! uncounted retries (hook timeouts, deadline releases during a publish) end in
-//! `MERGE_RETRY_EXHAUSTED`; a policy landing during the head's check releases it with
-//! `POLICY_CHANGED` while the queue keeps its order; 20 agents and three executors at once all
+//! `MERGE_RETRY_EXHAUSTED`; a policy landing during the head's check makes it
+//! `POLICY_CHANGED` while it keeps its place (G1198) and the queue its order; 20 agents and three executors at once all
 //! land with bounded check time; a worker outage releases each head as `unavailable`, never
 //! by its deadline, and all three queued operations land once the workers return; a box that
 //! does not declare a check's environment (`bay.checkEnvironment`) runs nothing for it and
@@ -1152,12 +1152,13 @@ fn a_worker_with_the_wrong_capabilities_is_not_a_substitute() {
     assert!(evidence.contains("\"environment\":\"env-b\""), "{evidence}");
 }
 
-/// A policy change lands while the head checks: the head is released with `POLICY_CHANGED` and
-/// rejoins at the back; the queued entries keep their positions and are rechecked under the new
-/// policy when they become head; the release counts toward neither `QUEUE_DEADLINE_EXCEEDED`
-/// nor `MERGE_RETRY_EXHAUSTED` (`DESIGN` § 6, `ROADMAP` G35).
+/// A policy change lands while the head checks: the head is `POLICY_CHANGED`, keeps its place
+/// (G1198) and lands first, rechecked under the new policy; the queued entries keep their
+/// positions and are rechecked under the new policy when they become head; the change counts
+/// toward neither `QUEUE_DEADLINE_EXCEEDED` nor `MERGE_RETRY_EXHAUSTED` (`DESIGN` § 6,
+/// `ROADMAP` G35).
 #[test]
-fn a_policy_landing_during_the_heads_check_releases_it_and_the_queue_keeps_its_order() {
+fn a_policy_landing_during_the_heads_check_keeps_its_place_and_the_queue_keeps_its_order() {
     // Runs 1–2 move trunk, so the first change queues; its run 3 as head lands a policy edit.
     let queued = setup_with_policy_edit(2, 0, 3);
     let (first, _) = land(&queued, "first");
@@ -1195,9 +1196,11 @@ fn a_policy_landing_during_the_heads_check_releases_it_and_the_queue_keeps_its_o
         &queued.remote,
         &["show", "refs/bay/queue-done/1:release.json"],
     );
-    assert!(release.contains("\"policy_changed\""), "{release}");
-    // The entries behind the head kept their places and landed first, in order; the released
-    // head rejoined at the back.
+    assert!(release.contains("\"published\""), "{release}");
+    // The head kept its place: it took no place again.
+    let places = queue_refs(&queued.test_box, &queued.remote);
+    assert!(!places.contains("refs/bay/queue/4"), "{places}");
+    // The entries behind the head kept their places and landed after it, in order.
     for (id, seq) in &behind {
         let entry = queued.test_box.git_bare(
             &queued.remote,
@@ -1205,16 +1208,12 @@ fn a_policy_landing_during_the_heads_check_releases_it_and_the_queue_keeps_its_o
         );
         assert!(entry.contains(&format!("{id}.1")), "{entry}");
     }
-    let rejoined = queued
-        .test_box
-        .git_bare(&queued.remote, &["show", "refs/bay/queue/4:entry.json"]);
-    assert!(rejoined.contains(&format!("{first}.1")), "{rejoined}");
     assert_eq!(
         queued.test_box.trunk_change_ids(&queued.remote),
-        vec![first.clone(), behind[1].0.clone(), behind[0].0.clone()],
+        vec![behind[1].0.clone(), behind[0].0.clone(), first.clone()],
         "the queue's order, newest first on trunk"
     );
-    // One check per entry as head under the new policy, and one recheck of the released head.
+    // One check per entry as head under the new policy, and one recheck of the head.
     assert_eq!(runs(&queued), 6);
     let status = queued.test_box.bay_ok(&queued.repo, &["status", &first]);
     let op = &status["detail"]["changes"][0]["operation"];

@@ -10,8 +10,8 @@
 //! its own new adapter is refused; after a broken adapter lands, a registry-signed repair
 //! restores a passing trunk and an agent-signed repair is refused; an adapter that reads an
 //! unlisted file fails with `infra_failure`; a policy that lands while a candidate is checked
-//! makes it `POLICY_CHANGED` and rechecked, and releases a queue head without counting toward any
-//! limit. A check sees a fixed baseline and the variables its policy declares, and its `PATH` is
+//! makes it `POLICY_CHANGED` and rechecked, and a queue head keeps its place (G1198), counting
+//! toward no limit. A check sees a fixed baseline and the variables its policy declares, and its `PATH` is
 //! the policy's `path`; on macOS the developer tools' `bin` goes just ahead of `/usr/bin`, whose
 //! shims (`git`, `make`, `cc`) cannot start them in the sandbox. Fewer tests than
 //! `expected_minimum` is G3.
@@ -744,9 +744,9 @@ fn a_policy_edit_landing_during_the_check_is_policy_changed_and_rechecked() {
 }
 
 /// The operation reaches the head of the publication queue after two ordinary trunk moves.
-/// While it checks as head, a rules-only policy edit lands: the head is released with
-/// `policy_changed`, which counts toward no limit, rejoins, and lands after a recheck under the
-/// new policy (DESIGN § 6, § 7).
+/// While it checks as head, a rules-only policy edit lands: the head is `POLICY_CHANGED`, which
+/// counts toward no limit, keeps its place (G1198), and lands after a recheck under the new
+/// policy (DESIGN § 6, § 7).
 #[test]
 fn a_rules_only_policy_edit_makes_queued_candidates_policy_changed() {
     let test_box = TestBox::new();
@@ -780,18 +780,22 @@ fn a_rules_only_policy_edit_makes_queued_candidates_policy_changed() {
     // Two trunk moves: the operation joins the queue.
     let first = test_box.bay_ok(&executor, &["runner", "run", "--once"]);
     assert_eq!(first["detail"]["ran"][0]["reason"], "QUEUED", "{first}");
-    // As head it checks while the policy changes: released as policy_changed, and it rejoins.
-    let second = test_box.bay_ok(&executor, &["runner", "run", "--once"]);
-    assert_eq!(
-        second["detail"]["ran"][0]["reason"], "POLICY_CHANGED",
-        "{second}"
-    );
-    let release = test_box.git_bare(&remote, &["show", "refs/bay/queue-done/1:release.json"]);
-    assert!(release.contains("\"policy_changed\""), "{release}");
-    // Rechecked under the new policy, it lands.
-    let third = test_box.bay_ok(&executor, &["runner", "run", "--once"]);
-    assert_eq!(third["detail"]["ran"][0]["decision"], "merged", "{third}");
+    // As head it checks while the policy changes: it keeps its place and, rechecked under the
+    // new policy, lands, in this pass or the next (main's move may stop its check or not).
+    for _ in 0..3 {
+        if !test_box.trunk_change_ids(&remote).is_empty() {
+            break;
+        }
+        test_box.bay_ok(&executor, &["runner", "run", "--once"]);
+    }
     assert_eq!(test_box.trunk_change_ids(&remote), vec![id.clone()]);
+    let places = test_box.git_bare(
+        &remote,
+        &["for-each-ref", "--format=%(refname)", "refs/bay/queue/"],
+    );
+    assert_eq!(places.trim(), "refs/bay/queue/1", "{places}");
+    let release = test_box.git_bare(&remote, &["show", "refs/bay/queue-done/1:release.json"]);
+    assert!(release.contains("\"published\""), "{release}");
     let status = test_box.bay_ok(&repo, &["status", &id]);
     let op = &status["detail"]["changes"][0]["operation"];
     assert_eq!(op["policy_changed"], 1, "{status}");
