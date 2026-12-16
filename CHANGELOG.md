@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.134
+
+- A call whose origin path holds no repository goes past the origin, as a call that reaches no host does.
+
 ## 0.7.133
 
 - A target judges each post check it requires as the green tip judges it.

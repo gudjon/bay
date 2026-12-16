@@ -429,13 +429,15 @@ fn followed_by(routed: bool, output: &Result<Output, GitError>) -> Option<String
 }
 
 /// BACKLOG 290: the words of a call its origin (`routed`) never answered, `None` for any other
-/// answer.
+/// answer. G1196: so are the words of a host that answered with no repository at the origin's
+/// path ([`repository_missing`]).
 fn unreached_by(routed: bool, output: &Result<Output, GitError>) -> Option<String> {
     match output {
         Ok(failed)
-            if routed
-                && !failed.status.success()
-                && never_connected(&String::from_utf8_lossy(&failed.stderr)) =>
+            if routed && !failed.status.success() && {
+                let said = String::from_utf8_lossy(&failed.stderr);
+                never_connected(&said) || repository_missing(&said)
+            } =>
         {
             Some(String::from_utf8_lossy(&failed.stderr).into_owned())
         }
@@ -464,15 +466,20 @@ fn stalled_by(routed: bool, args: &[&str], output: &Result<Output, GitError>) ->
 
 /// The line of `why` that says why the origin is down, and whether that holds for every process
 /// of the store: G1090, a name that does not resolve here; G1160, a read that stalled for its whole
-/// bound, which each process would otherwise wait out again.
+/// bound, which each process would otherwise wait out again; G1196, a path that holds no
+/// repository, which no process of the store finds there.
 fn down_reason(why: &str) -> (&str, bool) {
     let first = why
         .lines()
-        .find(|line| never_connected(line) || line.starts_with(ORIGIN_STALLED))
+        .find(|line| {
+            never_connected(line) || repository_missing(line) || line.starts_with(ORIGIN_STALLED)
+        })
         .unwrap_or("");
     (
         first,
-        first.contains(NAME_UNRESOLVED) || first.starts_with(ORIGIN_STALLED),
+        first.contains(NAME_UNRESOLVED)
+            || first.starts_with(ORIGIN_STALLED)
+            || repository_missing(first),
     )
 }
 
@@ -481,6 +488,18 @@ fn down_reason(why: &str) -> (&str, bool) {
 #[must_use]
 pub fn never_connected(stderr: &str) -> bool {
     HOST_UNREACHED.iter().any(|words| stderr.contains(words))
+}
+
+/// G1196 (an origin drill, 2026-12-16: an origin's directory was moved away, and for four minutes
+/// the runners of that origin failed and a client waited, though its peer held main, since bay
+/// went past an origin only for a call that reached no host): the words Git says, for a local
+/// path or at an ssh host, of a remote path that holds no repository.
+const REPOSITORY_MISSING: &str = "does not appear to be a git repository";
+
+/// G1196: whether a call's answer says its remote path holds no repository
+/// ([`REPOSITORY_MISSING`]), so no Git ran there and the remote took nothing, a push too.
+fn repository_missing(stderr: &str) -> bool {
+    stderr.contains(REPOSITORY_MISSING)
 }
 
 /// Finds the route of a store from its common directory ([`resolve_routes_with`]).
@@ -4667,7 +4686,7 @@ mod tests {
         Git, GitError, LISTED_NAME_BYTES, Reader, batch_missing, bound_for, down_reason,
         fetch_raced, host_unreached, join_bytes, name_chunks, named_dir, never_connected,
         plain_ref, reader, reads_only, ref_read, retry_wait, run_bounded_for, stalled_by,
-        tree_path, tried_again, wait_polling, wait_until,
+        tree_path, tried_again, unreached_by, wait_polling, wait_until,
     };
     use crate::result::{GIT_CALL_TIMEOUT, GIT_NETWORK_TIMEOUT};
     use std::process::{Command, Stdio};
@@ -4863,6 +4882,31 @@ mod tests {
         let unresolved =
             "ssh: Could not resolve hostname origin.invalid: Name or service not known";
         assert_eq!(down_reason(unresolved), (unresolved, true));
+    }
+
+    /// G1196: a routed call whose remote path holds no repository goes past the origin, a push
+    /// too, and the record says so for every process of the store; a call no origin routed, and
+    /// a repository that refused the call, do not.
+    ///
+    /// The guards to mutate: in `unreached_by`, drop `repository_missing`; in `down_reason`, drop
+    /// it from the line or from `shared`.
+    #[test]
+    fn a_path_that_holds_no_repository_goes_past_the_origin_for_every_process() {
+        use std::os::unix::process::ExitStatusExt;
+        let said = |stderr: &str| -> Result<std::process::Output, GitError> {
+            Ok(std::process::Output {
+                status: std::process::ExitStatus::from_raw(128 << 8),
+                stdout: Vec::new(),
+                stderr: stderr.as_bytes().to_vec(),
+            })
+        };
+        let missing = "fatal: '/srv/origin.git' does not appear to be a git repository";
+        let answer = format!("{missing}\nfatal: Could not read from remote repository.\n");
+        assert_eq!(unreached_by(true, &said(&answer)), Some(answer.clone()));
+        assert_eq!(unreached_by(false, &said(&answer)), None);
+        let refused = "remote: error: denied by hook\n ! [remote rejected] main -> main\n";
+        assert_eq!(unreached_by(true, &said(refused)), None);
+        assert_eq!(down_reason(&answer), (missing, true));
     }
 
     /// G1156: a ref write in a reftable store waits for the table list lock that another writer

@@ -331,7 +331,8 @@ still waits while the origin sends it to the hosted remote; in `tail` mode only 
    the other's. Run `bay host takeover <path>` once in the origin that serves now: an epoch on the hosted
    remote then names it as the one that holds main. Serve both: the peer's first serve copies the
    holder. The peer takes no push (`ORIGIN_NOT_HOLDER`); a client sends its calls to the holder the
-   epoch names. The holder copies each merge to the peer before it takes it, so a merge it acks is on
+   epoch names, also when its own origin does not answer or its path holds no repository, so set
+   each `bay.originUrl` to a URL that every client machine reaches. The holder copies each merge to the peer before it takes it, so a merge it acks is on
    both machines; each `bay.sweepS` it also sends the peer any ref that differs. When the peer does
    not take a copy, the holder marks the epoch `alone` and takes the merge; once the peer is level
    again, it clears `alone`. A holder takes a push only while a read within its fence (three polls,
