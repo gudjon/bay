@@ -5,6 +5,7 @@
 - A target judges each post check it requires as the green tip judges it.
 - A pass below a landing, or a newer one, answers a landing with no record of its own.
 - A red below holds a landing whose paths miss the check; the check's state there is `not_green`.
+- `[[target]] green = true` requires every post check that `bay status --green-tip` reads.
 
 ## 0.7.132
 

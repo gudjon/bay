@@ -19,7 +19,8 @@
 //!   check of the policy at the trunk's tip is judged at a landing of the trunk as the green tip
 //!   judges it (`crate::red::GreenLine`): a runner runs it on main's newest tip only (G439), so
 //!   a pass on a newer landing, or one below inside its interval (G1133), answers a landing with
-//!   no record of its own, and a red below a landing its paths miss holds it;
+//!   no record of its own, and a red below a landing its paths miss holds it. `green = true`
+//!   requires every post check that judgement reads, so the policy names them once;
 //! - its committer time is at least `soak_s` old;
 //! - no `[[hold]]` of the target is in force, or its landing carries `Fixes:` or `Reverts:`.
 //!
@@ -72,6 +73,8 @@ pub struct Rule {
     /// The source's name: the trunk's name, or another target's.
     pub from: String,
     pub requires: Vec<String>,
+    /// G1195: whether every post check the green tip reads is required as well.
+    pub green: bool,
     pub soak_s: u64,
     pub freezes: Vec<Freeze>,
 }
@@ -90,8 +93,10 @@ impl Rule {
             None => (trunk.to_owned(), format!("refs/heads/{trunk}")),
         };
         let mut requires = target.requires.clone();
+        let mut green = target.green;
         let mut soak_s = target.soak();
         if let Some(before) = at_tip.and_then(|config| config.target(&target.name)) {
+            green |= before.green;
             for id in &before.requires {
                 if !requires.contains(id) {
                     requires.push(id.clone());
@@ -104,6 +109,7 @@ impl Rule {
             from_ref,
             from,
             requires,
+            green,
             soak_s,
             freezes: config
                 .freezes
@@ -326,7 +332,7 @@ pub fn checks(
             .filter(|check| check.id == *id)
             .collect();
         if entries.is_empty() {
-            out.push(json!({"check": id, "environment": null, "state": "unknown_check"}));
+            out.extend(undeclared(commit, id, green)?);
         }
         for entry in entries {
             // As post-merge judgement reads it: a check the commit does not wake is not
@@ -354,10 +360,43 @@ pub fn checks(
     Ok(out)
 }
 
+/// G1195: the rows of a required `id` the policy at `commit`'s first parent does not declare.
+/// A post check the policy at the trunk added after the commit is judged as the green tip judges
+/// it, so the landings below the one that added it owe nothing; any other id is unknown.
+fn undeclared(
+    commit: &str,
+    id: &str,
+    green: &mut Option<crate::red::GreenLine<'_>>,
+) -> Result<Vec<Value>, String> {
+    let unknown = || vec![json!({"check": id, "environment": null, "state": "unknown_check"})];
+    let Some(line) = green.as_mut() else {
+        return Ok(unknown());
+    };
+    let environments: Vec<String> = line
+        .posts()
+        .into_iter()
+        .filter(|(post, _)| post == id)
+        .map(|(_, environment)| environment)
+        .collect();
+    if environments.is_empty() {
+        return Ok(unknown());
+    }
+    let mut rows = Vec::new();
+    for environment in environments {
+        let state = match line.green(commit, id, &environment)? {
+            Some(true) => "pass",
+            Some(false) => "not_green",
+            None => "unknown_check",
+        };
+        rows.push(json!({"check": id, "environment": environment, "state": state}));
+    }
+    Ok(rows)
+}
+
 /// G1195: the green line of `trunk` (`crate::red::GreenLine`) when `rule` requires a check
 /// and `deepest` is on the trunk's landing line, deep enough to read it and `more` first-parent
 /// commits past it. A commit off that line is no landing, so its checks are read from its own
-/// records only.
+/// records only; a `green` rule still reads the line's post checks, at its window.
 fn green_line<'a>(
     git: &'a Git,
     trunk: &'a str,
@@ -366,15 +405,35 @@ fn green_line<'a>(
     deepest: &str,
     more: usize,
 ) -> Result<Option<crate::red::GreenLine<'a>>, String> {
-    if rule.requires.is_empty() || !crate::trunkline::on_line(git, trunk, deepest)? {
+    if rule.requires.is_empty() && !rule.green {
         return Ok(None);
     }
-    let below = count(git, &["--first-parent", trunk, &format!("^{deepest}")])?;
-    let depth = usize::try_from(below)
-        .unwrap_or(usize::MAX)
-        .saturating_add(1)
-        .saturating_add(more);
+    let depth = if crate::trunkline::on_line(git, trunk, deepest)? {
+        let below = count(git, &["--first-parent", trunk, &format!("^{deepest}")])?;
+        usize::try_from(below)
+            .unwrap_or(usize::MAX)
+            .saturating_add(1)
+            .saturating_add(more)
+    } else if rule.green {
+        0
+    } else {
+        return Ok(None);
+    };
     crate::red::GreenLine::new(git, trunk, registry, depth).map(Some)
+}
+
+/// The check ids `rule` requires: its `requires`, and when it is `green`, each post check
+/// the green line reads (G1195).
+fn required(rule: &Rule, green: Option<&crate::red::GreenLine<'_>>) -> Vec<String> {
+    let mut ids = rule.requires.clone();
+    if let Some(line) = green.filter(|_| rule.green) {
+        for (id, _) in line.posts() {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
 }
 
 /// A failed rule as a row: `{"rule", "why", …}`.
@@ -429,7 +488,8 @@ fn time_and_checks(
     if !every && !failed.is_empty() {
         return Ok(failed);
     }
-    let rows = checks(git, commit, &rule.requires, registry, green)?;
+    let ids = required(rule, green.as_ref());
+    let rows = checks(git, commit, &ids, registry, green)?;
     failed.extend(check_failures(rule, commit, &rows));
     Ok(failed)
 }
@@ -694,6 +754,7 @@ impl<'a> Read<'a> {
             "from_tip": from_tip,
             "tip": tip,
             "requires": rule.requires,
+            "green": rule.green,
             "soak_s": rule.soak_s,
             "freeze": freeze,
             "on_from": null,
@@ -724,7 +785,8 @@ impl<'a> Read<'a> {
         if let Some(tip) = tip {
             // Detection, as G85 is for trunk: the rules the tip fails whatever the time of
             // reading.
-            let checks = checks(git, tip, &rule.requires, self.registry, &mut green)?;
+            let ids = required(&rule, green.as_ref());
+            let checks = checks(git, tip, &ids, self.registry, &mut green)?;
             let mut failed = Vec::new();
             if !on_from {
                 failed.push(off_source(&rule, tip));

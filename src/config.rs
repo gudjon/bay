@@ -99,9 +99,15 @@ pub struct Target {
     pub requires: Vec<String>,
     /// The minimum age, in seconds of the commit's committer time, before a promotion.
     pub soak_s: Option<u64>,
+    /// G1195: whether a commit the target moves to must be green on every post check of the
+    /// policy at the trunk's tip that is not quarantined, as `bay status --green-tip` judges it
+    /// (`crate::red::GreenLine`): the checks are read from the policy, never named twice. Off
+    /// unless set.
+    #[serde(default)]
+    pub green: bool,
     /// N-7: whether each executor pass fast-forwards the target to the newest commit that is
     /// promotable to it (`crate::target::advance`); off unless set. Only a target that
-    /// `requires` checks may advance.
+    /// `requires` checks, or is `green`, may advance.
     #[serde(default)]
     pub advance: bool,
 }
@@ -934,10 +940,10 @@ impl Config {
             if target.requires.iter().any(String::is_empty) {
                 return Err(named("requires names an empty check id".to_owned()));
             }
-            if target.advance && target.requires.is_empty() {
+            if target.advance && target.requires.is_empty() && !target.green {
                 return Err(named(
-                    "advance = true needs requires: with no required check, the ref the \
-                     runner advances would name the last commit, never the last green one"
+                    "advance = true needs requires or green = true: with no required check, the \
+                     ref the runner advances would name the last commit, never the last green one"
                         .to_owned(),
                 ));
             }
@@ -1823,6 +1829,14 @@ product = "claude"                 # leave this table out when the box does not 
         )
         .unwrap();
         assert!(advancing.target("staging").unwrap().advance);
+        // G1195: a green target may advance with no id named.
+        let green = Config::parse("[[target]]\nname = \"staging\"\ngreen = true\nadvance = true\n")
+            .unwrap();
+        assert!(green.target("staging").unwrap().green);
+        assert!(
+            !staging.green,
+            "a target requires the green tip only when it says so"
+        );
         let end = crate::clock::unix_of("2026-12-24T00:00:00Z").unwrap();
         assert!(config.freezes[0].active(end - 1));
         assert!(!config.freezes[0].active(end));
@@ -1857,7 +1871,7 @@ product = "claude"                 # leave this table out when the box does not 
             ("[[target]]\nname = \"staging\"\nsoak = 5\n", "soak"),
             (
                 "[[target]]\nname = \"staging\"\nadvance = true\n",
-                "advance = true needs requires",
+                "advance = true needs requires or green = true",
             ),
             (
                 "[[hold]]\ntarget = \"staging\"\nend = \"2026-12-24T00:00:00Z\"\nreason = \"r\"\n",

@@ -222,7 +222,7 @@ fn run(dir: &Path, since: Option<&Cursor>, landed_only: bool) -> Result<BayResul
             .config
             .targets
             .iter()
-            .any(|target| !target.requires.is_empty())
+            .any(|target| target.green || !target.requires.is_empty())
     {
         repo.fetch_evidence(&crate::signing::Keys::load(&repo.git));
     }

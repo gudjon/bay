@@ -1499,6 +1499,26 @@ impl<'a> GreenLine<'a> {
         };
         self.answers.green_at(at, post, entry.every_s).map(Some)
     }
+
+    /// The post checks the green tip reads: those of the policy at the trunk that it does not
+    /// quarantine, as `(id, environment)`, in its order.
+    #[must_use]
+    pub fn posts(&self) -> Vec<(String, String)> {
+        let Some(policy) = &self.policy else {
+            return Vec::new();
+        };
+        policy
+            .post
+            .iter()
+            .filter(|post| {
+                let check = crate::evidence::CheckId::new(&post.id, &post.environment);
+                policy
+                    .check(&check)
+                    .is_some_and(|entry| !policy.is_quarantined(entry))
+            })
+            .map(|post| (post.id.clone(), post.environment.clone()))
+            .collect()
+    }
 }
 
 /// G1133: when `commit`, a landing of main, landed: its commit time, in Unix seconds; `None`
