@@ -4,7 +4,7 @@
 //!
 //! As in G391, runner A holds the head in a check and is then killed, while runner B pre-checks
 //! an entry behind it. B was asked to drain while that check ran: once A's head is abandoned and
-//! B's check ends, B leaves the head and stops; the next runner takes the head.
+//! B's check ends, B leaves the head and stops; a later pass takes the head.
 //!
 //! Guard to mutate, in `src/executor.rs`: the `leaving` term of the take between operations
 //! (B takes A's head and lands it before it stops).
@@ -91,12 +91,12 @@ fn a_drained_runner_leaves_a_stopped_runners_head_to_the_next_runner() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|row| row["change"] == one.as_str());
+        .any(|row| row["change"] == one.as_str() && row["decision"] == "merged");
     assert!(!took, "B took the head while it was leaving: {pass}");
     let status = runner_b.0.wait().unwrap();
     assert_eq!(status.code(), Some(0));
     assert!(!held.test_box.trunk_change_ids(&held.remote).contains(&one));
-    // The next runner takes the head.
+    // A later pass takes the head.
     let next = held.pass(&b);
     let landed = next["detail"]["ran"]
         .as_array()
