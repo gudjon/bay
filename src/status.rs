@@ -2746,7 +2746,7 @@ fn runtime(
 }
 
 /// G91: the post-publication checks of landed `landed`, each pending until a record for its
-/// tree, or a pass of a newer landing on `trunk` that answers it, arrives
+/// tree, or a pass or flaky run of a newer landing on `trunk` that answers it, arrives
 /// ([`crate::publish::post_checks_on_trunk`], BACKLOG 237); `null` when not landed, or on the
 /// hook's read, which reads no evidence. A record arrives from a runner elsewhere, so while one
 /// is pending the other producers' evidence is fetched first. A fault is named, never hidden.

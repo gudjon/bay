@@ -7,6 +7,12 @@
 //! is its answer, and the row names that landing. A red there names a range, never this
 //! landing, so the row stays pending until a run narrowed to it says so.
 //!
+//! G1201 (a fleet finding, 2026-12-16: a landing read a post check `pending` for 4.5 hours, as if
+//! no runner took it, while the first run after it failed and passed on its rerun). A `flaky`
+//! answer is a pass on a tree that holds the landing, so the row takes it as it takes a pass. A
+//! red there leaves the row pending, and the row names the landing whose run failed, in
+//! `failed_on`.
+//!
 //! G953 (BACKLOG 365, a fleet finding, 2026-11-27: from 18:07Z every R ci-gates post run went to
 //! one machine whose node unit cannot load there, so 14 landings read `unknown`, and a pass on a
 //! newer tip did not answer them). An `unknown` row is a run that answered nothing: it reads
@@ -14,7 +20,9 @@
 //!
 //! Guards to mutate: `src/publish.rs` `post_checks_on_trunk` reading no landing after its own
 //! (the older landing's row stays `pending` after the newer one's pass); its `unanswered`
-//! without `unknown` (an unknown row stays `unknown` after a newer pass).
+//! without `unknown` (an unknown row stays `unknown` after a newer pass); its G1201 match taking
+//! a pass alone (the flaky row stays `pending`), or setting no `failed_on` (the red row names
+//! nothing).
 
 #![cfg(unix)]
 
@@ -74,17 +82,29 @@ fn land(test_box: &TestBox, repo: &Path, card: &str, file: &str) -> (String, Str
 /// A runner's record of `suite` with `verdict` on `tree`, made from the landing's own record
 /// of `tests` there and pushed under producer `tip`.
 fn record_suite(test_box: &TestBox, runner: &Path, tree: &str, verdict: &str) {
+    record_runs(test_box, runner, tree, &[verdict]);
+}
+
+/// [`record_suite`] with one record for each of `verdicts`, in order: a run and its reruns.
+fn record_runs(test_box: &TestBox, runner: &Path, tree: &str, verdicts: &[&str]) {
     let notes = test_box.git_ok(
         runner,
         &["notes", "--ref=refs/notes/bay/evidence/local", "show", tree],
     );
     let records: Vec<Value> = serde_json::from_str(&notes).unwrap();
-    let mut record = records[0].clone();
-    record["id"] = json!(format!("tip/{tree}"));
-    record["producer"]["name"] = json!("tip");
-    record["check"]["id"] = json!("suite");
-    record["verdict"] = json!(verdict);
-    let text = serde_json::to_string(&json!([record])).unwrap();
+    let runs: Vec<Value> = verdicts
+        .iter()
+        .enumerate()
+        .map(|(at, verdict)| {
+            let mut record = records[0].clone();
+            record["id"] = json!(format!("tip/{tree}-{at}"));
+            record["producer"]["name"] = json!("tip");
+            record["check"]["id"] = json!("suite");
+            record["verdict"] = json!(verdict);
+            record
+        })
+        .collect();
+    let text = serde_json::to_string(&runs).unwrap();
     test_box.git_ok(
         runner,
         &[
@@ -183,14 +203,16 @@ fn a_run_that_answered_nothing_is_answered_by_a_newer_pass() {
 fn a_red_on_a_newer_landing_leaves_an_older_landing_pending_until_its_own_run() {
     let (test_box, repo, remote) = trunk();
     let (older, _, older_tree) = land(&test_box, &repo, "CARD-237-C", "src/older.rs");
-    let (_, _, newer_tree) = land(&test_box, &repo, "CARD-237-D", "src/newer.rs");
+    let (_, newer_commit, newer_tree) = land(&test_box, &repo, "CARD-237-D", "src/newer.rs");
     let runner = runner_of(&test_box, &remote);
 
     // WHEN the run on the newer tip fails
     record_suite(&test_box, &runner, &newer_tree, "product_failure");
 
     // THEN the older landing is not charged with it: a red names a range, never one landing
-    let pending = json!([{"check": "suite", "environment": "local", "state": "pending"}]);
+    // AND the row names the landing whose run failed it (G1201)
+    let pending = json!([{"check": "suite", "environment": "local", "state": "pending",
+        "failed_on": newer_commit}]);
     assert_eq!(post(&test_box, &repo, &older), pending);
 
     // AND a run narrowed to the older landing decides it.
@@ -198,5 +220,28 @@ fn a_red_on_a_newer_landing_leaves_an_older_landing_pending_until_its_own_run() 
     assert_eq!(
         post(&test_box, &repo, &older),
         json!([{"check": "suite", "environment": "local", "state": "pass"}])
+    );
+}
+
+#[test]
+fn a_flaky_run_on_a_newer_landing_answers_an_older_one_as_flaky() {
+    let (test_box, repo, remote) = trunk();
+    let (older, _, _) = land(&test_box, &repo, "CARD-1201-A", "src/older.rs");
+    let (_, newer_commit, newer_tree) = land(&test_box, &repo, "CARD-1201-B", "src/newer.rs");
+    let runner = runner_of(&test_box, &remote);
+
+    // WHEN the run on the newer tip fails, and its rerun passes
+    record_runs(
+        &test_box,
+        &runner,
+        &newer_tree,
+        &["product_failure", "pass"],
+    );
+
+    // THEN the older landing takes the flaky answer, never `pending`, and names its landing
+    assert_eq!(
+        post(&test_box, &repo, &older),
+        json!([{"check": "suite", "environment": "local", "state": "flaky",
+            "answered_on": newer_commit}])
     );
 }

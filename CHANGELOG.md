@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.135
+
+- A post check that a newer landing's flaky run answers reads `flaky`, as a newer pass reads `pass`.
+- A post check that a newer landing's failure leaves pending names that landing in `failed_on`.
+
 ## 0.7.134
 
 - A call whose origin path holds no repository goes past the origin, as a call that reaches no host does.

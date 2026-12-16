@@ -14489,11 +14489,14 @@ pub const ANSWERED_ON: &str = "answered_on";
 /// every landing since the check's previous run (G439), so the first record at or after a landing
 /// is its answer. A row still [`unanswered`] reads forward along main's first-parent line, the
 /// oldest landing first, to the first landing with an answer of the check, past each landing that
-/// did not require it and holds no run of it (G1132): when that answer is a pass, the row passes
-/// and names the landing in [`ANSWERED_ON`]. Any other answer leaves it as it was:
-/// a red names its range, never one landing in it, and only a run narrowed to this one (G495,
-/// `[runner] bisect_post`) can say it failed. At most [`crate::red::DEFAULT_REACH`] newer
-/// landings are read, a few at first, as the first record is near.
+/// did not require it and holds no run of it (G1132): when that answer is a pass, or `flaky` (a
+/// failure and a pass on a tree that holds this landing; G1201, a fleet finding, 2026-12-16: a
+/// row read `pending` for 4.5 hours, as if no runner took it, while the first run after it was
+/// flaky), the row takes it and names the landing in [`ANSWERED_ON`]. A failure leaves the row
+/// as it was and names the landing in [`FAILED_ON`]: a red names its range, never one landing in
+/// it, and only a run narrowed to this one (G495, `[runner] bisect_post`) can say it failed. At
+/// most [`crate::red::DEFAULT_REACH`] newer landings are read, a few at first, as the first
+/// record is near.
 ///
 /// # Errors
 ///
@@ -14553,9 +14556,14 @@ pub fn post_checks_on_trunk(
                 if unanswered(theirs) || theirs["state"] == NOT_REQUIRED {
                     return true;
                 }
-                if theirs["state"] == "pass" {
-                    row["state"] = json!("pass");
-                    row[ANSWERED_ON] = json!(landing);
+                match theirs["state"].as_str() {
+                    Some(state @ ("pass" | "flaky")) => {
+                        row["state"] = json!(state);
+                        row[ANSWERED_ON] = json!(landing);
+                    }
+                    Some("product_failure") => row[FAILED_ON] = json!(landing),
+                    // A failure that waits for its rerun: the next read takes the rerun's answer.
+                    _ => {}
                 }
                 false
             });
@@ -14565,6 +14573,11 @@ pub fn post_checks_on_trunk(
     }
     Ok(rows)
 }
+
+/// G1201: the answer row field of a post check still unanswered whose first answer on a newer
+/// landing is a failure: that landing's commit. The failure names the range up to it, so the row
+/// keeps its state and says what it waits on.
+pub const FAILED_ON: &str = "failed_on";
 
 /// The `state` of a post answer row whose landing's diff did not require the check and whose
 /// tree holds no run of it.
