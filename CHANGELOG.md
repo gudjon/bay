@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.133
+
+- A target judges each post check it requires as the green tip judges it.
+- A pass below a landing, or a newer one, answers a landing with no record of its own.
+- A red below holds a landing whose paths miss the check; the check's state there is `not_green`.
+
 ## 0.7.132
 
 - A view answers reads at once: a thread a core, two to eight, each with its own `git cat-file`.

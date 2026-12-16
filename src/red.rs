@@ -1419,6 +1419,88 @@ fn greenest(
     Ok((landings, green))
 }
 
+/// G1195 (a target whose `requires` names a post check found no commit promotable: a runner
+/// runs a post check on main's newest tip only, over every path changed since its last run
+/// (G439), and a check with an interval once per interval (G1133), so most landings hold no
+/// answer of their own): the post checks of `trunk` judged at a landing of its line as
+/// [`green_tip`] judges them ([`Answers::green_at`]), for a promotion target
+/// ([`crate::target`]). Each landing's answers are read once, however many ask.
+pub struct GreenLine<'a> {
+    answers: Answers<'a>,
+    /// The policy at `trunk`, when it has a post check.
+    policy: Option<crate::policy::Policy>,
+    /// Each landing's place on the line, by commit.
+    places: BTreeMap<String, usize>,
+}
+
+impl<'a> GreenLine<'a> {
+    /// The landings of `trunk`'s newest `depth` first-parent commits, at most `[red] reach`
+    /// (B5) of them, or `[red] window` when that is more.
+    ///
+    /// # Errors
+    ///
+    /// A git fault, or a committed config bay cannot read.
+    pub fn new(
+        git: &'a Git,
+        trunk: &'a str,
+        registry: Option<&'a Registry>,
+        depth: usize,
+    ) -> Result<Self, String> {
+        let (window, reach) = bounds(git, trunk)?;
+        let line = line(git, trunk, window.max(depth.min(reach)))?;
+        let places = line
+            .landings
+            .iter()
+            .enumerate()
+            .map(|(at, landing)| (landing.commit.clone(), at))
+            .collect();
+        let policy = post_policy(git, trunk)?;
+        let unread = vec![None; line.landings.len()];
+        let past = Past::new(trunk, reach, 0, None);
+        Ok(Self {
+            answers: Answers::new(git, registry, line, unread, past),
+            policy,
+            places,
+        })
+    }
+
+    /// Whether the post check `id` in `environment` is green at the landing `commit`: `None`
+    /// when `commit` is no landing of the line read, or the policy at the trunk holds no such
+    /// post check, or quarantines it.
+    ///
+    /// # Errors
+    ///
+    /// A git fault, or a note bay cannot read.
+    pub fn green(
+        &mut self,
+        commit: &str,
+        id: &str,
+        environment: &str,
+    ) -> Result<Option<bool>, String> {
+        let Some(&at) = self.places.get(commit) else {
+            return Ok(None);
+        };
+        let Some(policy) = &self.policy else {
+            return Ok(None);
+        };
+        let Some(post) = policy
+            .post
+            .iter()
+            .find(|post| post.id == id && post.environment == environment)
+        else {
+            return Ok(None);
+        };
+        let check = crate::evidence::CheckId::new(id, environment);
+        let Some(entry) = policy
+            .check(&check)
+            .filter(|entry| !policy.is_quarantined(entry))
+        else {
+            return Ok(None);
+        };
+        self.answers.green_at(at, post, entry.every_s).map(Some)
+    }
+}
+
 /// G1133: when `commit`, a landing of main, landed: its commit time, in Unix seconds; `None`
 /// when bay cannot read it. The runner's interval and the green-tip read both count from it.
 pub(crate) fn landed_at(git: &Git, commit: &str) -> Option<u64> {

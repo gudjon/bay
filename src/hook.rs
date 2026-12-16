@@ -348,10 +348,12 @@ fn targets(
             ))
         })?;
         let from_tip = after(&rule.from_ref)?;
+        let trunk_tip = after(trunk)?;
         let failed = crate::target::judge(
             git,
             &rule,
             from_tip.as_deref(),
+            trunk_tip.as_deref(),
             old,
             &update.new,
             registry,

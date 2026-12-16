@@ -15,7 +15,11 @@
 //! - every `[[check]]` of `.bay/policy.toml` whose id the target `requires` combines to `pass`
 //!   for it, judged as a post check is (`crate::publish::post_answers`): its records on the
 //!   commit's tree, counted under the registry, under the manifest of the policy at its first
-//!   parent. A required id the policy does not declare is unknown, never green;
+//!   parent. A required id the policy does not declare is unknown, never green. G1195: a post
+//!   check of the policy at the trunk's tip is judged at a landing of the trunk as the green tip
+//!   judges it (`crate::red::GreenLine`): a runner runs it on main's newest tip only (G439), so
+//!   a pass on a newer landing, or one below inside its interval (G1133), answers a landing with
+//!   no record of its own, and a red below a landing its paths miss holds it;
 //! - its committer time is at least `soak_s` old;
 //! - no `[[hold]]` of the target is in force, or its landing carries `Fixes:` or `Reverts:`.
 //!
@@ -233,6 +237,10 @@ fn count(git: &Git, args: &[&str]) -> Result<u64, String> {
 /// the commit changes), judged under the policy at the commit's first parent; `unknown_check`
 /// for an id that policy does not declare, and `no_policy` when there is no valid one.
 ///
+/// G1195: a post check `green` reads at `commit` is `pass` in place of `pending` or a failure
+/// when it is green there, and when it is not, `not_green` in place of `pass` or
+/// `not_required` (a red below, or a newer failed run, holds it).
+///
 /// # Errors
 ///
 /// A git fault, or a policy or note that cannot be read (G104b).
@@ -241,6 +249,7 @@ pub fn checks(
     commit: &str,
     requires: &[String],
     registry: Option<&Registry>,
+    green: &mut Option<crate::red::GreenLine<'_>>,
 ) -> Result<Vec<Value>, String> {
     if requires.is_empty() {
         return Ok(Vec::new());
@@ -322,17 +331,50 @@ pub fn checks(
         for entry in entries {
             // As post-merge judgement reads it: a check the commit does not wake is not
             // required of it. A person's approval is never implied by the paths (G288).
-            if !entry.is_approval() && policy.unwoken(entry, &changed).is_some() {
-                out.push(json!({"check": entry.id, "environment": entry.environment, "state": "not_required"}));
-                continue;
-            }
-            let check = CheckId::new(&entry.id, &entry.environment);
-            let key = policy.key(&check, (commit, judged_tree.as_deref()));
-            let (state, _) = evidence::answer(&records, &check, &policy.manifest_digest, key, now);
+            let own = if !entry.is_approval() && policy.unwoken(entry, &changed).is_some() {
+                "not_required"
+            } else {
+                let check = CheckId::new(&entry.id, &entry.environment);
+                let key = policy.key(&check, (commit, judged_tree.as_deref()));
+                evidence::answer(&records, &check, &policy.manifest_digest, key, now).0
+            };
+            let verdict = match green.as_mut() {
+                Some(line) => line.green(commit, &entry.id, &entry.environment)?,
+                None => None,
+            };
+            let state = match verdict {
+                Some(true) if own == "not_required" => own,
+                Some(true) => "pass",
+                Some(false) if matches!(own, "pass" | "not_required") => "not_green",
+                _ => own,
+            };
             out.push(json!({"check": entry.id, "environment": entry.environment, "state": state}));
         }
     }
     Ok(out)
+}
+
+/// G1195: the green line of `trunk` (`crate::red::GreenLine`) when `rule` requires a check
+/// and `deepest` is on the trunk's landing line, deep enough to read it and `more` first-parent
+/// commits past it. A commit off that line is no landing, so its checks are read from its own
+/// records only.
+fn green_line<'a>(
+    git: &'a Git,
+    trunk: &'a str,
+    registry: Option<&'a Registry>,
+    rule: &Rule,
+    deepest: &str,
+    more: usize,
+) -> Result<Option<crate::red::GreenLine<'a>>, String> {
+    if rule.requires.is_empty() || !crate::trunkline::on_line(git, trunk, deepest)? {
+        return Ok(None);
+    }
+    let below = count(git, &["--first-parent", trunk, &format!("^{deepest}")])?;
+    let depth = usize::try_from(below)
+        .unwrap_or(usize::MAX)
+        .saturating_add(1)
+        .saturating_add(more);
+    crate::red::GreenLine::new(git, trunk, registry, depth).map(Some)
 }
 
 /// A failed rule as a row: `{"rule", "why", …}`.
@@ -356,6 +398,7 @@ fn time_and_checks(
     registry: Option<&Registry>,
     now: u64,
     every: bool,
+    green: &mut Option<crate::red::GreenLine<'_>>,
 ) -> Result<Vec<Value>, String> {
     let name = &rule.target.name;
     let commit = &candidate.commit;
@@ -386,7 +429,7 @@ fn time_and_checks(
     if !every && !failed.is_empty() {
         return Ok(failed);
     }
-    let rows = checks(git, commit, &rule.requires, registry)?;
+    let rows = checks(git, commit, &rule.requires, registry, green)?;
     failed.extend(check_failures(rule, commit, &rows));
     Ok(failed)
 }
@@ -423,15 +466,18 @@ fn off_source(rule: &Rule, commit: &str) -> Value {
 }
 
 /// Every rule that a move of the target from `old` (`None`: it does not exist yet) to `commit`
-/// fails, with `from_tip` the source's tip: empty when the move is a promotion.
+/// fails, with `from_tip` the source's tip and `trunk` the trunk's: empty when the move is a
+/// promotion.
 ///
 /// # Errors
 ///
 /// A git fault, or evidence or a policy that cannot be read.
+#[allow(clippy::too_many_arguments)]
 pub fn judge(
     git: &Git,
     rule: &Rule,
     from_tip: Option<&str>,
+    trunk: Option<&str>,
     old: Option<&str>,
     commit: &str,
     registry: Option<&Registry>,
@@ -456,7 +502,13 @@ pub fn judge(
     let Some(candidate) = candidates(git, &["-1", commit])?.into_iter().next() else {
         return Err(format!("{commit} is not a commit here"));
     };
-    failed.extend(time_and_checks(git, rule, &candidate, registry, now, true)?);
+    let mut green = match trunk {
+        Some(trunk) => green_line(git, trunk, registry, rule, commit, 0)?,
+        None => None,
+    };
+    failed.extend(time_and_checks(
+        git, rule, &candidate, registry, now, true, &mut green,
+    )?);
     Ok(failed)
 }
 
@@ -601,7 +653,31 @@ struct Read<'a> {
     now: u64,
 }
 
-impl Read<'_> {
+impl<'a> Read<'a> {
+    /// G1195: the trunk's green line for `rule`, deep enough to read the target's `tip` when it
+    /// is on its source's line (`on_from`), else [`WINDOW`] commits past the source's tip.
+    fn green(
+        &self,
+        rule: &Rule,
+        from_tip: Option<&str>,
+        tip: Option<&str>,
+        on_from: bool,
+    ) -> Result<Option<crate::red::GreenLine<'a>>, String> {
+        let deepest = match (tip, from_tip) {
+            (Some(tip), _) if on_from => (tip, 0),
+            (_, Some(from)) => (from, WINDOW),
+            _ => return Ok(None),
+        };
+        green_line(
+            self.git,
+            self.trunk,
+            self.registry,
+            rule,
+            deepest.0,
+            deepest.1,
+        )
+    }
+
     fn row(&self, target: &Target, tip: Option<&str>) -> Result<Value, String> {
         let git = self.git;
         let rule = rule_at(git, self.config, target, tip)?;
@@ -644,10 +720,11 @@ impl Read<'_> {
             row["drift"] = json!({"count": drift, "commits": named});
             row["lag"] = json!(count(git, &["--first-parent", from, &format!("^{tip}")])?);
         }
+        let mut green = self.green(&rule, from_tip.as_deref(), tip, on_from)?;
         if let Some(tip) = tip {
             // Detection, as G85 is for trunk: the rules the tip fails whatever the time of
             // reading.
-            let checks = checks(git, tip, &rule.requires, self.registry)?;
+            let checks = checks(git, tip, &rule.requires, self.registry, &mut green)?;
             let mut failed = Vec::new();
             if !on_from {
                 failed.push(off_source(&rule, tip));
@@ -656,7 +733,8 @@ impl Read<'_> {
             row["checks"] = json!(checks);
             row["tip_failures"] = json!(failed);
         }
-        row["promotable"] = self.promotable(&rule, from_tip.as_deref(), tip, on_from)?;
+        row["promotable"] =
+            self.promotable(&rule, from_tip.as_deref(), tip, on_from, &mut green)?;
         Ok(row)
     }
 
@@ -671,6 +749,7 @@ impl Read<'_> {
         from_tip: Option<&str>,
         tip: Option<&str>,
         on_from: bool,
+        green: &mut Option<crate::red::GreenLine<'_>>,
     ) -> Result<Value, String> {
         let Some(from_tip) = from_tip else {
             let why = format!("{} has no tip", rule.from);
@@ -702,6 +781,7 @@ impl Read<'_> {
                 self.registry,
                 self.now,
                 newest.is_none(),
+                green,
             )?;
             if failed.is_empty() {
                 return Ok(json!({"commit": candidate.commit, "behind_from": behind}));
@@ -769,7 +849,14 @@ pub fn advance(
             registry,
             now,
         };
-        let promotable = read.promotable(&rule, from_tip.as_deref(), tip.as_deref(), on_from)?;
+        let mut green = read.green(&rule, from_tip.as_deref(), tip.as_deref(), on_from)?;
+        let promotable = read.promotable(
+            &rule,
+            from_tip.as_deref(),
+            tip.as_deref(),
+            on_from,
+            &mut green,
+        )?;
         let Some(commit) = promotable["commit"].as_str().map(str::to_owned) else {
             continue;
         };
@@ -784,6 +871,7 @@ pub fn advance(
             git,
             &rule,
             from_tip.as_deref(),
+            Some(trunk),
             tip.as_deref(),
             &commit,
             registry,
