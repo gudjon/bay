@@ -1191,7 +1191,12 @@ fn pass(
             // next pass's start an hour later. G789: its visit begins with the take's reads.
             let took = Instant::now();
             // G801: nor one this runner just left to another runner, while that one is live.
-            if let Some((head_id, head_op)) = abandoned_head(repo, if waited { "" } else { &op_id })
+            // G1199 (a fleet finding, 2026-12-16: a runner whose binary was replaced took a head's
+            // 35-minute batch here, and moved to the new release only after it): nor by a runner
+            // that is leaving, which stops at the loop's next turn; another runner takes the head.
+            if !(leaving(watch) && post.idle())
+                && let Some((head_id, head_op)) =
+                    abandoned_head(repo, if waited { "" } else { &op_id })
                 && !parked.left_as_head(&head_op)
             {
                 let visit = (head_id.as_str(), head_op.as_str());
@@ -1207,6 +1212,7 @@ fn pass(
                 if landed
                     && gave_way.as_deref() == Some(head_id.as_str())
                     && !taken.contains(&op_id)
+                    && !(leaving(watch) && post.idle())
                 {
                     let rows = run_op(repo, (id, &op_id), None, depth, beat, &mut arrivals);
                     record_rows(repo, rows, (&mut ran, &mut taken, parked));
