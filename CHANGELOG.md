@@ -1,7 +1,12 @@
 # Changelog
 
-## 0.7.133
+## 0.7.132
 
+- A view answers reads at once: a thread a core, two to eight, each with its own `git cat-file`.
+- Reads that need one directory or file at once wait for one read of it from the store.
+- A view lets the kernel read files ahead and look up names in one directory at once.
+- A view's read set counts `at_once`, the most reads its store answered at once.
+- The view shadow line shows it after `fetched`.
 - `git config bay.upstreamMode main` on an origin keeps only main and the releases on its hosted remote.
 - The origin keeps bay's refs and notes; its tail deletes each one the hosted remote holds.
 - The origin takes a write an older client puts there, or keeps it apart, before the delete.
@@ -16,14 +21,6 @@
 - A runner that comes back writes its presence again.
 - `bay doctor` judges a private key in `~/.ssh` that the registry enrols, even when no setting names it.
 - Unsetting `bay.registryKey` no longer turns `key-custody` green while the key file stays readable.
-
-## 0.7.132
-
-- A view answers reads at once: a thread a core, two to eight, each with its own `git cat-file`.
-- Reads that need one directory or file at once wait for one read of it from the store.
-- A view lets the kernel read files ahead and look up names in one directory at once.
-- A view's read set counts `at_once`, the most reads its store answered at once.
-- The view shadow line shows it after `fetched`.
 
 ## 0.7.131
 
