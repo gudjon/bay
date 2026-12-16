@@ -134,10 +134,11 @@ fn a_main_mode_origin_takes_what_an_older_client_wrote_there_before_it_deletes_i
     let test_box = TestBox::new();
     let (hosted, origin, repo) = mirroring(&test_box);
     let trunk = value(&test_box, &origin, MAIN).unwrap();
-    let (chain, side, made) = (
+    let (chain, side, made, held) = (
         "refs/bay/test/chain",
         "refs/bay/test/side",
         "refs/bay/test/made",
+        "refs/bay/test/held",
     );
     let first = commit_on(&test_box, &repo, &trunk, "first");
     put(&test_box, &repo, &origin, &format!("{first}:{chain}"));
@@ -149,16 +150,21 @@ fn a_main_mode_origin_takes_what_an_older_client_wrote_there_before_it_deletes_i
     assert_eq!(records(&test_box, &hosted), Vec::<String>::new());
 
     // A client that writes the hosted remote alone creates a ref, moves the chain forward from
-    // the origin's value, and moves another ref to a commit that is no fast-forward of it.
+    // the origin's value, and moves another ref to a commit that is no fast-forward of it. A
+    // client that writes both puts a ref on each at one value, so the hosted remote holds a
+    // value the origin holds too.
     let next = commit_on(&test_box, &repo, &first, "next");
     let other = commit_on(&test_box, &repo, &trunk, "other");
     let beside = commit_on(&test_box, &repo, &trunk, "beside");
     put(&test_box, &repo, &hosted, &format!("{other}:{made}"));
     put(&test_box, &repo, &hosted, &format!("{next}:{chain}"));
     put(&test_box, &repo, &hosted, &format!("{beside}:{side}"));
+    put(&test_box, &repo, &origin, &format!("{first}:{held}"));
+    put(&test_box, &repo, &hosted, &format!("{first}:{held}"));
 
-    // The origin takes the create and the fast-forward, keeps the other value apart, and the
-    // hosted remote holds none of them after the same pass.
+    // The origin takes the create and the fast-forward, keeps the other value apart, counts the
+    // value it holds already as neither taken nor a stray, and the hosted remote holds none of
+    // them after the same pass.
     let served = serve_once(&test_box, &origin);
     let tailed = &served["detail"]["tailed"];
     assert_eq!(tailed["adopted"], 2, "{served}");
@@ -167,7 +173,8 @@ fn a_main_mode_origin_takes_what_an_older_client_wrote_there_before_it_deletes_i
     assert_eq!(tailed["pending"], 0, "{served}");
     assert_eq!(value(&test_box, &origin, made), Some(other));
     assert_eq!(value(&test_box, &origin, chain), Some(next));
-    assert_eq!(value(&test_box, &origin, side), Some(first));
+    assert_eq!(value(&test_box, &origin, side), Some(first.clone()));
+    assert_eq!(value(&test_box, &origin, held), Some(first));
     let at = format!("refs/bay-origin/stray/{beside}");
     assert_eq!(value(&test_box, &origin, &at), Some(beside));
     assert_eq!(records(&test_box, &hosted), Vec::<String>::new());
