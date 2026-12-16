@@ -88,6 +88,7 @@ pub mod receipts;
 pub mod red;
 pub mod red_owner;
 pub mod red_undo;
+pub mod ref_move;
 pub mod registry;
 pub mod relay;
 pub mod repo;

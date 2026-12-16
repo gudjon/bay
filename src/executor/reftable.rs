@@ -3,8 +3,9 @@
 //! to ran reftable). On files a multi-ref update is not one atomic write, and every fetch into
 //! the clone reads each loose ref and the whole `packed-refs` file. Git moves a store with
 //! `git refs migrate`, but blocks no concurrent write while it runs (git-refs(1), known
-//! limitations), and a runner's clone has one writer: its runner. So a looping runner moves its
-//! clone's refs as it starts, before any thread of its own reads a ref. A runner starts again on
+//! limitations). So a looping runner moves its clone's refs as it starts, before any thread of
+//! its own reads a ref, and only while no other bay process works in the clone (G1194: a person or
+//! an agent may run bay there too; `crate::ref_move`). A runner starts again on
 //! every release it moves to, so each clone moves with the next release, and nobody runs it by
 //! hand. Git migrates no store with a work tree of its own; a clone that holds a view stays on
 //! files, says so, and moves at a later start, once its runner's idle passes freed the view
@@ -41,6 +42,23 @@ pub(super) fn migrate(dir: &Path) -> Option<Value> {
         );
         return Some(json!({"ref_format": {"stays": "files", "views": views}}));
     }
+    // G1194: the move holds the clone's ref-move lock alone, so no bay process writes a ref
+    // while Git copies the store; one that opens the clone meanwhile waits for the move.
+    let common = std::path::PathBuf::from(git.common_dir().ok()?);
+    let _alone = match crate::ref_move::alone(&common) {
+        Ok(Some(alone)) => alone,
+        Ok(None) => {
+            crate::stderr_line!(
+                "bay runner: this clone's refs stay on files: another bay process works in this \
+                 clone, and Git blocks no write while it moves them"
+            );
+            return Some(json!({"ref_format": {"stays": "files", "busy": true}}));
+        }
+        Err(error) => {
+            crate::stderr_line!("bay runner: this clone's refs stay on files: {error}");
+            return Some(json!({"ref_format": {"stays": "files", "error": error}}));
+        }
+    };
     let began = Instant::now();
     let moved = git.run_bytes_for(
         &["refs", "migrate", "--ref-format=reftable"],

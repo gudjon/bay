@@ -447,6 +447,7 @@ impl Repo {
             return None;
         }
         let common = Git::new(dir).common_dir_on_disk()?;
+        crate::ref_move::share(&common).ok()?;
         let text = std::fs::read_to_string(common.join("bay").join(OPENED_FILE)).ok()?;
         let opened: Opened = serde_json::from_str(&text).ok()?;
         if std::fs::canonicalize(&opened.common_dir).ok()? != common
@@ -616,6 +617,9 @@ impl Repo {
                 common_dir.display()
             )));
         };
+        // G1194: a store a runner is moving to reftable is opened once the move has ended, and
+        // this process holds it from moving again while it lives.
+        crate::ref_move::share(&common_dir).map_err(known)?;
         let git = Git::new(&common_dir);
         let bootstrap = match Bootstrap::read(&git) {
             Ok(bootstrap) => bootstrap,

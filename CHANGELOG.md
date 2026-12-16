@@ -21,6 +21,8 @@
 - A runner that comes back writes its presence again.
 - `bay doctor` judges a private key in `~/.ssh` that the registry enrols, even when no setting names it.
 - Unsetting `bay.registryKey` no longer turns `key-custody` green while the key file stays readable.
+- A runner moves its clone's refs to reftable only while no other bay process works in the clone.
+- A bay command that opens a clone during that move waits for it, so no new ref is lost.
 
 ## 0.7.131
 

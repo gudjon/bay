@@ -1,9 +1,9 @@
 //! G1148 (BACKLOG 425; card AC 2, "every bay store runs reftable"; a fleet census, 2026-12-12:
 //! fourteen runner clones held their refs as files). Git moves a store's refs with `git refs
 //! migrate` but blocks no write while it runs, so a looping runner moves its own clone's refs to
-//! reftable as it starts, while it is the clone's one writer, and lands on it. A clone that holds
-//! a view stays on files, since Git migrates no store with a work tree of its own, and the runner
-//! says so.
+//! reftable as it starts, while no other bay process works in the clone (G1194), and lands on it.
+//! A clone that holds a view stays on files, since Git migrates no store with a work tree of its
+//! own, and the runner says so.
 //!
 //! Guards to mutate: in `src/executor.rs`, the `reftable::migrate` call dropped (the clone stays
 //! on files); in `src/executor/reftable.rs`, `views` as zero (Git refuses the move, and the line
