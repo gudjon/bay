@@ -37,6 +37,8 @@ fn a_second_actor_works_on_a_card_beside_the_first_and_both_merge() {
 
     // WHEN another actor starts the card plainly, then as a part
     let other = test_box.clone_of(&remote, "other");
+    // Each clone writes its own records: the box names every clone's producer `local`.
+    test_box.git_ok(&other, &["config", "bay.producerName", "other"]);
     let (code, refused) = result_json(
         test_box
             .bay(&other)
