@@ -194,11 +194,12 @@ would meet before opening it: `bay start <intent> --paths <paths> --dry-run`.
    `ahead = N` lets runners that do not hold the head check the next N changes early, on the main the
    changes ahead of them predict; `batch = { min = 2, max = 8, max_failure_rate = 0.3 }` checks several
    queued changes as one tree, merges them in one push, and splits a red batch to find the culprit;
-   `footprint_lanes = true`, with `footprint = true` on a check whose verdict reads only its `paths`
-   (else its `when_paths`), carries its records across unrelated merges and checks a change beside the
-   head; a batch then ends at a change whose slowest check (`timeout_s`) is slower than the head's. These three turn on evidence reuse, and need a registry that signs everything or
+   `footprint_lanes = true` checks a change beside the head when no check of one reads the other's
+   paths; a batch then ends at a change whose slowest check (`timeout_s`) is slower than the head's. These three turn on evidence reuse, and need a registry that signs everything or
    `[policy] reuse_unsigned = true`. `parallel_checks = N` (1 to 16) runs one change's checks at
-   once, with no reuse. A required check with no `when_paths` makes every change's footprint the
+   once, with no reuse. With evidence reuse on, `footprint = true` on a check whose verdict reads
+   only its `paths` (else its `when_paths`) carries its records across unrelated merges: a move of
+   main that changes none of them does not stop it, and its record holds on the new main. A required check with no `when_paths` makes every change's footprint the
    whole tree, so no change is checked beside another. Each runner is its own check slot: more runners give more early checks. When
    `bay status` `detail.flow` shows queue wait well above check time over the week, add a runner or one of these;
    `operation.timing` of the slowest changes names the checks that took longest.

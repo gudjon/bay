@@ -11,7 +11,7 @@
 //! it carries, and the second lands with no new run, after the head (queue order). Without the
 //! opt-in, or when the head's landing changed the check's read set, the second is checked again.
 //!
-//! The guards to mutate: the `footprint_lanes` branch of `finished_checks` in `src/publish.rs`
+//! The guards to mutate: the footprint branch of `finished_checks` in `src/publish.rs`
 //! (never carry), `throughput::same_stamp` (always true, or with neither tree digest compared:
 //! the read-set case then lands on a record about other bytes; for one change, either digest
 //! implies the other), and `throughput::disjoint` (always false: no pre-check runs).

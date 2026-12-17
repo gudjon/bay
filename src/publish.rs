@@ -5611,7 +5611,7 @@ fn replaced_from(ctx: &Ctx, op_id: &str) -> Option<BayResult> {
 /// unless the move changes a path G703 predicts it reads (its `paths`, or `when_paths`, read in
 /// order as [`throughput::list_reads`] reads a list, so a `!` exclusion holds), and one
 /// that declares neither is read only once it ends, so it runs on; one with a declared read set
-/// is when footprint lanes are on and the move changes none of it.
+/// is when the move changes none of it (G1224: with footprint lanes on or off).
 fn carried_across(
     ctx: &Ctx,
     policy: &policy::Policy,
@@ -5629,9 +5629,9 @@ fn carried_across(
                         .or(entry.when_paths.as_deref())
                         .unwrap_or_default(),
                 ),
-                policy::FootprintMode::Declared if ctx.repo.config.footprint_lanes() => {
-                    entry.read_set()
-                }
+                // G1224: the policy owner's `footprint = true` is the opt-in by itself, with
+                // or without `[runner] footprint_lanes`, which only schedules work.
+                policy::FootprintMode::Declared => entry.read_set(),
                 _ => None,
             };
             entry.tree_keyed()
@@ -12499,12 +12499,11 @@ fn finished_checks(
         }
         // NEW-10: a check keyed by its read set carries the record of an earlier candidate of
         // this operation whose read set is the same, byte for byte (`crate::throughput`).
-        // Items 1 and 2: an observed footprint is exact by itself, so it carries under
-        // exact-inputs reuse with no lanes key.
-        if key == Key::Tree
-            && (ctx.repo.config.footprint_lanes()
-                || check.footprint == policy::FootprintMode::Observed)
-        {
+        // Items 1 and 2: an observed footprint is exact by itself. G1224 (BACKLOG 2026-12-17:
+        // with lanes off for throughput, a fleet's ten `footprint = true` checks never carried,
+        // and each move of main stopped them): a declared one is the policy owner's statement,
+        // so both carry under exact-inputs reuse with no lanes key.
+        if key == Key::Tree && !check.footprint.is_off() {
             let carried = carry_over(ctx, op_id, policy, judged, check)?;
             if answered(&carried, &id, digest, Key::Tree) {
                 reused.extend(carried);
