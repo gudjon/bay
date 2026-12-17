@@ -18,7 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::agent_settings;
 use crate::doctor::UNRELATED_HOOKS_KEY;
@@ -34,6 +34,46 @@ use crate::skill;
 #[must_use]
 pub fn install(dir: &Path, machine: bool) -> BayResult {
     install_with(dir, machine, &Trunk::default())
+}
+
+/// Writes `adapter`'s hook entries into its file under `root`, records the digest of the other
+/// tools' entries, and says in `detail` what it wrote and what is left to land.
+fn write_hooks(git: &Git, root: &Path, adapter: Adapter, detail: &mut Value) -> Result<(), String> {
+    let path = match adapter {
+        Adapter::Claude => agent_settings::claude_settings_path(root),
+        // G308: the project hooks file Codex reads.
+        Adapter::Codex => agent_settings::codex_hooks_path(root),
+    };
+    let mut settings = agent_settings::read(&path)?;
+    let before = agent_settings::unrelated_digest(&settings);
+    match adapter {
+        Adapter::Claude => agent_settings::add_claude_entries(&mut settings),
+        Adapter::Codex => agent_settings::add_codex_entries(&mut settings),
+    }
+    let after = agent_settings::unrelated_digest(&settings);
+    agent_settings::write(&path, &settings)?;
+    git.run(&["config", "--local", UNRELATED_HOOKS_KEY, &after])
+        .map_err(|error: GitError| error.message())?;
+    detail["hooks"] = json!(path.display().to_string());
+    detail["unrelated_hooks_unchanged"] = json!(before == after);
+    // G1233: Codex skips a project's hook, and says nothing in `codex exec`, until its
+    // user trusts the entry in `/hooks`; the result says so.
+    if matches!(adapter, Adapter::Codex) {
+        detail["trust_note"] = json!(agent_settings::CODEX_TRUST_NOTE);
+    }
+    // G320: entries that differ from the committed file reach no other clone until the
+    // change that commits them lands; the result says so.
+    let shown = path.display().to_string();
+    let read = ["--no-optional-locks", "status", "--porcelain", "--", &shown];
+    let unlanded = git.run(&read).is_ok_and(|out| !out.trim().is_empty());
+    if unlanded {
+        detail["hooks_to_land"] = json!(true);
+        detail["next"] = json!(format!(
+            "commit {} and merge it: every clone gets bay's hook entries from main",
+            path.display()
+        ));
+    }
+    Ok(())
 }
 
 /// The agent adapter whose hook entries install writes.
@@ -123,40 +163,7 @@ fn run(dir: &Path, machine: bool, trunk: &Trunk) -> Result<BayResult, String> {
             Err(error) => return Err(error.message()),
         };
         if let Some(adapter) = adapter {
-            let path = match adapter {
-                Adapter::Claude => agent_settings::claude_settings_path(root),
-                // G308: the project hooks file Codex reads.
-                Adapter::Codex => agent_settings::codex_hooks_path(root),
-            };
-            let mut settings = agent_settings::read(&path)?;
-            let before = agent_settings::unrelated_digest(&settings);
-            match adapter {
-                Adapter::Claude => agent_settings::add_claude_entries(&mut settings),
-                Adapter::Codex => agent_settings::add_codex_entries(&mut settings),
-            }
-            let after = agent_settings::unrelated_digest(&settings);
-            agent_settings::write(&path, &settings)?;
-            git.run(&["config", "--local", UNRELATED_HOOKS_KEY, &after])
-                .map_err(|error: GitError| error.message())?;
-            detail["hooks"] = json!(path.display().to_string());
-            detail["unrelated_hooks_unchanged"] = json!(before == after);
-            // G1233: Codex skips a project's hook, and says nothing in `codex exec`, until its
-            // user trusts the entry in `/hooks`; the result says so.
-            if matches!(adapter, Adapter::Codex) {
-                detail["trust_note"] = json!(agent_settings::CODEX_TRUST_NOTE);
-            }
-            // G320: entries that differ from the committed file reach no other clone until the
-            // change that commits them lands; the result says so.
-            let shown = path.display().to_string();
-            let read = ["--no-optional-locks", "status", "--porcelain", "--", &shown];
-            let unlanded = git.run(&read).is_ok_and(|out| !out.trim().is_empty());
-            if unlanded {
-                detail["hooks_to_land"] = json!(true);
-                detail["next"] = json!(format!(
-                    "commit {} and merge it: every clone gets bay's hook entries from main",
-                    path.display()
-                ));
-            }
+            write_hooks(&git, root, adapter, &mut detail)?;
         }
         // BACKLOG 49 phase 2: a clone gets the files its main keeps outside Git.
         if let Ok(repo) = Repo::open_with(dir, Fetch::Never) {
