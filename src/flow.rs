@@ -440,6 +440,8 @@ const RECENT_S: u64 = 6 * 3600;
 /// the summed time, in whole percent; and the rework by cause. Null when none landed; a record
 /// written before G759 counts in `landed` and `total_s` only.
 ///
+/// G1221: `unused_checks`, the check time of these landings no landing used ([`unused_checks`]).
+///
 /// G786c (owner, 2026-11-18: the estimate's accuracy is visible, so it improves): `estimates`,
 /// how well the estimate of when a change is on main ([`crate::eta`]) held for these landings,
 /// replayed from the landings before each ([`crate::eta::held`]).
@@ -524,6 +526,54 @@ fn lately(published: &[Value], now: u64) -> Value {
             "yields": cause("yields"),
             "policy_changed": cause("policy_changed"),
         },
+        "unused_checks": unused_checks(&records),
+    })
+}
+
+/// G1221 (owner, 2026-12-17: is bay measuring what a fleet of a hundred agents needs to see what
+/// to improve; a check no landing used is capacity the line lost): `unused_checks` of
+/// [`lately`], read from the terminal records in `records` ([`crate::timing`]): the check
+/// seconds they name (`check_s`: each attempt's and each other check's, G1032), the part no
+/// landing used (`unused_s`: each attempt before the last, whose candidate landed, and each
+/// other check), that part's share of `check_s` in whole percent, and the part by kind:
+/// `redone` (an attempt checked again), `stopped` (a check main's move stopped), `batch` (a
+/// batch round that did not land) and `other`. A record with an attempt whose time is unknown
+/// counts in none; `landed` counts the records read. Wall seconds: the CPU of a check no
+/// landing used is not recorded.
+fn unused_checks(records: &[&Value]) -> Value {
+    let (mut all, mut read) = (0u64, 0u64);
+    let (mut redone, mut stopped, mut batch, mut other) = (0u64, 0u64, 0u64, 0u64);
+    for record in records {
+        let Some(attempts) = record["checks"].as_array().and_then(|rows| {
+            rows.iter()
+                .map(|row| row["seconds"].as_u64())
+                .collect::<Option<Vec<u64>>>()
+        }) else {
+            continue;
+        };
+        read += 1;
+        if let Some((last, earlier)) = attempts.split_last() {
+            let earlier: u64 = earlier.iter().sum();
+            redone += earlier;
+            all += last + earlier;
+        }
+        for row in record["other_checks"].as_array().into_iter().flatten() {
+            let seconds = row["seconds"].as_u64().unwrap_or(0);
+            all += seconds;
+            match row["kind"].as_str() {
+                Some("stopped") => stopped += seconds,
+                Some("batch") => batch += seconds,
+                _ => other += seconds,
+            }
+        }
+    }
+    let unused = redone + stopped + batch + other;
+    json!({
+        "landed": read,
+        "check_s": all,
+        "unused_s": unused,
+        "unused_pct": (all > 0).then(|| (unused * 100 + all / 2) / all),
+        "by_kind": {"redone": redone, "stopped": stopped, "batch": batch, "other": other},
     })
 }
 
@@ -776,5 +826,29 @@ mod tests {
         // THEN neither the count nor the togetherness is read as none
         assert_eq!(serving(&old, "env-a"), None);
         assert_eq!(served_together(&old, &both), None);
+    }
+    /// G1221: the check time no landing used is each attempt before the last and each other
+    /// check, by kind; a record with an attempt of unknown time counts in none.
+    #[test]
+    fn the_check_time_no_landing_used_is_counted_by_kind() {
+        // GIVEN a landing checked twice, with a check main's move stopped and a batch round
+        let redone = json!({"checks": [{"seconds": 60}, {"seconds": 30}],
+            "other_checks": [{"kind": "stopped", "seconds": 20}, {"kind": "batch", "seconds": 10}]});
+        // AND a landing checked once, and one whose first attempt's time is unknown
+        let once = json!({"checks": [{"seconds": 40}]});
+        let unknown = json!({"checks": [{"seconds": null}, {"seconds": 5}]});
+        // WHEN the time no landing used is read
+        let unused = super::unused_checks(&[&redone, &once, &unknown]);
+        // THEN the earlier attempt and the other checks are unused, by kind
+        assert_eq!(unused["landed"], 2, "{unused}");
+        assert_eq!(unused["check_s"], 160, "{unused}");
+        assert_eq!(unused["unused_s"], 90, "{unused}");
+        assert_eq!(unused["unused_pct"], 56, "{unused}");
+        assert_eq!(unused["by_kind"]["redone"], 60, "{unused}");
+        assert_eq!(unused["by_kind"]["stopped"], 20, "{unused}");
+        assert_eq!(unused["by_kind"]["batch"], 10, "{unused}");
+        assert_eq!(unused["by_kind"]["other"], 0, "{unused}");
+        // AND with no check time there is no share
+        assert_eq!(super::unused_checks(&[])["unused_pct"], Value::Null);
     }
 }

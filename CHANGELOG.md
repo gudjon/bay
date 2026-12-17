@@ -6,6 +6,7 @@
 - An `[[input]]` entry takes `paths`, as a check does: its provider sees only those paths (G1227).
 - A terminal record's `rework` counts `policy_changed`: checks done again because main's policy changed (G1225).
 - A plain `bay start` on another actor's live change answers at once; only `--adopt` watches the takeover window (G1226).
+- `bay status` names the recent check time no landing used, by kind, and its share (G1221).
 
 ## 0.7.137
 

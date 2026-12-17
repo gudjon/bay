@@ -5,7 +5,8 @@
 //! the time between its first and last claim (work done again), the time from its last claim to
 //! main, and why its work was given back, by cause; `bay status` names the last six hours of
 //! landings under `detail.flow.recent`: how many, how many an hour, the spread of each part and
-//! each part's share of the time.
+//! each part's share of the time. G1221: `recent.unused_checks` names the check time no landing
+//! used, by kind ([`unused_checks`] in `src/flow.rs`).
 //!
 //! Guards to mutate: in `src/flow.rs` `flow`, drop `"recent"`; in `src/timing.rs` `of`, drop the
 //! `final_s` field (the shares no longer sum to their total).
@@ -79,6 +80,12 @@ fn the_flow_says_where_the_time_of_recent_landings_went() {
             "nothing was given back: {status}"
         );
     }
+
+    // AND no check time went unused: each landing was checked once
+    let unused = &recent["unused_checks"];
+    assert_eq!(unused["landed"], 2, "{status}");
+    assert!(unused["check_s"].as_u64().is_some(), "{status}");
+    assert_eq!(unused["unused_s"], 0, "{status}");
 
     // AND each landing's own record carries its claims and the time from its last claim to main
     let one = test_box.bay_ok(&repo, &["status", &ids[0]]);
