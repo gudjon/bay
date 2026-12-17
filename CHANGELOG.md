@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.138
+
+- An observed check is checked again when a name is added beside a file it read, or above one (G1207).
+
 ## 0.7.137
 
 - `bay host handover` hands main to the peer origin while both answer; the peer's takeover then takes it at once.

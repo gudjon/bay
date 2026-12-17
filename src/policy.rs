@@ -625,8 +625,9 @@ pub struct CheckEntry {
     ///
     /// `footprint = "observed"` (items 1 and 2, owner ruling 2026-10-25): bay records what the
     /// check read and listed in its tree ([`crate::check::observe`]), and that observed read
-    /// set is the record's footprint. No `paths` is needed, and a read set that goes stale is
-    /// impossible.
+    /// set is the record's footprint. No `paths` is needed. A lookup that found nothing is not
+    /// seen, so a name added beside a read file, or in a directory above one, breaks the record
+    /// too (G1207).
     #[serde(default, skip_serializing_if = "FootprintMode::is_off")]
     pub footprint: FootprintMode,
     /// G292: whether an approval check's record also answers a later candidate of the same

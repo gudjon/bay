@@ -827,7 +827,8 @@ pub fn read_digest(git: &Git, tree: &str, read: &[String]) -> Result<String, Str
 /// Items 1 and 2: the observed footprint of a check that read the files `read` and listed the
 /// directories `listed` (paths relative to the tree, `""` for its root, [`crate::check::observe`]):
 /// each read file with its blob id, each listed directory with the hash of its sorted entry
-/// names, and the digest of both in `tree` and in `base_tree`. A record stamped with it holds
+/// names, and the digest of both, and of the names beside and above each read file (G1207), in
+/// `tree` and in `base_tree`. A record stamped with it holds
 /// for a later candidate whose tree, and base, have the same bytes and entries there
 /// ([`same_observed`]).
 ///
@@ -864,6 +865,19 @@ fn observed_digest(
     read: &[String],
     listed: &[String],
 ) -> Result<Seen, String> {
+    // G1207: a lookup that finds nothing moves no access time, so a file added where the check
+    // looked (a search path, a module that would shadow another) shows only as a new name beside
+    // a read file or above one. The names of each read file's directory, and of every directory
+    // above it to the root, enter the digest.
+    let mut above = std::collections::BTreeSet::new();
+    for path in read {
+        let mut dir = path.as_str();
+        while let Some((up, _)) = dir.rsplit_once('/') {
+            above.insert(up.to_owned());
+            dir = up;
+        }
+        above.insert(String::new());
+    }
     let all = git
         .run(&["ls-tree", "-r", "-t", "-z", "--full-tree", tree])
         .map_err(|error| error.message())?;
@@ -891,16 +905,16 @@ fn observed_digest(
         .iter()
         .map(|path| (path.clone(), objects.get(path).cloned().unwrap_or_default()))
         .collect();
-    let listed: Vec<(String, String)> = listed
-        .iter()
-        .map(|dir| {
-            let mut names = entries.get(dir).cloned().unwrap_or_default();
-            names.sort();
-            let hash = crate::canonical::digest(&json!(names)).unwrap_or_default();
-            (dir.clone(), hash)
-        })
-        .collect();
-    let digest = crate::canonical::digest(&json!({"read": read, "listed": listed}))?;
+    let names = |dir: &String| {
+        let mut names = entries.get(dir).cloned().unwrap_or_default();
+        names.sort();
+        let hash = crate::canonical::digest(&json!(names)).unwrap_or_default();
+        (dir.clone(), hash)
+    };
+    let listed: Vec<(String, String)> = listed.iter().map(names).collect();
+    let above: Vec<(String, String)> = above.iter().map(names).collect();
+    let digest =
+        crate::canonical::digest(&json!({"read": read, "listed": listed, "above": above}))?;
     Ok(Seen {
         read,
         listed,
