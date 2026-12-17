@@ -113,7 +113,10 @@ use support::TestBox;
 /// - 0.7.118, one flag (`merge --message`, G1168): an agent committed its edits in its view to
 ///   say what it did, naming an identity a permission check refuses, and amended bay's
 ///   `checkpoint` after a refresh, so a person typed each commit; now the merge takes the words.
-const COMMANDS: usize = 34;
+/// - 0.7.137, one command (`host handover`, G1204): moving main to the peer origin took a
+///   takeover only once its holder stopped answering, so a person stopped the holder's machine;
+///   now the holder hands main over while both answer.
+const COMMANDS: usize = 35;
 const FLAGS: usize = 114;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.

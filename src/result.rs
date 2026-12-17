@@ -1273,7 +1273,7 @@ impl Reason {
                 "Do nothing: bay sends the call to the origin that holds main, or tries again shortly. If it keeps happening, run `bay doctor`."
             }
             Self::PeerAnswers => {
-                "Do nothing: the origin that holds main answers. Run `bay host takeover` again only once that origin's machine or address stops answering."
+                "Run `bay host handover` in the origin that holds main to move main here, or `bay host takeover` once that origin stops answering."
             }
             Self::PeerCopyStale => {
                 "Run `bay doctor` here: its origin row's `peer` says why this origin may lack work. Use `--accept-loss` only if the user accepts losing it."

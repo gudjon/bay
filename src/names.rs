@@ -113,6 +113,10 @@ pub const ORIGIN_EPOCH: &str = "refs/bay-origin/epoch";
 pub const ORIGIN_TAILED: &str = "refs/bay-origin/tailed/state";
 /// G1166: where a follower keeps its copy of the holder's [`ORIGIN_TAILED`].
 pub const ORIGIN_PEER_TAILED: &str = "refs/bay-origin/peer-tailed/state";
+/// G1204: `refs/bay-origin/handed` in the origin that holds the epoch: the epoch's commit, once it
+/// hands it to its peer (`bay host handover`). Its peer's takeover reads it, so it need not wait
+/// for the holder to stop answering. It is outside `refs/bay/`, so no copy carries it.
+pub const ORIGIN_HANDED: &str = "refs/bay-origin/handed";
 /// G1166: `refs/bay-origin/kept/<epoch>/<name>` in an origin: its own value of `<name>` that the
 /// holder of `<epoch>` lacked, kept for a person to read when it lost the epoch, or when its
 /// takeover took the hosted remote's value instead.

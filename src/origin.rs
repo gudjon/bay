@@ -518,14 +518,15 @@ fn waves(sent: &[Update]) -> Vec<Vec<Update>> {
         .collect()
 }
 
-/// The origin's `post-receive` hook: ends the mark of each forward, and (G1167b) of each copy
-/// to its peer, whose every ref the origin now holds as the push sent it.
+/// The origin's `post-receive` hook: ends the mark of each forward, (G1167b) of each copy to its
+/// peer, and (G1204) of each push it admitted, whose every ref the origin now holds as the push
+/// sent it.
 pub fn post_receive(dir: &Path, input: &str) {
     let taken: HashSet<(String, String)> = updates(input)
         .into_iter()
         .map(|update| (update.name, update.new))
         .collect();
-    let entries = [FORWARDING, peer::SENDING]
+    let entries = [FORWARDING, peer::SENDING, peer::ADMITTED]
         .into_iter()
         .filter_map(|folder| std::fs::read_dir(dir.join(folder)).ok())
         .flatten();

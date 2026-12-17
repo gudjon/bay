@@ -342,7 +342,10 @@ still waits while the origin sends it to the hosted remote; in `tail` mode only 
    run `bay host takeover <path>` in the peer. It is refused while the holder's machine or URL
    answers (`PEER_ANSWERS`; a stopped serve still answers), and while the epoch says `alone` or the
    peer never made its first copy (`PEER_COPY_STALE`). `--accept-loss` overrides only the second, and
-   loses what the copy lacks. The
+   loses what the copy lacks. To move main while both answer, as before a planned stop, run
+   `bay host handover <path>` in the holder: it takes no new push, waits for each push in flight,
+   sends the peer every ref that differs, and then the peer's `bay host takeover` takes main at once.
+   A takeover in the holder before that takes main back. The
    new holder waits out the old one's fence and one poll more before it takes a push. The old holder,
    once back, follows, and keeps each ref the new holder lacks at `refs/bay-origin/kept/<epoch>/`.
    bay never moves the epoch to another holder on its own. `bay doctor` in each origin shows its

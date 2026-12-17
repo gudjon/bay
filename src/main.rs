@@ -615,6 +615,11 @@ enum HostAction {
         #[arg(long)]
         accept_loss: bool,
     },
+    /// Hand main to this origin's peer while both answer: it takes no new push, sends the peer all it holds, and the peer's `bay host takeover` takes main
+    Handover {
+        /// The origin's bare repository
+        path: PathBuf,
+    },
 }
 
 /// `bay host <path>` (0.4.0, BACKLOG 51 R7: one word for one step), and the hidden host hook
@@ -623,7 +628,7 @@ enum HostAction {
 #[command(
     args_conflicts_with_subcommands = true,
     subcommand_negates_reqs = true,
-    override_usage = "bay host <PATH> [--main <BRANCH>] [--object-format <FORMAT>] [--upstream <URL>]\n       bay host serve <PATH> [--once]\n       bay host takeover <PATH> [--accept-loss]"
+    override_usage = "bay host <PATH> [--main <BRANCH>] [--object-format <FORMAT>] [--upstream <URL>]\n       bay host serve <PATH> [--once]\n       bay host takeover <PATH> [--accept-loss]\n       bay host handover <PATH>"
 )]
 struct HostArgs {
     #[command(subcommand)]
@@ -902,6 +907,7 @@ fn host(dir: &std::path::Path, args: HostArgs) -> Result<BayResult, ExitCode> {
         Some(HostAction::Takeover { path, accept_loss }) => {
             Ok(bay::origin::peer::takeover(&path, accept_loss))
         }
+        Some(HostAction::Handover { path }) => Ok(bay::origin::peer::handover(&path)),
         Some(HostAction::Take { path }) => Err(ExitCode::from(bay::inplace::ssh::serve(&path))),
         None => {
             let path = args

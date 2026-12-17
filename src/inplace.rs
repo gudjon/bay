@@ -230,6 +230,8 @@ fn take(
     message: &str,
 ) -> Result<Option<String>, String> {
     let input = input(updates);
+    // G1204: admitted first, its mark held until the landing ends, so a handover waits for it.
+    let _admitted = crate::origin::peer::admit(origin, at, &input)?;
     if let Some(refused) = judge(at, &input, taking.bound)? {
         return Ok(Some(refused));
     }

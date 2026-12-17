@@ -48,7 +48,7 @@ use super::super::{
 };
 use super::{
     COPIED_FILE, DEMOTED_FILE, Epoch, PEER_KEY, Peering, RESUMING_FILE, Role, SENDING, answers,
-    config, fence_of, own_url, read_epoch, read_stored, role, settle, write_file,
+    config, fence_of, handing, own_url, read_epoch, read_stored, role, settle, write_file,
 };
 use crate::git::Git;
 use crate::names;
@@ -60,6 +60,8 @@ const COPY_OPTION: &str = "bay.peerCopy";
 const SEND_WITHIN: Duration = Duration::from_secs(10);
 /// The refs a copy carries: those a follower copies of its holder.
 const SCOPE: [&str; 3] = [HEADS, names::BAY, names::NOTES];
+/// G1204: how many comparisons a handover makes for one that sends all ([`send_all`]).
+const COMPARISONS: usize = 3;
 /// How many refs one push of a comparison sends.
 const REPAIR_BATCH: usize = 500;
 /// G1181: the holder's record of its comparisons with its peer in its epoch ([`Compared`]).
@@ -423,6 +425,10 @@ fn tended(
     peering: &mut Peering,
     once: bool,
 ) -> Result<Value, String> {
+    // G1204: a holder that hands main leaves the epoch and its peer to the handover.
+    if handing(dir).is_some() {
+        return Ok(json!({"state": "handing"}));
+    }
     let sweep = seconds(git, SWEEP_KEY, 60);
     let due = |at: Option<Instant>| once || at.is_none_or(|at| at.elapsed() >= sweep);
     // The epoch was read before the state, as a hook reads them the other way round ([`send`]).
@@ -457,10 +463,11 @@ fn tended(
     resume(git, dir, peer, epoch, peering)
 }
 
-/// The marks of the copies in flight ([`SENDING`]) by file name, past their age removed.
-fn mark_names(dir: &Path) -> BTreeSet<String> {
-    let _ = marks(dir, SENDING);
-    std::fs::read_dir(dir.join(SENDING))
+/// The marks in `folder` by file name, past their age removed: of the copies in flight
+/// ([`SENDING`]), and (G1204) of what a handover waits for.
+pub(super) fn mark_names(dir: &Path, folder: &str) -> BTreeSet<String> {
+    let _ = marks(dir, folder);
+    std::fs::read_dir(dir.join(folder))
         .map(|entries| {
             entries
                 .flatten()
@@ -482,7 +489,7 @@ fn resume(
     epoch: &Epoch,
     peering: &mut Peering,
 ) -> Result<Value, String> {
-    let now = mark_names(dir);
+    let now = mark_names(dir, SENDING);
     let waiting: BTreeSet<String> = match peering.waiting.take() {
         Some((number, waiting)) if number == epoch.number => {
             waiting.intersection(&now).cloned().collect()
@@ -607,6 +614,31 @@ fn repair(git: &Git, dir: &Path, peer: &str, number: u64) -> Result<Repaired, St
     };
     record(dir, number, unix_now(), why);
     repaired
+}
+
+/// G1204: a handover's comparison: compares the peer `peer` with the holder until one comparison
+/// sends it every ref that differs, as copies of epoch `number`, at most [`COMPARISONS`] times.
+/// The row of the one that did.
+///
+/// # Errors
+///
+/// No comparison sent all, and why the last did not.
+pub(super) fn send_all(git: &Git, dir: &Path, peer: &str, number: u64) -> Result<Value, String> {
+    let mut why = String::new();
+    for _ in 0..COMPARISONS {
+        match repair(git, dir, peer, number) {
+            Ok(repaired) if repaired.clean() && repaired.busy == 0 => return Ok(repaired.row()),
+            Ok(repaired) => {
+                why = repaired
+                    .why
+                    .unwrap_or_else(|| format!("{} refs moved while it compared", repaired.busy));
+            }
+            Err(error) => why = error,
+        }
+    }
+    Err(format!(
+        "{SAYS} the peer did not take every ref that differs: {why}"
+    ))
 }
 
 /// G1181: what the holder found when it compared its peer with itself in an epoch.
@@ -779,7 +811,7 @@ mod tests {
         std::fs::write(dir.join(SENDING).join("12-34"), "refs/heads/main a\n").unwrap();
         std::fs::write(dir.join(SENDING).join("12-35.new"), "refs/heads/main b\n").unwrap();
         assert_eq!(
-            mark_names(&dir).into_iter().collect::<Vec<_>>(),
+            mark_names(&dir, SENDING).into_iter().collect::<Vec<_>>(),
             vec!["12-34".to_owned()]
         );
         std::fs::remove_dir_all(&dir).unwrap();

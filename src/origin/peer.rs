@@ -39,6 +39,11 @@
 //! old holder last said it sent it, so a hosted trunk past that goes through [`super::intake`],
 //! as one another writer moved does.
 //!
+//! `bay host handover` hands the authority to the peer while both answer ([`handover()`]): the
+//! holder admits no new push ([`admit`]), waits for each in flight, sends its peer every ref that
+//! differs and names the epoch it hands ([`names::ORIGIN_HANDED`]), so the peer's takeover need not
+//! wait for it to stop answering. A takeover in the holder before then takes main back.
+//!
 //! What the takeover can lose (red-team, 2026-12-13): what the old holder took and had not sent
 //! when it stopped. It is in the old holder's kept refs once that machine is back. A holder copies
 //! each landing to its peer before it takes it (G1167b, [`sync`]), so that is only what it took
@@ -65,8 +70,10 @@ use crate::git::Git;
 use crate::names;
 use crate::result::{BayResult, Decision, GIT_CALL_TIMEOUT, GIT_NETWORK_TIMEOUT, Reason};
 
+mod handover;
 mod sync;
 
+pub use handover::handover;
 pub use sync::{send, take_copy};
 
 /// The peer's URL, as this origin reaches it.
@@ -88,6 +95,10 @@ const READ_FILE: &str = "bay/peer-read";
 pub(super) const SENDING: &str = "bay/peer-sending";
 /// G1167b: the holder of an epoch that says `alone` copies to its peer again ([`sync`]).
 const RESUMING_FILE: &str = "bay/peer-resuming";
+/// G1204: the number of the epoch this holder hands its peer ([`handover()`]): it admits no push.
+const HANDING_FILE: &str = "bay/peer-handing";
+/// G1204: the marks of the pushes the origin admitted ([`admit`]), each until the push ends.
+pub(super) const ADMITTED: &str = "bay/peer-admitted";
 /// The time since this machine started (Linux): a clock all its processes read alike.
 const UPTIME: &str = "/proc/uptime";
 /// How many polls a holder serves on after its last read of the epoch, and a takeover waits.
@@ -319,6 +330,60 @@ pub fn judge(git: &Git, dir: &Path) -> Result<(), String> {
     }
 }
 
+/// G1204: a push the origin admitted ([`admit`]); its mark goes when the push ends.
+pub struct Admitted(Option<super::Mark>);
+
+impl Admitted {
+    /// Leaves the mark of a push the hook accepted to its `post-receive` ([`super::post_receive`]),
+    /// which ends it once the push's refs moved.
+    pub fn keep(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Admitted {
+    fn drop(&mut self) {
+        if let Some(mark) = self.0.take() {
+            mark.remove();
+        }
+    }
+}
+
+/// G1204: admits a push to the origin at `dir` (`input`: its `pre-receive` lines), from a client
+/// or its own landing: the push's mark ([`ADMITTED`]) first, then the handover's state
+/// ([`HANDING_FILE`]), so a handover that wrote its state waits for each push whose mark it
+/// finds, and no push starts after it. `None` for an origin with no peer.
+///
+/// # Errors
+///
+/// The origin hands its epoch to its peer, or cannot write the mark.
+pub fn admit(git: &Git, dir: &Path, input: &str) -> Result<Option<Admitted>, String> {
+    if config(git, PEER_KEY)?.is_none() {
+        return Ok(None);
+    }
+    let admitted = Admitted(Some(super::Mark::write(
+        dir,
+        ADMITTED,
+        &super::updates(input),
+    )?));
+    if let Some(number) = handing(dir) {
+        return Err(format!(
+            "bay origin: {} this origin hands epoch {number} to its peer, so it takes no push",
+            Reason::OriginNotHolder.code()
+        ));
+    }
+    Ok(Some(admitted))
+}
+
+/// G1204: the number of the epoch this origin hands its peer, while it does.
+fn handing(dir: &Path) -> Option<u64> {
+    std::fs::read_to_string(dir.join(HANDING_FILE))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// G1167: how long a holder of `epoch` takes pushes after a read of it: the fence its takeover
 /// wrote, else [`FENCE_POLLS`] of this origin's polls.
 fn fence_of(git: &Git, epoch: &Epoch) -> Duration {
@@ -512,6 +577,9 @@ fn settle(
     if was_mine && let Some(theirs) = epoch.as_ref().filter(|epoch| epoch.holder != me) {
         write_file(dir, DEMOTED_FILE, &format!("{}\n", theirs.number))?;
         let _ = std::fs::remove_file(dir.join(RESUMING_FILE));
+        // G1204: a handover ends once the peer holds main.
+        let _ = std::fs::remove_file(dir.join(HANDING_FILE));
+        let _ = git.run(&["update-ref", "-d", names::ORIGIN_HANDED]);
         crate::stderr_line!(
             "bay origin: {} holds epoch {} now, so this origin follows it",
             super::shown(&theirs.holder),
@@ -964,7 +1032,7 @@ pub fn takeover(path: &Path, accept_loss: bool) -> BayResult {
 }
 
 /// Moves the epoch on the hosted remote `url` from `other` (none: there is no epoch yet) to this
-/// origin, `me`, by compare-and-swap, and stores it.
+/// origin, `me`, by compare-and-swap, and stores it. The new epoch says `alone` when `alone`.
 fn move_epoch(
     git: &Git,
     path: &Path,
@@ -972,11 +1040,12 @@ fn move_epoch(
     me: &str,
     stored: Option<&Stored>,
     other: Option<&Epoch>,
+    alone: bool,
 ) -> Result<Epoch, String> {
     let number = other.map_or(1, |held| held.number + 1);
     let parents: Vec<&str> = other.iter().map(|held| held.oid.as_str()).collect();
     let fence = super::seconds(git, POLL_KEY, 5) * FENCE_POLLS;
-    let message = Epoch::message(number, me, fence, true, false);
+    let message = Epoch::message(number, me, fence, true, alone);
     let commit = super::mark_commit(git, &parents, &message)?;
     let update = Update {
         name: names::ORIGIN_EPOCH.to_owned(),
@@ -996,10 +1065,58 @@ fn move_epoch(
         oid: commit,
         fence_s: Some(fence.as_secs()),
         sync: true,
-        alone: false,
+        alone,
     };
     settle(git, path, me, stored, Some(epoch.clone()))?;
     Ok(epoch)
+}
+
+/// G1204: a takeover in a holder that hands its epoch to its peer takes main back. It moves the
+/// epoch to a new number by compare-and-swap, so a takeover the peer started on the one it handed
+/// fails, and only then admits pushes again.
+fn keep(
+    git: &Git,
+    path: &Path,
+    url: &str,
+    me: &str,
+    stored: Option<&Stored>,
+    epoch: &Epoch,
+    mut detail: Value,
+) -> Result<BayResult, String> {
+    let kept = move_epoch(git, path, url, me, stored, Some(epoch), epoch.alone)?;
+    let _ = git.run(&["update-ref", "-d", names::ORIGIN_HANDED]);
+    write_file(path, TAKEN_FILE, &format!("{}\n", kept.number))?;
+    let _ = std::fs::remove_file(path.join(HANDING_FILE));
+    detail["epoch"] = json!(kept.number);
+    detail["kept_from"] = json!(epoch.number);
+    Ok(BayResult::ok(detail))
+}
+
+/// G1204: what the holder's URL answered a takeover.
+enum Heard {
+    /// Nothing within [`ANSWERS_WITHIN`].
+    Silent,
+    /// Its trunk.
+    Answers,
+    /// Its trunk, and the epoch it hands its peer ([`names::ORIGIN_HANDED`]).
+    Handed(String),
+}
+
+/// G1204: what the origin at `url` answers when asked for its `trunk` and the epoch it hands.
+fn heard(git: &Git, url: &str, trunk: &str) -> Heard {
+    let listed = git.run_status_for(
+        &["ls-remote", "--refs", url, trunk, names::ORIGIN_HANDED],
+        ANSWERS_WITHIN,
+    );
+    let Ok((0, out, _)) = listed else {
+        return Heard::Silent;
+    };
+    out.lines()
+        .find_map(|line| {
+            let (oid, name) = line.split_once('\t')?;
+            (name == names::ORIGIN_HANDED).then(|| Heard::Handed(oid.to_owned()))
+        })
+        .unwrap_or(Heard::Answers)
 }
 
 fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
@@ -1032,6 +1149,9 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
     let taking = match epoch {
         Some(epoch) if epoch.holder == me => {
             if taken(path) == Some(epoch.number) {
+                if handing(path).is_some() {
+                    return keep(&git, path, &url, &me, stored.as_ref(), &epoch, detail);
+                }
                 settle(&git, path, &me, stored.as_ref(), Some(epoch.clone()))?;
                 detail["epoch"] = json!(epoch.number);
                 detail["already"] = json!(true);
@@ -1043,9 +1163,17 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
             if let Some(held) = &other {
                 detail["from"] =
                     json!({"epoch": held.number, "holder": super::shown(&held.holder)});
-                if answers(&git, &held.holder, &trunk) {
-                    return Ok(BayResult::refused(Decision::Blocked, Reason::PeerAnswers)
-                        .with_detail(detail));
+                let handed = match heard(&git, &held.holder, &trunk) {
+                    Heard::Silent => false,
+                    // G1204: a holder that hands this epoch admits no push, and sent all it holds.
+                    Heard::Handed(oid) if oid == held.oid => true,
+                    Heard::Handed(_) | Heard::Answers => {
+                        return Ok(BayResult::refused(Decision::Blocked, Reason::PeerAnswers)
+                            .with_detail(detail));
+                    }
+                };
+                if handed {
+                    detail["handed"] = json!(true);
                 }
                 let red = super::seconds(&git, LAG_RED_KEY, 900).as_secs();
                 let ago = copied_ago(path);
@@ -1056,7 +1184,7 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
                 } else {
                     ago.is_none_or(|ago| ago > red)
                 };
-                if !accept_loss && stale {
+                if !accept_loss && stale && !handed {
                     detail["copied_s_ago"] = json!(ago);
                     if held.sync {
                         detail["alone"] = json!(held.alone);
@@ -1067,7 +1195,15 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
                         .with_detail(detail));
                 }
             }
-            move_epoch(&git, path, &url, &me, stored.as_ref(), other.as_ref())?
+            move_epoch(
+                &git,
+                path,
+                &url,
+                &me,
+                stored.as_ref(),
+                other.as_ref(),
+                false,
+            )?
         }
     };
     detail["epoch"] = json!(taking.number);
@@ -1288,6 +1424,11 @@ pub fn doctor(git: &Git, dir: &Path) -> Option<Doctor> {
         row["epoch"] = json!(epoch.number);
         row["holder"] = json!(super::shown(&epoch.holder));
     }
+    // G1204: a holder that hands main to its peer admits no push until the peer takes it.
+    let handed = handing(dir);
+    if let Some(number) = handed {
+        row["handing"] = json!(number);
+    }
     let follows = matches!(role, Role::Follower(_));
     let alone = role.epoch().is_some_and(|epoch| epoch.sync && epoch.alone);
     if alone {
@@ -1336,7 +1477,10 @@ pub fn doctor(git: &Git, dir: &Path) -> Option<Doctor> {
     Some(Doctor {
         row,
         stale,
-        degraded: alone || diverged || matches!(role, Role::Unread | Role::Taking(_)),
+        degraded: alone
+            || diverged
+            || handed.is_some()
+            || matches!(role, Role::Unread | Role::Taking(_)),
         follows,
     })
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.137
+
+- `bay host handover` hands main to the peer origin while both answer; the peer's takeover then takes it at once.
+
 ## 0.7.136
 
 - `bay host serve` waits while its origin's directory is gone, and begins again when the directory is back.

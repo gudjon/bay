@@ -322,6 +322,12 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
         .map(str::to_owned)
         .collect();
     let started = std::time::Instant::now();
+    // G1204: a push is admitted before it is judged, its mark held until it ends, so a handover
+    // waits for it; once a handover started, no push starts.
+    let (admitted, refused) = match crate::origin::peer::admit(git, dir, &input) {
+        Ok(admitted) => (admitted, None),
+        Err(why) => (None, Some(why)),
+    };
     let (done, judged) = std::sync::mpsc::channel();
     let at = dir.to_path_buf();
     std::thread::spawn(move || {
@@ -330,7 +336,10 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
         }
         let git = Git::new(&at);
         let judging = std::time::Instant::now();
-        let judged = judge_push(&git, &at, &input);
+        let judged = match refused {
+            Some(why) => Err(why),
+            None => judge_push(&git, &at, &input),
+        };
         let judge = judging.elapsed();
         // 0.7.0: an origin sends a push its checks pass to its hosted remote before it takes it.
         let (judged, forward) = match judged {
@@ -390,6 +399,10 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
     };
     if let Some(said) = &said {
         crate::stderr_line!("{said}");
+    }
+    // G1204: an accepted push's mark ends in its post-receive, once its refs moved.
+    if let (0, Some(admitted)) = (code, admitted) {
+        admitted.keep();
     }
     let output = crate::spent::Output {
         how: "hook",
