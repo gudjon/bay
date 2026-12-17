@@ -14479,6 +14479,45 @@ pub fn own_answers(
     answers_of(git, &policy, commit, &[], records, registry, true)
 }
 
+/// G1202: the units of `units` that passed in the records on landed `commit`'s `tree` that
+/// answer post check `post`, judged by the policy at `judged_by` as `answers_of` judges
+/// them ([`evidence::passed_units`]): its first parent's, as [`post_answers_many`] reads it, or
+/// its own, as [`own_answers`] does. None when that policy does not list the check.
+///
+/// # Errors
+///
+/// A git fault, or an unreadable note.
+pub fn post_passed_units(
+    git: &Git,
+    (commit, judged_by, tree): (&str, &str, &str),
+    registry: Option<&crate::registry::Registry>,
+    post: &policy::ManifestEntry,
+    units: &[String],
+) -> Result<Vec<String>, String> {
+    let policy = match policy::load_at(git, judged_by) {
+        Ok(Some(policy)) => policy,
+        Ok(None) | Err(policy::LoadError::Invalid(_)) => return Ok(Vec::new()),
+        Err(policy::LoadError::Git(why)) => return Err(why),
+    };
+    let id = evidence::CheckId::new(&post.id, &post.environment);
+    if policy.check(&id).is_none() {
+        return Ok(Vec::new());
+    }
+    let records = policy.answering(evidence::counted(
+        git,
+        evidence::records_for(git, tree)?,
+        registry,
+    )?);
+    let key = policy.key(&id, (commit, None));
+    Ok(evidence::passed_units(
+        &records,
+        &id,
+        &policy.manifest_digest,
+        key,
+        units,
+    ))
+}
+
 /// BACKLOG 237: the answer row field of a post check its landing's own tree holds no record of,
 /// which a newer landing's run on trunk answered for it: that landing's commit.
 pub const ANSWERED_ON: &str = "answered_on";

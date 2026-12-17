@@ -4,6 +4,8 @@
 
 - A post check that a newer landing's flaky run answers reads `flaky`, as a newer pass reads `pass`.
 - A post check that a newer landing's failure leaves pending names that landing in `failed_on`.
+- A red's pass must pass the red's failing units; `suspect.unran` names a pass read past that never ran them.
+- A bisect runs a merge whose recorded run never ran the red's failing units, and asks them.
 
 ## 0.7.134
 

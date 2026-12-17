@@ -451,11 +451,25 @@ impl EvidenceRecord {
     /// passing units kept in [`PASSED`] (BACKLOG 409).
     #[must_use]
     pub fn ran(&self, id: &str) -> bool {
-        self.units.iter().any(|unit| unit.id == id)
-            || self.passed_groups().any(|(prefix, rests)| {
-                id.strip_prefix(prefix)
-                    .is_some_and(|rest| rests.iter().any(|named| named.as_str() == Some(rest)))
-            })
+        self.units.iter().any(|unit| unit.id == id) || self.kept_passing(id)
+    }
+
+    /// G1202: whether unit `id` passed in this record: in `units` with a pass, or among the
+    /// passing units kept in [`PASSED`].
+    #[must_use]
+    pub fn passed_unit(&self, id: &str) -> bool {
+        self.units
+            .iter()
+            .any(|unit| unit.id == id && unit.verdict == Verdict::Pass)
+            || self.kept_passing(id)
+    }
+
+    /// Whether unit `id` is among the passing units kept in [`PASSED`] (BACKLOG 409).
+    fn kept_passing(&self, id: &str) -> bool {
+        self.passed_groups().any(|(prefix, rests)| {
+            id.strip_prefix(prefix)
+                .is_some_and(|rest| rests.iter().any(|named| named.as_str() == Some(rest)))
+        })
     }
 
     /// How many units the record holds: `units` and the passing units kept in [`PASSED`].
@@ -1459,6 +1473,33 @@ pub fn failed_units(
         units.extend(failed.into_iter().cloned());
     }
     Some(units.into_iter().collect())
+}
+
+/// G1202: the units of `units` that passed in a record of `check` that [`combine`] reads
+/// ([`EvidenceRecord::passed_unit`]), in their order. A run that picks its units by the changed
+/// paths can pass the check and never run one of them.
+#[must_use]
+pub fn passed_units(
+    records: &[EvidenceRecord],
+    check: &CheckId,
+    manifest_digest: &str,
+    key: Key,
+    units: &[String],
+) -> Vec<String> {
+    let answering: Vec<&EvidenceRecord> = records
+        .iter()
+        .filter(|record| {
+            combines(&record.kind)
+                && &record.check == check
+                && record.manifest_digest == manifest_digest
+                && key.holds(&record.subject)
+        })
+        .collect();
+    units
+        .iter()
+        .filter(|unit| answering.iter().any(|record| record.passed_unit(unit)))
+        .cloned()
+        .collect()
 }
 
 /// G1014: the producers whose records answer `check` (as [`combine`] reads them) with

@@ -1858,12 +1858,13 @@ impl Writer {
 /// G1138 (a fleet finding, 2026-12-11: a red post check's range had no pass, the run on its base
 /// asked no unit, the adapter picked units by the changed paths of a run that changed none, ran
 /// none and decided nothing, and the bisect never ran again): whether `record` answers a red that
-/// failed the units `asked`. It does when the red named none, when it ran a unit, or when its run
-/// asked them, as a bisect step or a post run (its `rerun`). A run that asked no unit and ran none
-/// said nothing of the failure, so a bisect runs there again, and asks them.
+/// failed the units `asked`. It does when the red named none, when it ran each of them, or when its
+/// run asked them, as a bisect step or a post run (its `rerun`). A run that asked no unit and ran
+/// none said nothing of the failure, so a bisect runs there again, and asks them. G1202: nor did a
+/// run that picks its units by the changed paths and ran others.
 fn asked_or_ran(record: &EvidenceRecord, asked: &[String]) -> bool {
     asked.is_empty()
-        || record.unit_count() > 0
+        || asked.iter().all(|unit| record.ran(unit))
         || ["bisect", "post"].iter().any(|field| {
             !strings(
                 record
