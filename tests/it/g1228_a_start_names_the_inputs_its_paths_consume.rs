@@ -15,6 +15,7 @@
 
 use crate::support;
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use support::{TestBox, check_files, write_executable};
@@ -34,9 +35,10 @@ fn trunk() -> (TestBox, PathBuf) {
     let mut files = check_files("", "", 1, 60);
     for (path, text) in &mut files {
         if path == ".bay/policy.toml" {
-            text.push_str(&format!(
+            let _ = write!(
+                text,
                 "\n[[input]]\nname = \"{INPUT}\"\nprovider = \"scripts/api-version\"\nadapter = [\"scripts/api-version\"]\npath = [\"/usr/bin\", \"/bin\"]\n"
-            ));
+            );
         }
     }
     test_box.seed_with_check(

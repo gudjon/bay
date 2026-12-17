@@ -1042,6 +1042,9 @@ struct Ctx<'a> {
     /// G796: the trees of this visit's candidates whose checks a move of main stopped: a check
     /// that finished there carries onto a later candidate ([`carry_over`]).
     stopped_trees: Vec<String>,
+    /// G1224: the move of main every check of this visit's last candidate carried across
+    /// ([`carried_across`]): the push it refuses builds again on it ([`after_trunk_moved`]).
+    carried_to: std::cell::RefCell<Option<String>>,
     /// G1032: the checks this visit ran for its operation that no attempt records, each a round
     /// of a batch that did not land (`kind` `batch`) or a candidate's check main's move stopped
     /// (`stopped`), at most [`OTHER_CHECKS_MAX`]. Its terminal record carries them
@@ -1130,6 +1133,7 @@ impl<'a> Ctx<'a> {
             visit: Visit::Own,
             stopped: std::cell::RefCell::new(None),
             stopped_trees: Vec::new(),
+            carried_to: std::cell::RefCell::new(None),
             other_checks: Vec::new(),
             yielded: std::cell::Cell::new(false),
             gave_way: std::cell::RefCell::new(None),
@@ -5341,6 +5345,7 @@ fn after_trunk_moved(
         return recheck_under_new_policy(ctx, op_id, revision, *seq, moved);
     }
     ctx.op_mut(op_id).trunk_moved += 1;
+    let carried = ctx.carried_to.take().as_deref() == Some(moved.trunk);
     if let Some(at) = *seq
         && ctx.visit != Visit::Own
     {
@@ -5349,9 +5354,10 @@ fn after_trunk_moved(
         // merges in three hours, one ran a check after the move, and 7,301 s were that wait):
         // a head no pre-merge check covers on the new main is built again and published in
         // this visit, at most [`PASSES_PER_ENTRY`] times; a head a check must run for yields.
-        // G796: so is a head whose check the move stopped, which lost no finished work.
+        // G796: so is a head whose check the move stopped, which lost no finished work. G1224:
+        // and one whose every check carried across this move, so that its records carry.
         if ctx.op(op_id).trunk_moved <= PASSES_PER_ENTRY
-            && (moved.stopped || needs_no_check(&ctx.repo.git, moved.trunk, revision)?)
+            && (moved.stopped || carried || needs_no_check(&ctx.repo.git, moved.trunk, revision)?)
         {
             return Ok(None);
         }
@@ -5458,7 +5464,7 @@ fn watch_main(
         .then(|| check::changed_paths(&ctx.repo.git, trunk, &now).ok())
         .flatten();
     let carried = match changed {
-        Some(changed) if reusing => carried_across(ctx, policy, &changed),
+        Some(changed) if reusing => carried_across(policy, &changed),
         _ => Vec::new(),
     };
     halt.stop_all_but(carried);
@@ -5613,11 +5619,7 @@ fn replaced_from(ctx: &Ctx, op_id: &str) -> Option<BayResult> {
 /// order as [`throughput::list_reads`] reads a list, so a `!` exclusion holds), and one
 /// that declares neither is read only once it ends, so it runs on; one with a declared read set
 /// is when the move changes none of it (G1224: with footprint lanes on or off).
-fn carried_across(
-    ctx: &Ctx,
-    policy: &policy::Policy,
-    changed: &[String],
-) -> Vec<evidence::CheckId> {
+fn carried_across(policy: &policy::Policy, changed: &[String]) -> Vec<evidence::CheckId> {
     policy
         .checks
         .iter()
@@ -5633,7 +5635,7 @@ fn carried_across(
                 // G1224: the policy owner's `footprint = true` is the opt-in by itself, with
                 // or without `[runner] footprint_lanes`, which only schedules work.
                 policy::FootprintMode::Declared => entry.read_set(),
-                _ => None,
+                policy::FootprintMode::Off => None,
             };
             entry.tree_keyed()
                 && reads.is_some_and(|reads| {
@@ -10869,6 +10871,9 @@ fn run_policy(
         waiting.waiting_for = Some("executor".to_owned());
         return Ok(("unknown", Some(waiting)));
     }
+    // G1224: a move every check carried across lost no finished work either: the push it
+    // refuses builds again on that main in this visit ([`after_trunk_moved`]).
+    *ctx.carried_to.borrow_mut() = moved_to.take();
     // The adapter reached no worker for a check: nothing was observed, so it is no verdict.
     if let Some((environment, reason)) = outage {
         return Ok((

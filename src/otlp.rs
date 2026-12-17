@@ -200,13 +200,15 @@ fn resource(attributes: Vec<Value>, metrics: Vec<Value>) -> Value {
         attr("service.version", crate::version::BAY),
     ];
     all.extend(attributes);
-    json!({
+    let mut resource = json!({
         "resource": {"attributes": all},
         "scopeMetrics": [{
             "scope": {"name": "bay", "version": crate::version::BAY},
-            "metrics": metrics,
+            "metrics": [],
         }],
-    })
+    });
+    resource["scopeMetrics"][0]["metrics"] = Value::Array(metrics);
+    resource
 }
 
 /// Why `result`, a listing, holds no flow of work to export: what [`document`] cannot write.
@@ -256,7 +258,8 @@ impl Metrics {
     /// A number point of `value` (a whole number, or a fraction), at now; `None` when `value`
     /// is no number.
     fn number(&self, value: &Value, attributes: Vec<Value>) -> Option<Value> {
-        let mut point = json!({"attributes": attributes, "timeUnixNano": nanos(self.now)});
+        let mut point = json!({"attributes": [], "timeUnixNano": nanos(self.now)});
+        point["attributes"] = Value::Array(attributes);
         if let Some(whole) = value.as_u64() {
             point["asInt"] = json!(whole.to_string());
         } else {
@@ -282,8 +285,8 @@ impl Metrics {
             read("sum")?,
             spread[count].as_u64()?,
         );
-        Some(json!({
-            "attributes": attributes,
+        let mut point = json!({
+            "attributes": [],
             "startTimeUnixNano": nanos(start),
             "timeUnixNano": nanos(self.now),
             "count": count.to_string(),
@@ -292,7 +295,9 @@ impl Metrics {
                 {"quantile": 0.5, "value": double(p50)},
                 {"quantile": 0.9, "value": double(p90)},
             ],
-        }))
+        });
+        point["attributes"] = Value::Array(attributes);
+        Some(point)
     }
 
     /// [`Metrics::spread`] of a flow spread over the window of `window_s` that ends now.
@@ -318,7 +323,8 @@ const WEEK: u64 = crate::flow::CYCLE_S;
 /// The flow's `recent` window ([`crate::flow::RECENT_S`]).
 const RECENT: u64 = crate::flow::RECENT_S;
 
-/// The changes: how many are open, by actor; their cycle time; the oldest; the approvals.
+/// The changes: how many are open ([`by_actor`]: by actor); their cycle time; the oldest; the
+/// approvals.
 fn changes(metrics: &mut Metrics, flow: &Value, url: Option<&str>) {
     let open = url.and_then(|url| {
         let mut attributes = vec![
@@ -339,6 +345,53 @@ fn changes(metrics: &mut Metrics, flow: &Value, url: Option<&str>) {
         "sum",
         vec![open],
     );
+    by_actor(metrics, flow);
+    let cycle = metrics.window(&flow["cycle_time_s"], "merged", WEEK, Vec::new());
+    metrics.add(
+        (
+            "bay.change.cycle_time",
+            "s",
+            "Start to merge, of the changes merged in the window.",
+        ),
+        "summary",
+        vec![cycle],
+    );
+    let oldest = metrics.number(&flow["oldest_live"]["age_s"], Vec::new());
+    metrics.add(
+        (
+            "bay.change.oldest_age",
+            "s",
+            "The age of the oldest live change.",
+        ),
+        "gauge",
+        vec![oldest],
+    );
+    let waiting = &flow["waiting_approval"];
+    let count = metrics.number(&waiting["count"], Vec::new());
+    metrics.add(
+        (
+            "bay.approval.waiting",
+            "{change}",
+            "The live changes that wait for a person's approval.",
+        ),
+        "gauge",
+        vec![count],
+    );
+    let age = metrics.number(&waiting["age_s"], Vec::new());
+    metrics.add(
+        (
+            "bay.approval.oldest_age",
+            "s",
+            "How long the oldest of them has waited.",
+        ),
+        "gauge",
+        vec![age],
+    );
+}
+
+/// The changes of each actor: live, merged in the window, their cycle time and their land
+/// requests per merge.
+fn by_actor(metrics: &mut Metrics, flow: &Value) {
     let actors: Vec<&Value> = flow["by_actor"].as_array().into_iter().flatten().collect();
     let actor = |row: &Value| vec![attr("bay.actor", row["actor"].as_str().unwrap_or_default())];
     let live = actors
@@ -396,47 +449,6 @@ fn changes(metrics: &mut Metrics, flow: &Value, url: Option<&str>) {
         ),
         "summary",
         submits,
-    );
-    let cycle = metrics.window(&flow["cycle_time_s"], "merged", WEEK, Vec::new());
-    metrics.add(
-        (
-            "bay.change.cycle_time",
-            "s",
-            "Start to merge, of the changes merged in the window.",
-        ),
-        "summary",
-        vec![cycle],
-    );
-    let oldest = metrics.number(&flow["oldest_live"]["age_s"], Vec::new());
-    metrics.add(
-        (
-            "bay.change.oldest_age",
-            "s",
-            "The age of the oldest live change.",
-        ),
-        "gauge",
-        vec![oldest],
-    );
-    let waiting = &flow["waiting_approval"];
-    let count = metrics.number(&waiting["count"], Vec::new());
-    metrics.add(
-        (
-            "bay.approval.waiting",
-            "{change}",
-            "The live changes that wait for a person's approval.",
-        ),
-        "gauge",
-        vec![count],
-    );
-    let age = metrics.number(&waiting["age_s"], Vec::new());
-    metrics.add(
-        (
-            "bay.approval.oldest_age",
-            "s",
-            "How long the oldest of them has waited.",
-        ),
-        "gauge",
-        vec![age],
     );
 }
 
@@ -555,11 +567,11 @@ fn checks(metrics: &mut Metrics, flow: &Value) {
         .as_u64()
         .zip(unused["unused_s"].as_u64())
         .map(|(all, unused)| json!(all.saturating_sub(unused)));
-    let mut uses = vec![("used", used.unwrap_or(Value::Null))];
+    let mut kinds = vec![("used", used.unwrap_or(Value::Null))];
     for kind in ["redone", "stopped", "batch", "other"] {
-        uses.push((kind, unused["by_kind"][kind].clone()));
+        kinds.push((kind, unused["by_kind"][kind].clone()));
     }
-    let time = uses
+    let time = kinds
         .iter()
         .map(|(kind, seconds)| {
             metrics.number(
@@ -943,7 +955,7 @@ mod tests {
         let partial = json!({"p50": 1, "p90": 2, "merged": 3});
         assert_eq!(metrics.window(&partial, "merged", 10, Vec::new()), None);
         metrics.add(("bay.x", "s", "x"), "summary", vec![None]);
-        assert!(metrics.list.is_empty());
+        assert_eq!(metrics.list, Vec::<Value>::new());
         let whole = json!({"p50": 1, "p90": 2, "merged": 3, "sum": 5});
         let point = metrics.window(&whole, "merged", 10, Vec::new()).unwrap();
         assert_eq!(point["startTimeUnixNano"], "90000000000");

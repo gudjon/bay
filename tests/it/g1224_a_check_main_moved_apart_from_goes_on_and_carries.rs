@@ -6,8 +6,10 @@
 //! main: the head lands on one run. `footprint_lanes` only schedules work and is not needed.
 //!
 //! Guards to mutate, in `src/publish.rs`: `carried_across` reading a declared footprint only
-//! with lanes on (the check stops and runs again: two runs), and `finished_checks` carrying a
-//! declared footprint only with lanes on (the check goes on, then runs again: two runs).
+//! with lanes on (the check stops and runs again: two runs), `finished_checks` carrying a
+//! declared footprint only with lanes on (the check goes on, then runs again: two runs), and
+//! `after_trunk_moved` leaving out a move every check carried across (the head waits for a
+//! later pass, and this visit does not land it).
 
 #![cfg(unix)]
 

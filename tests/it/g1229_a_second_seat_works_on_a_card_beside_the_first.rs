@@ -71,13 +71,17 @@ fn a_second_actor_works_on_a_card_beside_the_first_and_both_merge() {
     assert_eq!(again["change"], second_id.as_str(), "{again}");
 
     // AND a part word outside its form is refused before anything is written
-    let (code, bad) = result_json(test_box.bay(&other).env("BAY_ACTOR", "agent-b").args([
-        "start",
-        "CARD-TWO",
-        "--part",
-        "Two Words",
-    ]));
-    assert_ne!(code, 0, "{bad}");
+    let bad = test_box
+        .bay(&other)
+        .env("BAY_ACTOR", "agent-b")
+        .args(["start", "CARD-TWO", "--part", "Two Words"])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2), "{bad:?}");
+    assert!(
+        String::from_utf8_lossy(&bad.stderr).contains("lower-case letters"),
+        "{bad:?}"
+    );
 
     // AND both merge, each with the card's exact id in its intent trailer
     let view_a = PathBuf::from(first["detail"]["view"].as_str().unwrap());
