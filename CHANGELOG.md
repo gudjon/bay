@@ -3,6 +3,7 @@
 ## 0.7.140
 
 - `bay start --dry-run --input` declares the input too, so the preview never names it as undeclared (G1234).
+- A change in line with none ahead is estimated only from the landings that waited in line alone (G1232).
 
 ## 0.7.139
 
