@@ -711,6 +711,54 @@ fn consumer_kind(consumers: &[Consumer], declared: &[String]) -> Option<Consumer
         .max()
 }
 
+/// G1228 (BACKLOG 2026-12-17, the inputs of a fleet's policy: a change that edits a consumer of a
+/// named input it does not declare is never invalidated when the input moves, and nothing told
+/// its actor to declare it): each `[[input]]` of `policy` that `declared` does not name, and
+/// whose answer at `base` names a consumer that is not historical and overlaps `paths`:
+/// `{"input", "consumers", "add"}`, `add` the flag of `bay start` that declares it.
+///
+/// It reads this repository's provider cache only ([`Probe::Cached`]): a start never runs a
+/// provider, so an input with no answer cached at `base` is not named. A change that declares
+/// no paths holds the whole tree, and is named none: it would be named every input.
+#[must_use]
+pub fn undeclared(
+    repo: &Repo,
+    policy: &policy::Policy,
+    base: &str,
+    paths: &[String],
+    declared: &[InputName],
+) -> Vec<Value> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    policy
+        .inputs
+        .iter()
+        .filter(|entry| !declared.contains(&entry.name))
+        .filter_map(|entry| {
+            let answer = version_at(repo, base, entry, base, Probe::Cached).ok()?;
+            let consumers: Vec<&str> = answer
+                .consumers
+                .iter()
+                .filter(|consumer| consumer.kind != ConsumerKind::Historical)
+                .filter(|consumer| {
+                    paths
+                        .iter()
+                        .any(|path| within(path, &consumer.path) || within(&consumer.path, path))
+                })
+                .map(|consumer| consumer.path.as_str())
+                .collect();
+            (!consumers.is_empty()).then(|| {
+                json!({
+                    "input": entry.name,
+                    "consumers": consumers,
+                    "add": format!("--input {}", entry.name.as_str()),
+                })
+            })
+        })
+        .collect()
+}
+
 /// Whether `inner` lies in `outer` (a file, or a directory with or without its `/`).
 #[must_use]
 pub fn within(outer: &str, inner: &str) -> bool {

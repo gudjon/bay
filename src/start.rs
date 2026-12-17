@@ -17,6 +17,7 @@ use crate::git::{Git, GitError};
 use crate::ids::{is_change_id, new_change_id};
 use crate::inputs::{self, DeclaredInput, InputName};
 use crate::merge::{Merge, merge_onto};
+use crate::policy::Policy;
 use crate::registry::Registry;
 use crate::repo::Repo;
 use crate::result::{BayResult, Decision, Reason};
@@ -212,7 +213,7 @@ fn start_with(dir: &Path, request: &StartRequest, busy: Option<Busy<'_>>) -> Bay
             list_overlaps(&repo, record, &mut result);
         }
         if let Ok(record) = record {
-            say_pre_merge(&repo, record, &mut result);
+            say_policy(&repo, record, &mut result);
         }
     }
     // G175: the opt-in warm-up of the view's history, once the view is made.
@@ -271,22 +272,64 @@ fn list_overlaps(repo: &Repo, record: &Result<ChangeRecord, String>, result: &mu
     detail.insert(key.to_owned(), value);
 }
 
+/// What main's policy tells a start that opened or resumed `record`: [`say_pre_merge`] and
+/// [`say_undeclared_inputs`], from one read of the policy (G200: a start has a spawn budget).
+fn say_policy(repo: &Repo, record: &ChangeRecord, result: &mut BayResult) {
+    let main = repo.trunk_tracking_ref();
+    let Some(policy) = crate::policy::load_at(&repo.git, &main).ok().flatten() else {
+        return;
+    };
+    say_pre_merge(repo, &policy, record, result);
+    say_undeclared_inputs(repo, &policy, record, result);
+}
+
 /// G641: a start states, in its detail (`pre_merge`), whether a check will hold this change's
 /// merge: `at_once`, and each pre-merge check a file under its declared paths can wake. A false
 /// "may wait" costs a look; `at_once` is never said where the merge would wait for a check, the
 /// policy or another change. A repository with no checks, a lane and an unreadable policy say
 /// nothing. The merge itself judges the files the change really holds.
-fn say_pre_merge(repo: &Repo, record: &ChangeRecord, result: &mut BayResult) {
+fn say_pre_merge(repo: &Repo, policy: &Policy, record: &ChangeRecord, result: &mut BayResult) {
     if record.lane.is_some() {
         return;
     }
-    let Some((said, _)) = merge_checks(repo, inputs::paths(&record.declared_inputs), &record.after)
-    else {
+    let paths = inputs::paths(&record.declared_inputs);
+    let Some((said, _)) = merge_checks(repo, policy, paths, &record.after) else {
         return;
     };
     if let Some(detail) = result.detail.as_mut().and_then(Value::as_object_mut) {
         detail.insert("pre_merge".to_owned(), said);
     }
+}
+
+/// G1228: a start names, in its detail (`undeclared_inputs`), each named input whose consumers
+/// its declared paths overlap and that it does not declare, with the flag that declares it
+/// ([`inputs::undeclared`]); a start that has none says nothing. The policy is main's, the one
+/// [`say_pre_merge`] read, so a repository with no `[[input]]` spends no process more (G200).
+fn say_undeclared_inputs(
+    repo: &Repo,
+    policy: &Policy,
+    record: &ChangeRecord,
+    result: &mut BayResult,
+) {
+    let Some(named) = undeclared_inputs(repo, policy, &record.base, &record.declared_inputs) else {
+        return;
+    };
+    if let Some(detail) = result.detail.as_mut().and_then(Value::as_object_mut) {
+        detail.insert("undeclared_inputs".to_owned(), json!(named));
+    }
+}
+
+/// [`inputs::undeclared`] of a change that declares `declared` on `base` under `policy`;
+/// `None` when it names none.
+fn undeclared_inputs(
+    repo: &Repo,
+    policy: &Policy,
+    base: &str,
+    declared: &[DeclaredInput],
+) -> Option<Vec<Value>> {
+    let paths = inputs::paths(declared);
+    let named = inputs::undeclared(repo, policy, base, &paths, &inputs::names(declared));
+    (!named.is_empty()).then_some(named)
 }
 
 /// G662: `bay start <intent> --paths <paths> --dry-run`: what a change to `paths` would meet, read
@@ -303,7 +346,12 @@ pub fn preview(dir: &Path, paths: &[String]) -> BayResult {
     let mut detail = serde_json::Map::new();
     detail.insert("dry_run".to_owned(), json!(true));
     detail.insert("paths".to_owned(), json!(paths));
-    if let Some((said, post)) = merge_checks(&repo, paths.to_vec(), &[]) {
+    let main = repo.trunk_tracking_ref();
+    let policy = crate::policy::load_at(&repo.git, &main).ok().flatten();
+    if let Some((said, post)) = policy
+        .as_ref()
+        .and_then(|policy| merge_checks(&repo, policy, paths.to_vec(), &[]))
+    {
         detail.insert("pre_merge".to_owned(), said);
         detail.insert("post_merge".to_owned(), post);
     }
@@ -312,6 +360,17 @@ pub fn preview(dir: &Path, paths: &[String]) -> BayResult {
         Err(why) => ("overlaps_unread", json!(why)),
     };
     detail.insert(key.to_owned(), value);
+    // G1228: the named inputs a change to `paths` would consume and not declare.
+    let declared: Vec<DeclaredInput> = paths
+        .iter()
+        .map(|path| DeclaredInput::Path(inputs::plain(path).to_owned()))
+        .collect();
+    if let Some(named) = policy
+        .as_ref()
+        .and_then(|policy| undeclared_inputs(&repo, policy, &main, &declared))
+    {
+        detail.insert("undeclared_inputs".to_owned(), json!(named));
+    }
     let mut result = BayResult::ok(Value::Object(detail));
     result.freshness = repo.freshness();
     result
@@ -320,9 +379,13 @@ pub fn preview(dir: &Path, paths: &[String]) -> BayResult {
 /// G641: `{"at_once", "checks"}` for a change declaring `paths` after the changes `after`; `None`
 /// where a repository has no checks or its policy cannot be read. G1172: with it `{"checks"}`,
 /// each post-merge check those paths can wake: what main runs once the change merged.
-fn merge_checks(repo: &Repo, paths: Vec<String>, after: &[String]) -> Option<(Value, Value)> {
+fn merge_checks(
+    repo: &Repo,
+    policy: &Policy,
+    paths: Vec<String>,
+    after: &[String],
+) -> Option<(Value, Value)> {
     let main = repo.trunk_tracking_ref();
-    let policy = crate::policy::load_at(&repo.git, &main).ok().flatten()?;
     if policy.unchecked || policy.checks.is_empty() {
         return None;
     }
