@@ -11,9 +11,10 @@
 
 #![cfg(unix)]
 
-use std::io::Read as _;
+use std::io::BufRead as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::release_fixture::RetryBusy as _;
@@ -35,6 +36,43 @@ fn eventually(what: &str, done: impl Fn() -> bool) {
         assert!(start.elapsed() < Duration::from_secs(60), "never: {what}");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Removes each lock file a git write left in the repository `dir`: at its top, in `refs/` and in
+/// `reftable/`. The locks bay keeps in `bay/` stay.
+fn remove_git_locks(dir: &Path) {
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            let top = folder == dir;
+            if path.is_dir() {
+                if !top || path.ends_with("refs") || path.ends_with("reftable") {
+                    folders.push(path);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "lock") {
+                std::fs::remove_file(&path).unwrap();
+            }
+        }
+    }
+}
+
+/// What `child` says on its stderr, read as it says it, and the thread that reads it.
+fn listen(child: &mut Reaped) -> (Arc<Mutex<String>>, std::thread::JoinHandle<()>) {
+    let said = Arc::new(Mutex::new(String::new()));
+    let heard = Arc::clone(&said);
+    let stderr = child.0.stderr.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stderr)
+            .lines()
+            .map_while(Result::ok)
+        {
+            let mut heard = heard.lock().unwrap();
+            heard.push_str(&line);
+            heard.push('\n');
+        }
+    });
+    (said, reader)
 }
 
 /// The value of `name` in the bare repository `bare`, `None` when it has none.
@@ -93,18 +131,27 @@ fn a_serve_waits_for_its_directory_and_begins_again_when_it_is_back() {
             .stderr(Stdio::piped())
             .spawn_busy(),
     );
+    let (said, reader) = listen(&mut child);
+    let says = |what: &str| said.lock().unwrap().contains(what);
     eventually("the origin's first pass takes main", || {
         value(&test_box, &origin, "refs/heads/main").as_deref() == Some(trunk.as_str())
     });
 
     // The directory goes away, as in a drill's cut. While it is gone, the serve runs on.
     std::fs::rename(&origin, &cut).unwrap();
+    eventually("the serve says its directory is gone", || {
+        says("is gone: serve waits for it (G1205)")
+    });
     std::thread::sleep(Duration::from_secs(4));
     assert!(
         child.0.try_wait().unwrap().is_none(),
         "the serve exited while its directory was gone"
     );
 
+    // A ref write that ran at the rename failed, and its lock stays in the moved directory: git
+    // removes no lock it did not take, and bay unlinks none (G128). The serve now only waits and
+    // runs no git, so each such lock is stale, and the cut's owner removes it, as a drill's would.
+    remove_git_locks(&cut);
     // While it is gone, its main is removed, so only a new pass after the return takes it.
     let removed = test_box
         .git(test_box.path())
@@ -122,14 +169,8 @@ fn a_serve_waits_for_its_directory_and_begins_again_when_it_is_back() {
 
     let _ = child.0.kill();
     let _ = child.0.wait();
-    let mut said = String::new();
-    child
-        .0
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut said)
-        .unwrap();
+    reader.join().unwrap();
+    let said = said.lock().unwrap().clone();
     assert_eq!(
         said.matches("is gone: serve waits for it (G1205)").count(),
         1,
