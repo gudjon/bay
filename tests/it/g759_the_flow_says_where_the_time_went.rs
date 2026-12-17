@@ -84,13 +84,14 @@ fn the_flow_says_where_the_time_of_recent_landings_went() {
 
     // AND no check time went unused: each landing was checked once
     let unused = &recent["unused_checks"];
-    assert_eq!(unused["landed"], 2, "{status}");
+    // a result prints `landed` as `merged` (src/result.rs PRINTED_KEYS)
+    assert_eq!(unused["merged"], 2, "{status}");
     assert!(unused["check_s"].as_u64().is_some(), "{status}");
     assert_eq!(unused["unused_s"], 0, "{status}");
 
     // AND G1219: both landed under one configuration, which its row names
     let rows = &status["detail"]["flow"]["configurations"];
-    assert_eq!(rows[0]["landed"], 2, "{status}");
+    assert_eq!(rows[0]["merged"], 2, "{status}");
     assert!(rows[0]["configuration"]["bay"].is_string(), "{status}");
     assert!(
         rows[0]["configuration"]["policy_revision"].is_u64(),
