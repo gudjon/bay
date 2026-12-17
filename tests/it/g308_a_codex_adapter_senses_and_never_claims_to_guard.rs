@@ -29,6 +29,8 @@
 //!   a guard Codex does not give.
 //! - `src/doctor.rs` `codex_row`: `Program::Found(version) if *version < minimum => {` (make it
 //!   `if false`): a Codex below its floor is green.
+//! - `src/install.rs` `run`: `detail["trust_note"] = json!(agent_settings::CODEX_TRUST_NOTE);`
+//!   (delete it): install does not say that Codex runs bay's entries only once trusted in `/hooks`.
 
 // Each case runs shell scripts (a fake codex on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -58,6 +60,10 @@ const CODEX_EVENTS: [(&str, &str); 8] = [
 ];
 
 const SESSION: &str = "s-g308";
+
+/// What bay's Codex `SessionStart` entry runs after `bay hook session.start` (G1233).
+const SESSION_FALLBACK: &str = " || echo bay did not start: it is not on PATH, or it failed. In \
+    this session, nothing refuses a push of the main branch, a force push or git reset --hard.";
 
 /// A repository whose config at trunk names `config`'s adapter.
 fn adapter_repo(test_box: &TestBox, config: &str) -> std::path::PathBuf {
@@ -244,6 +250,13 @@ fn install_writes_the_recorded_codex_events_and_keeps_another_tools_entry() {
         result["detail"]["unrelated_hooks_unchanged"], true,
         "{result}"
     );
+    // G1233: Codex skips a hook its user has not trusted in `/hooks`, so install says so.
+    assert!(
+        result["detail"]["trust_note"]
+            .as_str()
+            .is_some_and(|note| note.contains("/hooks")),
+        "{result}"
+    );
     assert!(!repo.join(".claude/settings.json").exists());
     let text = std::fs::read_to_string(repo.join(".codex/hooks.json")).unwrap();
     let hooks: Value = serde_json::from_str(&text).unwrap();
@@ -262,9 +275,14 @@ fn install_writes_the_recorded_codex_events_and_keeps_another_tools_entry() {
             .filter_map(|hook| hook["command"].as_str())
             .filter(|command| command.starts_with("bay hook "))
             .collect();
+        let tail = if bay_event == "session.start" {
+            SESSION_FALLBACK
+        } else {
+            ""
+        };
         assert_eq!(
             commands,
-            [format!("bay hook {bay_event}")],
+            [format!("bay hook {bay_event}{tail}")],
             "{event}: {hooks}"
         );
     }
@@ -293,6 +311,12 @@ fn doctor_says_codex_hooks_fail_open_and_judges_its_floor() {
     let hooks = row(&result, "hooks");
     assert_eq!(hooks["product"], "codex", "{hooks}");
     assert_eq!(hooks["state"], "green", "{hooks}");
+    assert!(
+        hooks["trust_note"]
+            .as_str()
+            .is_some_and(|note| note.contains("/hooks")),
+        "{hooks}"
+    );
     assert_eq!(
         row(&result, "agent-hooks")["early_refusal"],
         "fail_open",

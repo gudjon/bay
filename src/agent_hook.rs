@@ -120,10 +120,11 @@ impl Product {
         Ok(targets.map_or(Call::Other, Call::Edit))
     }
 
-    /// `outcome` in the product's output form. Claude Code reads it as made. No Codex recording
-    /// shows Codex reading a hook's stdout (R16), and output it cannot parse fails the hook, so
-    /// at exit 0 Codex gets bay's lines on stderr only; `session.start`'s context stays plain
-    /// text on stdout, and a deny keeps its `bay.result/1`.
+    /// `outcome` in the product's output form. Claude Code reads it as made. Codex adds a
+    /// `SessionStart` hook's plain stdout to the session's context (probed on Codex 0.164.0,
+    /// G1233); no recording shows it reading another event's stdout (R16), and output it cannot
+    /// parse fails the hook, so at exit 0 Codex gets bay's lines on stderr only; `session.start`'s
+    /// context stays plain text on stdout, and a deny keeps its `bay.result/1`.
     fn deliver(self, event: &str, outcome: Outcome) -> Outcome {
         if self == Self::Codex && outcome.exit == 0 && event != "session.start" {
             return Outcome {

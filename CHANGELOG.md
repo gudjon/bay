@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.142
+
+- A Codex session where bay does not start is told that nothing refuses a push of main (G1233).
+- `bay install` and doctor say that Codex runs bay's entries only once trusted in `/hooks` (G1233).
+
 ## 0.7.141
 
 - A red's fix is never a next generation that changes neither the check nor a file on its paths (G1240).

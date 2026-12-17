@@ -1211,7 +1211,7 @@ fn codex_hooks_rows(git: &Git, info: &RepoInfo, report: &mut Report) -> Result<(
         "product": "codex",
         "file": agent_settings::CODEX_HOOKS_FILE,
         "state": state(present),
-        "trust_note": "Codex runs these entries only in a trusted project, once its hooks are trusted",
+        "trust_note": agent_settings::CODEX_TRUST_NOTE,
     });
     if !present {
         row["missing"] = json!(missing);

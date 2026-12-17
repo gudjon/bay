@@ -101,12 +101,16 @@ pub fn hook_command(bay_event: &str) -> String {
     format!("{guard}{BAY_COMMAND_PREFIX}{bay_event}")
 }
 
-/// The `bay hook` event a hook command runs when it is bay's: the command bay installs, or the
-/// bare `bay hook <event>` an earlier bay wrote, which a re-install replaces.
+/// The `bay hook` event a hook command runs when it is bay's: the command bay installs (for
+/// Codex's `SessionStart`, with [`CODEX_SESSION_FALLBACK`] after it), or the bare
+/// `bay hook <event>` an earlier bay wrote, which a re-install replaces.
 fn bay_event_of(command: &str) -> Option<&str> {
-    command
+    let command = command
         .strip_prefix(SESSION_PRESENCE_GUARD)
         .or_else(|| command.strip_prefix(PRESENCE_GUARD))
+        .unwrap_or(command);
+    command
+        .strip_suffix(CODEX_SESSION_FALLBACK)
         .unwrap_or(command)
         .strip_prefix(BAY_COMMAND_PREFIX)
         .filter(|event| !event.is_empty() && !event.contains(char::is_whitespace))
@@ -337,14 +341,24 @@ fn bay_group(event: &str, bay_event: &str) -> Value {
     Value::Object(group)
 }
 
-/// bay's group for a Codex event (G308): the bare `bay hook <event>`, with no presence test.
-/// Codex lets a tool run when its hook cannot start or fails (probed on 0.153.2), so on a box
-/// without bay the entry never denies (G169's reason), and no shell is needed to run it. The
-/// `PreToolUse` entry's `timeout` (seconds, the field the probe set) bounds a hung bay; Codex
-/// runs the tool when it fires. No `matcher`: the recorded configuration shows none.
+/// bay's group for a Codex event (G308): `bay hook <event>`, with no presence test. Codex runs
+/// the command through the user's shell, `$SHELL -lc` on Unix and `%COMSPEC% /C` on Windows
+/// (G1233: `codex-rs/hooks/src/engine/command_runner.rs` `build_command`, rust-v0.164.0), and a
+/// POSIX test does not run in `cmd.exe`. Codex lets a tool run when its hook cannot start or
+/// fails, so on a box without bay the entry never denies (G169's reason). The `SessionStart`
+/// entry adds [`CODEX_SESSION_FALLBACK`]. The `PreToolUse` entry's `timeout` (seconds, the
+/// field the probe set) bounds a hung bay; Codex runs the tool when it fires. No `matcher`: the
+/// recorded configuration shows none.
 fn codex_group(event: &str, bay_event: &str) -> Value {
-    let mut hook =
-        json!({"type": "command", "command": format!("{BAY_COMMAND_PREFIX}{bay_event}")});
+    let fallback = if bay_event == SESSION_START {
+        CODEX_SESSION_FALLBACK
+    } else {
+        ""
+    };
+    let mut hook = json!({
+        "type": "command",
+        "command": format!("{BAY_COMMAND_PREFIX}{bay_event}{fallback}"),
+    });
     if let Some(timeout_s) = codex_entry_shape(event, bay_event).timeout_s {
         hook["timeout"] = json!(timeout_s);
     }
@@ -352,13 +366,30 @@ fn codex_group(event: &str, bay_event: &str) -> Value {
 }
 
 /// What Codex does with bay's entry when the hook fails, crashes or times out: it runs the tool
-/// (probed on Codex 0.153.2), and no setting changes it.
+/// (probed on Codex 0.153.2; in 0.164.0's `events/pre_tool_use.rs` an exit other than 0 or 2 is
+/// a failed run), and no setting changes it.
 pub const CODEX_ON_FAILURE: &str = "allow";
 
-/// What a Codex entry does on a machine without bay: it names a bare `bay hook` (no presence
-/// test: no probe shows Codex running the command through a shell), so the hook fails and
-/// Codex runs the tool.
+/// What a Codex entry does on a machine without bay: `bay hook` does not start, so the hook
+/// fails and Codex runs the tool; the `SessionStart` entry prints the line of
+/// [`CODEX_SESSION_FALLBACK`].
 pub const CODEX_WITHOUT_BAY: &str = "the hook fails, and the tool runs";
+
+/// What bay's Codex `SessionStart` entry runs after `bay hook session.start` (G1233): where bay
+/// does not start, or fails, it prints the line below and exits 0. Codex adds a `SessionStart`
+/// hook's plain stdout to the session's context (probed on Codex 0.164.0), so the agent knows
+/// that no bay hook guards the session. `||` and `echo` mean the same in a POSIX shell and in
+/// `cmd.exe`, so the line holds no character either shell reads, and no `bay hook ` (the text
+/// by which a reader finds the event an entry runs).
+pub const CODEX_SESSION_FALLBACK: &str = " || echo bay did not start: it is not on PATH, or it \
+    failed. In this session, nothing refuses a push of the main branch, a force push or git \
+    reset --hard.";
+
+/// What doctor and install say of Codex's hook trust (G1233): Codex 0.153.0 and later run a
+/// project's hook only in a trusted project, once its user trusts the hook's exact definition in
+/// `/hooks`. Codex skips a new or changed hook until then, and `codex exec` says nothing of it
+/// (probed on 0.164.0).
+pub const CODEX_TRUST_NOTE: &str = "Codex runs these entries only in a trusted project, once you trust them in /hooks; until then it skips a new or changed entry";
 
 /// G306: the shape of bay's Codex entry for `event`, the one table [`codex_group`] writes and
 /// `bay help --json` declares. A pre-tool exit 2 denies, but every entry fails open, and no
@@ -696,7 +727,20 @@ pub fn hex(bytes: &[u8]) -> String {
 mod tests {
     use serde_json::{Map, Value, json};
 
-    use super::add_claude_entries;
+    use super::{CODEX_SESSION_FALLBACK, add_claude_entries, bay_event_of};
+
+    #[test]
+    fn the_codex_session_line_reads_alike_in_a_posix_shell_and_in_cmd() {
+        // G1233: Codex runs a hook through `$SHELL -lc` or `%COMSPEC% /C`. The line after `||`
+        // is a bare `echo`, so no character in it may mean something to either shell, and it
+        // must not read as a `bay hook` command.
+        let line = CODEX_SESSION_FALLBACK.strip_prefix(" || echo ").unwrap();
+        let special = "&|<>^%()'\"`$;*?[]{}!#~\\";
+        assert!(!line.contains(|c: char| special.contains(c)), "{line}");
+        assert!(!line.contains("bay hook "), "{line}");
+        let command = format!("bay hook session.start{CODEX_SESSION_FALLBACK}");
+        assert_eq!(bay_event_of(&command), Some("session.start"));
+    }
 
     #[test]
     fn an_unprobed_event_loses_bays_entry_and_keeps_every_other() {

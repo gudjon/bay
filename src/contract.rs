@@ -60,8 +60,9 @@ pub fn contract(mut cli: clap::Command) -> BayResult {
 /// the payload version and doctor's floor, the presence test, and what the hook does not judge.
 fn agents() -> Vec<Value> {
     use crate::agent_settings::{
-        CLAUDE_EVENTS, CLAUDE_SETTINGS_FILE, CODEX_EVENTS, CODEX_HOOKS_FILE, CODEX_WITHOUT_BAY,
-        PRESENCE_GUARD, SESSION_PRESENCE_GUARD, WITHOUT_BAY, codex_entry_shape, entry_shape,
+        CLAUDE_EVENTS, CLAUDE_SETTINGS_FILE, CODEX_EVENTS, CODEX_HOOKS_FILE,
+        CODEX_SESSION_FALLBACK, CODEX_WITHOUT_BAY, PRESENCE_GUARD, SESSION_PRESENCE_GUARD,
+        WITHOUT_BAY, codex_entry_shape, entry_shape,
     };
     let events = adapter_events(CLAUDE_EVENTS, entry_shape);
     let codex_events = adapter_events(CODEX_EVENTS, codex_entry_shape);
@@ -78,6 +79,7 @@ fn agents() -> Vec<Value> {
             "presence_guard": PRESENCE_GUARD,
             // G1231: the `session.start` entry's test, which says bay's guards are off.
             "session_presence_guard": SESSION_PRESENCE_GUARD,
+            "session_fallback": null,
             "without_bay": WITHOUT_BAY,
             "cannot_see": crate::agent_hook::CANNOT_SEE,
         }),
@@ -91,6 +93,8 @@ fn agents() -> Vec<Value> {
             "presence_test": false,
             "presence_guard": null,
             "session_presence_guard": null,
+            // G1233: what the `session.start` entry runs after bay, which says bay's guards are off.
+            "session_fallback": CODEX_SESSION_FALLBACK,
             "without_bay": CODEX_WITHOUT_BAY,
             // Codex runs the tool when bay's hook fails, so its deny is advisory: main is the guard.
             "fails_open": true,

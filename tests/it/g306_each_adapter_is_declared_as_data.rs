@@ -31,7 +31,7 @@ use support::TestBox;
 const CLAUDE_ADAPTER: &str = "main = \"main\"\n\n[agent]\nproduct = \"claude\"\n";
 
 /// Every `(product_event, bay_event, hook, group)` bay installed: its own groups, whose hook
-/// runs `bay hook <event>`.
+/// runs `bay hook <event>`, with what Codex's `SessionStart` entry runs after it (G1233).
 fn installed(settings: &Value) -> Vec<(String, String, Value, Value)> {
     let mut out = Vec::new();
     for (event, groups) in settings["hooks"].as_object().unwrap() {
@@ -40,9 +40,10 @@ fn installed(settings: &Value) -> Vec<(String, String, Value, Value)> {
                 let Some(command) = hook["command"].as_str() else {
                     continue;
                 };
-                let Some((_, bay_event)) = command.rsplit_once("bay hook ") else {
+                let Some((_, after)) = command.rsplit_once("bay hook ") else {
                     continue;
                 };
+                let bay_event = after.split_whitespace().next().unwrap_or(after);
                 out.push((
                     event.clone(),
                     bay_event.to_owned(),
@@ -78,6 +79,7 @@ fn the_contract_declares_each_event_install_writes_and_no_other() {
     assert_eq!(claude["settings_file"], ".claude/settings.json", "{claude}");
     assert_eq!(claude["presence_test"], true, "{claude}");
     assert_eq!(claude["without_bay"], "allow", "{claude}");
+    assert_eq!(claude["session_fallback"], Value::Null, "{claude}");
     // G1231: the session's first entry has its own test, which says bay's guards are off.
     assert!(
         claude["session_presence_guard"]
@@ -165,6 +167,18 @@ fn the_codex_adapter_is_declared_as_install_writes_it_and_as_failing_open() {
     assert_eq!(codex["settings_file"], ".codex/hooks.json", "{codex}");
     assert_eq!(codex["fails_open"], true, "{codex}");
     assert_eq!(codex["presence_test"], false, "{codex}");
+    // G1233: the `session.start` entry runs the declared line after bay; no other entry does.
+    let fallback = codex["session_fallback"].as_str().unwrap();
+    assert!(fallback.starts_with(" || echo "), "{codex}");
+    for (product_event, bay_event, hook, _) in &written {
+        let command = hook["command"].as_str().unwrap();
+        let tail = if product_event == "SessionStart" {
+            fallback
+        } else {
+            ""
+        };
+        assert_eq!(command, format!("bay hook {bay_event}{tail}"), "{hook}");
+    }
     let events = codex["events"].as_array().unwrap();
     assert_eq!(events.len(), written.len(), "{codex} vs {settings}");
     for (product_event, bay_event, hook, _) in &written {

@@ -140,6 +140,11 @@ fn run(dir: &Path, machine: bool, trunk: &Trunk) -> Result<BayResult, String> {
                 .map_err(|error: GitError| error.message())?;
             detail["hooks"] = json!(path.display().to_string());
             detail["unrelated_hooks_unchanged"] = json!(before == after);
+            // G1233: Codex skips a project's hook, and says nothing in `codex exec`, until its
+            // user trusts the entry in `/hooks`; the result says so.
+            if matches!(adapter, Adapter::Codex) {
+                detail["trust_note"] = json!(agent_settings::CODEX_TRUST_NOTE);
+            }
             // G320: entries that differ from the committed file reach no other clone until the
             // change that commits them lands; the result says so.
             let shown = path.display().to_string();
