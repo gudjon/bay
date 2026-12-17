@@ -337,9 +337,10 @@ fn undeclared_inputs(
 }
 
 /// G662: `bay start <intent> --paths <paths> --dry-run`: what a change to `paths` would meet, read
-/// from main's policy and the live changes, with nothing written.
+/// from main's policy and the live changes, with nothing written. G1234: `input_names` are the
+/// named inputs its `--input` flags declare, so the preview names no input the start would declare.
 #[must_use]
-pub fn preview(dir: &Path, paths: &[String]) -> BayResult {
+pub fn preview(dir: &Path, paths: &[String], input_names: &[InputName]) -> BayResult {
     let repo = match Repo::open_fetched(dir) {
         Ok(repo) => repo,
         Err(error) => return error.into_result(),
@@ -364,10 +365,17 @@ pub fn preview(dir: &Path, paths: &[String]) -> BayResult {
         Err(why) => ("overlaps_unread", json!(why)),
     };
     detail.insert(key.to_owned(), value);
-    // G1228: the named inputs a change to `paths` would consume and not declare.
+    // G1228: the named inputs a change to `paths` would consume and not declare (G1234: with
+    // its `--input` flags declared, as the start declares them).
     let declared: Vec<DeclaredInput> = paths
         .iter()
         .map(|path| DeclaredInput::Path(inputs::plain(path).to_owned()))
+        .chain(
+            input_names
+                .iter()
+                .cloned()
+                .map(|input| DeclaredInput::Named { input }),
+        )
         .collect();
     if let Some(named) = policy
         .as_ref()

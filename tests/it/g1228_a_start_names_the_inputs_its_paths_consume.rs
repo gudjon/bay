@@ -7,7 +7,8 @@
 //! declared input, a historical consumer and paths that overlap no consumer are not named, and a
 //! start never runs a provider: it reads the provider cache only.
 //!
-//! Mutations this file catches: name a declared input (case 2); name a historical consumer
+//! Mutations this file catches: name a declared input (case 2), also in a dry-run that declares
+//! it with `--input` (G1234: the preview dropped the flag); name a historical consumer
 //! (case 3); run the provider of an undeclared input at start (case 4: the cache stays empty).
 
 // The provider is a shell script, so these run on Unix only.
@@ -110,6 +111,13 @@ fn a_declared_input_is_not_named() {
         &["--input", INPUT, "--paths", "src/"],
     );
     assert!(detail.get("undeclared_inputs").is_none(), "{detail}");
+    let preview = start(
+        &test_box,
+        &repo,
+        "CARD-2",
+        &["--input", INPUT, "--paths", "src/", "--dry-run"],
+    );
+    assert!(preview.get("undeclared_inputs").is_none(), "{preview}");
 }
 
 #[test]

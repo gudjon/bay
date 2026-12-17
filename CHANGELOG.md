@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.140
+
+- `bay start --dry-run --input` declares the input too, so the preview never names it as undeclared (G1234).
+
 ## 0.7.139
 
 - `bay status --otlp` prints the flow of work as one OTLP JSON metrics document for a collector (G1218).

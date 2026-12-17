@@ -1198,7 +1198,7 @@ fn start_change(dir: &std::path::Path, command: Command) -> BayResult {
         unreachable!("start_change takes a start command");
     };
     if dry_run {
-        return bay::start::preview(dir, &bay::start::declared_paths(paths));
+        return bay::start::preview(dir, &bay::start::declared_paths(paths), &inputs);
     }
     bay::start::start(
         dir,
