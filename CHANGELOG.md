@@ -6,6 +6,7 @@
 - A change in line with none ahead is estimated only from the landings that waited in line alone (G1232).
 - A runner holding a change names the queue depth at each heartbeat, not the depth at its start (G1236).
 - A saved status answer is read again no sooner than four times what its last build took (G1237).
+- A merge of an abandoned change is refused `CHANGE_ABANDONED`; a running wait no longer puts it back in line (G1238).
 
 ## 0.7.139
 

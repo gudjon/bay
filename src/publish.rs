@@ -1719,10 +1719,15 @@ fn submit_land(
 ) -> Result<BayResult, String> {
     let mut ctx = Ctx::load(repo, step, id)?;
     // G688: a change that ended with nothing to add (or behind a newer one) is refused in plain
-    // words before its view is read: bay removes an ended change's view.
+    // words before its view is read: bay removes an ended change's view. G1238 (a fleet finding,
+    // 2026-12-17: a `merge --wait=3600` watched its operation, the change's own abandon ended
+    // it, and the watch read the outcome again through this submit, which put the change back in
+    // line as a new operation): an abandoned change is refused too. `bay start <change>` takes it
+    // up again (G745).
     let ended = match ctx.record.state {
         ChangeState::NoEffect => Some(Reason::ChangeAlreadyLanded),
         ChangeState::Superseded => Some(Reason::ChangeSuperseded),
+        ChangeState::Abandoned => Some(Reason::ChangeAbandoned),
         _ => None,
     };
     if let Some(reason) = ended {
