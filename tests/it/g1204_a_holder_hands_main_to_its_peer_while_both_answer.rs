@@ -10,9 +10,9 @@
 //! of its peer.
 //!
 //! The guards to mutate, in `src/origin/peer.rs`: `admit`'s read of the handover's state (drop it,
-//! and the holder takes a push the peer never gets); `run_takeover`'s `Heard::Handed` arm (take any
-//! handed name, and a takeover moves an epoch its holder took back); `keep` (drop it, and the
-//! holder that took main back still takes no push).
+//! and the holder takes a push the peer may never get); `run_takeover`'s `Heard::Handed` arm (drop
+//! it, and the peer's takeover is refused while the holder answers); its call of `keep` (drop it,
+//! and a takeover in the holder that hands main leaves it taking no push).
 
 #![cfg(unix)]
 
