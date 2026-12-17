@@ -2307,6 +2307,38 @@ struct Due {
     peer: peer::Peering,
 }
 
+/// G1206: each git lock in the repository at `path` (at its top, in `refs/` and in `reftable/`)
+/// last written before `went`. A ref write that ran when the directory went away failed at its
+/// commit and left its lock in the moved directory; bay unlinks no lock (G128), so the serve names
+/// each one.
+fn locks_from_before(path: &Path, went: SystemTime) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![path.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let item = entry.path();
+            if item.is_dir() {
+                if folder.as_path() != path || item.ends_with("refs") || item.ends_with("reftable")
+                {
+                    folders.push(item);
+                }
+            } else if item.extension().is_some_and(|ext| ext == "lock")
+                && entry
+                    .metadata()
+                    .and_then(|meta| meta.modified())
+                    .is_ok_and(|at| at < went)
+            {
+                found.push(item);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
     let git = Git::new(path);
     // G933: the origin's pre-receive hook judges the trunk rule, so an `update` hook left from
@@ -2353,6 +2385,15 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
                 path.display(),
                 since.elapsed().as_secs()
             );
+            let went = SystemTime::now()
+                .checked_sub(since.elapsed())
+                .unwrap_or(UNIX_EPOCH);
+            for lock in locks_from_before(path, went) {
+                crate::stderr_line!(
+                    "bay origin: {} is from before the directory went away: a ref write that ran then left it, and git takes no ref write it covers until it is removed, once no git runs here (G1206)",
+                    lock.display()
+                );
+            }
             tail = Tail::default();
             due = Due::default();
         }

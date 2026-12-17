@@ -6,8 +6,12 @@
 //! is gone says so once, waits, and on the directory's return says so and begins again, as a
 //! new serve would: its first pass after the return takes main again.
 //!
-//! Mutation that fails it: drop the `path.exists()` wait in `origin::run_serve` (the serve
-//! exits while the directory is gone).
+//! G1206: a ref write that runs when the directory goes away leaves its lock there, and after the
+//! return git takes no ref write that lock covers. bay unlinks no lock (G128), so the serve names
+//! each one that is older than the moment the directory went.
+//!
+//! Mutations that fail it: drop the `path.exists()` wait in `origin::run_serve` (the serve
+//! exits while the directory is gone); make `origin::locks_from_before` find no lock.
 
 #![cfg(unix)]
 
@@ -15,7 +19,7 @@ use std::io::BufRead as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::release_fixture::RetryBusy as _;
 use crate::support::{TestBox, check_files, formats, passing_result};
@@ -160,7 +164,17 @@ fn a_serve_waits_for_its_directory_and_begins_again_when_it_is_back() {
         .status()
         .unwrap();
     assert!(removed.success());
+    // G1206: on the return the serve names a lock left from before the cut. This one stands in
+    // for the write a cut can catch; it is an hour old, so the line names it whatever the race did.
+    std::fs::File::create(cut.join("reftable/tables.list.lock"))
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
     std::fs::rename(&cut, &origin).unwrap();
+    eventually("the serve names the lock left from before the cut", || {
+        says("reftable/tables.list.lock is from before the directory went away")
+    });
+    std::fs::remove_file(origin.join("reftable/tables.list.lock")).unwrap();
     eventually(
         "the serve's first pass after the return takes main again",
         || value(&test_box, &origin, "refs/heads/main").as_deref() == Some(trunk.as_str()),

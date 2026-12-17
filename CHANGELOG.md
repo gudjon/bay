@@ -3,6 +3,7 @@
 ## 0.7.137
 
 - `bay host handover` hands main to the peer origin while both answer; the peer's takeover then takes it at once.
+- A serve whose directory comes back names each git lock left from before it went away (G1206).
 
 ## 0.7.136
 
