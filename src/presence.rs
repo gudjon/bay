@@ -216,14 +216,13 @@ impl Beat {
                 if !ended_before(&mut started, &mut ticker.outcome, done) {
                     return;
                 }
-                let mut depth = queue_depth;
+                let (began, mut depth) = (Instant::now(), queue_depth);
                 if first {
-                    depth = ticker.depth(repo, depth);
                     ticker.publish(repo, named(holding, first), depth);
                 }
                 while !done.load(std::sync::atomic::Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(250));
-                    depth = ticker.depth(repo, depth);
+                    depth = ticker.depth(repo, depth, began);
                     ticker.publish(repo, named(holding, first), depth);
                     if !done.load(std::sync::atomic::Ordering::SeqCst) {
                         beside();
@@ -243,9 +242,12 @@ impl Beat {
     }
 
     /// G1236: the depth a beat that is due names, the live places the remote holds now
-    /// ([`crate::queue::Queue::depth_remote`]); `last` when no beat is due or the read fails.
-    fn depth(&self, repo: &Repo, last: usize) -> usize {
-        if self.fresh(repo.config.heartbeat()) {
+    /// ([`crate::queue::Queue::depth_remote`]); `last` when no beat is due, the read fails, or
+    /// the work `began` less than a heartbeat ago, when the depth the runner read as it took the
+    /// work still stands (G860: a pass shorter than a heartbeat lists the remote once).
+    fn depth(&self, repo: &Repo, last: usize, began: Instant) -> usize {
+        let heartbeat = repo.config.heartbeat();
+        if self.fresh(heartbeat) || began.elapsed() < heartbeat {
             return last;
         }
         crate::queue::Queue::depth_remote(repo).unwrap_or(last)
