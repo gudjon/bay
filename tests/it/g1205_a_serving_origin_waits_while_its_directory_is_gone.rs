@@ -114,9 +114,10 @@ fn a_serve_waits_for_its_directory_and_begins_again_when_it_is_back() {
         .unwrap();
     assert!(removed.success());
     std::fs::rename(&cut, &origin).unwrap();
-    eventually("the serve's first pass after the return takes main again", || {
-        value(&test_box, &origin, "refs/heads/main").as_deref() == Some(trunk.as_str())
-    });
+    eventually(
+        "the serve's first pass after the return takes main again",
+        || value(&test_box, &origin, "refs/heads/main").as_deref() == Some(trunk.as_str()),
+    );
     assert!(child.0.try_wait().unwrap().is_none(), "the serve exited");
 
     let _ = child.0.kill();
