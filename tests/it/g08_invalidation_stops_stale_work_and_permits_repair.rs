@@ -1246,3 +1246,44 @@ fn a_read_from_a_stale_view_never_counts_as_observed() {
     let (_, after) = land(&test_box, &view);
     assert_ne!(after["reason"], "INPUT_UNOBSERVED", "{after}");
 }
+
+/// G1227 (a fleet finding, 2026-12-17: a provider that reads six paths of a 3.2 GB tree of 55207
+/// files was given all of it, at each start that declares its input): an entry's `paths` is all
+/// of the tree its provider sees, and an empty list makes the policy invalid.
+#[test]
+fn an_input_with_paths_gives_its_provider_only_those_paths() {
+    // The version says whether the provider saw `src/`, which the entry below leaves out.
+    let provider = |_: &TestBox| {
+        "#!/bin/sh\ncat >/dev/null\nv=$(cat api/version) || exit 1\n[ -e src/a.rs ] && v=\"$v+src\"\nprintf '{\"version\":\"%s\",\"consumers\":[]}' \"$v\"\n".to_owned()
+    };
+    let (test_box, repo, _remote) = trunk_with(None, provider, &check_script());
+    let (whole, _) = start(&test_box, &repo, "CARD-1", &["src/"]);
+    assert_eq!(
+        change_record(&test_box, &repo, &whole)["observed_versions"][INPUT],
+        "v17+src"
+    );
+
+    let only_api = format!("{}paths = [\"api/\"]\n", policy(2, None));
+    move_trunk(&test_box, &repo, &[(".bay/policy.toml", &only_api)]);
+    let (part, _) = start(&test_box, &repo, "CARD-2", &["src/"]);
+    assert_eq!(
+        change_record(&test_box, &repo, &part)["observed_versions"][INPUT],
+        "v17",
+        "the provider saw a path its entry leaves out"
+    );
+
+    let empty = format!("{}paths = []\n", policy(3, None));
+    move_trunk(&test_box, &repo, &[(".bay/policy.toml", &empty)]);
+    let (_, view) = start(&test_box, &repo, "CARD-3", &["src/"]);
+    std::fs::write(view.join("src/feature.rs"), "fn feature() {}\n").unwrap();
+    // B2: an invalid policy on trunk refuses nothing; the result names why it is invalid.
+    let (code, landed) = land(&test_box, &view);
+    assert_eq!(code, 0, "{landed}");
+    let why = landed["detail"]["policy_used"]["why"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        why.contains("input contract:api has an empty paths list"),
+        "{landed}"
+    );
+}

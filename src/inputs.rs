@@ -4,8 +4,8 @@
 //! both are its `declared_inputs`. The acceptance policy names each input's provider in an
 //! `[[input]]` entry, judged at the accepted base like a check adapter: providers are policy, so
 //! a change can never supply its own. A provider is a small command that reads
-//! `{"input": <name>, "tree": <sha>}` on stdin, runs in a materialization of that tree, and
-//! prints `{"version": …, "consumers": [{"path": …, "kind": …}]}`.
+//! `{"input": <name>, "tree": <sha>}` on stdin, runs in a materialization of that tree (or of
+//! the entry's `paths` of it), and prints `{"version": …, "consumers": [{"path": …, "kind": …}]}`.
 //!
 //! `observed_versions` (the version the actor read) is written by `start` and `start --resume`
 //! at the change's base. `required_versions` are derived on read by running the provider at the
@@ -193,6 +193,12 @@ pub struct InputEntry {
     /// The contract phase; absent, every version change invalidates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<Phase>,
+    /// G1227: the only paths of the tree the provider sees, each a file or a directory ending
+    /// in `/`, as a check's `paths`: the rest of the tree is absent from its materialization.
+    /// Absent, it gets the whole tree. Left out of the canonical entry when absent, so an entry
+    /// without it keeps its digest and its cached answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<String>>,
     #[serde(default = "default_timeout")]
     pub timeout_s: u64,
 }
@@ -204,7 +210,8 @@ const fn default_timeout() -> u64 {
 impl InputEntry {
     /// The validity rules of an entry at `commit` (`INTERFACES` § 7): the provider's
     /// executable is in its adapter list, every adapter path is present, `path` holds absolute
-    /// directories, and `timeout_s` is between 1 and [`MAX_TIMEOUT_S`].
+    /// directories, `timeout_s` is between 1 and [`MAX_TIMEOUT_S`], and `paths`, when it lists
+    /// them, keeps a check's rules for its `paths`.
     ///
     /// # Errors
     ///
@@ -237,6 +244,9 @@ impl InputEntry {
                 "input {} has timeout_s = {}; it takes 1 to {MAX_TIMEOUT_S} seconds",
                 self.name, self.timeout_s
             ));
+        }
+        if let Some(paths) = &self.paths {
+            policy::validate_read_paths(&format!("input {}", self.name), paths)?;
         }
         adapter_ids(git, commit, &self.adapter).map(|_| ())
     }
@@ -399,8 +409,17 @@ fn run_provider(
         &mut || {},
     )
     .map_err(unmade)?;
-    crate::materialize::materialize(git, commit, None, &tree_dir, deadline, &mut || {})
-        .map_err(unmade)?;
+    // G1227 (a fleet finding, 2026-12-17): a provider that reads six paths of a 3.2 GB tree
+    // of 55207 files was given all of it, at each start that declares its input.
+    crate::materialize::materialize(
+        git,
+        commit,
+        entry.paths.as_deref(),
+        &tree_dir,
+        deadline,
+        &mut || {},
+    )
+    .map_err(unmade)?;
     for dir in [&home, &tmp] {
         std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     }

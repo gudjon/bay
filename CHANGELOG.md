@@ -3,6 +3,7 @@
 ## 0.7.138
 
 - An observed check is checked again when a name is added beside a file it read, or above one (G1207).
+- An `[[input]]` entry takes `paths`, as a check does: its provider sees only those paths (G1227).
 
 ## 0.7.137
 

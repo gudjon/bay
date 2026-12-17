@@ -2609,10 +2609,20 @@ fn validate_materialization(entry: &CheckEntry) -> Result<(), String> {
     let Some(paths) = &entry.paths else {
         return Ok(());
     };
+    validate_read_paths(&format!("check {}", entry.id), paths)
+}
+
+/// The rules of a read set, a `[[check]]`'s or (G1227) an `[[input]]`'s `paths`, for the entry
+/// `what` names: not empty, each a relative file or a directory ending in `/`, with no `!`, no
+/// glob and no path twice.
+///
+/// # Errors
+///
+/// The rule a path breaks, naming `what`.
+pub(crate) fn validate_read_paths(what: &str, paths: &[String]) -> Result<(), String> {
     if paths.is_empty() {
         return Err(format!(
-            "check {} has an empty paths list; leave paths out for the whole tree",
-            entry.id
+            "{what} has an empty paths list; leave paths out for the whole tree"
         ));
     }
     let mut seen = std::collections::HashSet::new();
@@ -2620,28 +2630,25 @@ fn validate_materialization(entry: &CheckEntry) -> Result<(), String> {
         let name = path.strip_suffix('/').unwrap_or(path);
         if !covers(name, name) || path.contains('\\') {
             return Err(format!(
-                "check {} names the path {path:?}; paths takes relative files and directories ending in '/', without '.', '..' or empty parts",
-                entry.id
+                "{what} names the path {path:?}; paths takes relative files and directories ending in '/', without '.', '..' or empty parts"
             ));
         }
         // G500: a read set is matched as `when_paths` is, so a `!` here would drop from the
         // footprint stamp a path the check still sees.
         if path.starts_with('!') {
             return Err(format!(
-                "check {} names the path {path:?}; paths takes no '!' exclusions (when_paths does)",
-                entry.id
+                "{what} names the path {path:?}; paths takes no '!' exclusions (when_paths does)"
             ));
         }
         // G1101: a path is kept by its name ([`crate::materialize`] `Keep`), so a glob would keep
         // nothing and the check would run, without a word, on a tree that lacks what it reads.
         if path.contains(['*', '?']) {
             return Err(format!(
-                "check {} names the glob {path:?} in paths; paths takes names, not globs: name the directory, ending in '/', or each file (when_paths takes globs)",
-                entry.id
+                "{what} names the glob {path:?} in paths; paths takes names, not globs: name the directory, ending in '/', or each file (when_paths takes globs)"
             ));
         }
         if !seen.insert(path.as_str()) {
-            return Err(format!("check {} names the path {path} twice", entry.id));
+            return Err(format!("{what} names the path {path} twice"));
         }
     }
     Ok(())
