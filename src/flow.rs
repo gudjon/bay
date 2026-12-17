@@ -90,8 +90,8 @@ pub fn review_queue(repo: &Repo, except: Option<&str>) -> Result<Review, String>
 /// - `submits` (G1222): `{p50, p90, sum, landed}`, how many land requests each of those same
 ///   changes took ([`submits_of`]): one, and one more for each refusal an agent answered; null
 ///   when none landed then;
-/// - `queue_wait_s` (G316): `{p50, p90, sum, landed}`, the median and 90th percentile in seconds of
-///   the queue wait of the changes landed in the last 7 days, and how many carry one; null when
+/// - `queue_wait_s` (G316): `{p50, p90, sum, landed}`, the median and 90th percentile in seconds
+///   of the queue wait of the changes landed in the last 7 days, and how many carry one; null when
 ///   none does. Each is the `queue_wait_s` of the change's published terminal record
 ///   ([`crate::timing`]): from the state commit that gave it a queue place (`queued <op>`), or
 ///   from its land request when it never queued, to its first claim after that, when it became

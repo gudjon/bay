@@ -62,56 +62,63 @@ pub fn document(
 
 /// G1222 (the owner's ask, 2026-12-17: what does each agent of a fleet wait for): this machine's
 /// own resource, named `host.name` `name` ([`crate::live::machine`]), from the `bay/spent`
-/// lines the store `dir` is in wrote in the recent window ([`crate::flow::RECENT_S`]):
-/// `bay.command.duration`, how long each bay command took here, start to end, by command, actor
-/// and decision. None when no line was written then.
+/// lines the store `dir` is in wrote in the recent window ([`crate::flow::RECENT_S`]); see
+/// [`machine_of`]. None when no line was written then.
 #[must_use]
 pub fn machine(dir: &Path, name: &str, now: u64) -> Option<Value> {
     let since = now.saturating_sub(RECENT);
     let (lines, _) = crate::spent::lines_since(dir, since, MOST_BYTES);
-    let mut runs: BTreeMap<[String; 3], Vec<u64>> = BTreeMap::new();
-    for line in &lines {
+    machine_of(&lines, name, since, now)
+}
+
+/// [`machine`] of `lines`, written from `since` to `now`:
+/// - `bay.command.duration` (G1222): how long each bay command took, start to end, by command,
+///   actor and decision; a runner's line is an hour of its loop (G1062), no command an agent
+///   waits on, and is left out;
+/// - `bay.read.staleness` (G1220): how old the view of the remote each read answered with was
+///   (`stale_s`, G1001), by command: how long after main moved this machine saw it;
+/// - `bay.command.part.duration` (G1220): each step a command names in its line's `parts`
+///   (`<step>_ms`, as a host's `pre-receive` names its judgement and its forward to the hosted
+///   remote), by command and step.
+fn machine_of(lines: &[String], name: &str, since: u64, now: u64) -> Option<Value> {
+    let (mut commands, mut stale, mut steps) =
+        (Groups::default(), Groups::default(), Groups::default());
+    for line in lines {
         let Ok(line) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        let (Some(command), Some(ms)) = (line["command"].as_str(), line["ms"].as_u64()) else {
+        let Some(command) = line["command"].as_str() else {
             continue;
         };
         let text = |key: &str| line[key].as_str().unwrap_or_default().to_owned();
-        let key = [command.to_owned(), text("actor"), text("decision")];
-        runs.entry(key).or_default().push(ms);
+        let runner = line["shown"]["as"] == "runner";
+        if let Some(ms) = line["ms"].as_u64().filter(|_| !runner) {
+            let named = vec![
+                ("bay.command", command.to_owned()),
+                ("bay.actor", text("actor")),
+                ("bay.decision", text("decision")),
+            ];
+            commands.add(named, ms);
+        }
+        if let Some(stale_s) = line["stale_s"].as_u64() {
+            stale.add(
+                vec![("bay.command", command.to_owned())],
+                stale_s.saturating_mul(1000),
+            );
+        }
+        for (key, value) in line["parts"].as_object().into_iter().flatten() {
+            if let (Some(step), Some(ms)) = (key.strip_suffix("_ms"), value.as_u64()) {
+                let named = vec![
+                    ("bay.command", command.to_owned()),
+                    ("bay.step", step.to_owned()),
+                ];
+                steps.add(named, ms);
+            }
+        }
     }
-    if runs.is_empty() {
+    if commands.0.is_empty() && stale.0.is_empty() && steps.0.is_empty() {
         return None;
     }
-    let seconds = |ms: u64| double(ms) / 1000.0;
-    let points = runs
-        .into_iter()
-        .map(|([command, actor, decision], mut ms)| {
-            ms.sort_unstable();
-            let mut attributes = vec![
-                attr("bay.command", &command),
-                attr("bay.window", &window_name(RECENT)),
-            ];
-            // A line written before G1222 names no actor.
-            for (key, value) in [("bay.actor", actor), ("bay.decision", decision)] {
-                if !value.is_empty() {
-                    attributes.push(attr(key, &value));
-                }
-            }
-            Some(json!({
-                "attributes": attributes,
-                "startTimeUnixNano": nanos(since),
-                "timeUnixNano": nanos(now),
-                "count": ms.len().to_string(),
-                "sum": seconds(ms.iter().sum()),
-                "quantileValues": [
-                    {"quantile": 0.5, "value": seconds(crate::flow::percentile(&ms, 50))},
-                    {"quantile": 0.9, "value": seconds(crate::flow::percentile(&ms, 90))},
-                ],
-            }))
-        })
-        .collect();
     let mut metrics = Metrics {
         now,
         list: Vec::new(),
@@ -123,9 +130,67 @@ pub fn machine(dir: &Path, name: &str, now: u64) -> Option<Value> {
             "How long a bay command took on this machine, start to end.",
         ),
         "summary",
-        points,
+        commands.points(since, now),
+    );
+    metrics.add(
+        (
+            "bay.read.staleness",
+            "s",
+            "How old the view of the remote a read on this machine answered with was.",
+        ),
+        "summary",
+        stale.points(since, now),
+    );
+    metrics.add(
+        (
+            "bay.command.part.duration",
+            "s",
+            "How long a step a bay command names took on this machine.",
+        ),
+        "summary",
+        steps.points(since, now),
     );
     Some(resource(vec![attr("host.name", name)], metrics.list))
+}
+
+/// Milliseconds by the attributes they were read with: each group one Summary point.
+#[derive(Default)]
+struct Groups(BTreeMap<Vec<(&'static str, String)>, Vec<u64>>);
+
+impl Groups {
+    fn add(&mut self, named: Vec<(&'static str, String)>, ms: u64) {
+        self.0.entry(named).or_default().push(ms);
+    }
+
+    /// One Summary point a group, in seconds, over the window from `since` to `now`. An
+    /// attribute with no value is left out: a line written before G1222 names no actor.
+    fn points(self, since: u64, now: u64) -> Vec<Option<Value>> {
+        let seconds = |ms: u64| double(ms) / 1000.0;
+        let window = window_name(now.saturating_sub(since));
+        self.0
+            .into_iter()
+            .map(|(named, mut ms)| {
+                ms.sort_unstable();
+                let mut attributes: Vec<Value> = named
+                    .iter()
+                    .filter(|(_, value)| !value.is_empty())
+                    .map(|(key, value)| attr(key, value))
+                    .collect();
+                attributes.push(attr("bay.window", &window));
+                Some(json!({
+                    "attributes": attributes,
+                    "startTimeUnixNano": nanos(since),
+                    "timeUnixNano": nanos(now),
+                    "count": ms.len().to_string(),
+                    "sum": seconds(ms.iter().sum()),
+                    "quantileValues": [
+                        {"quantile": 0.5, "value": seconds(crate::flow::percentile(&ms, 50))},
+                        {"quantile": 0.9, "value": seconds(crate::flow::percentile(&ms, 90))},
+                    ],
+                }))
+            })
+            .collect()
+    }
 }
 
 /// One OTLP resource of bay, with `attributes` beside its service's, holding `metrics`.
@@ -798,6 +863,68 @@ mod tests {
         );
         assert_eq!(repository_name("git@example.com:app.git"), Some("app"));
         assert_eq!(repository_name("/srv/git/app/"), Some("app"));
+    }
+
+    /// GIVEN a machine's lines: a status read, a runner's hour, a host's pre-receive with its
+    /// steps, and a line written before G1222
+    /// WHEN its resource is read
+    /// THEN each command's time is a point, the runner's hour none, the read its staleness, and
+    /// each named step its own point.
+    #[test]
+    fn a_machine_names_its_commands_reads_and_steps() {
+        let lines: Vec<String> = [
+            json!({"command": "status", "actor": "alice", "decision": "ok", "ms": 1500, "stale_s": 30}),
+            json!({"command": "runner", "decision": "ok", "ms": 3_600_000, "shown": {"as": "runner"}}),
+            json!({"command": "host pre-receive", "decision": "ok", "ms": 400,
+                   "parts": {"judge_ms": 12, "forward_ms": 340, "until": "hour"}}),
+            json!({"command": "status", "decision": "ok", "ms": 500}),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect();
+        let resource = machine_of(&lines, "box-1", 100, 100 + RECENT).unwrap();
+        assert_eq!(
+            resource["resource"]["attributes"][2],
+            attr("host.name", "box-1")
+        );
+        let metrics = resource["scopeMetrics"][0]["metrics"].as_array().unwrap();
+        let points = |name: &str| -> Vec<Value> {
+            let metric = metrics
+                .iter()
+                .find(|metric| metric["name"] == name)
+                .unwrap();
+            metric["summary"]["dataPoints"].as_array().unwrap().clone()
+        };
+        let named = |point: &Value| -> Vec<String> {
+            point["attributes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|attribute| attribute["key"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let commands = points("bay.command.duration");
+        // host pre-receive, status of no actor, status by alice; the runner's hour is none.
+        assert_eq!(commands.len(), 3, "{commands:?}");
+        assert_eq!(commands[1]["sum"], 0.5);
+        assert_eq!(
+            named(&commands[1]),
+            ["bay.command", "bay.decision", "bay.window"]
+        );
+        assert_eq!(commands[2]["sum"], 1.5);
+        assert_eq!(
+            named(&commands[2]),
+            ["bay.command", "bay.actor", "bay.decision", "bay.window"]
+        );
+        let stale = points("bay.read.staleness");
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0]["quantileValues"][0]["value"], 30.0);
+        let steps = points("bay.command.part.duration");
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        assert_eq!(steps[0]["attributes"][1], attr("bay.step", "forward"));
+        assert_eq!(steps[0]["sum"], 0.34);
+        assert_eq!(steps[1]["attributes"][1], attr("bay.step", "judge"));
+        assert_eq!(steps[0]["startTimeUnixNano"], "100000000000");
     }
 
     #[test]
