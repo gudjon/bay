@@ -154,7 +154,8 @@ impl Beat {
     /// G789 (a fleet measurement, 2026-11-18: a push is 3 to 8 s at load): the first beat goes
     /// beside `work`, never ahead of it, so a runner that takes the next head after a landing
     /// starts its visit at once. G1029: a beat names `holding` only while this process holds
-    /// its lease ([`named`]).
+    /// its lease ([`named`]). G1236: a beat names the depth of the line as the remote holds it
+    /// then ([`Self::depth`]); `queue_depth` only until a read of it answers.
     pub fn during<T>(
         &mut self,
         repo: &Repo,
@@ -215,12 +216,15 @@ impl Beat {
                 if !ended_before(&mut started, &mut ticker.outcome, done) {
                     return;
                 }
+                let mut depth = queue_depth;
                 if first {
-                    ticker.publish(repo, named(holding, first), queue_depth);
+                    depth = ticker.depth(repo, depth);
+                    ticker.publish(repo, named(holding, first), depth);
                 }
                 while !done.load(std::sync::atomic::Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(250));
-                    ticker.publish(repo, named(holding, first), queue_depth);
+                    depth = ticker.depth(repo, depth);
+                    ticker.publish(repo, named(holding, first), depth);
                     if !done.load(std::sync::atomic::Ordering::SeqCst) {
                         beside();
                     }
@@ -236,6 +240,15 @@ impl Beat {
             self.outcome = ticker.outcome;
         }
         out
+    }
+
+    /// G1236: the depth a beat that is due names, the live places the remote holds now
+    /// ([`crate::queue::Queue::depth_remote`]); `last` when no beat is due or the read fails.
+    fn depth(&self, repo: &Repo, last: usize) -> usize {
+        if self.fresh(repo.config.heartbeat()) {
+            return last;
+        }
+        crate::queue::Queue::depth_remote(repo).unwrap_or(last)
     }
 
     /// Writes this executor's presence and pushes it, unless the last write is less than one

@@ -220,6 +220,24 @@ fn list(git: &Git) -> Result<Vec<Listed>, String> {
         .collect())
 }
 
+/// The places of an `ls-remote` listing of the queue refs that no release names: the depth of
+/// the live line ([`Queue::depth_remote`]).
+fn live_count(listed: &str) -> usize {
+    let mut places = BTreeSet::new();
+    let mut released = BTreeSet::new();
+    for name in listed
+        .lines()
+        .filter_map(|line| line.split_once('\t').map(|(_, name)| name))
+    {
+        if let Some(seq) = name.strip_prefix(QUEUE_PREFIX) {
+            places.extend(seq.parse::<u64>().ok());
+        } else if let Some(seq) = name.strip_prefix(DONE_PREFIX) {
+            released.extend(seq.parse::<u64>().ok());
+        }
+    }
+    places.difference(&released).count()
+}
+
 /// Fetches the remote's queue refs, pruning the ones it removed. Best effort: offline, the
 /// local copy is what this machine can see.
 fn fetch(repo: &Repo) {
@@ -459,6 +477,26 @@ impl Queue {
         } else {
             Self::read(repo)
         }
+    }
+
+    /// G1236 (bay-audit, 2026-12-17: 49 of 1,207 reports named runners that disagreed on the
+    /// depth; the runner that held the head named the depth it read as it took it, for the whole
+    /// operation, and 0 when that read failed): the live places the remote holds now, from one
+    /// `ls-remote` of the queue refs, which writes no ref here. A runner's beat names it.
+    ///
+    /// # Errors
+    ///
+    /// A git fault, or an unreachable remote.
+    pub fn depth_remote(repo: &Repo) -> Result<usize, String> {
+        repo.git
+            .run(&[
+                "ls-remote",
+                repo.remote(),
+                &format!("{QUEUE_PREFIX}*"),
+                &format!("{DONE_PREFIX}*"),
+            ])
+            .map(|listed| live_count(&listed))
+            .map_err(|error| error.message())
     }
 
     /// Reads the queue refs this repository holds. G200b: one `for-each-ref` lists them and
@@ -1220,7 +1258,19 @@ fn names_op(git: &Git, entry: &str, op_id: &str) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, Queue, committer_time};
+    use super::{Entry, Queue, committer_time, live_count};
+
+    #[test]
+    fn the_remote_depth_counts_the_places_no_release_names() {
+        // GIVEN a listing of places 7, 9 and 10, a release of 7 and of 8, and a name that holds
+        // no place number
+        let listed = "a\trefs/bay/queue/7\nb\trefs/bay/queue/9\nc\trefs/bay/queue/10\n\
+                      d\trefs/bay/queue-done/7\ne\trefs/bay/queue-done/8\nf\trefs/bay/queue/x\n";
+        // WHEN its depth is counted THEN it is places 9 and 10
+        assert_eq!(live_count(listed), 2);
+        // AND an empty listing is an empty line
+        assert_eq!(live_count(""), 0);
+    }
 
     #[test]
     fn a_commit_time_is_the_time_its_committer_line_names() {
