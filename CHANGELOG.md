@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.141
+
+- A red's fix is never a next generation that changes neither the check nor a file on its paths (G1240).
+
 ## 0.7.140
 
 - `bay start --dry-run --input` declares the input too, so the preview never names it as undeclared (G1234).

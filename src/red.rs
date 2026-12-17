@@ -67,9 +67,11 @@
 //! - G568, E36 (fleet findings, 2026-10-29): a landing newer than the newest failure whose
 //!   `Fixes:` or `Reverts:` names a merge the red names (the owner, a landing of the suspect
 //!   range, or one the check was seen failing on since; [`Red::answered_by`]), or whose
-//!   `Supersedes:` names one of the red's own names (G977, [`RepairNames`]), answers the red: the check is then [`PENDING_FIX`] until a run at or after that landing
-//!   answers it, never green before. A fix older than the newest failure landed before a run
-//!   that still failed, so it answers nothing. A quarantine of the check at trunk clears it.
+//!   `Supersedes:` names one of the red's own names (G977, [`RepairNames`]), answers the red:
+//!   the check is then [`PENDING_FIX`] until a run at or after that landing answers it, never
+//!   green before. G1240: through a `Supersedes:` or a landing of the suspect range, the landing
+//!   is the red's fix only when it changed a file on the red's paths or the check. A fix older
+//!   than the newest failure landed before a run that still failed, so it answers nothing. A quarantine of the check at trunk clears it.
 //!   E35: while it is `pending_fix`, the check holds the changes on its paths as a red does
 //!   ([`holding`]): a fix may answer one failure of several. G572: a repair of another red
 //!   passes it ([`blocking`]).
@@ -703,7 +705,7 @@ impl Red {
         });
         claims(&self.check)
             || self.change.iter().chain(range).any(claims)
-            || self.own_name(|name| names.follows.contains(name))
+            || self.followed_by(names)
     }
 
     /// E68: whether `names` name this red alone: its check, its owning change or its fix name
@@ -711,8 +713,18 @@ impl Red {
     /// failing on since: the range of another red can hold it too, and its first failure or
     /// owner can be one (a fleet finding, 2026-10-30: the fix of one red, naming that red's
     /// first failure, was named the fix of a second red that had only failed on it as well).
+    /// Only its `Fixes:` and `Reverts:` count here; a `Supersedes:` is [`Red::followed_by`].
     fn named_by(&self, names: &RepairNames) -> bool {
-        self.own_name(|name| names.all().any(|one| one == name))
+        self.own_name(|name| names.claimed.contains(name))
+    }
+
+    /// G977: whether the `Supersedes:` of `names` names one of this red's own names. That name
+    /// claims no repair. G1240 (a fleet finding, 2026-12-17: the next generation of an intent,
+    /// a web app change, was named the fix of a test check that had failed on the intent's last
+    /// landing, a change to another service): the landing is the red's fix only when it changed
+    /// a file on the red's paths or changed the check (`fix_of`).
+    fn followed_by(&self, names: &RepairNames) -> bool {
+        self.own_name(|name| names.follows.contains(name))
     }
 
     /// Whether `named` holds for one of this red's own names: its check, its owning change or
@@ -787,11 +799,6 @@ impl RepairNames {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.claimed.is_empty() && self.follows.is_empty()
-    }
-
-    /// Every name, claimed or followed.
-    fn all(&self) -> impl Iterator<Item = &String> {
-        self.claimed.iter().chain(&self.follows)
     }
 }
 
@@ -1757,25 +1764,31 @@ fn same_read(git: &Git, passed: &str, failed: &str, post: &crate::policy::Manife
 /// E68 (a fleet finding, 2026-10-30: the fix of one red was named the fix of two more, since
 /// their suspect ranges held the merge its `Fixes:` named): the fix of `red` among `later`, the
 /// landings newer than its newest failure, the oldest first. A landing that names the red alone
-/// ([`Red::named_by`]) is its fix; else one that names a landing of its suspect range or one it
-/// was seen failing on since, when it changed a file on the red's paths or changed the check. Admission is [`Red::answered_by`]
-/// still: a change it lets through lands, named the fix or not.
+/// ([`Red::named_by`]) is its fix, and one whose `Supersedes:` names one of its own names
+/// ([`Red::followed_by`], G1240) when it changed a file on the red's paths or changed the check;
+/// else one that names a landing of its suspect range or one it was seen failing on since, on
+/// the same test. Admission is [`Red::answered_by`] still: a change it lets through lands, named
+/// the fix or not.
 fn fix_of<'l>(
     git: &Git,
     red: &Red,
     later: &'l [Landing],
     post: &crate::policy::ManifestEntry,
 ) -> Option<&'l Landing> {
+    let touched = |landing: &Landing| {
+        on_paths(git, red, &landing.commit) || changed_check(git, &landing.commit, post)
+    };
     later
         .iter()
         .rev()
-        .find(|landing| red.named_by(&landing.names))
+        .find(|landing| {
+            red.named_by(&landing.names) || (red.followed_by(&landing.names) && touched(landing))
+        })
         .or_else(|| {
-            later.iter().rev().find(|landing| {
-                red.answered_by(&landing.names)
-                    && (on_paths(git, red, &landing.commit)
-                        || changed_check(git, &landing.commit, post))
-            })
+            later
+                .iter()
+                .rev()
+                .find(|landing| red.answered_by(&landing.names) && touched(landing))
         })
 }
 
