@@ -19,7 +19,7 @@
 //! answered stale, and never a talk accept, which happened once.
 
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Instant, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -267,6 +267,8 @@ pub struct Before {
     swept_at: Option<String>,
     /// G778b: the quick stamp of the store's refs before the answer was built.
     quick: Value,
+    /// G1237: when the answer began to be built, so its save names what the build took.
+    began: Instant,
 }
 
 impl Before {
@@ -278,10 +280,12 @@ impl Before {
         if off() {
             return None;
         }
+        let began = Instant::now();
         let (root, common) = checkout(dir)?;
         let paths = if stamped { paths(&common) } else { Vec::new() };
         let stamp = stamp(&common, &paths);
         Some(Self {
+            began,
             root,
             quick: quick(&common, &[]),
             swept_at: swept_at(&common),
@@ -325,6 +329,7 @@ impl Before {
             "stamp": self.stamp,
             "change": result.change,
             "stale": stale,
+            "took_ms": u64::try_from(self.began.elapsed().as_millis()).unwrap_or(u64::MAX),
             "quick": current,
             "views": views,
             "freshness": result.freshness.as_ref().map(|fresh| json!({
@@ -414,7 +419,7 @@ fn fresh(common: &Path, saved: &Value, age: u64) -> bool {
 /// linked worktree, a named change, or a store that had moved): the answer this machine last
 /// saved for a read of `change` at `dir` as this actor, whatever moved since, with its age in
 /// `detail.age_s` and `detail.from_store` true, and whether it is old enough to be read again in
-/// the background ([`REFRESH_AFTER_S`]). `None` when none was saved.
+/// the background ([`read_again_after_s`]). `None` when none was saved.
 #[must_use]
 pub fn from_store(dir: &Path, change: Option<&str>) -> Option<(BayResult, bool)> {
     if off() {
@@ -431,7 +436,7 @@ pub fn from_store(dir: &Path, change: Option<&str>) -> Option<(BayResult, bool)>
         && !saved["quick"].is_null()
         && serde_json::from_value::<Vec<String>>(saved["views"].clone())
             .is_ok_and(|views| saved["quick"] == quick(&common, &views));
-    let stands = current || age < refresh_after_s();
+    let stands = current || age < read_again_after_s(&saved);
     let mut detail = saved["detail"].take();
     detail["from_store"] = json!(true);
     detail["current"] = json!(current);
@@ -459,13 +464,25 @@ pub fn from_store(dir: &Path, change: Option<&str>) -> Option<(BayResult, bool)>
 /// background for the next read: judged by age alone, since stamping the store costs seconds.
 const REFRESH_AFTER_S: u64 = 5;
 
-/// [`REFRESH_AFTER_S`], or in a test build `BAY_TEST_REFRESH_AFTER_S`.
-fn refresh_after_s() -> u64 {
-    std::env::var("BAY_TEST_REFRESH_AFTER_S")
+/// G1237 (a measurement, 2026-12-17: on a box whose panels read some 40 saved answers every 4 s,
+/// the reads again behind them used 422 CPU-minutes in 24 h; each took 3-11 s, and the next began
+/// 5 s after one saved): an answer is read again no sooner than this many times what its last
+/// build took, so the reads again of one answer use at most a fifth of a CPU.
+const READ_AGAIN_COST_TIMES: u64 = 4;
+
+/// How old, in seconds, the answer `saved` may be before it is read again: [`REFRESH_AFTER_S`],
+/// or [`READ_AGAIN_COST_TIMES`] times what its build took when that is longer (G1237); in a test build
+/// `BAY_TEST_REFRESH_AFTER_S` when set.
+fn read_again_after_s(saved: &Value) -> u64 {
+    if let Some(test) = std::env::var("BAY_TEST_REFRESH_AFTER_S")
         .ok()
         .filter(|_| crate::version::TEST_HOOKS)
         .and_then(|text| text.parse().ok())
-        .unwrap_or(REFRESH_AFTER_S)
+    {
+        return test;
+    }
+    let took_ms = saved["took_ms"].as_u64().unwrap_or(0);
+    REFRESH_AFTER_S.max(took_ms.saturating_mul(READ_AGAIN_COST_TIMES) / 1000)
 }
 
 /// How long one background read again of a saved answer holds its lock before a later read may
@@ -547,5 +564,19 @@ pub fn refreshed(dir: &Path, change: Option<&str>) {
     }
     if let Some((root, common)) = checkout(dir) {
         let _ = std::fs::remove_file(refresh_lock(&common, &root, change));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_again_after_s;
+    use serde_json::json;
+
+    #[test]
+    fn an_answer_is_read_again_no_sooner_than_four_times_its_build() {
+        assert_eq!(read_again_after_s(&json!({})), 5);
+        assert_eq!(read_again_after_s(&json!({"took_ms": 900})), 5);
+        assert_eq!(read_again_after_s(&json!({"took_ms": 3000})), 12);
+        assert_eq!(read_again_after_s(&json!({"took_ms": 11_000})), 44);
     }
 }

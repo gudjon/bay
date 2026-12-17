@@ -5,6 +5,7 @@
 - `bay start --dry-run --input` declares the input too, so the preview never names it as undeclared (G1234).
 - A change in line with none ahead is estimated only from the landings that waited in line alone (G1232).
 - A runner holding a change names the queue depth at each heartbeat, not the depth at its start (G1236).
+- A saved status answer is read again no sooner than four times what its last build took (G1237).
 
 ## 0.7.139
 
