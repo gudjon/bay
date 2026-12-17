@@ -67,7 +67,13 @@ fn the_flow_says_where_the_time_of_recent_landings_went() {
         .map(|part| share[*part].as_u64().unwrap_or(0))
         .sum();
     assert!((99..=101).contains(&summed) || summed == 0, "{status}");
-    for cause in ["main_moved", "member_left", "other", "yields"] {
+    for cause in [
+        "main_moved",
+        "member_left",
+        "other",
+        "yields",
+        "policy_changed",
+    ] {
         assert_eq!(
             recent["rework"][cause], 0,
             "nothing was given back: {status}"

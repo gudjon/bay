@@ -361,7 +361,10 @@ pub fn of(git: &Git, head: &str, op: &Operation, outcome: &str) -> Map<String, V
             .map(|(end, last)| end.saturating_sub(last)),
     );
     out.insert("claims".to_owned(), json!(claims.len()));
-    out.insert("rework".to_owned(), rework(&states, op_id));
+    out.insert(
+        "rework".to_owned(),
+        rework(&states, op_id, op.policy_changed),
+    );
     out.insert("attempts".to_owned(), json!(op.attempts.len()));
     out.insert("checks".to_owned(), json!(rows));
     out
@@ -379,8 +382,11 @@ fn put_after(out: &mut Map<String, Value>, key: &str, value: Option<u64>) {
 /// (`released <op> epoch <n> after a fault: <cause>`). Each counts as `main_moved`,
 /// `member_left` (a batch member left before its push) or `other`. G1032: a head that built
 /// again in place on main's move (`main moved under <op> at <seq>: built again on <main>`) gave
-/// its stopped check back too, and counts as `main_moved`.
-fn rework(states: &[State], op_id: &str) -> Value {
+/// its stopped check back too, and counts as `main_moved`. G1225 (a fleet finding, 2026-12-17:
+/// two changes did 11.1 and 6.0 minutes of work again with no cause counted; each met a policy
+/// change on main as the head): `policy_changed`, the operation's own count of candidates checked
+/// again because main's policy changed while they were checked.
+fn rework(states: &[State], op_id: &str, policy_changed: u32) -> Value {
     let yielded = format!("yielded {op_id} ");
     let released = format!("released {op_id} ");
     let built_again = format!("main moved under {op_id} at ");
@@ -406,7 +412,13 @@ fn rework(states: &[State], op_id: &str) -> Value {
             None => {}
         }
     }
-    json!({"main_moved": main_moved, "member_left": member_left, "other": other, "yields": yields})
+    json!({
+        "main_moved": main_moved,
+        "member_left": member_left,
+        "other": other,
+        "yields": yields,
+        "policy_changed": policy_changed,
+    })
 }
 
 /// The timing fields terminal record `record` carries, as one object; `None` on a record
@@ -445,10 +457,11 @@ mod tests {
             state("main moved under c.1 at 9: built again on 0123456789"),
             state("main moved under c.10 at 9: built again on 0123456789"),
         ];
-        let counted = super::rework(&states, "c.1");
+        let counted = super::rework(&states, "c.1", 2);
         assert_eq!(counted["main_moved"], 3, "{counted}");
         assert_eq!(counted["member_left"], 1, "{counted}");
         assert_eq!(counted["other"], 1, "{counted}");
         assert_eq!(counted["yields"], 1, "{counted}");
+        assert_eq!(counted["policy_changed"], 2, "{counted}");
     }
 }

@@ -522,6 +522,7 @@ fn lately(published: &[Value], now: u64) -> Value {
             "member_left": cause("member_left"),
             "other": cause("other"),
             "yields": cause("yields"),
+            "policy_changed": cause("policy_changed"),
         },
     })
 }

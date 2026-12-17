@@ -4,6 +4,7 @@
 
 - An observed check is checked again when a name is added beside a file it read, or above one (G1207).
 - An `[[input]]` entry takes `paths`, as a check does: its provider sees only those paths (G1227).
+- A terminal record's `rework` counts `policy_changed`: checks done again because main's policy changed (G1225).
 
 ## 0.7.137
 
