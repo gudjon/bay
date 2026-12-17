@@ -1025,6 +1025,56 @@ fn answers(git: &Git, url: &str, trunk: &str) -> bool {
         .is_ok_and(|(code, _, _)| code == 0)
 }
 
+/// G1166: why a takeover from the holder `held` of the origin at `path` is refused, if it is: the
+/// holder answers, and (G1204) hands no epoch or another one; or this origin's copy of it may lack
+/// a landing and the loss is not accepted. The refusal takes `detail`.
+fn refusal(
+    git: &Git,
+    path: &Path,
+    held: &Epoch,
+    trunk: &str,
+    accept_loss: bool,
+    detail: &mut Value,
+) -> Option<BayResult> {
+    detail["from"] = json!({"epoch": held.number, "holder": super::shown(&held.holder)});
+    match heard(git, &held.holder, trunk) {
+        Heard::Silent => {}
+        // G1204: a holder that hands this epoch admits no push, and sent all it holds.
+        Heard::Handed(oid) if oid == held.oid => {
+            detail["handed"] = json!(true);
+            return None;
+        }
+        Heard::Handed(_) | Heard::Answers => {
+            return Some(
+                BayResult::refused(Decision::Blocked, Reason::PeerAnswers)
+                    .with_detail(std::mem::take(detail)),
+            );
+        }
+    }
+    let red = super::seconds(git, LAG_RED_KEY, 900).as_secs();
+    let ago = copied_ago(path);
+    // G1167b: a holder that copies each landing here lost none unless it says it took one alone;
+    // an older epoch's copy is as new as its last round.
+    let stale = if held.sync {
+        held.alone || ago.is_none()
+    } else {
+        ago.is_none_or(|ago| ago > red)
+    };
+    if accept_loss || !stale {
+        return None;
+    }
+    detail["copied_s_ago"] = json!(ago);
+    if held.sync {
+        detail["alone"] = json!(held.alone);
+    } else {
+        detail["bound_s"] = json!(red);
+    }
+    Some(
+        BayResult::refused(Decision::Blocked, Reason::PeerCopyStale)
+            .with_detail(std::mem::take(detail)),
+    )
+}
+
 /// `bay host takeover <path>`: makes the origin at `path` hold the authority (module docs).
 #[must_use]
 pub fn takeover(path: &Path, accept_loss: bool) -> BayResult {
@@ -1160,40 +1210,10 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
             epoch
         }
         other => {
-            if let Some(held) = &other {
-                detail["from"] =
-                    json!({"epoch": held.number, "holder": super::shown(&held.holder)});
-                let handed = match heard(&git, &held.holder, &trunk) {
-                    Heard::Silent => false,
-                    // G1204: a holder that hands this epoch admits no push, and sent all it holds.
-                    Heard::Handed(oid) if oid == held.oid => true,
-                    Heard::Handed(_) | Heard::Answers => {
-                        return Ok(BayResult::refused(Decision::Blocked, Reason::PeerAnswers)
-                            .with_detail(detail));
-                    }
-                };
-                if handed {
-                    detail["handed"] = json!(true);
-                }
-                let red = super::seconds(&git, LAG_RED_KEY, 900).as_secs();
-                let ago = copied_ago(path);
-                // G1167b: a holder that copies each landing here lost none unless it says it took
-                // one alone; an older epoch's copy is as new as its last round.
-                let stale = if held.sync {
-                    held.alone || ago.is_none()
-                } else {
-                    ago.is_none_or(|ago| ago > red)
-                };
-                if !accept_loss && stale && !handed {
-                    detail["copied_s_ago"] = json!(ago);
-                    if held.sync {
-                        detail["alone"] = json!(held.alone);
-                    } else {
-                        detail["bound_s"] = json!(red);
-                    }
-                    return Ok(BayResult::refused(Decision::Blocked, Reason::PeerCopyStale)
-                        .with_detail(detail));
-                }
+            if let Some(held) = &other
+                && let Some(refused) = refusal(&git, path, held, &trunk, accept_loss, &mut detail)
+            {
+                return Ok(refused);
             }
             move_epoch(
                 &git,
