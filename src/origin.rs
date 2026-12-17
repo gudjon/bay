@@ -2328,7 +2328,33 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
     let mut due = Due::default();
     // G892: a serving origin moves to a new bay between passes, as a runner does.
     let mut binary = crate::executor::OwnBinary::now("origin");
+    // G1205: when the origin's directory went away, and since when.
+    let mut gone: Option<Instant> = None;
     loop {
+        // G1205: a serve does not exit while its directory is gone (a rename, a move, a disk not
+        // yet mounted): a supervisor would start it again each few seconds. It waits, and on the
+        // directory's return it begins again as a new serve would.
+        if !once && !path.exists() {
+            if gone.is_none() {
+                crate::stderr_line!(
+                    "bay origin: {} is gone: serve waits for it (G1205)",
+                    path.display()
+                );
+                gone = Some(Instant::now());
+            }
+            binary.between_passes();
+            std::thread::sleep(TICK);
+            continue;
+        }
+        if let Some(since) = gone.take() {
+            crate::stderr_line!(
+                "bay origin: {} is back after {} s: serve begins again (G1205)",
+                path.display(),
+                since.elapsed().as_secs()
+            );
+            tail = Tail::default();
+            due = Due::default();
+        }
         let mut upstream = upstream(&git, path)?.ok_or_else(|| {
             format!(
                 "{} has no {UPSTREAM_KEY}: it is a host, not an origin",

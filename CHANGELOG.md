@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.136
+
+- `bay host serve` waits while its origin's directory is gone, and begins again when the directory is back.
+
 ## 0.7.135
 
 - A post check that a newer landing's flaky run answers reads `flaky`, as a newer pass reads `pass`.
