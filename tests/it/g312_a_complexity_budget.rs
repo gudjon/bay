@@ -116,8 +116,11 @@ use support::TestBox;
 /// - 0.7.137, one command (`host handover`, G1204): moving main to the peer origin took a
 ///   takeover only once its holder stopped answering, so a person stopped the holder's machine;
 ///   now the holder hands main over while both answer.
+/// - 0.7.139, one flag (`status --otlp`, G1218): a fleet that wanted bay's flow of work in its
+///   metrics store read bay.result/1 with a script of its own; now one flag prints the flow as
+///   OTLP JSON a collector takes.
 const COMMANDS: usize = 35;
-const FLAGS: usize = 114;
+const FLAGS: usize = 115;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,

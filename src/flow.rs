@@ -42,6 +42,8 @@ const LANDED_DAYS: u64 = 7;
 /// `landed` counts (G701: over 30 days, a fleet's percentiles still showed the slower weeks before
 /// its fixes, and read as today's speed).
 const CYCLE_DAYS: u64 = 7;
+/// [`CYCLE_DAYS`] in seconds: the window a metric of the week names ([`crate::otlp`]).
+pub const CYCLE_S: u64 = CYCLE_DAYS * DAY_S;
 
 /// The live changes that wait for a person's approval, and the oldest of them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -82,16 +84,16 @@ pub fn review_queue(repo: &Repo, except: Option<&str>) -> Result<Review, String>
 ///   `[agent] max_live_changes` (null when it sets none), and `landed` and `cycle_time_s` as
 ///   below, of that actor's changes alone (G965);
 /// - `landed`: how many changes landed in the last 7 days;
-/// - `cycle_time_s`: `{p50, p90, landed}`, the median and 90th percentile in seconds from start
+/// - `cycle_time_s`: `{p50, p90, sum, landed}`, the median and 90th percentile in seconds from start
 ///   to landing of the changes landed in the last 7 days, and how many those are; null when
 ///   none landed then;
-/// - `queue_wait_s` (G316): `{p50, p90, landed}`, the median and 90th percentile in seconds of
+/// - `queue_wait_s` (G316): `{p50, p90, sum, landed}`, the median and 90th percentile in seconds of
 ///   the queue wait of the changes landed in the last 7 days, and how many carry one; null when
 ///   none does. Each is the `queue_wait_s` of the change's published terminal record
 ///   ([`crate::timing`]): from the state commit that gave it a queue place (`queued <op>`), or
 ///   from its land request when it never queued, to its first claim after that, when it became
 ///   the head an executor works on. A landing whose record carries none is left out;
-/// - `check_time_s` (G316): `{p50, p90, runs}`, the median and 90th percentile in seconds of the
+/// - `check_time_s` (G316): `{p50, p90, sum, runs}`, the median and 90th percentile in seconds of the
 ///   check runs of those same landings, and how many runs; null when none is timed. A run is one
 ///   attempt row (`checks[]`) of the published terminal record: from its candidate commit to the
 ///   chain state that first records it checked or blocked;
@@ -430,7 +432,7 @@ fn queue_wait(published: &[Value]) -> Value {
 
 /// G759: the window `recent` reads, in seconds: the last six hours, so a busy morning reads as
 /// that morning, not as the week.
-const RECENT_S: u64 = 6 * 3600;
+pub const RECENT_S: u64 = 6 * 3600;
 
 /// G759 (owner, 2026-11-16: "make sure we are doing all the right measurements to measure the
 /// velocity, throughput, each wait time"): `recent` of [`flow`], the landings of the last
@@ -669,12 +671,7 @@ fn cpu_per_landing(published: &[Value]) -> Value {
         })
         .map(whole_seconds)
         .collect();
-    let sum: u64 = landings.iter().sum();
-    let mut out = spread(&mut landings, "landed");
-    if out.is_object() {
-        out["sum"] = json!(sum);
-    }
-    out
+    spread(&mut landings, "landed")
 }
 
 /// S5: `cpu` seconds, never negative, rounded to whole seconds.
@@ -723,8 +720,9 @@ fn reused_units(published: &[Value]) -> Value {
     json!({"total": total, "reused": reused})
 }
 
-/// `{p50, p90, <count>}` of `values` in seconds, sorted here, `count` naming how many they
-/// are; null when there are none.
+/// `{p50, p90, sum, <count>}` of `values` in seconds, sorted here, `count` naming how many they
+/// are; null when there are none. G1218: the sum makes the spread an OpenTelemetry Summary
+/// ([`crate::otlp`]), whose mean a reader takes as `sum / count`.
 fn spread(values: &mut [u64], count: &str) -> Value {
     if values.is_empty() {
         return Value::Null;
@@ -733,6 +731,7 @@ fn spread(values: &mut [u64], count: &str) -> Value {
     let mut out = json!({
         "p50": percentile(values, 50),
         "p90": percentile(values, 90),
+        "sum": values.iter().sum::<u64>(),
     });
     out[count] = json!(values.len());
     out

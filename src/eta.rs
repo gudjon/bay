@@ -519,7 +519,7 @@ pub fn check_runs(
     out
 }
 
-/// G786d: `{p50_s, p90_s, runs}` of `runs`; null when there are none.
+/// G786d: `{p50_s, p90_s, sum_s, runs}` of `runs`; null when there are none.
 #[must_use]
 pub fn run_spread(runs: &[u64]) -> Value {
     if runs.is_empty() {
@@ -530,6 +530,7 @@ pub fn run_spread(runs: &[u64]) -> Value {
     json!({
         "p50_s": percentile(&sorted, 50),
         "p90_s": percentile(&sorted, 90),
+        "sum_s": sorted.iter().sum::<u64>(),
         "runs": sorted.len(),
     })
 }

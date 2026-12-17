@@ -205,6 +205,10 @@ enum Command {
         /// days, its flaky refusals apart, and its newest refusal; reads every runner's log
         #[arg(long, conflicts_with_all = ["change", "all", "lineage", "branches", "since", "deadline", "green_tip"])]
         checks: bool,
+        /// The flow of work (`detail.flow`) as one OTLP/JSON metrics document on stdout, in place
+        /// of the result, for an OpenTelemetry collector; nothing read beyond the listing
+        #[arg(long, conflicts_with_all = ["change", "all", "lineage", "branches", "since", "green_tip", "checks"])]
+        otlp: bool,
     },
     /// The live line, head first: each place's change, intent, actor, paths, wait, operation
     /// state and runner, as one `bay.queue/1` document in `detail`. Reads the live places and
@@ -1259,9 +1263,10 @@ fn hook(dir: &std::path::Path, event: String) -> ExitCode {
 fn main() -> ExitCode {
     bay::git::resolve_routes_with(bay::repo::resolve_route);
     let cli = parse();
+    let otlp = matches!(cli.command, Command::Status { otlp: true, .. });
     if let Some(saved) = saved_listing(&cli) {
         bay::update::auto();
-        return finish(&cli.dir, &saved, cli.json);
+        return finish_as(&cli.dir, &saved, cli.json, otlp);
     }
     if let Some(refusal) = config_refusal(&cli) {
         return render(&refusal, cli.json);
@@ -1355,12 +1360,41 @@ fn main() -> ExitCode {
     // A command that fetched trunk leaves the coordination cache the `tool.before` hook reads
     // (`DESIGN` § 11); a hook never writes it.
     bay::coord::after_command();
-    finish(&cli.dir, &result, cli.json)
+    finish_as(&cli.dir, &result, cli.json, otlp)
+}
+
+/// G1218: under `bay status --otlp`, a listing's flow of work as one OTLP/JSON metrics document
+/// on stdout ([`bay::otlp`]), in place of the result; a listing that holds none fails, and says
+/// why. Any other result is rendered by [`finish`].
+fn finish_as(dir: &std::path::Path, result: &BayResult, json: bool, otlp: bool) -> ExitCode {
+    if !otlp || result.decision != bay::result::Decision::Ok {
+        return finish(dir, result, json);
+    }
+    // The hosted remote's URL names the repository (`vcs.repository.url.full`).
+    let url = bay::repo::Repo::open_quick(dir)
+        .ok()
+        .and_then(|repo| repo.git.remote_url(repo.remote()).ok().flatten());
+    match bay::otlp::document(result, url.as_deref(), bay::live::unix_now()) {
+        Some(document) => {
+            let shown = Shown {
+                how: "otlp",
+                out: format!("{document}\n"),
+                err: String::new(),
+                code: ExitCode::SUCCESS,
+            };
+            finish_shown(dir, result, shown)
+        }
+        None => finish(dir, &BayResult::failed(bay::otlp::unread(result)), json),
+    }
 }
 
 /// G738: records where the command's time went, then renders its result.
 fn finish(dir: &std::path::Path, result: &BayResult, json: bool) -> ExitCode {
-    let shown = shown(result, json, stderr_is_terminal());
+    finish_shown(dir, result, shown(result, json, stderr_is_terminal()))
+}
+
+/// [`finish`] of a result already shown as `shown`.
+fn finish_shown(dir: &std::path::Path, result: &BayResult, shown: Shown) -> ExitCode {
     spent(
         dir,
         result,
@@ -1475,6 +1509,7 @@ fn status(dir: &std::path::Path, command: Command) -> BayResult {
         deadline,
         green_tip,
         checks,
+        otlp: _,
     } = command
     else {
         unreachable!("status takes a status command");

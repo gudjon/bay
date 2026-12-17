@@ -2,6 +2,7 @@
 
 ## 0.7.139
 
+- `bay status --otlp` prints the flow of work as one OTLP JSON metrics document for a collector (G1218).
 - A mirroring origin merges an outside write with main's merge attributes, so an append-only list merges (G1217).
 
 ## 0.7.138
