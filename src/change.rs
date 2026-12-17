@@ -48,6 +48,11 @@ pub struct Intent {
     pub reference: String,
     /// The revision of that reference (not a draft's `Revision-Id`).
     pub revision: String,
+    /// The part of the work this change is, when changes work on one reference at once
+    /// (`start --part`, G1229). It keys the claim and never the trailer, so the reference stays
+    /// the exact card id a reader of trailers knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
 }
 
 /// The longest an intent is shown in a sentence, in characters; a longer one is cut there.
@@ -96,6 +101,16 @@ impl IntentClaim {
             self.generation
         )
     }
+}
+
+/// What the claim on `reference` is keyed by: the reference, and its part when it has one
+/// (G1229). A NUL cannot be in an argument, so no reference alone is the key of a part.
+#[must_use]
+pub fn claim_key(reference: &str, part: Option<&str>) -> String {
+    part.map_or_else(
+        || reference.to_owned(),
+        |part| format!("{reference}\0{part}"),
+    )
 }
 
 /// The hash an intent claim is named by: lower-case hex sha256 of `<reference>@<revision>`,

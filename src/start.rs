@@ -32,6 +32,9 @@ pub struct StartRequest {
     /// (G293), so there `--new` changes nothing.
     pub new: bool,
     pub intent_revision: String,
+    /// The part of the work on the intent this change is (`start --part`, G1229): a change of
+    /// its own on a reference another live change works on.
+    pub part: Option<String>,
     pub paths: Vec<String>,
     /// The named inputs given to `--input` (`DESIGN` § 3.1, ruling R3).
     pub inputs: Vec<InputName>,
@@ -127,6 +130,7 @@ pub fn refresh_for_wait(dir: &Path, id: &str, busy: Busy<'_>) -> BayResult {
         intent: None,
         new: false,
         intent_revision: "1".to_owned(),
+        part: None,
         paths: Vec::new(),
         inputs: Vec::new(),
         resume: Some(id.to_owned()),
@@ -835,7 +839,7 @@ fn open(repo: &Repo, request: &StartRequest) -> Result<BayResult, String> {
     if let Some(refused) = not_writable(repo, &me, &request.paths, &base)? {
         return Ok(refused);
     }
-    let hash = intent_hash(&intent, &request.intent_revision);
+    let hash = claim_hash(&intent, request);
     // § 4: one intent, one change, by claim. A lost race re-reads the claims.
     for _ in 0..5 {
         let claims = remote_claims(repo, &hash)?;
@@ -1053,6 +1057,44 @@ pub fn claimed(repo: &Repo, intent: &str, revision: &str) -> Result<bool, String
     Ok(!remote_claims(repo, &intent_hash(intent, revision))?.is_empty())
 }
 
+/// `word` as one shell argument: as it is when it holds nothing a shell reads, else quoted.
+fn argument(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./:@#+=,".contains(&b));
+    if plain {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+/// A `--part` word (G1229): one to 32 lower-case letters, digits or `-`.
+///
+/// # Errors
+///
+/// A word outside that form, saying the form.
+pub fn part_word(word: &str) -> Result<String, String> {
+    let fits = (1..=32).contains(&word.len())
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if fits {
+        Ok(word.to_owned())
+    } else {
+        Err("a part is one to 32 lower-case letters, digits or '-'".to_owned())
+    }
+}
+
+/// The hash of the claim a start of `intent` takes: of the intent and its part (G1229).
+fn claim_hash(intent: &str, request: &StartRequest) -> String {
+    intent_hash(
+        &crate::change::claim_key(intent, request.part.as_deref()),
+        &request.intent_revision,
+    )
+}
+
 /// The claims on an intent the remote holds: generation → change id.
 /// G733: what a new change's start reads from the remote after trunk, in one round trip: the
 /// claims on its intent, the shard index and, when this store holds one, the registry. A start
@@ -1066,7 +1108,7 @@ fn prefetch(repo: &Repo, request: &StartRequest) {
         return;
     };
     let mut refspecs = vec![
-        claims_refspec(&intent_hash(intent, &request.intent_revision)),
+        claims_refspec(&claim_hash(intent, request)),
         crate::compact::refspec(),
     ];
     if repo
@@ -1094,7 +1136,7 @@ fn start_reads(request: &StartRequest) -> Vec<String> {
     else {
         return Vec::new();
     };
-    let hash = intent_hash(intent, &request.intent_revision);
+    let hash = claim_hash(intent, request);
     vec![
         claims_refspec(&hash),
         merged_claims_refspec(&hash),
@@ -1993,6 +2035,7 @@ fn create(
         intent: Intent {
             reference: intent.to_owned(),
             revision: request.intent_revision.clone(),
+            part: request.part.clone(),
         },
         actor: me.clone(),
         actor_source: Some(actor_source()),
@@ -2172,6 +2215,7 @@ pub fn give_up(dir: &Path, id: &str, why: &str) -> BayResult {
         intent: None,
         new: false,
         intent_revision: "1".to_owned(),
+        part: None,
         paths: Vec::new(),
         inputs: Vec::new(),
         resume: Some(id.to_owned()),
@@ -2299,6 +2343,12 @@ fn adopt_or_refuse(
                 detail["recovery"] = json!(format!(
                     "bay start {change} --adopt takes it over once its actor is idle for the \
                      takeover window"
+                ));
+                // G1229: or the work goes on beside it, a part of the intent with a claim of its
+                // own.
+                detail["beside"] = json!(format!(
+                    "bay start {} --part <word> opens a change of its own on it",
+                    argument(&record.intent.reference)
                 ));
             }
             return Ok(BayResult::blocked(Reason::ChangeSuperseded)

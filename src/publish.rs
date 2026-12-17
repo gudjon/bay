@@ -290,6 +290,7 @@ fn follow_up(
         intent: Some(intent.clone()),
         new,
         intent_revision: "1".to_owned(),
+        part: None,
         paths: paths.clone(),
         inputs: Vec::new(),
         resume: None,

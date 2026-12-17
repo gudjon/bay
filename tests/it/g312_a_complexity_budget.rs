@@ -119,8 +119,11 @@ use support::TestBox;
 /// - 0.7.139, one flag (`status --otlp`, G1218): a fleet that wanted bay's flow of work in its
 ///   metrics store read bay.result/1 with a script of its own; now one flag prints the flow as
 ///   OTLP JSON a collector takes.
+/// - 0.7.139, one flag (`start --part`, G1229): a second seat on a card another seat's live
+///   change worked on was refused, so it waited for the merge or named no card; now it opens a
+///   change of its own on the card.
 const COMMANDS: usize = 35;
-const FLAGS: usize = 115;
+const FLAGS: usize = 116;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,

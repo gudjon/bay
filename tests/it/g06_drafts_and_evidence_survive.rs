@@ -24,6 +24,7 @@ fn record(id: &str, base: &str) -> ChangeRecord {
         intent: Intent {
             reference: "CARD-1".to_owned(),
             revision: "1".to_owned(),
+            part: None,
         },
         actor: Actor {
             name: "agent-a".to_owned(),

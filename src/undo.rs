@@ -112,6 +112,7 @@ fn undo_in(
         new: start::claimed(repo, &intent, UNDO_REVISION)?,
         intent: Some(intent),
         intent_revision: UNDO_REVISION.to_owned(),
+        part: None,
         paths,
         inputs: Vec::new(),
         resume: None,

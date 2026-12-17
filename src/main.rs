@@ -66,6 +66,10 @@ enum Command {
         /// window passes with no work from it)
         #[arg(long, conflicts_with_all = ["paths", "inputs", "new", "fixes", "lane", "from", "after"])]
         adopt: bool,
+        /// A part of the work on the intent, one word: a change of its own on a card another live
+        /// change works on (both carry the card's trailer)
+        #[arg(long, value_name = "WORD", value_parser = bay::start::part_word, conflicts_with_all = ["dry_run", "fixes", "adopt"])]
+        part: Option<String>,
     },
     /// Freeze the draft, build the candidate, check it, merge it into main. Submit once: a
     /// runner merges it in its turn, and a new revision of a queued change keeps its place
@@ -1150,6 +1154,7 @@ fn merge_from(
             intent: Some(intent),
             new: false,
             intent_revision: "1".to_owned(),
+            part: None,
             paths: Vec::new(),
             inputs: Vec::new(),
             resume: None,
@@ -1187,6 +1192,7 @@ fn start_change(dir: &std::path::Path, command: Command) -> BayResult {
         from,
         after,
         adopt,
+        part,
     } = command
     else {
         unreachable!("start_change takes a start command");
@@ -1200,6 +1206,7 @@ fn start_change(dir: &std::path::Path, command: Command) -> BayResult {
             intent: Some(intent),
             new,
             intent_revision: "1".to_owned(),
+            part,
             paths: bay::start::declared_paths(paths),
             inputs,
             resume: None,
