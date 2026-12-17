@@ -21,6 +21,7 @@ use std::collections::BTreeSet;
 
 use super::{ORIGIN_WHO, absent, commit_of, fetch_by_id};
 use crate::git::Git;
+use crate::merge::ATTR_SOURCE;
 
 /// What the origin made of a value another writer put on the hosted trunk.
 #[derive(Debug, PartialEq, Eq)]
@@ -83,19 +84,26 @@ pub(super) fn intake(
 
 /// The tree of a merge of `mine` and `there`, or `None` when they conflict.
 ///
+/// G1217: the merge attributes (`merge=union` for an append-only list) come from `mine`, the
+/// origin's trunk, as in every merge bay makes (`merge::merge_tree`). The origin is a bare
+/// repository, so git reads no `.gitattributes` there unless it is told where to read them.
+///
 /// # Errors
 ///
 /// Git could not merge them.
 fn merged_tree(git: &Git, mine: &str, there: &str) -> Result<Option<String>, String> {
     let (code, out, err) = git
-        .run_status(&["merge-tree", "--write-tree", "--no-messages", mine, there])
+        .run_status_with(
+            &["merge-tree", "--write-tree", "--no-messages", mine, there],
+            &[(ATTR_SOURCE, mine)],
+        )
         .map_err(|error| error.message())?;
+    // G211: git also exits 1 for a revision it cannot read, and then prints no tree.
+    let tree = out.lines().next().unwrap_or_default().trim();
+    let is_tree = !tree.is_empty() && tree.bytes().all(|byte| byte.is_ascii_hexdigit());
     match code {
-        0 => out
-            .lines()
-            .next()
-            .map(|tree| Some(tree.trim().to_owned()))
-            .ok_or_else(|| "git merge-tree wrote no tree".to_owned()),
+        0 | 1 if !is_tree => Err(format!("git merge-tree wrote no tree: {err}")),
+        0 => Ok(Some(tree.to_owned())),
         1 => Ok(None),
         _ => Err(format!("git merge-tree: {err}")),
     }

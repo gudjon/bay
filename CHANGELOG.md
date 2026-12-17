@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.139
+
+- A mirroring origin merges an outside write with main's merge attributes, so an append-only list merges (G1217).
+
 ## 0.7.138
 
 - An observed check is checked again when a name is added beside a file it read, or above one (G1207).
