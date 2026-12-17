@@ -2228,11 +2228,19 @@ fn adopt_or_refuse(
                     "why": why,
                     "recovery": format!("bay start {change} --adopt takes it over")})));
         }
-        if let Some(why) = holder_works(repo, change, &remote, &record.actor.name)? {
+        if let Some(why) = holder_works(repo, change, &remote, &record.actor.name, request.adopt)? {
+            let mut detail = json!({"held_by": record.actor,
+                "held_by_source": record.actor_source, "why": why});
+            // G1226: a start that did not watch says how to take the change over.
+            if !request.adopt {
+                detail["recovery"] = json!(format!(
+                    "bay start {change} --adopt takes it over once its actor is idle for the \
+                     takeover window"
+                ));
+            }
             return Ok(BayResult::blocked(Reason::ChangeSuperseded)
                 .with_change(change)
-                .with_detail(json!({"held_by": record.actor,
-                    "held_by_source": record.actor_source, "why": why})));
+                .with_detail(detail));
         }
         (head, record) = chain.read(change).map_err(|error| error.message())?;
     }
@@ -2464,12 +2472,14 @@ fn view_holds_work(repo: &Repo, chain: &Chain, change: &str, me: &str) -> Option
 /// `actor`, its current actor, means that actor is working, and the answer says why. A
 /// heartbeat signed by anyone else is not that actor's activity, so no session keeps a dead
 /// peer's change un-adoptable. The chain is read by [`Repo::remote_chain`], never over this
-/// store's copy (G289). A receipt on the chain is no work of its actor (G994).
+/// store's copy (G289). A receipt on the chain is no work of its actor (G994). Only `watch`
+/// (`--adopt`) watches; without it the answer is at once (G1226).
 fn holder_works(
     repo: &Repo,
     change: &str,
     head: &str,
     actor: &str,
+    watch: bool,
 ) -> Result<Option<String>, String> {
     let window = repo.config.takeover();
     let live = format!("+{p}*:{p}*", p = crate::live::LIVE_PREFIX);
@@ -2493,17 +2503,33 @@ fn holder_works(
     // is read from its newest state that is not one.
     let work = crate::publish::last_work(&repo.git, head);
     let quiet = work.as_ref().map(|(_, at)| now.saturating_sub(*at));
-    if quiet.is_some_and(|quiet| quiet >= window.as_secs())
-        && !crate::live::beating(
+    let idle = quiet.is_some_and(|quiet| quiet >= window.as_secs());
+    // G1226 (a fleet finding, 2026-12-17: a plain `bay start` of a card whose change another
+    // actor worked on watched it for the whole 900 s window, saying nothing more, while the
+    // answer was already known): a start without `--adopt` takes a change idle past the window
+    // at once and otherwise answers at once; the watch belongs to `--adopt`.
+    if idle || !watch {
+        let beats = crate::live::beating_on(
             &repo.git,
             &tips,
             change,
             actor,
             agents.as_deref(),
             window.as_secs(),
-        )?
-    {
-        return Ok(None);
+        )?;
+        if idle && beats.is_none() {
+            return Ok(None);
+        }
+        if !watch {
+            return Ok(Some(match (beats, quiet) {
+                (Some(live_ref), _) => format!("its actor's heartbeat on {live_ref} names it"),
+                (None, Some(quiet)) => format!(
+                    "its actor worked on it {quiet} s ago, under the takeover window of {} s",
+                    window.as_secs()
+                ),
+                (None, None) => "its actor's last work on it is unknown".to_owned(),
+            }));
+        }
     }
     // G994: a watch of the whole window says so before it starts, so a caller's timeout is never
     // read as a hang.

@@ -171,7 +171,7 @@ fn another_actor_is_refused_while_the_holder_works_and_adopts_an_idle_change() {
     let (_, held) = start_as(&test_box, &repo, "agent-a", &["CARD-2", "--paths", "src/"]);
     let id = held["change"].as_str().unwrap().to_owned();
 
-    // The holder checkpoints during the takeover window: agent-b is refused.
+    // The holder checkpoints during the takeover window: agent-b is refused (at once, G1226).
     let late = test_box
         .bay_process(&repo)
         .env("BAY_ACTOR", "agent-b")
@@ -207,8 +207,9 @@ fn another_actor_is_refused_while_the_holder_works_and_adopts_an_idle_change() {
     let out: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(out["reason"], "CHANGE_SUPERSEDED", "{out}");
 
-    // The holder goes idle: after the takeover window agent-b adopts it and lands it once.
-    let (code, adopted) = start_as(&test_box, &repo, "agent-b", &["CARD-2", "--paths", "src/"]);
+    // The holder goes idle: agent-b's --adopt watches the takeover window, then adopts it and
+    // lands it once.
+    let (code, adopted) = start_as(&test_box, &repo, "agent-b", &[id.as_str(), "--adopt"]);
     assert_eq!(code, 0, "{adopted}");
     assert_eq!(adopted["change"], id.as_str());
     assert_eq!(adopted["detail"]["adopted"], true);
@@ -288,12 +289,13 @@ fn an_observer_reboot_delays_a_takeover_and_never_advances_it() {
     let started = test_box.bay_ok(&repo, &["start", "CARD-REBOOT", "--paths", "src/"]);
     let id = started["change"].as_str().unwrap().to_owned();
 
-    // Another actor starts watching the idle change, then its machine reboots mid-window.
+    // Another actor's --adopt starts watching the idle change, then its machine reboots
+    // mid-window.
     let other = test_box.clone_of(&remote, "other");
     let mut first = test_box
         .bay_process(&other)
         .env("BAY_ACTOR", "agent-b")
-        .args(["start", "CARD-REBOOT", "--paths", "src/"])
+        .args(["start", id.as_str(), "--adopt"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -306,9 +308,8 @@ fn an_observer_reboot_delays_a_takeover_and_never_advances_it() {
     let relaunched = unix_now();
     let (code, adopted) = result_json(test_box.bay(&other).env("BAY_ACTOR", "agent-b").args([
         "start",
-        "CARD-REBOOT",
-        "--paths",
-        "src/",
+        id.as_str(),
+        "--adopt",
     ]));
     assert_eq!(code, 0, "{adopted}");
     assert_eq!(adopted["detail"]["adopted"], true, "{adopted}");

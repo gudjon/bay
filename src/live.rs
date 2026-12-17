@@ -1034,18 +1034,35 @@ pub fn beating(
     agents: Option<&Path>,
     window: u64,
 ) -> Result<bool, String> {
+    Ok(beating_on(git, tips, change, actor, agents, window)?.is_some())
+}
+
+/// The live ref of `tips` whose tip is such a heartbeat ([`beating`]), so an answer can name
+/// it (G1226).
+///
+/// # Errors
+///
+/// A git fault other than a failed verification.
+pub fn beating_on(
+    git: &Git,
+    tips: &std::collections::BTreeMap<String, String>,
+    change: &str,
+    actor: &str,
+    agents: Option<&Path>,
+    window: u64,
+) -> Result<Option<String>, String> {
     let now = unix_now();
-    for tip in tips.values() {
+    for (live_ref, tip) in tips {
         let fresh = git
             .run(&["log", "-1", "--format=%ct", tip])
             .ok()
             .and_then(|at| at.trim().parse::<u64>().ok())
             .is_some_and(|at| now.saturating_sub(at) < window);
         if fresh && heartbeat_of(git, tip, change, actor, agents, window)? {
-            return Ok(true);
+            return Ok(Some(live_ref.clone()));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// Who signed live commit `commit`: the actor whose key in `agents` verifies it (without a
