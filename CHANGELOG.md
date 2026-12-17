@@ -7,6 +7,7 @@
 - A terminal record's `rework` counts `policy_changed`: checks done again because main's policy changed (G1225).
 - A plain `bay start` on another actor's live change answers at once; only `--adopt` watches the takeover window (G1226).
 - `bay status` names the recent check time no landing used, by kind, and its share (G1221).
+- Each terminal record names its `configuration`; `bay status` splits the week's landings by it (G1219).
 
 ## 0.7.137
 

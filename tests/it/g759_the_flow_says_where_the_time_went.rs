@@ -6,7 +6,8 @@
 //! main, and why its work was given back, by cause; `bay status` names the last six hours of
 //! landings under `detail.flow.recent`: how many, how many an hour, the spread of each part and
 //! each part's share of the time. G1221: `recent.unused_checks` names the check time no landing
-//! used, by kind ([`unused_checks`] in `src/flow.rs`).
+//! used, by kind ([`unused_checks`] in `src/flow.rs`). G1219: each record names the configuration
+//! it ran under, and `flow.configurations` splits the landings by it.
 //!
 //! Guards to mutate: in `src/flow.rs` `flow`, drop `"recent"`; in `src/timing.rs` `of`, drop the
 //! `final_s` field (the shares no longer sum to their total).
@@ -87,6 +88,15 @@ fn the_flow_says_where_the_time_of_recent_landings_went() {
     assert!(unused["check_s"].as_u64().is_some(), "{status}");
     assert_eq!(unused["unused_s"], 0, "{status}");
 
+    // AND G1219: both landed under one configuration, which its row names
+    let rows = &status["detail"]["flow"]["configurations"];
+    assert_eq!(rows[0]["landed"], 2, "{status}");
+    assert!(rows[0]["configuration"]["bay"].is_string(), "{status}");
+    assert!(
+        rows[0]["configuration"]["policy_revision"].is_u64(),
+        "{status}"
+    );
+
     // AND each landing's own record carries its claims and the time from its last claim to main
     let one = test_box.bay_ok(&repo, &["status", &ids[0]]);
     let record = one["detail"]["changes"][0]["terminal"]
@@ -99,4 +109,8 @@ fn the_flow_says_where_the_time_of_recent_landings_went() {
     assert_eq!(record["claims"], 1, "{record}");
     assert!(record["final_s"].as_u64().is_some(), "{record}");
     assert_eq!(record["rework_s"], 0, "{record}");
+    assert!(
+        record["configuration"]["manifest_digest"].is_string(),
+        "{record}"
+    );
 }

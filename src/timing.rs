@@ -21,6 +21,9 @@
 //! - `other_checks[]` and `other_check_s` (G1032), written by the runner beside these: the checks
 //!   its visit ran that no attempt records (a head's batch rounds, a check main's move stopped),
 //!   each with its wall `seconds`, and their sum.
+//! - `configuration` (G1219): what the operation ran under: `bay`, the version that wrote
+//!   the record, and `policy_revision` and `manifest_digest`, the policy its last candidate's
+//!   evidence names (null when it holds none).
 //!
 //! Derived, each only when its inputs are present: `queue_wait_s` is `head_at` less `queued_at`
 //! (less `submitted_at` when it never queued); `check_s` the sum of every attempt's
@@ -60,6 +63,7 @@ pub const FIELDS: &[&str] = &[
     "rework",
     "other_checks",
     "other_check_s",
+    "configuration",
 ];
 
 /// The most chain states read back from the head.
@@ -209,15 +213,17 @@ fn ended_at(git: &Git, states: &[State], op_id: &str) -> Option<u64> {
         .map(|(state, _)| state.at)
 }
 
-/// One row per attempt of `op`, and the sum of their check seconds (`None` when one cannot be
-/// read).
+/// One row per attempt of `op`, the sum of their check seconds (`None` when one cannot be
+/// read), and the policy that judged the last candidate: the revision and manifest digest its
+/// evidence names (`None` when it holds none).
 fn checks(
     git: &Git,
     op: &Operation,
     states: &[State],
     times: &HashMap<String, u64>,
-) -> (Vec<Value>, Option<u64>) {
+) -> (Vec<Value>, Option<u64>, Option<(u64, String)>) {
     let mut check_s = Some(0_u64);
+    let mut judged_by = None;
     let mut rows = Vec::with_capacity(op.attempts.len());
     for (index, attempt) in op.attempts.iter().enumerate() {
         let started_at = times.get(&attempt.commit).copied();
@@ -242,13 +248,19 @@ fn checks(
         });
         // Only the last candidate's evidence is read: two spawns, however many attempts.
         if index + 1 == op.attempts.len() {
-            let runs: Vec<Value> = crate::evidence::records_for(git, &attempt.tree)
+            let records: Vec<_> = crate::evidence::records_for(git, &attempt.tree)
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|record| {
                     record.kind == crate::evidence::KIND_CHECK
                         && record.subject.commit == attempt.commit
                 })
+                .collect();
+            judged_by = records
+                .first()
+                .map(|record| (record.policy_revision, record.manifest_digest.clone()));
+            let runs: Vec<Value> = records
+                .into_iter()
                 .map(|record| {
                     json!({
                         "check": record.check.id,
@@ -269,7 +281,7 @@ fn checks(
         }
         rows.push(row);
     }
-    (rows, check_s)
+    (rows, check_s, judged_by)
 }
 
 /// The timing of operation `op`, read from the chain ending at `head`, as the fields of its
@@ -309,7 +321,7 @@ pub fn of(git: &Git, head: &str, op: &Operation, outcome: &str) -> Map<String, V
     } else {
         ("ended_at", ended_at(git, &states, op_id))
     };
-    let (rows, check_s) = checks(git, op, &states, &times);
+    let (rows, check_s, judged_by) = checks(git, op, &states, &times);
 
     let mut out = Map::new();
     let mut put = |key: &str, value: Option<u64>| {
@@ -367,6 +379,18 @@ pub fn of(git: &Git, head: &str, op: &Operation, outcome: &str) -> Map<String, V
     );
     out.insert("attempts".to_owned(), json!(op.attempts.len()));
     out.insert("checks".to_owned(), json!(rows));
+    // G1219 (owner, 2026-12-17: how bay's figures vary by configuration): the configuration this
+    // operation ran under, so a reading splits by it, not by a hand read of journals: the
+    // version of the bay that wrote this record, and the policy that judged its last candidate.
+    let (policy_revision, manifest_digest) = judged_by.unzip();
+    out.insert(
+        "configuration".to_owned(),
+        json!({
+            "bay": crate::version::BAY,
+            "policy_revision": policy_revision,
+            "manifest_digest": manifest_digest,
+        }),
+    );
     out
 }
 

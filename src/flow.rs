@@ -180,6 +180,7 @@ pub fn flow(repo: &Repo, trunk: &str) -> Result<Value, String> {
         "carried": carried_runs(&published),
         "units": reused_units(&published),
         "recent": lately(&published, now),
+        "configurations": by_configuration(&published),
         "environments": environments(repo, trunk, &chains, &published, now),
         "oldest_live": oldest_live,
         "waiting_approval": {
@@ -577,6 +578,66 @@ fn unused_checks(records: &[&Value]) -> Value {
     })
 }
 
+/// G1219: the most rows `configurations` of [`flow`] holds.
+const CONFIGURATIONS: usize = 8;
+
+/// G1219 (owner, 2026-12-17: the figures of a pipeline vary with how it is configured):
+/// `configurations` of [`flow`], the landings in `published` split by the configuration their
+/// terminal records name (`configuration` of [`crate::timing`]: the bay version and the
+/// policy's revision and manifest digest), so the effect of a change of configuration is read,
+/// not worked out by hand. One row for each, the newest last landing first, at most
+/// [`CONFIGURATIONS`]: the configuration; its first and last landing (`from_at`, `to_at`);
+/// how many landed, and how many an hour over that span (null under a minute); the spread of
+/// `total_s`, `queue_wait_s` and `rework_s`; and its `unused_checks` ([`unused_checks`]).
+/// Records written before G1219 share a row whose configuration is null.
+fn by_configuration(published: &[Value]) -> Value {
+    let mut groups: Vec<(Value, Vec<&Value>)> = Vec::new();
+    for record in published {
+        let key = record.get("configuration").cloned().unwrap_or(Value::Null);
+        match groups.iter_mut().find(|(seen, _)| *seen == key) {
+            Some((_, records)) => records.push(record),
+            None => groups.push((key, vec![record])),
+        }
+    }
+    let at = |record: &&Value| record["published_at"].as_u64().unwrap_or(0);
+    let mut rows: Vec<(u64, Value)> = groups
+        .into_iter()
+        .map(|(configuration, records)| {
+            let from = records.iter().map(at).min().unwrap_or(0);
+            let to = records.iter().map(at).max().unwrap_or(0);
+            let field = |key: &str| -> Vec<u64> {
+                records
+                    .iter()
+                    .filter_map(|record| record[key].as_u64())
+                    .collect()
+            };
+            let (mut total, mut wait, mut redo) =
+                (field("total_s"), field("queue_wait_s"), field("rework_s"));
+            let landed = records.len() as u64;
+            let span = to - from;
+            let row = json!({
+                "configuration": configuration,
+                "from_at": from,
+                "to_at": to,
+                "landed": landed,
+                "per_hour": (span >= 60).then(|| (landed * 3600 + span / 2) / span),
+                "total_s": spread(&mut total, "landed"),
+                "queue_wait_s": spread(&mut wait, "landed"),
+                "rework_s": spread(&mut redo, "landed"),
+                "unused_checks": unused_checks(&records),
+            });
+            (to, row)
+        })
+        .collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.0));
+    Value::Array(
+        rows.into_iter()
+            .take(CONFIGURATIONS)
+            .map(|(_, row)| row)
+            .collect(),
+    )
+}
+
 /// `check_time_s` of [`flow`]: the `seconds` of each attempt row (`checks[]`) the published
 /// terminal records in `published` carry ([`crate::timing`]), one check run each. An attempt an
 /// unchecked policy judged ran nothing, so it is no run (G329).
@@ -850,5 +911,35 @@ mod tests {
         assert_eq!(unused["by_kind"]["other"], 0, "{unused}");
         // AND with no check time there is no share
         assert_eq!(super::unused_checks(&[])["unused_pct"], Value::Null);
+    }
+    /// G1219: landings are split by the configuration their records name, newest first, and a
+    /// record that names none counts in a row of its own.
+    #[test]
+    fn landings_are_split_by_their_configuration() {
+        let one = json!({"bay": "1", "policy_revision": 5, "manifest_digest": "a"});
+        let two = json!({"bay": "2", "policy_revision": 5, "manifest_digest": "a"});
+        let landing = |configuration: &Value, at: u64, total: u64| json!({"configuration": configuration, "published_at": at, "total_s": total});
+        // GIVEN two landings under one configuration an hour apart, one under another, and an
+        // old record that names none
+        let published = [
+            landing(&one, 1_000, 100),
+            json!({"published_at": 10, "total_s": 9}),
+            landing(&two, 5_000, 50),
+            landing(&one, 4_600, 300),
+        ];
+        // WHEN they are split
+        let rows = super::by_configuration(&published);
+        // THEN each configuration has its row, the newest last landing first
+        assert_eq!(rows.as_array().map(Vec::len), Some(3), "{rows}");
+        assert_eq!(rows[0]["configuration"], two, "{rows}");
+        assert_eq!(rows[0]["landed"], 1, "{rows}");
+        assert_eq!(rows[0]["per_hour"], Value::Null, "{rows}");
+        assert_eq!(rows[1]["configuration"], one, "{rows}");
+        assert_eq!(rows[1]["landed"], 2, "{rows}");
+        assert_eq!(rows[1]["from_at"], 1_000, "{rows}");
+        assert_eq!(rows[1]["to_at"], 4_600, "{rows}");
+        assert_eq!(rows[1]["per_hour"], 2, "{rows}");
+        assert_eq!(rows[1]["total_s"]["p90"], 300, "{rows}");
+        assert_eq!(rows[2]["configuration"], Value::Null, "{rows}");
     }
 }
