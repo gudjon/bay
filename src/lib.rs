@@ -116,6 +116,7 @@ pub mod talk;
 pub mod target;
 pub mod throughput;
 pub mod timing;
+pub mod trace;
 pub mod trunkline;
 pub mod unattributed;
 pub mod undo;

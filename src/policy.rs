@@ -1744,10 +1744,17 @@ fn default_path() -> Vec<String> {
     DEFAULT_PATH.iter().map(|dir| (*dir).to_owned()).collect()
 }
 
-/// The variables of the fixed baseline (`INTERFACES` § 7). An `env` entry that names one
-/// would override the baseline from the executor's environment, so it makes the policy
-/// invalid.
-pub const BASELINE_VARIABLES: [&str; 5] = ["PATH", "HOME", "TMPDIR", "LANG", "BAY_ADAPTER_DIR"];
+/// The variables of the fixed baseline (`INTERFACES` § 7), and `TRACEPARENT` (G1223,
+/// [`crate::trace`]). An `env` entry that names one would override the baseline from the
+/// executor's environment, so it makes the policy invalid.
+pub const BASELINE_VARIABLES: [&str; 6] = [
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "BAY_ADAPTER_DIR",
+    "TRACEPARENT",
+];
 
 /// Whether `end` is a quarantine end: a date (`YYYY-MM-DD`) or a `Change-Id`.
 fn is_quarantine_end(end: &str) -> bool {

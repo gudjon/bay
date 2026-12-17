@@ -6,6 +6,7 @@
 - `bay status` names how many land requests each landing took, overall and by actor (G1222).
 - `bay status --otlp` adds this machine's command times, by command, actor and decision (G1222).
 - It adds how old each read's view of main was, and each step a command names (G1220).
+- Each check process gets its change's W3C trace context in `TRACEPARENT`, so test tools' spans join that trace (G1223).
 - A mirroring origin merges an outside write with main's merge attributes, so an append-only list merges (G1217).
 
 ## 0.7.138

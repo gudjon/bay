@@ -3088,6 +3088,8 @@ fn run_one(
         // The policy states `path` or takes its stated default, so `PATH` is always set: a
         // shell never falls back to a search path no policy names.
         .env("PATH", check_path(&entry.path, place.tools))
+        // G1223: the run's W3C trace context, so a test tool's spans join the change's trace.
+        .env("TRACEPARENT", traceparent(entry, candidate))
         // `policy::load_at` refuses an `env` name of the baseline, so none overrides it.
         .envs(declared);
     crate::platform::system_env(&mut cmd);
@@ -3101,6 +3103,21 @@ fn run_one(
         status,
         &stderr,
     )
+}
+
+/// G1223: the `TRACEPARENT` of the run of check `entry` on `candidate` ([`crate::trace`]): in
+/// the trace of the change it lands, or of the candidate's own run when it lands no single one.
+fn traceparent(entry: &CheckEntry, candidate: &Candidate) -> String {
+    let trace = crate::trace::trace_id(candidate.change.map_or(candidate.id, |change| &change.id));
+    let retry = candidate.retry.to_string();
+    let run = [
+        candidate.id,
+        candidate.commit,
+        entry.id.as_str(),
+        entry.environment.as_str(),
+        retry.as_str(),
+    ];
+    crate::trace::parent(&trace, &crate::trace::span_id(&run))
 }
 
 /// G979 (BACKLOG 403, a fleet finding, 2026-11-29: one box's checks of one environment collected
