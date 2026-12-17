@@ -568,10 +568,12 @@ fn lately(published: &[Value], now: u64) -> Value {
 /// `redone` (an attempt checked again), `stopped` (a check main's move stopped), `batch` (a
 /// batch round that did not land) and `other`. A record with an attempt whose time is unknown
 /// counts in none; `landed` counts the records read. Wall seconds: the CPU of a check no
-/// landing used is not recorded.
+/// landing used is not recorded. G1242: the last attempts of a batch's members are one check,
+/// counted once.
 fn unused_checks(records: &[&Value]) -> Value {
     let (mut all, mut read) = (0u64, 0u64);
     let (mut redone, mut stopped, mut batch, mut other) = (0u64, 0u64, 0u64, 0u64);
+    let mut batches = BTreeSet::new();
     for record in records {
         let Some(attempts) = record["checks"].as_array().and_then(|rows| {
             rows.iter()
@@ -584,7 +586,13 @@ fn unused_checks(records: &[&Value]) -> Value {
         if let Some((last, earlier)) = attempts.split_last() {
             let earlier: u64 = earlier.iter().sum();
             redone += earlier;
-            all += last + earlier;
+            all += earlier;
+            if record["batch"]["id"]
+                .as_str()
+                .is_none_or(|id| batches.insert(id))
+            {
+                all += last;
+            }
         }
         for row in record["other_checks"].as_array().into_iter().flatten() {
             let seconds = row["seconds"].as_u64().unwrap_or(0);
@@ -668,14 +676,18 @@ fn by_configuration(published: &[Value]) -> Value {
 
 /// `check_time_s` of [`flow`]: the `seconds` of each attempt row (`checks[]`) the published
 /// terminal records in `published` carry ([`crate::timing`]), one check run each. An attempt an
-/// unchecked policy judged ran nothing, so it is no run (G329).
+/// unchecked policy judged ran nothing, so it is no run (G329). G1242: the rows of a batch's
+/// members name one run, its batch's, so a batch counts once.
 fn check_time(published: &[Value]) -> Value {
+    let mut batches = BTreeSet::new();
     let mut runs: Vec<u64> = published
         .iter()
         .filter_map(|record| record["checks"].as_array())
         .flatten()
         .filter(|row| row["verdict"] != crate::publish::UNCHECKED)
-        .filter_map(|row| row["seconds"].as_u64())
+        .filter_map(|row| Some((row["batch"].as_str(), row["seconds"].as_u64()?)))
+        .filter(|(batch, _)| batch.is_none_or(|batch| batches.insert(batch)))
+        .map(|(_, seconds)| seconds)
         .collect();
     spread(&mut runs, "runs")
 }
@@ -685,15 +697,24 @@ fn check_time(published: &[Value]) -> Value {
 /// attempt (`runs[]`, [`crate::timing`]; none there is a landing whose checks all reused a
 /// result: no CPU). A landing with a record that carries no `cpu_s` (written off Linux or by an
 /// older bay) is left out rather than read low. A post check runs after its landing, so it is not
-/// counted. Null when no landing qualifies.
+/// counted. Null when no landing qualifies. G1242: a batch's checks served each of its members,
+/// so each member's share is its batch's CPU over its size; a member whose record names no run
+/// (written before 0.7.143) is left out, never read as a landing that used no CPU.
 fn cpu_per_landing(published: &[Value]) -> Value {
     let mut landings: Vec<u64> = published
         .iter()
         .filter_map(|record| {
             let runs = record["checks"].as_array()?.last()?["runs"].as_array()?;
-            runs.iter()
+            let size = record["batch"]["size"].as_u64();
+            if size.is_some() && runs.is_empty() {
+                return None;
+            }
+            let cpu = runs
+                .iter()
                 .map(|run| run["cpu_s"].as_f64())
-                .sum::<Option<f64>>()
+                .sum::<Option<f64>>()?;
+            let members = u32::try_from(size.unwrap_or(1).max(1)).unwrap_or(u32::MAX);
+            Some(cpu / f64::from(members))
         })
         .map(whole_seconds)
         .collect();
@@ -711,10 +732,8 @@ fn whole_seconds(cpu: f64) -> u64 {
 /// say whether they were carried, how many there are and how many were carried from another
 /// candidate rather than run ([`crate::throughput::carried`]). Null when there are none.
 fn carried_runs(published: &[Value]) -> Value {
-    let runs: Vec<&Value> = published
-        .iter()
-        .filter_map(|record| record["checks"].as_array()?.last()?["runs"].as_array())
-        .flatten()
+    let runs: Vec<&Value> = crate::timing::last_runs(published)
+        .into_iter()
         .filter(|run| run["carried"].is_boolean())
         .collect();
     if runs.is_empty() {
@@ -729,10 +748,8 @@ fn carried_runs(published: &[Value]) -> Value {
 /// hold, how many units there are and how many of them were reused from an earlier record
 /// rather than run (`reuse = "units"`, [`crate::evidence::REUSED`]). Null when there are none.
 fn reused_units(published: &[Value]) -> Value {
-    let runs: Vec<&Value> = published
-        .iter()
-        .filter_map(|record| record["checks"].as_array()?.last()?["runs"].as_array())
-        .flatten()
+    let runs: Vec<&Value> = crate::timing::last_runs(published)
+        .into_iter()
         .filter(|run| run["units"].is_u64())
         .collect();
     if runs.is_empty() {
@@ -936,6 +953,38 @@ mod tests {
         assert_eq!(unused["by_kind"]["other"], 0, "{unused}");
         // AND with no check time there is no share
         assert_eq!(super::unused_checks(&[])["unused_pct"], Value::Null);
+    }
+    /// G1242: the members of a batch share its checks: each takes its share of the batch's CPU,
+    /// its last attempt counts once in the check time no landing used, and a member whose
+    /// record names no run is left out of the CPU, never read as none.
+    #[test]
+    fn a_batchs_checks_count_once_and_its_cpu_is_shared() {
+        let member = |id: &str, size: u64, cpu: &[f64]| {
+            let runs: Vec<Value> = cpu.iter().map(|cpu| json!({"cpu_s": cpu})).collect();
+            json!({"batch": {"id": id, "size": size},
+                "checks": [{"seconds": 30, "batch": id, "runs": runs}]})
+        };
+        // GIVEN a batch of two whose checks used 10 s of CPU, a landing alone that used 4 s,
+        // and a member of an older batch whose record names no run
+        let published = [
+            member("x", 2, &[6.0, 4.0]),
+            member("x", 2, &[6.0, 4.0]),
+            json!({"checks": [{"seconds": 20, "runs": [{"cpu_s": 4.0}]}]}),
+            member("old", 3, &[]),
+        ];
+        // WHEN the CPU of each landing is read
+        let cpu = super::cpu_per_landing(&published);
+        // THEN each member takes half the batch's, the older member is left out
+        assert_eq!(cpu["landed"], 3, "{cpu}");
+        assert_eq!(cpu["sum"], 14, "{cpu}");
+        assert_eq!(cpu["p90"], 5, "{cpu}");
+        // AND the batch's check counts once in the check time and the time no landing used
+        let check_time = super::check_time(&published);
+        assert_eq!(check_time["runs"], 3, "{check_time}");
+        let refs: Vec<&Value> = published.iter().collect();
+        assert_eq!(super::unused_checks(&refs)["check_s"], 80);
+        // AND its runs count once
+        assert_eq!(crate::timing::last_runs(&published).len(), 3);
     }
     /// G1219: landings are split by the configuration their records name, newest first, and a
     /// record that names none counts in a row of its own.

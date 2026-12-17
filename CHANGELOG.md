@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.143
+
+- A batch member's terminal record names its batch's checks, and the flow counts a batch's checks once (G1242).
+- Each batch member's CPU per landing is its share of its batch's checks (G1242).
+
 ## 0.7.142
 
 - A Codex session where bay does not start is told that nothing refuses a push of main (G1233).

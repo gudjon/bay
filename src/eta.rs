@@ -524,29 +524,25 @@ pub fn check_runs(
     let since = now.saturating_sub(WINDOW_S);
     let mut out: std::collections::BTreeMap<(String, String), Vec<u64>> =
         std::collections::BTreeMap::new();
-    for record in records.iter().filter(|record| {
+    let recent = records.iter().filter(|record| {
         record["published_at"]
             .as_u64()
             .is_some_and(|at| at >= since && at <= now)
-    }) {
-        let runs = record["checks"]
-            .as_array()
-            .and_then(|attempts| attempts.last())
-            .and_then(|attempt| attempt["runs"].as_array());
-        for run in runs.into_iter().flatten() {
-            let (Some(check), Some(environment), Some(seconds)) = (
-                run["check"].as_str(),
-                run["environment"].as_str(),
-                run["seconds"].as_f64(),
-            ) else {
-                continue;
-            };
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let seconds = seconds.max(0.0).round() as u64;
-            out.entry((environment.to_owned(), check.to_owned()))
-                .or_default()
-                .push(seconds);
-        }
+    });
+    // G1242: a batch's run is its members' one run.
+    for run in crate::timing::last_runs(recent) {
+        let (Some(check), Some(environment), Some(seconds)) = (
+            run["check"].as_str(),
+            run["environment"].as_str(),
+            run["seconds"].as_f64(),
+        ) else {
+            continue;
+        };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let seconds = seconds.max(0.0).round() as u64;
+        out.entry((environment.to_owned(), check.to_owned()))
+            .or_default()
+            .push(seconds);
     }
     out
 }

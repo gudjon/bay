@@ -13,7 +13,8 @@
 //!   chain state that first records the attempt checked or blocked. The last attempt's row also
 //!   holds `runs[]`, the evidence records on its candidate, each with the worker wall time bay
 //!   measured around the check (`seconds`), the CPU seconds of its processes (`cpu_s`, S5) and
-//!   whether it was carried from another candidate rather than run (`carried`).
+//!   whether it was carried from another candidate rather than run (`carried`). G1242: the row of
+//!   a batch member names its `batch`, and its runs are its batch's ([`answering`]).
 //! - `published_at` (outcome `published`): the chain state `landed <op>`, written right after
 //!   the trunk push. `ended_at` (any other outcome): the first chain state that records the
 //!   operation in a terminal state.
@@ -31,15 +32,16 @@
 //!
 //! The cost is a constant number of `git` spawns, however many heartbeats the chain holds: one
 //! `git log` over the chain's first parents (commit ids, times and subjects), one `git log` of
-//! the request and candidate commits' times, the last candidate's evidence (two), and, for an
-//! outcome other than `published` only, one `cat-file --batch` of the few records that may
-//! hold the terminal state.
+//! the request and candidate commits' times, the last candidate's evidence (two, and one more for
+//! a batch member: its batch's base tree), and, for an outcome other than `published` only, one
+//! `cat-file --batch` of the few records that may hold the terminal state.
 
 use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
-use crate::change::{ChangeRecord, Operation, RECORD_FILE};
+use crate::change::{Attempt, ChangeRecord, Operation, RECORD_FILE};
+use crate::evidence::EvidenceRecord;
 use crate::git::Git;
 
 /// The timing fields a terminal record may carry, as `bay status` copies them onto the
@@ -213,6 +215,53 @@ fn ended_at(git: &Git, states: &[State], op_id: &str) -> Option<u64> {
         .map(|(state, _)| state.at)
 }
 
+/// The check records at the last attempt of each terminal record in `records` (`runs[]`). G1242:
+/// each member of a batch names its batch's records, so a batch's are taken once.
+#[must_use]
+pub fn last_runs<'a>(records: impl IntoIterator<Item = &'a Value>) -> Vec<&'a Value> {
+    let mut batches = std::collections::BTreeSet::new();
+    records
+        .into_iter()
+        .filter(|record| {
+            record["batch"]["id"]
+                .as_str()
+                .is_none_or(|batch| batches.insert(batch))
+        })
+        .filter_map(|record| record["checks"].as_array()?.last()?["runs"].as_array())
+        .flatten()
+        .collect()
+}
+
+/// The check records that answer `attempt`. A candidate checked alone has them on its own tree,
+/// under its own commit. G1242 (a fleet measurement, 2026-12-17: the terminal records of 163 of
+/// 1868 landings in a week named no run, each a batch member): a batch's checks ran on a candidate
+/// of its tree that no member's chain names, so a member's are the records on its batch's tree
+/// judged against the base its batch landed on.
+fn answering(git: &Git, attempt: &Attempt) -> Vec<EvidenceRecord> {
+    let (tree, base_tree) = match &attempt.batch {
+        None => (attempt.tree.as_str(), None),
+        Some(batch) => {
+            let Ok(base_tree) = git.run(&["rev-parse", &format!("{}^{{tree}}", batch.base)]) else {
+                return Vec::new();
+            };
+            (batch.tree.as_str(), Some(base_tree))
+        }
+    };
+    crate::evidence::records_for(git, tree)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|record| {
+            record.kind == crate::evidence::KIND_CHECK
+                && match &base_tree {
+                    None => record.subject.commit == attempt.commit,
+                    Some(base_tree) => {
+                        record.subject.tree == tree && record.subject.base_tree == *base_tree
+                    }
+                }
+        })
+        .collect()
+}
+
 /// One row per attempt of `op`, the sum of their check seconds (`None` when one cannot be
 /// read), and the policy that judged the last candidate: the revision and manifest digest its
 /// evidence names (`None` when it holds none).
@@ -227,10 +276,17 @@ fn checks(
     let mut rows = Vec::with_capacity(op.attempts.len());
     for (index, attempt) in op.attempts.iter().enumerate() {
         let started_at = times.get(&attempt.commit).copied();
-        let done = [
+        let mut done = vec![
             format!("checked {}", attempt.candidate_id),
             format!("blocked {}", attempt.candidate_id),
         ];
+        // G1242: a batch member's candidate is linked into its chain as checked in its batch.
+        if let Some(batch) = &attempt.batch {
+            done.push(format!(
+                "checked {} in batch {}",
+                attempt.candidate_id, batch.id
+            ));
+        }
         let finished_at = states
             .iter()
             .find(|state| done.contains(&state.subject))
@@ -246,16 +302,12 @@ fn checks(
             "seconds": seconds,
             "verdict": attempt.verdict,
         });
+        if let Some(batch) = &attempt.batch {
+            row["batch"] = json!(batch.id);
+        }
         // Only the last candidate's evidence is read: two spawns, however many attempts.
         if index + 1 == op.attempts.len() {
-            let records: Vec<_> = crate::evidence::records_for(git, &attempt.tree)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|record| {
-                    record.kind == crate::evidence::KIND_CHECK
-                        && record.subject.commit == attempt.commit
-                })
-                .collect();
+            let records = answering(git, attempt);
             judged_by = records
                 .first()
                 .map(|record| (record.policy_revision, record.manifest_digest.clone()));
