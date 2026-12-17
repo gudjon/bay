@@ -242,12 +242,11 @@ impl Beat {
     }
 
     /// G1236: the depth a beat that is due names, the live places the remote holds now
-    /// ([`crate::queue::Queue::depth_remote`]); `last` when no beat is due, the read fails, or
-    /// the work `began` less than a heartbeat ago, when the depth the runner read as it took the
-    /// work still stands (G860: a pass shorter than a heartbeat lists the remote once).
+    /// ([`crate::queue::Queue::depth_remote`]); `last` when the read fails or [`reads_depth`]
+    /// says no.
     fn depth(&self, repo: &Repo, last: usize, began: Instant) -> usize {
         let heartbeat = repo.config.heartbeat();
-        if self.fresh(heartbeat) || began.elapsed() < heartbeat {
+        if !reads_depth(self.fresh(heartbeat), began.elapsed(), heartbeat) {
             return last;
         }
         crate::queue::Queue::depth_remote(repo).unwrap_or(last)
@@ -1187,12 +1186,31 @@ pub fn single_machine_environments(repo: &Repo, queued: usize, trunk: &str) -> O
     }))
 }
 
+/// G1236: whether a beat reads the depth of the line again: only when a beat is due (the last
+/// one is not `fresh`) and the work began a `heartbeat` ago or more. Before that, the depth the
+/// runner read as it took the work still stands (G860: a pass shorter than a heartbeat lists the
+/// remote once, also when the beat before the take was nearly a heartbeat old).
+fn reads_depth(fresh: bool, since_began: Duration, heartbeat: Duration) -> bool {
+    !fresh && since_began >= heartbeat
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{age, ended_before, member_until};
+    use super::{age, ended_before, member_until, reads_depth};
     use serde_json::json;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
+
+    /// G1236: a beat due early in the work, because the beat before the take was nearly a
+    /// heartbeat old, names the depth read at take; once the work is a heartbeat old a due beat
+    /// reads it again, and a beat that is not due never does.
+    #[test]
+    fn a_beat_reads_the_depth_again_only_once_the_work_is_a_heartbeat_old() {
+        let heartbeat = Duration::from_secs(30);
+        assert!(!reads_depth(false, Duration::from_secs(10), heartbeat));
+        assert!(reads_depth(false, heartbeat, heartbeat));
+        assert!(!reads_depth(true, Duration::from_secs(60), heartbeat));
+    }
 
     /// G1193: a presence is dropped a week after its own last pass, and never one without its time.
     #[test]

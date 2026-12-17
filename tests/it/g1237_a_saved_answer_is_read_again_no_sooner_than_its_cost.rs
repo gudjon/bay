@@ -71,6 +71,9 @@ fn an_answer_is_read_again_no_sooner_than_four_times_its_build() {
     let repo = test_box.repo_any("repo");
     test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &unchecked_files());
     let _ = read_now(&test_box, &repo);
+    // The sweep of that first read saves the listing it built after the read returns: under
+    // load, after the answer is aged below. Let it end first.
+    support::sweeps_ended(&repo);
     // GIVEN a saved listing answer 30 s old, whose build took an hour, and a ref moved since
     let saved = age_answer(&repo, 3_600_000);
     test_box.git_ok(&repo, &["update-ref", "refs/bay/moved-after-save", "HEAD"]);
