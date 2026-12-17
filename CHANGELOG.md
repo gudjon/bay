@@ -3,6 +3,8 @@
 ## 0.7.139
 
 - `bay status --otlp` prints the flow of work as one OTLP JSON metrics document for a collector (G1218).
+- `bay status` names how many land requests each landing took, overall and by actor (G1222).
+- `bay status --otlp` adds this machine's command times, by command, actor and decision (G1222).
 - A mirroring origin merges an outside write with main's merge attributes, so an append-only list merges (G1217).
 
 ## 0.7.138

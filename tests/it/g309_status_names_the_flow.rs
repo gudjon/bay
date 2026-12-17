@@ -99,9 +99,12 @@ fn status_counts_live_by_actor_landings_cycle_time_and_the_oldest_live_change() 
         json!([
             {
                 "actor": "alice", "live": 1, "limit": 3,
-                "merged": 1, "cycle_time_s": flow["cycle_time_s"],
+                "merged": 1, "cycle_time_s": flow["cycle_time_s"], "submits": flow["submits"],
             },
-            {"actor": "bob", "live": 1, "limit": 3, "merged": 0, "cycle_time_s": null},
+            {
+                "actor": "bob", "live": 1, "limit": 3,
+                "merged": 0, "cycle_time_s": null, "submits": null,
+            },
         ]),
         "{flow}"
     );
@@ -148,7 +151,7 @@ fn an_actor_with_landings_and_no_live_change_is_listed() {
         flow["by_actor"],
         json!([{
             "actor": "alice", "live": 0, "limit": 3,
-            "merged": 1, "cycle_time_s": flow["cycle_time_s"],
+            "merged": 1, "cycle_time_s": flow["cycle_time_s"], "submits": flow["submits"],
         }]),
         "{flow}"
     );

@@ -80,21 +80,24 @@ pub fn review_queue(repo: &Repo, except: Option<&str>) -> Result<Review, String>
 /// - `live`: how many changes are live (not landed, abandoned or superseded; a lane change
 ///   counts), as the WIP limit counts them;
 /// - `by_actor`: for each actor holding a live change or with a change landed in the last 7
-///   days, in name order, `{actor, live, limit, landed, cycle_time_s}`: `limit` the policy's
-///   `[agent] max_live_changes` (null when it sets none), and `landed` and `cycle_time_s` as
-///   below, of that actor's changes alone (G965);
+///   days, in name order, `{actor, live, limit, landed, cycle_time_s, submits}`: `limit` the
+///   policy's `[agent] max_live_changes` (null when it sets none), and `landed`, `cycle_time_s`
+///   and `submits` as below, of that actor's changes alone (G965, G1222);
 /// - `landed`: how many changes landed in the last 7 days;
-/// - `cycle_time_s`: `{p50, p90, sum, landed}`, the median and 90th percentile in seconds from start
-///   to landing of the changes landed in the last 7 days, and how many those are; null when
-///   none landed then;
+/// - `cycle_time_s`: `{p50, p90, sum, landed}`, the median and 90th percentile in seconds from
+///   start to landing of the changes landed in the last 7 days, their sum, and how many those
+///   are; null when none landed then;
+/// - `submits` (G1222): `{p50, p90, sum, landed}`, how many land requests each of those same
+///   changes took ([`submits_of`]): one, and one more for each refusal an agent answered; null
+///   when none landed then;
 /// - `queue_wait_s` (G316): `{p50, p90, sum, landed}`, the median and 90th percentile in seconds of
 ///   the queue wait of the changes landed in the last 7 days, and how many carry one; null when
 ///   none does. Each is the `queue_wait_s` of the change's published terminal record
 ///   ([`crate::timing`]): from the state commit that gave it a queue place (`queued <op>`), or
 ///   from its land request when it never queued, to its first claim after that, when it became
 ///   the head an executor works on. A landing whose record carries none is left out;
-/// - `check_time_s` (G316): `{p50, p90, sum, runs}`, the median and 90th percentile in seconds of the
-///   check runs of those same landings, and how many runs; null when none is timed. A run is one
+/// - `check_time_s` (G316): `{p50, p90, sum, runs}`, the median and 90th percentile in seconds of
+///   the check runs of those same landings, and how many runs; null when none is timed. A run is one
 ///   attempt row (`checks[]`) of the published terminal record: from its candidate commit to the
 ///   chain state that first records it checked or blocked;
 /// - `cpu_s` (S5): `{p50, p90, landed, sum}`, the CPU seconds of each landing's checks
@@ -160,6 +163,10 @@ pub fn flow(repo: &Repo, trunk: &str) -> Result<Value, String> {
         .collect();
     let landed_count = landed_lately.len();
     let mut cycles: Vec<u64> = landing_cycles.iter().map(|(_, cycle)| *cycle).collect();
+    let mut submits: Vec<u64> = recent
+        .iter()
+        .filter_map(|(held, _)| submits_of(held))
+        .collect();
     let recent_ids: BTreeSet<&str> = recent.iter().map(|(held, _)| held.id.as_str()).collect();
     let published = crate::log::published_of(&repo.git, &recent_ids)?;
     let oldest_live = live
@@ -176,6 +183,7 @@ pub fn flow(repo: &Repo, trunk: &str) -> Result<Value, String> {
         "by_actor": by_actor(repo, trunk, &live, &landed_lately, &landing_cycles)?,
         "landed": landed_count,
         "cycle_time_s": spread(&mut cycles, "landed"),
+        "submits": spread(&mut submits, "landed"),
         "queue_wait_s": queue_wait(&published),
         "check_time_s": check_time(&published),
         "cpu_s": cpu_per_landing(&published),
@@ -351,6 +359,7 @@ fn by_actor(
         live: u64,
         landed: u64,
         cycles: Vec<u64>,
+        submits: Vec<u64>,
     }
     fn name(held: &HeldChain) -> &str {
         held.record.actor.name.as_str()
@@ -365,6 +374,13 @@ fn by_actor(
     for (held, cycle) in timed {
         actors.entry(name(held)).or_default().cycles.push(*cycle);
     }
+    for (held, _) in timed {
+        actors
+            .entry(name(held))
+            .or_default()
+            .submits
+            .extend(submits_of(held));
+    }
     if actors.is_empty() {
         return Ok(Vec::new());
     }
@@ -378,9 +394,19 @@ fn by_actor(
                 "limit": limit,
                 "landed": counts.landed,
                 "cycle_time_s": spread(&mut counts.cycles, "landed"),
+                "submits": spread(&mut counts.submits, "landed"),
             })
         })
         .collect())
+}
+
+/// G1222 (the owner's ask, 2026-12-17: what does an agent wait for): how many land requests
+/// `held` took, the `n` of its last operation's id (`<change>.<n>`, allocated in turn as each
+/// request is appended), so one, and one more for each refusal its agent answered. None when it
+/// holds no operation.
+fn submits_of(held: &HeldChain) -> Option<u64> {
+    let last = held.record.operations.last()?;
+    last.op_id.rsplit_once('.')?.1.parse().ok()
 }
 
 /// When `held` started, as [`started`] read it, or, when it read none, its chain head's time.
@@ -738,7 +764,7 @@ fn spread(values: &mut [u64], count: &str) -> Value {
 }
 
 /// The `percent`th percentile of `sorted` (ascending, not empty), by nearest rank.
-fn percentile(sorted: &[u64], percent: usize) -> u64 {
+pub(crate) fn percentile(sorted: &[u64], percent: usize) -> u64 {
     let rank = (sorted.len() * percent).div_ceil(100).max(1);
     sorted[rank.min(sorted.len()) - 1]
 }

@@ -1370,11 +1370,18 @@ fn finish_as(dir: &std::path::Path, result: &BayResult, json: bool, otlp: bool) 
     if !otlp || result.decision != bay::result::Decision::Ok {
         return finish(dir, result, json);
     }
-    // The hosted remote's URL names the repository (`vcs.repository.url.full`).
-    let url = bay::repo::Repo::open_quick(dir)
-        .ok()
+    let repo = bay::repo::Repo::open_quick(dir).ok();
+    // The hosted remote's URL names the repository (`vcs.repository.url.full`), and the
+    // machine's name its own figures (G1222).
+    let url = repo
+        .as_ref()
         .and_then(|repo| repo.git.remote_url(repo.remote()).ok().flatten());
-    match bay::otlp::document(result, url.as_deref(), bay::live::unix_now()) {
+    let now = bay::live::unix_now();
+    let machine = repo
+        .as_ref()
+        .and_then(|repo| bay::live::machine(&repo.git).ok())
+        .and_then(|name| bay::otlp::machine(dir, &name, now));
+    match bay::otlp::document(result, url.as_deref(), machine, now) {
         Some(document) => {
             let shown = Shown {
                 how: "otlp",

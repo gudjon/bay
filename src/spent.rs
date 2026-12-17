@@ -12,7 +12,9 @@
 //! its calls the LAN tier served. G1062 (BACKLOG 491): a looping runner, which does not end,
 //! writes its line once an hour and as it returns (`crate::executor`'s `Roll`). G1187 (BACKLOG
 //! 447): and its cache lookups by tier (`cache`: `{"refs": [hits, misses]}`, [`crate::cache`]),
-//! which `bay doctor`'s `caches` row sums for the last day ([`lines_since`]). One `write` of
+//! which `bay doctor`'s `caches` row sums for the last day ([`lines_since`]). G1222: and the
+//! actor whose command it was, so `bay status --otlp` names each actor's wait on this machine
+//! ([`crate::otlp::machine`]). One `write` of
 //! one line, so commands that end together never mix their lines. A day's file is removed after
 //! [`KEPT_DAYS`] days. Best effort: a store that cannot be written records nothing, and nothing
 //! ever reads it to decide.
@@ -124,6 +126,8 @@ pub fn record_parts(
         "at": now,
         "command": command,
         "decision": decision,
+        // G1222: whose wait the line counts.
+        "actor": crate::change::actor_name(),
         "ms": began.elapsed().as_millis(),
         "git_ms": git.as_millis(),
         "git_calls": times.iter().map(|(_, _, count)| u64::from(*count)).sum::<u64>(),

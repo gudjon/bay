@@ -7,7 +7,8 @@
 //! it writes the document to stdout, and a collector takes it from there (a file its
 //! `otlpjsonfile` receiver reads, or a POST of it to `$OTEL_EXPORTER_OTLP_ENDPOINT/v1/metrics`
 //! with `Content-Type: application/json`). The flow is the repository's, the same on each
-//! machine of it, so one machine exports it.
+//! machine of it: its series name no machine, so machines that each export it write the same
+//! series. G1222: a second resource is the machine's own ([`machine`]), named by `host.name`.
 //!
 //! A metric takes a name of the OpenTelemetry semantic conventions only where its kind and its
 //! required attributes are the convention's: `vcs.change.count` (state `open`). The others are
@@ -16,18 +17,30 @@
 //! never read as a total since bay started. A figure the flow does not hold is no point, never a
 //! zero.
 
+use std::collections::BTreeMap;
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 use crate::result::BayResult;
+
+/// The most bytes of `bay/spent` lines [`machine`] reads, the newest first.
+const MOST_BYTES: u64 = 64 * 1024 * 1024;
 
 /// `AGGREGATION_TEMPORALITY_CUMULATIVE` of opentelemetry-proto `metrics/v1`.
 const CUMULATIVE: u8 = 2;
 
 /// The OTLP/JSON document of the flow of work `result` holds, at `now` (Unix seconds); `url` is
-/// the hosted remote's URL when it is known. `None` when `result` holds no flow: a refusal, or a
-/// listing whose flow was not read (`detail.flow.unread`).
+/// the hosted remote's URL when it is known, and `machine` this machine's own resource
+/// ([`machine`]) when it has one. `None` when `result` holds no flow: a refusal, or a listing
+/// whose flow was not read (`detail.flow.unread`).
 #[must_use]
-pub fn document(result: &BayResult, url: Option<&str>, now: u64) -> Option<Value> {
+pub fn document(
+    result: &BayResult,
+    url: Option<&str>,
+    machine: Option<Value>,
+    now: u64,
+) -> Option<Value> {
     let flow = crate::result::printed(result.detail.as_ref()?.get("flow")?);
     if !flow.is_object() || flow.get("unread").is_some() {
         return None;
@@ -42,18 +55,93 @@ pub fn document(result: &BayResult, url: Option<&str>, now: u64) -> Option<Value
     checks(&mut metrics, &flow);
     environments(&mut metrics, &flow);
     configurations(&mut metrics, &flow);
-    Some(json!({
-        "resourceMetrics": [{
-            "resource": {"attributes": [
-                attr("service.name", "bay"),
-                attr("service.version", crate::version::BAY),
-            ]},
-            "scopeMetrics": [{
-                "scope": {"name": "bay", "version": crate::version::BAY},
-                "metrics": metrics.list,
-            }],
+    let mut resources = vec![resource(Vec::new(), metrics.list)];
+    resources.extend(machine);
+    Some(json!({"resourceMetrics": resources}))
+}
+
+/// G1222 (the owner's ask, 2026-12-17: what does each agent of a fleet wait for): this machine's
+/// own resource, named `host.name` `name` ([`crate::live::machine`]), from the `bay/spent`
+/// lines the store `dir` is in wrote in the recent window ([`crate::flow::RECENT_S`]):
+/// `bay.command.duration`, how long each bay command took here, start to end, by command, actor
+/// and decision. None when no line was written then.
+#[must_use]
+pub fn machine(dir: &Path, name: &str, now: u64) -> Option<Value> {
+    let since = now.saturating_sub(RECENT);
+    let (lines, _) = crate::spent::lines_since(dir, since, MOST_BYTES);
+    let mut runs: BTreeMap<[String; 3], Vec<u64>> = BTreeMap::new();
+    for line in &lines {
+        let Ok(line) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let (Some(command), Some(ms)) = (line["command"].as_str(), line["ms"].as_u64()) else {
+            continue;
+        };
+        let text = |key: &str| line[key].as_str().unwrap_or_default().to_owned();
+        let key = [command.to_owned(), text("actor"), text("decision")];
+        runs.entry(key).or_default().push(ms);
+    }
+    if runs.is_empty() {
+        return None;
+    }
+    let seconds = |ms: u64| double(ms) / 1000.0;
+    let points = runs
+        .into_iter()
+        .map(|([command, actor, decision], mut ms)| {
+            ms.sort_unstable();
+            let mut attributes = vec![
+                attr("bay.command", &command),
+                attr("bay.window", &window_name(RECENT)),
+            ];
+            // A line written before G1222 names no actor.
+            for (key, value) in [("bay.actor", actor), ("bay.decision", decision)] {
+                if !value.is_empty() {
+                    attributes.push(attr(key, &value));
+                }
+            }
+            Some(json!({
+                "attributes": attributes,
+                "startTimeUnixNano": nanos(since),
+                "timeUnixNano": nanos(now),
+                "count": ms.len().to_string(),
+                "sum": seconds(ms.iter().sum()),
+                "quantileValues": [
+                    {"quantile": 0.5, "value": seconds(crate::flow::percentile(&ms, 50))},
+                    {"quantile": 0.9, "value": seconds(crate::flow::percentile(&ms, 90))},
+                ],
+            }))
+        })
+        .collect();
+    let mut metrics = Metrics {
+        now,
+        list: Vec::new(),
+    };
+    metrics.add(
+        (
+            "bay.command.duration",
+            "s",
+            "How long a bay command took on this machine, start to end.",
+        ),
+        "summary",
+        points,
+    );
+    Some(resource(vec![attr("host.name", name)], metrics.list))
+}
+
+/// One OTLP resource of bay, with `attributes` beside its service's, holding `metrics`.
+fn resource(attributes: Vec<Value>, metrics: Vec<Value>) -> Value {
+    let mut all = vec![
+        attr("service.name", "bay"),
+        attr("service.version", crate::version::BAY),
+    ];
+    all.extend(attributes);
+    json!({
+        "resource": {"attributes": all},
+        "scopeMetrics": [{
+            "scope": {"name": "bay", "version": crate::version::BAY},
+            "metrics": metrics,
         }],
-    }))
+    })
 }
 
 /// Why `result`, a listing, holds no flow of work to export: what [`document`] cannot write.
@@ -134,10 +222,10 @@ impl Metrics {
             "startTimeUnixNano": nanos(start),
             "timeUnixNano": nanos(self.now),
             "count": count.to_string(),
-            "sum": seconds(sum),
+            "sum": double(sum),
             "quantileValues": [
-                {"quantile": 0.5, "value": seconds(p50)},
-                {"quantile": 0.9, "value": seconds(p90)},
+                {"quantile": 0.5, "value": double(p50)},
+                {"quantile": 0.9, "value": double(p90)},
             ],
         }))
     }
@@ -230,6 +318,19 @@ fn changes(metrics: &mut Metrics, flow: &Value, url: Option<&str>) {
         ),
         "summary",
         cycles,
+    );
+    let submits = actors
+        .iter()
+        .map(|row| metrics.window(&row["submits"], "merged", WEEK, actor(row)))
+        .collect();
+    metrics.add(
+        (
+            "bay.actor.merge.submits",
+            "{submit}",
+            "Land requests per merge, of an actor's merges in the window.",
+        ),
+        "summary",
+        submits,
     );
     let cycle = metrics.window(&flow["cycle_time_s"], "merged", WEEK, Vec::new());
     metrics.add(
@@ -340,6 +441,16 @@ fn merges(metrics: &mut Metrics, flow: &Value) {
         ),
         "summary",
         vec![cpu],
+    );
+    let submits = metrics.window(&flow["submits"], "merged", WEEK, Vec::new());
+    metrics.add(
+        (
+            "bay.merge.submits",
+            "{submit}",
+            "Land requests per merge: one, and one more for each refusal.",
+        ),
+        "summary",
+        vec![submits],
     );
     let causes = recent["rework"]
         .as_object()
@@ -621,9 +732,9 @@ fn nanos(secs: u64) -> String {
     format!("{secs}000000000")
 }
 
-/// Whole seconds as an OTLP double.
+/// A whole number as an OTLP double.
 #[allow(clippy::cast_precision_loss)]
-fn seconds(whole: u64) -> f64 {
+fn double(whole: u64) -> f64 {
     whole as f64
 }
 
