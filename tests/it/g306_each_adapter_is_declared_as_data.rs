@@ -78,6 +78,13 @@ fn the_contract_declares_each_event_install_writes_and_no_other() {
     assert_eq!(claude["settings_file"], ".claude/settings.json", "{claude}");
     assert_eq!(claude["presence_test"], true, "{claude}");
     assert_eq!(claude["without_bay"], "allow", "{claude}");
+    // G1231: the session's first entry has its own test, which says bay's guards are off.
+    assert!(
+        claude["session_presence_guard"]
+            .as_str()
+            .is_some_and(|guard| guard.contains("bay is not on PATH.")),
+        "{claude}"
+    );
     assert!(
         claude["floor"]
             .as_str()

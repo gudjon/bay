@@ -11,6 +11,7 @@
 - A `footprint = true` check runs on across an unrelated move of main and carries, lanes or not (G1224).
 - `bay start <card> --part <word>` opens a second change on a card another live change works on (G1229).
 - A mirroring origin merges an outside write with main's merge attributes, so an append-only list merges (G1217).
+- On a box without bay, the `SessionStart` hook entry says bay's guards are off, and still exits 0 (G1231).
 
 ## 0.7.138
 

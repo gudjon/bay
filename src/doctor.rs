@@ -1174,13 +1174,14 @@ fn drift_notes(settings: &serde_json::Map<String, Value>, row: &mut Value) {
         );
     }
     // G169: an entry an earlier bay wrote has no presence test, so on a box of the fleet without
-    // bay it denies every tool. Not red: this box has bay, and the entry still fails closed here.
+    // bay it denies every tool. G1231: an earlier `session.start` entry says nothing there, so the
+    // session does not know bay's guards are off. Not red: this box has bay.
     let outdated = agent_settings::outdated_claude_events(settings);
     if !outdated.is_empty() {
         row["outdated"] = json!(outdated);
         row["outdated_note"] = json!(
-            "these entries run bay without testing that it is installed, so on a box without bay \
-             they deny every tool; run install again"
+            "these entries are not the ones this bay writes: on a box without bay they deny every \
+             tool, or do not say that bay's guards are off; run install again"
         );
     }
     // G324: an entry an older bay wrote under a name 0.3.0 no longer knows (H1, no aliases).

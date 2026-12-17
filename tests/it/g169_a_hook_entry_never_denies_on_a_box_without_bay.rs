@@ -150,7 +150,6 @@ fn every_event_entry_tests_for_bay_and_keeps_its_timeout_and_on_failure() {
     let repo = installed(&test_box);
     let all = settings(&repo);
     for (event, bay_event) in [
-        ("SessionStart", "session.start"),
         ("PreToolUse", "tool.before"),
         ("Stop", "turn.end"),
         ("SessionEnd", "session.end"),
@@ -158,9 +157,63 @@ fn every_event_entry_tests_for_bay_and_keeps_its_timeout_and_on_failure() {
         let wanted = format!("command -v bay >/dev/null 2>&1 || exit 0; exec bay hook {bay_event}");
         assert!(commands(&all, event).contains(&wanted), "{event}: {all}");
     }
+    // G1231: the session's first entry says, on a box without bay, that bay's guards are off.
+    let session = commands(&all, "SessionStart");
+    assert!(
+        session.iter().any(|command| command
+            .starts_with("command -v bay >/dev/null 2>&1 || { echo 'bay is not on PATH.")
+            && command.ends_with("'; exit 0; }; exec bay hook session.start")),
+        "{all}"
+    );
     let hook = &all["hooks"]["PreToolUse"][0]["hooks"][0];
     assert_eq!(hook["timeout"], 30, "{hook}");
     assert_eq!(hook["onFailure"], "continue", "{hook}");
+}
+
+/// G1231 (ws-oe, after the Open Factory Spec: a runtime that cannot enforce a strict hook must
+/// say so). On a box without bay the `SessionStart` entry still exits 0, and its stdout, which
+/// the product adds to the session's context, says that no bay hook guards the session. Where
+/// bay resolves it says nothing of the kind.
+#[test]
+fn the_session_start_entry_says_the_guards_are_off_on_a_box_without_bay() {
+    let test_box = TestBox::new();
+    let repo = installed(&test_box);
+    let command = commands(&settings(&repo), "SessionStart")
+        .into_iter()
+        .find(|command| command.ends_with("bay hook session.start"))
+        .expect("bay's session-start entry");
+    let empty = test_box.path().join("no-bay-bin");
+    std::fs::create_dir_all(&empty).unwrap();
+    let run = |path: &str| {
+        Command::new("/bin/sh")
+            .args(["-c", &command])
+            .current_dir(&repo)
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", &test_box.home)
+            .env("GIT_CONFIG_GLOBAL", &test_box.global_config)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CEILING_DIRECTORIES", test_box.path())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+
+    let without = run(&empty.display().to_string());
+    assert_eq!(without.status.code(), Some(0), "{without:?}");
+    let said = String::from_utf8_lossy(&without.stdout);
+    assert!(said.starts_with("bay is not on PATH."), "{said}");
+    assert!(said.contains("a force push or git reset --hard"), "{said}");
+
+    let quiet = test_box.path().join("quiet-bay-bin");
+    std::fs::create_dir_all(&quiet).unwrap();
+    write_executable(&quiet.join("bay"), "#!/bin/sh\nexit 0\n");
+    let resolved = run(&quiet.display().to_string());
+    assert_eq!(resolved.status.code(), Some(0), "{resolved:?}");
+    assert!(
+        !String::from_utf8_lossy(&resolved.stdout).contains("not on PATH"),
+        "{resolved:?}"
+    );
 }
 
 #[test]

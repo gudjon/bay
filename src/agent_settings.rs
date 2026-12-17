@@ -63,21 +63,50 @@ const BAY_COMMAND_PREFIX: &str = "bay hook ";
 /// through its shell.
 pub const PRESENCE_GUARD: &str = "command -v bay >/dev/null 2>&1 || exit 0; exec ";
 
+/// What the `SessionStart` entry says, on stdout, on a box without bay (G1231): the product
+/// adds it to the session's context, so the agent knows that no bay hook guards the session.
+macro_rules! without_bay_says {
+    () => {
+        "bay is not on PATH. No bay hook runs in this session, so nothing refuses a push of \
+         the main branch, a force push or git reset --hard."
+    };
+}
+
+/// The presence test of the `session.start` entry (G1231): as [`PRESENCE_GUARD`], and on a box
+/// without bay it prints the line above before it exits 0. A tracked settings file still never
+/// denies (G169); the session is told that bay's guards are off.
+pub const SESSION_PRESENCE_GUARD: &str = concat!(
+    "command -v bay >/dev/null 2>&1 || { echo '",
+    without_bay_says!(),
+    "'; exit 0; }; exec "
+);
+
+/// The `bay hook` event whose entry says that bay's guards are off on a box without bay
+/// (G1231): `SessionStart`, whose stdout the product adds to the session's context.
+const SESSION_START: &str = "session.start";
+
 /// What a bay entry does on a box without bay (G169): [`PRESENCE_GUARD`] exits 0, so the
 /// product goes on.
 pub const WITHOUT_BAY: &str = "allow";
 
-/// The command bay installs for its `bay hook <event>` entry (G169).
+/// The command bay installs for its `bay hook <event>` entry (G169): behind
+/// [`SESSION_PRESENCE_GUARD`] for `session.start` (G1231), else behind [`PRESENCE_GUARD`].
 #[must_use]
 pub fn hook_command(bay_event: &str) -> String {
-    format!("{PRESENCE_GUARD}{BAY_COMMAND_PREFIX}{bay_event}")
+    let guard = if bay_event == SESSION_START {
+        SESSION_PRESENCE_GUARD
+    } else {
+        PRESENCE_GUARD
+    };
+    format!("{guard}{BAY_COMMAND_PREFIX}{bay_event}")
 }
 
 /// The `bay hook` event a hook command runs when it is bay's: the command bay installs, or the
 /// bare `bay hook <event>` an earlier bay wrote, which a re-install replaces.
 fn bay_event_of(command: &str) -> Option<&str> {
     command
-        .strip_prefix(PRESENCE_GUARD)
+        .strip_prefix(SESSION_PRESENCE_GUARD)
+        .or_else(|| command.strip_prefix(PRESENCE_GUARD))
         .unwrap_or(command)
         .strip_prefix(BAY_COMMAND_PREFIX)
         .filter(|event| !event.is_empty() && !event.contains(char::is_whitespace))
@@ -449,9 +478,10 @@ fn once(mut events: Vec<&'static str>, event: &'static str) -> Vec<&'static str>
     events
 }
 
-/// The Claude events whose bay entry is the bare `bay hook <event>` an earlier bay wrote,
-/// without the presence test (G169): on a box without bay it denies every tool. A re-install
-/// replaces it.
+/// The Claude events whose bay entry is not the one this bay writes: the bare `bay hook <event>`
+/// an earlier bay wrote, without the presence test (G169), which on a box without bay denies
+/// every tool, or a `session.start` entry that does not say bay's guards are off (G1231). A
+/// re-install replaces it.
 #[must_use]
 pub fn outdated_claude_events(settings: &Map<String, Value>) -> Vec<&'static str> {
     CLAUDE_EVENTS
