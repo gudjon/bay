@@ -210,8 +210,9 @@ enum Command {
         #[arg(long, conflicts_with_all = ["change", "all", "lineage", "branches", "since", "deadline", "green_tip"])]
         checks: bool,
         /// The flow of work (`detail.flow`) as one OTLP/JSON metrics document on stdout, in place
-        /// of the result, for an OpenTelemetry collector; nothing read beyond the listing
-        #[arg(long, conflicts_with_all = ["change", "all", "lineage", "branches", "since", "green_tip", "checks"])]
+        /// of the result, for an OpenTelemetry collector; nothing read beyond the listing. With a
+        /// change, its trace instead: one OTLP/JSON traces document of its last operation
+        #[arg(long, conflicts_with_all = ["all", "lineage", "branches", "since", "green_tip", "checks"])]
         otlp: bool,
     },
     /// The live line, head first: each place's change, intent, actor, paths, wait, operation
@@ -1270,10 +1271,15 @@ fn hook(dir: &std::path::Path, event: String) -> ExitCode {
 fn main() -> ExitCode {
     bay::git::resolve_routes_with(bay::repo::resolve_route);
     let cli = parse();
-    let otlp = matches!(cli.command, Command::Status { otlp: true, .. });
+    let otlp = match &cli.command {
+        Command::Status {
+            otlp: true, change, ..
+        } => Some(change.clone().map_or(Otlp::Flow, Otlp::Trace)),
+        _ => None,
+    };
     if let Some(saved) = saved_listing(&cli) {
         bay::update::auto();
-        return finish_as(&cli.dir, &saved, cli.json, otlp);
+        return finish_as(&cli.dir, &saved, cli.json, otlp.as_ref());
     }
     if let Some(refusal) = config_refusal(&cli) {
         return render(&refusal, cli.json);
@@ -1367,29 +1373,50 @@ fn main() -> ExitCode {
     // A command that fetched trunk leaves the coordination cache the `tool.before` hook reads
     // (`DESIGN` § 11); a hook never writes it.
     bay::coord::after_command();
-    finish_as(&cli.dir, &result, cli.json, otlp)
+    finish_as(&cli.dir, &result, cli.json, otlp.as_ref())
+}
+
+/// What `bay status --otlp` writes in place of the result.
+enum Otlp {
+    /// The flow of work, as one metrics document (G1218).
+    Flow,
+    /// The trace of this change, as one traces document (G1223).
+    Trace(String),
 }
 
 /// G1218: under `bay status --otlp`, a listing's flow of work as one OTLP/JSON metrics document
-/// on stdout ([`bay::otlp`]), in place of the result; a listing that holds none fails, and says
-/// why. Any other result is rendered by [`finish`].
-fn finish_as(dir: &std::path::Path, result: &BayResult, json: bool, otlp: bool) -> ExitCode {
-    if !otlp || result.decision != bay::result::Decision::Ok {
+/// on stdout ([`bay::otlp`]), in place of the result; G1223: with a change, its trace
+/// ([`bay::trace::document`]). A listing that holds neither fails, and says why. Any other
+/// result is rendered by [`finish`].
+fn finish_as(
+    dir: &std::path::Path,
+    result: &BayResult,
+    json: bool,
+    otlp: Option<&Otlp>,
+) -> ExitCode {
+    let Some(otlp) = otlp.filter(|_| result.decision == bay::result::Decision::Ok) else {
         return finish(dir, result, json);
-    }
+    };
     let repo = bay::repo::Repo::open_quick(dir).ok();
     // The hosted remote's URL names the repository (`vcs.repository.url.full`), and the
     // machine's name its own figures (G1222).
     let url = repo
         .as_ref()
         .and_then(|repo| repo.git.remote_url(repo.remote()).ok().flatten());
-    let now = bay::live::unix_now();
-    let machine = repo
-        .as_ref()
-        .and_then(|repo| bay::live::machine(&repo.git).ok())
-        .and_then(|name| bay::otlp::machine(dir, &name, now));
-    match bay::otlp::document(result, url.as_deref(), machine, now) {
-        Some(document) => {
+    let document = match otlp {
+        Otlp::Flow => {
+            let now = bay::live::unix_now();
+            let machine = repo
+                .as_ref()
+                .and_then(|repo| bay::live::machine(&repo.git).ok())
+                .and_then(|name| bay::otlp::machine(dir, &name, now));
+            bay::otlp::document(result, url.as_deref(), machine, now)
+                .ok_or_else(|| bay::otlp::unread(result))
+        }
+        Otlp::Trace(change) => bay::trace::document(result, change, url.as_deref()),
+    };
+    match document {
+        Ok(document) => {
             let shown = Shown {
                 how: "otlp",
                 out: format!("{document}\n"),
@@ -1398,7 +1425,7 @@ fn finish_as(dir: &std::path::Path, result: &BayResult, json: bool, otlp: bool) 
             };
             finish_shown(dir, result, shown)
         }
-        None => finish(dir, &BayResult::failed(bay::otlp::unread(result)), json),
+        Err(why) => finish(dir, &BayResult::failed(why), json),
     }
 }
 

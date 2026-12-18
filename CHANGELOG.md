@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.144
+
+- `bay status <change> --otlp` prints the change's trace: its merge, queue, attempts and check runs, as OTLP JSON spans (G1223).
+- Each check run's `TRACEPARENT` names its own evidence record's span, so a rerun is its own span (G1223).
+
 ## 0.7.143
 
 - A batch member's terminal record names its batch's checks, and the flow counts a batch's checks once (G1242).

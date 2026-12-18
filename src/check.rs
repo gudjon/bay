@@ -1641,13 +1641,14 @@ fn run_in_slot(shared: Shared, (index, entry): (usize, &CheckEntry)) -> Result<S
             &failed,
             run,
         );
+        let id = run_id(shared.producer, shared.candidate.id, index, run);
         let (mut judged, ran) = run_once(
             shared.git,
             shared.policy,
             &asked,
             shared.limits,
             &mut hooks,
-            (index, entry),
+            (index, entry, &id),
             (shared.work_dir, shared.started, shared.about),
         )?;
         if stopped(shared.limits, entry) {
@@ -1662,7 +1663,7 @@ fn run_in_slot(shared: Shared, (index, entry): (usize, &CheckEntry)) -> Result<S
             shared.candidate,
             shared.producer,
             shared.policy,
-            (index, entry, run),
+            (entry, id),
             judged,
             ran,
             &shared.limits.sandbox,
@@ -1897,13 +1898,14 @@ fn run_serial(
     }
     for run in 0..=entry.retry_on_failure {
         let asked = retry_of(candidate, asked_of(limits, entry), &failed, run);
+        let id = run_id(producer, candidate.id, index, run);
         let (mut judged, ran) = run_once(
             git,
             policy,
             &asked,
             limits,
             hooks,
-            (index, entry),
+            (index, entry, &id),
             (work_dir, started, told),
         )?;
         // G796: a check main's move stopped keeps no record.
@@ -1948,7 +1950,7 @@ fn run_serial(
             candidate,
             producer,
             policy,
-            (index, entry, run),
+            (entry, id),
             judged,
             ran,
             &limits.sandbox,
@@ -2116,7 +2118,7 @@ fn run_once(
     candidate: &Candidate,
     limits: &Limits,
     hooks: &mut Hooks,
-    (index, entry): (usize, &CheckEntry),
+    (index, entry, id): (usize, &CheckEntry, &str),
     (work_dir, started, about): (&Path, Instant, &serde_json::Map<String, serde_json::Value>),
 ) -> Result<(Judged, AdapterRun), String> {
     let budget = limits.budget;
@@ -2180,6 +2182,7 @@ fn run_once(
     };
     let kept = paths_tree(git, entry, candidate, &dir);
     let linked = entry.footprint != crate::policy::FootprintMode::Observed;
+    let context = traceparent(candidate, id);
     let place = Place {
         tree: &tree_dir,
         adapter: &adapter_dir,
@@ -2196,6 +2199,7 @@ fn run_once(
         tools: limits.sandbox.tools.as_deref(),
         offer: offer.as_ref(),
         view: view.as_ref(),
+        traceparent: &context,
     };
     // Items 1 and 2: a check whose footprint is observed has its tree armed before it runs.
     let armed = (not_run.is_none() && entry.footprint == crate::policy::FootprintMode::Observed)
@@ -2238,6 +2242,7 @@ fn run_once(
             (index, entry),
             (work_dir, about),
             (&judged, seconds, cpu_s),
+            &context,
         );
     }
     make_writable(&dir);
@@ -2300,7 +2305,7 @@ fn evidence(
     candidate: &Candidate,
     producer: &str,
     policy: &Policy,
-    (index, entry, run): (usize, &CheckEntry, u32),
+    (entry, id): (&CheckEntry, String),
     judged: Judged,
     ran: AdapterRun,
     sandbox: &Sandbox,
@@ -2331,7 +2336,7 @@ fn evidence(
     unknown.extend(judged.reuse);
     let mut record = EvidenceRecord {
         schema: EVIDENCE_SCHEMA.to_owned(),
-        id: run_id(producer, candidate.id, index, run),
+        id,
         kind: "check".to_owned(),
         subject: Subject {
             tree: candidate.tree.to_owned(),
@@ -2398,6 +2403,19 @@ fn run_id(producer: &str, candidate: &str, index: usize, run: u32) -> String {
     } else {
         format!("{producer}/{candidate}-{}-rerun-{run}", index + 1)
     }
+}
+
+/// G1223: the candidate id in `id`, an evidence id [`run_id`] gave a run `producer` made;
+/// `None` for an id of any other shape.
+pub(crate) fn candidate_of<'a>(id: &'a str, producer: &str) -> Option<&'a str> {
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let rest = id.strip_prefix(producer)?.strip_prefix('/')?;
+    let rest = match rest.rsplit_once("-rerun-") {
+        Some((head, run)) if digits(run) => head,
+        _ => rest,
+    };
+    let (candidate, index) = rest.rsplit_once('-')?;
+    digits(index).then_some(candidate)
 }
 
 /// N-3: whether `record` answers check `entry` on the base under the exact inputs the
@@ -2551,13 +2569,14 @@ fn base_answer(
         retry: 0,
         may_lack: &may_lack,
     };
+    let run = run_id(producer, on.id, index, 0);
     let (mut judged, ran) = run_once(
         git,
         policy,
         &on,
         limits,
         hooks,
-        (index, entry),
+        (index, entry, &run),
         (work_dir, started, &about(git, &on)?),
     )?;
     // G1146 (BACKLOG 2394; a fleet reading, 2026-12-07: main moved while a check's run on the
@@ -2587,7 +2606,7 @@ fn base_answer(
         &on,
         producer,
         policy,
-        (index, entry, 0),
+        (entry, run),
         judged,
         ran,
         &limits.sandbox,
@@ -2827,6 +2846,8 @@ struct Place<'a> {
     /// S7 step 2 (G1065): the view the check's command runs in, which bay serves around the
     /// sandbox ([`view_shadow::View`]); none on a real run.
     view: Option<&'a view_shadow::View>,
+    /// G1223: the run's W3C trace context, its `TRACEPARENT` ([`traceparent`]).
+    traceparent: &'a str,
 }
 
 /// The `bay.check.request/1` bay sends for `entry` on `candidate` (`INTERFACES` § 3). Fields
@@ -3089,7 +3110,7 @@ fn run_one(
         // shell never falls back to a search path no policy names.
         .env("PATH", check_path(&entry.path, place.tools))
         // G1223: the run's W3C trace context, so a test tool's spans join the change's trace.
-        .env("TRACEPARENT", traceparent(entry, candidate))
+        .env("TRACEPARENT", place.traceparent)
         // `policy::load_at` refuses an `env` name of the baseline, so none overrides it.
         .envs(declared);
     crate::platform::system_env(&mut cmd);
@@ -3105,19 +3126,13 @@ fn run_one(
     )
 }
 
-/// G1223: the `TRACEPARENT` of the run of check `entry` on `candidate` ([`crate::trace`]): in
-/// the trace of the change it lands, or of the candidate's own run when it lands no single one.
-fn traceparent(entry: &CheckEntry, candidate: &Candidate) -> String {
+/// G1223: the `TRACEPARENT` of the run on `candidate` whose evidence record is `id`
+/// ([`run_id`], [`crate::trace`]): in the trace of the change it lands, or of the candidate's
+/// own run when it lands no single one, and the span of that record, so each run is a span of
+/// its own (a rerun after a failure that named no unit asks with `retry` 0, as its first run).
+fn traceparent(candidate: &Candidate, id: &str) -> String {
     let trace = crate::trace::trace_id(candidate.change.map_or(candidate.id, |change| &change.id));
-    let retry = candidate.retry.to_string();
-    let run = [
-        candidate.id,
-        candidate.commit,
-        entry.id.as_str(),
-        entry.environment.as_str(),
-        retry.as_str(),
-    ];
-    crate::trace::parent(&trace, &crate::trace::span_id(&run))
+    crate::trace::parent(&trace, &crate::trace::span_id(id))
 }
 
 /// G979 (BACKLOG 403, a fleet finding, 2026-11-29: one box's checks of one environment collected
@@ -3948,6 +3963,23 @@ mod tests {
     #[cfg(unix)]
     use super::check_path;
     use super::{NO_SANDBOX, Sandbox, masked};
+
+    /// GIVEN the evidence ids of a first run and of a rerun
+    /// WHEN the candidate is read back from each (G1223)
+    /// THEN it is the candidate each was made for, and an id of another shape names none.
+    #[test]
+    fn a_run_id_names_its_candidate() {
+        for run in [0, 2] {
+            let id = super::run_id("runner-a", "batch-0123-3", 1, run);
+            assert_eq!(
+                super::candidate_of(&id, "runner-a"),
+                Some("batch-0123-3"),
+                "{id}"
+            );
+        }
+        assert_eq!(super::candidate_of("runner-a/abc.1.1", "runner-a"), None);
+        assert_eq!(super::candidate_of("runner-b/abc.1.1-1", "runner-a"), None);
+    }
 
     /// On macOS the developer tools' `bin` goes just ahead of `/usr/bin`, where the shims that
     /// start them are; a path without `/usr/bin`, or no tools, is the policy's own.

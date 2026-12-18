@@ -14,7 +14,9 @@
 //!   holds `runs[]`, the evidence records on its candidate, each with the worker wall time bay
 //!   measured around the check (`seconds`), the CPU seconds of its processes (`cpu_s`, S5) and
 //!   whether it was carried from another candidate rather than run (`carried`). G1242: the row of
-//!   a batch member names its `batch`, and its runs are its batch's ([`answering`]).
+//!   a batch member names its `batch`, and its runs are its batch's ([`answering`]). G1223: each
+//!   run names its record's `id`, the span its `TRACEPARENT` named, and `at`, when its record
+//!   was written (Unix seconds), so its span ends there ([`crate::trace`]).
 //! - `published_at` (outcome `published`): the chain state `landed <op>`, written right after
 //!   the trunk push. `ended_at` (any other outcome): the first chain state that records the
 //!   operation in a terminal state.
@@ -315,6 +317,8 @@ fn checks(
                 .into_iter()
                 .map(|record| {
                     json!({
+                        "id": record.id,
+                        "at": crate::clock::unix_of(&record.at),
                         "check": record.check.id,
                         "environment": record.check.environment,
                         "producer": record.producer.name,

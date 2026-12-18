@@ -800,7 +800,7 @@ fn configurations(metrics: &mut Metrics, flow: &Value) {
 }
 
 /// An OTLP attribute of a string value.
-fn attr(key: &str, value: &str) -> Value {
+pub(crate) fn attr(key: &str, value: &str) -> Value {
     json!({"key": key, "value": {"stringValue": value}})
 }
 
@@ -827,7 +827,7 @@ fn window_name(secs: u64) -> String {
 
 /// `url` with no user name or password in it: OpenTelemetry's `vcs.repository.url.full` never
 /// holds credentials. An scp-like `user@host:path` names a login, not a secret, and stays.
-fn without_credentials(url: &str) -> String {
+pub(crate) fn without_credentials(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return url.to_owned();
     };
@@ -844,7 +844,7 @@ fn without_credentials(url: &str) -> String {
 }
 
 /// The repository's name in `url`: its last path part, without `.git`.
-fn repository_name(url: &str) -> Option<&str> {
+pub(crate) fn repository_name(url: &str) -> Option<&str> {
     let last = url.trim_end_matches('/').rsplit(['/', ':']).next()?;
     let name = last.strip_suffix(".git").unwrap_or(last);
     (!name.is_empty()).then_some(name)

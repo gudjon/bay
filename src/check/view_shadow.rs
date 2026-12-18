@@ -239,7 +239,8 @@ pub(super) fn judge(view: &View, entry: &CheckEntry, commit: &str, judged: &mut 
 /// shadowed. Its
 /// scratch is beside `work_dir`, never in it: the real run's caller removes `work_dir` once its
 /// checks end, and a name with no operation in it is one only age removes
-/// (`crate::executor::sweep_check_scratch`).
+/// (`crate::executor::sweep_check_scratch`). G1223: the shadow runs in `traceparent`, the span
+/// of the run it shadows.
 pub(super) fn start(
     git: &Git,
     (policy, limits): (&Policy, &Limits),
@@ -247,6 +248,7 @@ pub(super) fn start(
     (index, entry): (usize, &CheckEntry),
     (work_dir, about): (&Path, &serde_json::Map<String, Value>),
     (judged, seconds, cpu_s): (&Judged, f64, Option<f64>),
+    traceparent: &str,
 ) {
     if judged.unavailable.is_some() {
         return;
@@ -277,6 +279,7 @@ pub(super) fn start(
         dir: root.join(format!("view-{}-{index}", super::short(candidate.commit))),
         real: Summary::of(judged, seconds, cpu_s),
         head: shown,
+        traceparent: traceparent.to_owned(),
     };
     match std::thread::Builder::new()
         .name("view-shadow".to_owned())
@@ -564,6 +567,8 @@ struct Shadow {
     dir: PathBuf,
     real: Summary,
     head: String,
+    /// G1223: the span of the run it shadows.
+    traceparent: String,
 }
 
 impl Shadow {
@@ -634,6 +639,7 @@ impl Shadow {
             tools: self.tools.as_deref(),
             offer: None,
             view: Some(&view),
+            traceparent: &self.traceparent,
         };
         // The shadow keeps no record and renews no lease.
         let mut keep = |_: &mut EvidenceRecord| -> Result<(), String> { Ok(()) };
