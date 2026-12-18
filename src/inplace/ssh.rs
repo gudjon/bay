@@ -2,7 +2,8 @@
 //! machine, so the merge and the ref move stay local there). A landing whose push goes to a bay
 //! origin over ssh moves the refs on the origin's machine, as [`super::in_place`] does for an
 //! origin on the runner's own disk. The runner sends one request over the ssh Git itself would
-//! use: the moves and a pack of the objects the origin may lack. `bay host take <path>` there
+//! use: the moves and a pack of the objects the origin may lack, which leaves out what the
+//! origin's values of the moved refs reach (G1244). `bay host take <path>` there
 //! ingests the pack, judges the moves with the origin's own judge and moves them in one
 //! transaction, its reflog saying [`MESSAGE`].
 //!
@@ -291,7 +292,17 @@ pub(super) fn land(
     }
     let fetches = super::fetch_specs(&repo.git, words.remote)?;
     let moves = super::resolve(&repo.git, &words)?;
-    let (pack, count) = pack(&repo.git, &fetches, &moves, &repo.trunk_tracking_ref())?;
+    // G1244: a ref that rides with no lease and that no fetch tracks, as a runner's evidence
+    // notes, has no other base, and its whole history would go in each pack. A read that fails
+    // leaves the pack larger, never short: the origin checks that it holds every object.
+    let held = values(repo, origin, &moves).unwrap_or_default();
+    let (pack, count) = pack(
+        &repo.git,
+        &fetches,
+        &moves,
+        &held,
+        &repo.trunk_tracking_ref(),
+    )?;
     let program = repo
         .git
         .config_get(PROGRAM_KEY)
@@ -372,26 +383,15 @@ fn confirm(
     moves: &[Resolved],
     lost: &str,
 ) -> Result<Option<String>, String> {
-    let mut args = vec!["ls-remote", origin];
-    args.extend(moves.iter().map(|one| one.name.as_str()));
-    let listed = repo
-        .git
-        .run_bytes_for(&args, &[], None, CHECK_BOUND)
-        .map_err(|error| {
-            format!(
-                "{lost}, and the origin's refs cannot be read: {}",
-                error.message()
-            )
-        })?;
-    let listed = String::from_utf8_lossy(&listed);
-    let held: BTreeMap<&str, &str> = listed
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .map(|(oid, name)| (name, oid))
-        .collect();
+    let held = values(repo, origin, moves).map_err(|error| {
+        format!(
+            "{lost}, and the origin's refs cannot be read: {}",
+            error.message()
+        )
+    })?;
     if moves
         .iter()
-        .all(|one| held.get(one.name.as_str()).copied() == one.new.as_deref())
+        .all(|one| held.get(&one.name).map(String::as_str) == one.new.as_deref())
     {
         super::track(&repo.git, fetches, &tracked(moves));
         Ok(None)
@@ -400,13 +400,35 @@ fn confirm(
     }
 }
 
+/// The origin's value of each ref `moves` moves, by name; a ref the origin lacks is absent.
+fn values(
+    repo: &Repo,
+    origin: &str,
+    moves: &[Resolved],
+) -> Result<BTreeMap<String, String>, GitError> {
+    if moves.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut args = vec!["ls-remote", origin];
+    args.extend(moves.iter().map(|one| one.name.as_str()));
+    let listed = repo.git.run_bytes_for(&args, &[], None, CHECK_BOUND)?;
+    Ok(String::from_utf8_lossy(&listed)
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(_, name)| moves.iter().any(|one| one.name == *name))
+        .map(|(oid, name)| (name.to_owned(), oid.to_owned()))
+        .collect())
+}
+
 /// A pack of the objects the moves' new values reach that the store of `git` holds and that
-/// neither each lease, nor each moved ref's tracking value, nor `tracking` reaches; and its count.
+/// neither each lease, nor each moved ref's tracking value, nor its value on the origin
+/// (`held`, G1244), nor `tracking` reaches; and its count.
 /// An object this store lacks is left out: the origin's check finds whether it holds it.
 fn pack(
     git: &Git,
     fetches: &[String],
     moves: &[Resolved],
+    held: &BTreeMap<String, String>,
     tracking: &str,
 ) -> Result<(Vec<u8>, usize), String> {
     let tips: Vec<&str> = moves.iter().filter_map(|one| one.new.as_deref()).collect();
@@ -424,6 +446,7 @@ fn pack(
         .iter()
         .filter_map(|one| one.lease.as_ref().and_then(Option::as_deref))
         .chain(known.values().map(String::as_str))
+        .chain(held.values().map(String::as_str))
         .collect();
     let objects = super::objects(git, &tips, &bases, tracking)?;
     let here: Vec<&str> = objects

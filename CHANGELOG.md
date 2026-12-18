@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.145
+
+- A landing over ssh sends the origin only the objects it lacks, not a moved ref's whole history (G1244).
+
 ## 0.7.144
 
 - `bay status <change> --otlp` prints the change's trace: its merge, queue, attempts and check runs, as OTLP JSON spans (G1223).

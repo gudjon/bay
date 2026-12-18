@@ -14,9 +14,15 @@
 //! `bay.landInPlace` (ignore it, and the second test's first landing reads
 //! `bay: landed in place by ssh`); `ssh_args` passes the port (leave it out, and the third test
 //! finds no `-p 2222` in what ssh was given).
+//!
+//! G1244: a landing sends the origin no object that the origin's values of the refs it moves
+//! reach, as a runner's evidence notes that ride with no lease and that no fetch tracks. The guard
+//! to mutate: `land` in `src/inplace/ssh.rs` gives `pack` the origin's values from `values`
+//! (give it none, and the fourth test's pack holds the evidence notes the origin already holds).
 
 #![cfg(target_os = "linux")]
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::value;
@@ -35,13 +41,14 @@ const BY_SSH: &str = "bay: landed in place by ssh";
 
 /// A stand-in for ssh: it drops ssh's options and the host, notes each call in `<box>/ssh.log`,
 /// and runs Git's commands with git and bay's with the bay under test, unless `<box>/no-bay`
-/// exists, as on a machine with no bay.
+/// exists, as on a machine with no bay. The last request bay was sent is in `<box>/request`.
 fn ssh(test_box: &TestBox) -> PathBuf {
     let ssh = test_box.path().join("box-ssh");
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o|-p|-P) shift 2 ;;\n    -*) shift ;;\n    *) break ;;\n  esac\ndone\nshift\ncommand=\"$*\"\ncase \"$command\" in\n  git-*) exec sh -c \"git ${{command#git-}}\" ;;\n  bay\\ *)\n    if [ -e '{no_bay}' ]; then\n      echo 'sh: 1: bay: not found' >&2\n      exit 127\n    fi\n    exec sh -c \"'{bay}' ${{command#bay }}\" ;;\nesac\necho \"sh: 1: $command: not found\" >&2\nexit 127\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o|-p|-P) shift 2 ;;\n    -*) shift ;;\n    *) break ;;\n  esac\ndone\nshift\ncommand=\"$*\"\ncase \"$command\" in\n  git-*) exec sh -c \"git ${{command#git-}}\" ;;\n  bay\\ *)\n    if [ -e '{no_bay}' ]; then\n      echo 'sh: 1: bay: not found' >&2\n      exit 127\n    fi\n    cat > '{request}'\n    exec sh -c \"'{bay}' ${{command#bay }}\" < '{request}' ;;\nesac\necho \"sh: 1: $command: not found\" >&2\nexit 127\n",
         log = test_box.path().join("ssh.log").display(),
         no_bay = test_box.path().join("no-bay").display(),
+        request = test_box.path().join("request").display(),
         bay = env!("CARGO_BIN_EXE_bay"),
     );
     support::write_executable(&ssh, &script);
@@ -144,4 +151,63 @@ fn an_scp_like_url_and_an_ssh_port_reach_the_origin_as_a_push_would() {
     let log = std::fs::read_to_string(test_box.path().join("ssh.log")).unwrap();
     let took = format!("-p 2222 {ORIGIN} bay host take '{}'", origin.display());
     assert!(log.lines().any(|line| line == took), "{log}");
+}
+
+/// The number of objects in the pack of the last request bay was sent, and each ref it moves with
+/// its new value.
+fn request(test_box: &TestBox) -> (usize, Vec<(String, Option<String>)>) {
+    let bytes = std::fs::read(test_box.path().join("request")).unwrap();
+    let mut moves = Vec::new();
+    for line in bytes.split(|byte| *byte == b'\n') {
+        let line = String::from_utf8_lossy(line);
+        match line.split(' ').collect::<Vec<_>>().as_slice() {
+            ["move", name, new, ..] => {
+                let new = (*new != "-").then(|| (*new).to_owned());
+                moves.push(((*name).to_owned(), new));
+            }
+            ["pack", _, count] => return (count.parse().unwrap(), moves),
+            _ => {}
+        }
+    }
+    panic!("no pack in the request: {moves:?}");
+}
+
+#[test]
+fn a_landing_sends_the_origin_no_object_the_refs_it_moves_hold_there() {
+    let test_box = TestBox::new();
+    let (origin, repo) = by_ssh(&test_box, &format!("ssh://{ORIGIN}{{}}"), "simple");
+    land(&test_box, &repo, "first");
+    let before: BTreeMap<String, String> = test_box
+        .git_bare(
+            &origin,
+            &["for-each-ref", "--format=%(refname) %(objectname)"],
+        )
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(name, oid)| (name.to_owned(), oid.to_owned()))
+        .collect();
+
+    land(&test_box, &repo, "second");
+    assert_eq!(moved_by(&test_box, &origin), BY_SSH);
+    let (count, moves) = request(&test_box);
+    // The evidence notes of the check ride with no lease, and the origin holds their history.
+    let notes = moves
+        .iter()
+        .find(|(name, _)| name.starts_with("refs/notes/"))
+        .unwrap_or_else(|| panic!("{moves:?}"));
+    assert!(before.contains_key(&notes.0), "{before:?}");
+    let mut args = vec!["rev-list".to_owned(), "--objects".to_owned()];
+    args.extend(moves.iter().filter_map(|(_, new)| new.clone()));
+    args.push("--not".to_owned());
+    args.extend(
+        moves
+            .iter()
+            .filter_map(|(name, _)| before.get(name).cloned()),
+    );
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let lacked = test_box.git_bare(&origin, &args).lines().count();
+    assert!(
+        count <= lacked,
+        "the pack holds {count} objects; the origin lacked {lacked}: {moves:?}"
+    );
 }
