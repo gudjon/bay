@@ -18,7 +18,8 @@
 //!
 //! The cost is bounded: one `git log` for the first-parent line, and one `git log` per merge on
 //! it, which reads at most [`MAX_EXPANDED`] commits behind that merge; a merge with more is
-//! `capped`, and the results say so.
+//! `capped`, and the results say so. Those commits are judged in one batch read of the signing
+//! at their parents, each distinct policy text read once (G1247).
 
 use serde_json::{Value, json};
 
@@ -199,10 +200,14 @@ pub fn expand(
     let mut behind = parse(&log);
     let capped = behind.len() > MAX_EXPANDED;
     behind.truncate(MAX_EXPANDED);
+    // G1247: the commits behind the merge are judged in one batch, not one policy read each.
+    let asked: Vec<&Entry> = behind.iter().collect();
+    let landed = crate::unattributed::publications(git, signatures, &asked);
     let landings = behind
         .into_iter()
-        .filter(|entry| is_landing(git, signatures, entry))
-        .map(|mut entry| {
+        .zip(landed)
+        .filter(|(_, landed)| *landed)
+        .map(|(mut entry, _)| {
             entry.via = Some(merge.commit.clone());
             entry
         })

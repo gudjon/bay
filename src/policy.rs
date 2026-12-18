@@ -352,12 +352,13 @@ fn signing_kept((read, present): &(Result<Signing, String>, bool)) -> bool {
     read.is_ok() && *present
 }
 
-/// [`signing_stated_at`] of each of `commits`, in their order, each kept for the process as
-/// that read keeps it. One `cat-file --batch-check` names each commit's policy file and one
-/// `cat-file --batch` reads each distinct file once, so a text many commits hold is parsed
-/// once (a fleet finding, 2026-10-31: a status read the 58 KB policy at each of 49 landings'
-/// parents apart, about 2 s). A commit with no policy file, or one the batch cannot read, is
-/// read alone.
+/// [`signing_stated_at`] of each of `commits`, in their order. One `cat-file --batch-check`
+/// names each commit's policy file and one `cat-file --batch` reads each distinct file once, so
+/// a text many commits hold is parsed once (a fleet finding, 2026-10-31: a status read the 58 KB
+/// policy at each of 49 landings' parents apart, about 2 s). A commit with no policy file, or
+/// one the batch cannot read, is read alone. G1247: a batched answer is not kept per commit: a
+/// batch of hundreds would fill the process's memo ([`crate::memo`]), which then starts over
+/// and drops the registry, policy and config loads it kept.
 #[must_use]
 pub fn signing_stated_many(git: &Git, commits: &[String]) -> Vec<Result<Signing, String>> {
     let one_by_one = || {
@@ -399,9 +400,7 @@ pub fn signing_stated_many(git: &Git, commits: &[String]) -> Vec<Result<Signing,
         .zip(&blobs)
         .map(
             |(commit, blob)| match blob.as_deref().and_then(|blob| stated.get(blob)) {
-                Some(&signing) => {
-                    crate::memo::at(SIGNING, git, commit, signing_kept, || (Ok(signing), true)).0
-                }
+                Some(&signing) => Ok(signing),
                 None => signing_stated_at(git, commit),
             },
         )

@@ -55,9 +55,45 @@ pub fn is_publication(
     registry_id: &str,
     committer: &str,
 ) -> bool {
-    !change.is_empty()
-        && !change.contains(',')
+    one_change(change)
         && (!signatures || crate::publish::verify_publication(git, commit, registry_id, committer))
+}
+
+/// Whether a commit's `Change-Id` trailer values, joined by commas, name exactly one change.
+fn one_change(change: &str) -> bool {
+    !change.is_empty() && !change.contains(',')
+}
+
+/// [`is_publication`] of each of `entries`, in their order. G1247 (a fleet finding, 2026-12-18:
+/// one status read the policy at the parent of each of 1,478 commits behind 12 merges one by
+/// one, 2,956 reads): under a registry their publication checks are read as one batch
+/// ([`crate::publish::verify_publications`]), so the hundreds of commits behind a merge cost no
+/// policy read each.
+#[must_use]
+pub fn publications(
+    git: &Git,
+    signatures: bool,
+    entries: &[&crate::trunkline::Entry],
+) -> Vec<bool> {
+    if !signatures {
+        return entries.iter().map(|entry| one_change(&entry.change)).collect();
+    }
+    let asked: Vec<(&str, &str, &str)> = entries
+        .iter()
+        .filter(|entry| one_change(&entry.change))
+        .map(|entry| {
+            (
+                entry.commit.as_str(),
+                entry.registry_id.as_str(),
+                entry.committer.as_str(),
+            )
+        })
+        .collect();
+    let mut verified = crate::publish::verify_publications(git, &asked).into_iter();
+    entries
+        .iter()
+        .map(|entry| one_change(&entry.change) && verified.next().unwrap_or(false))
+        .collect()
 }
 
 /// How a commit outside bay reached trunk: `merge` for more than one parent, else `outside`.
@@ -92,7 +128,8 @@ pub fn event(commit: &str, landed_as: &str, subject: &str) -> Value {
 /// most first.
 ///
 /// The cost is bounded: one log for the adoption, one log of the window's commits, one
-/// signature check per commit that carries a `Change-Id` under a registry, and two
+/// signature check per commit that carries a `Change-Id` and names a registry version under a
+/// registry, one batch read of the signing at the parents of the others (G610, G1247), and two
 /// `rev-list` calls per merge; under lanes, one ref listing and [`crate::lane::reached`]'s
 /// bounded calls per landing.
 ///
@@ -124,9 +161,17 @@ pub fn scan(git: &Git, trunk: &str) -> Result<Value, String> {
         (!adoption.is_empty()).then_some(adoption.as_str()),
         "%ct%x1f%ce%x1f%s",
     )?;
-    if signatures {
-        read_signing(git, &line);
-    }
+    // G610, G1247: the publication check of each first-parent commit, read as one batch.
+    let on_line: Vec<&crate::trunkline::Entry> = line
+        .entries
+        .iter()
+        .filter(|entry| entry.via.is_none())
+        .collect();
+    let published: std::collections::HashSet<&str> = on_line
+        .iter()
+        .zip(publications(git, signatures, &on_line))
+        .filter_map(|(entry, published)| published.then_some(entry.commit.as_str()))
+        .collect();
     let (lanes, tips, _) = crate::lane::tips_at(git, trunk)?;
     let mut landings = Vec::new();
     let mut off_first_parent: u64 = 0;
@@ -141,16 +186,7 @@ pub fn scan(git: &Git, trunk: &str) -> Result<Value, String> {
             continue;
         };
         let (commit, parents) = (entry.commit.as_str(), entry.parents.as_str());
-        if entry.via.is_some()
-            || is_publication(
-                git,
-                signatures,
-                commit,
-                &entry.change,
-                &entry.registry_id,
-                &entry.committer,
-            )
-        {
+        if entry.via.is_some() || published.contains(commit) {
             through_bay += 1;
             continue;
         }
@@ -202,18 +238,6 @@ pub fn scan(git: &Git, trunk: &str) -> Result<Value, String> {
         scanned["lane_leaks"] = json!(lane_leaks);
     }
     Ok(scanned)
-}
-
-/// G610: the signing at the parent of each landing on `line` that names no registry version,
-/// read in one batch and kept, so each publication check of [`scan`] finds its landing's.
-fn read_signing(git: &Git, line: &crate::trunkline::Line) {
-    let unnamed: Vec<&str> = line
-        .entries
-        .iter()
-        .filter(|entry| entry.via.is_none() && matches!(entry.registry_id.as_str(), "" | "none"))
-        .map(|entry| entry.commit.as_str())
-        .collect();
-    let _ = crate::registry::landings_signed(git, &unnamed);
 }
 
 /// G315: `by_writer`, the landings around bay per committer, the most first (ties by name).

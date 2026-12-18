@@ -790,9 +790,7 @@ pub fn landing_signed(git: &Git, commit: &str) -> bool {
 }
 
 /// [`landing_signed`] of each of `commits`, in their order, the policies at their parents read
-/// in one batch and kept for the process (G610): a reader that then asks [`landing_signed`] of
-/// each, as [`crate::unattributed::scan`] does through each landing's publication check, finds
-/// it kept.
+/// in one batch (G610, G1247).
 #[must_use]
 pub fn landings_signed(git: &Git, commits: &[&str]) -> Vec<bool> {
     let parents: Vec<String> = commits.iter().map(|commit| format!("{commit}^1")).collect();

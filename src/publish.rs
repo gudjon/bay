@@ -935,7 +935,7 @@ fn scan_of(git: &Git, log: &str, signatures: bool, id: &str) -> Scan {
 /// unsigned and trailers decide, as without a registry.
 #[must_use]
 pub fn verify_publication(git: &Git, commit: &str, registry_id: &str, committer: &str) -> bool {
-    if registry_id.is_empty() || registry_id == "none" {
+    if names_no_version(registry_id) {
         return !crate::registry::landing_signed(git, commit);
     }
     // A key revoked since (owner ruling 2026-10-22) verifies under no version, also the one the
@@ -948,6 +948,35 @@ pub fn verify_publication(git: &Git, commit: &str, registry_id: &str, committer:
         };
         verifies_under(git, commit, &registry, committer)
     })
+}
+
+/// [`verify_publication`] of each of `landings`, each its commit, its registry id and its
+/// committer, in their order. G1247: the signing at the parents of those that name no registry
+/// version is read in one batch ([`crate::registry::landings_signed`]), each distinct policy text
+/// read and parsed once, so a reader of many commits costs no policy read per commit.
+#[must_use]
+pub fn verify_publications(git: &Git, landings: &[(&str, &str, &str)]) -> Vec<bool> {
+    let unnamed: Vec<&str> = landings
+        .iter()
+        .filter(|(_, registry_id, _)| names_no_version(registry_id))
+        .map(|(commit, _, _)| *commit)
+        .collect();
+    let mut signed = crate::registry::landings_signed(git, &unnamed).into_iter();
+    landings
+        .iter()
+        .map(|&(commit, registry_id, committer)| {
+            if names_no_version(registry_id) {
+                signed.next().is_some_and(|signed| !signed)
+            } else {
+                verify_publication(git, commit, registry_id, committer)
+            }
+        })
+        .collect()
+}
+
+/// Whether a landing's `Registry-Id` trailer names no registry version: it is absent or `none`.
+fn names_no_version(registry_id: &str) -> bool {
+    registry_id.is_empty() || registry_id == "none"
 }
 
 /// Whether `commit` verifies against `registry`'s executor file, under the executor that

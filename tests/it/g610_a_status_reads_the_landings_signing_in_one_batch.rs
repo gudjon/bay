@@ -4,8 +4,9 @@
 //! still counts every landing through bay. Four landings cost no more single policy reads than
 //! one, read from the trace a test build writes when `BAY_TEST_GIT_TRACE` names a file (G171).
 //!
-//! Guards to mutate: in `src/unattributed.rs` `scan`, drop the batch (`if signatures {` to
-//! `if false {`), and the single reads grow with the landings; in `src/policy.rs`
+//! Guards to mutate: in `src/unattributed.rs` `scan`, judge each landing alone
+//! (`published.contains(commit)` back to `is_publication` of the entry), and the single reads
+//! grow with the landings; in `src/policy.rs`
 //! `signing_stated_many`, keep `Signing::All` for each batched text, and the landings no longer
 //! count through bay.
 
