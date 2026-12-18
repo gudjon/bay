@@ -9,9 +9,10 @@
 //! the presence names the piece only a heartbeat later; in `wait_for_line` (`src/executor.rs`),
 //! drop the `owes_an_end` return, and the presence says the end only at the next pass; in
 //! `post_started`, give `Beat::watched` no environment, and the presence names the piece only a
-//! heartbeat later; in `post_pass`, drop the write after the wait, and a `--once` run returns
-//! with its presence naming the piece. G860's round trips guard the other way: a piece no peer
-//! plans beside makes no write.
+//! heartbeat later; in `post_pass`, drop the write after the wait, and a `--once` run whose check
+//! ends while the push that names it is held returns with its presence naming the piece (the third
+//! case: the beat thread ends with that push and says no end). G860's round trips guard the other
+//! way: a piece no peer plans beside makes no write.
 
 // Each case runs shell scripts (adapters), so these run on Unix only.
 #![cfg(unix)]
@@ -21,6 +22,7 @@ use crate::g822_a_post_check_runs_on_one_live_runner::{land, runs_of, weight};
 use crate::support;
 
 use std::fmt::Write as _;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -233,6 +235,68 @@ fn a_once_run_says_its_piece_while_it_runs_and_no_piece_when_it_returns() {
     // AND once the run is let go, the pass returns with its presence naming no piece, so no peer
     // leaves a check to a runner that is gone
     drop(release);
+    let status = child.0.wait().unwrap();
+    assert!(status.success(), "the pass failed: {}", said());
+    assert_eq!(
+        posting(&test_box, &remote, EXECUTOR),
+        Some(Vec::new()),
+        "the pass returned while its presence named a piece: {}",
+        said()
+    );
+    assert_eq!(runs_of(&runs), 1, "one tip, one run: {}", said());
+}
+
+/// Gives `remote` a `pre-receive` hook that holds the first push of the runner's presence that
+/// names `suite`: it writes `held`, waits for `go`, then five seconds more, so the run ends
+/// while that push is held.
+fn hold_the_start(remote: &Path, held: &Path, go: &Path) {
+    let script = format!(
+        "#!/bin/sh\nwhile read old new name; do\n  [ \"$name\" = refs/bay/executor/{EXECUTOR} ] || continue\n  \
+         [ -e '{held}' ] && continue\n  git cat-file blob \"$new:presence.json\" 2>/dev/null | \
+         grep -q '\"suite\"' || continue\n  : > '{held}'\n  i=0; until [ -e '{go}' ] || [ $i -ge 4800 ]; \
+         do sleep 0.05; i=$((i+1)); done\n  sleep 5\ndone\n",
+        held = held.display(),
+        go = go.display()
+    );
+    let hook = remote.join("hooks/pre-receive");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, script).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_once_run_whose_check_ends_while_its_start_is_pushed_says_its_end_before_it_returns() {
+    // GIVEN a post check that holds its run, a live peer in its environment, a landing that wakes
+    // the check, and a remote that holds the push of the runner's first presence naming the check
+    let test_box = TestBox::new();
+    let (repo, remote, runs, go) = seeded(&test_box);
+    let held = test_box.path().join("held");
+    hold_the_start(&remote, &held, &go);
+    land(&test_box, &repo, "src", "src/s0.rs");
+
+    // WHEN one pass runs the check (`--once`), and the run is let go while that push is held
+    let said_path = test_box.path().join("once.log");
+    let mut child = Reaped(
+        test_box
+            .bay_process(&repo)
+            .args(["--json", "runner", "run", "--once"])
+            .env("BAY_DISABLE_AUTOUPDATE", "1")
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&said_path).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let release = Release(go);
+    let said = || std::fs::read_to_string(&said_path).unwrap_or_default();
+    assert!(
+        within(Duration::from_secs(240), || held.exists()),
+        "the pass never pushed a presence naming suite: {}",
+        said()
+    );
+    drop(release);
+
+    // THEN the pass returns with its presence naming no piece: the beat thread ended with the held
+    // push, so the pass says the end itself after its wait
     let status = child.0.wait().unwrap();
     assert!(status.success(), "the pass failed: {}", said());
     assert_eq!(
