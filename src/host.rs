@@ -296,23 +296,7 @@ pub const HOOK_TIMEOUT_KEY: &str = "bay.hookTimeoutS";
 /// with `HOOK_TIMEOUT`; the publisher retries the same candidate (`INTERFACES` § 2).
 fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
     // G1167b: a holder's copy of a push it judged is taken as it is, by the follower of its epoch.
-    // G1245: its line in `bay/spent` is named apart, so the follower's part of a copy is read.
-    let copying = std::time::Instant::now();
-    if let Some(copied) = crate::origin::peer::take_copy(git, dir) {
-        let (code, decision, said, parts) = match copied {
-            Ok(()) => (0, "accepted", None, serde_json::Value::Null),
-            Err(why) => (
-                1,
-                "refused",
-                Some(format!("bay: {why}")),
-                serde_json::json!({ "said": said_line(&why) }),
-            ),
-        };
-        if let Some(said) = &said {
-            crate::stderr_line!("{said}");
-        }
-        let said = said.as_deref();
-        record_hook(dir, "host pre-receive copy", decision, copying, said, parts);
+    if let Some(code) = copy_taken(git, dir) {
         return code;
     }
     let bound = std::time::Duration::from_secs(
@@ -418,6 +402,28 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
         parts,
     );
     code
+}
+
+/// G1167b, G1245: the follower's judgement of a holder's copy, when the push is one. Its line in
+/// `bay/spent` is named apart, so the follower's part of a copy is read.
+fn copy_taken(git: &Git, dir: &Path) -> Option<u8> {
+    let copying = std::time::Instant::now();
+    let copied = crate::origin::peer::take_copy(git, dir)?;
+    let (code, decision, said, parts) = match copied {
+        Ok(()) => (0, "accepted", None, serde_json::Value::Null),
+        Err(why) => (
+            1,
+            "refused",
+            Some(format!("bay: {why}")),
+            serde_json::json!({ "said": said_line(&why) }),
+        ),
+    };
+    if let Some(said) = &said {
+        crate::stderr_line!("{said}");
+    }
+    let said = said.as_deref();
+    record_hook(dir, "host pre-receive copy", decision, copying, said, parts);
+    Some(code)
 }
 
 /// G1042, G1245: the line a hook's judgement of one push leaves in the host's own `bay/spent`.
