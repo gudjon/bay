@@ -25,7 +25,7 @@ use crate::g617_a_listings_sweep_serves_the_reads_in_its_window::{OPEN, store};
 
 /// A listing read at `--deadline 0` in `dir` as the actor `reader`, with a sweep window of
 /// `window` seconds and any saved answer old enough to read again; it and what it starts trace
-/// their Git calls to `trace`.
+/// the sections of each listing they build to `trace`.
 fn read_now(test_box: &TestBox, dir: &Path, window: &str, trace: &Path) -> Value {
     let (code, result) = result_json(
         test_box
@@ -34,7 +34,7 @@ fn read_now(test_box: &TestBox, dir: &Path, window: &str, trace: &Path) -> Value
             .env("BAY_ACTOR", "reader")
             .env("BAY_TEST_SWEPT_S", window)
             .env("BAY_TEST_REFRESH_AFTER_S", "0")
-            .env("BAY_TEST_GIT_TRACE", trace),
+            .env("BAY_TEST_SECTION_TRACE", trace),
     );
     assert_eq!(code, 0, "{result}");
     result
@@ -57,20 +57,16 @@ fn reads_again_ended(store: &Path) {
     support::sweeps_ended(store);
 }
 
-/// The listings built in `trace`: the scan of the trunk only a listing makes
-/// (`unattributed::scan`, the commit that added the config), as G971 counts them.
-fn listing_builds(trace: &Path) -> usize {
-    std::fs::read_to_string(trace)
-        .unwrap_or_default()
+/// The listings built in `trace`: each build reads the changes it shows, in a read or in its
+/// sweep. (The scan of the trunk G971 counts runs once in a store: the commit that added the
+/// config is an answer kept for the next process, G721.)
+fn listing_builds(trace: &Path) -> (usize, String) {
+    let text = std::fs::read_to_string(trace).unwrap_or_default();
+    let builds = text
         .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|call| {
-            let args = call["args"].as_array().cloned().unwrap_or_default();
-            ["--diff-filter=A", "-n"]
-                .iter()
-                .all(|arg| args.iter().any(|seen| seen == arg))
-        })
-        .count()
+        .filter(|line| line.starts_with("shown_changes "))
+        .count();
+    (builds, text)
 }
 
 /// The sweep the saved listing answer of `reader` at `dir` was built after.
@@ -96,15 +92,15 @@ fn saved_after_sweep(store: &Path, dir: &Path) -> Value {
 /// The listings built when the saved listing answer at `dir`, a checkout of the store whose own
 /// checkout is `store`, is read again behind a read at `--deadline 0` past the last sweep's
 /// window, and the sweep the answer saved after it was built after.
-fn read_again(test_box: &TestBox, store: &Path, dir: &Path) -> (usize, Value, Value) {
-    let first = test_box.path().join("first-trace.jsonl");
+fn read_again(test_box: &TestBox, store: &Path, dir: &Path) -> ((usize, String), Value, Value) {
+    let first = test_box.path().join("first-sections.txt");
     let _ = read_now(test_box, dir, OPEN, &first);
     reads_again_ended(store);
     let before = saved_after_sweep(store, dir);
     // A ref of the store moved after the answer was saved, so it is no longer current (G778b).
     test_box.git_ok(store, &["update-ref", "refs/bay/moved-after-save", "HEAD"]);
     std::thread::sleep(Duration::from_millis(1100));
-    let trace = test_box.path().join("again-trace.jsonl");
+    let trace = test_box.path().join("again-sections.txt");
     let served = read_now(test_box, dir, "0", &trace);
     assert_eq!(served["detail"]["from_store"], true, "{served}");
     reads_again_ended(store);
@@ -122,7 +118,11 @@ fn a_read_again_builds_the_listing_once() {
     // WHEN a read at `--deadline 0` is served it and has it read again, past the sweep's window
     let (builds, before, after) = read_again(&test_box, &reader, &reader);
     // THEN the listing was built once, in the read again or in its sweep
-    assert_eq!(builds, 1, "the listing was built {builds} times");
+    let (builds, sections) = builds;
+    assert_eq!(
+        builds, 1,
+        "the listing was built {builds} times: {sections}"
+    );
     // AND the answer saved is the store after the read again's sweep
     assert!(
         after.is_string() && after != before,
@@ -148,7 +148,11 @@ fn a_read_again_in_a_linked_worktree_builds_the_listing_once() {
     // WHEN a read at `--deadline 0` in it is served it and has it read again, past the window
     let (builds, before, after) = read_again(&test_box, &reader, &linked);
     // THEN the listing was built once
-    assert_eq!(builds, 1, "the listing was built {builds} times");
+    let (builds, sections) = builds;
+    assert_eq!(
+        builds, 1,
+        "the listing was built {builds} times: {sections}"
+    );
     // AND the answer saved is the store after the read again's sweep
     assert!(
         after.is_string() && after != before,
