@@ -237,7 +237,7 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
         // runs in the next pass, at once: a pass that took the head before it read the chains
         // visits no change that landed meanwhile, which used to take it again.
         if !ends_yielded(&ran) {
-            wait_for_line(&repo, interval, &mut woke);
+            wait_for_line(&repo, interval, &mut woke, &|| beat.owes_an_end());
         }
     }
 }
@@ -314,10 +314,19 @@ const LINE_PROBE: Duration = Duration::from_secs(2);
 /// of it only on its next pass): the wait between passes is `interval`, or less once the line's
 /// head on the remote is one this store has not read: the next pass starts at once and visits
 /// it. `woke` is the head a wait already ended for, so a head the next pass could not read ends
-/// no second wait.
-fn wait_for_line(repo: &Repo, interval: Duration, woke: &mut Option<(u64, String)>) {
+/// no second wait. G1241: it ends too once a post piece ended (`owes_an_end`,
+/// [`crate::presence::Beat::owes_an_end`]), so the next pass's beat says so at once.
+fn wait_for_line(
+    repo: &Repo,
+    interval: Duration,
+    woke: &mut Option<(u64, String)>,
+    owes_an_end: &dyn Fn() -> bool,
+) {
     let began = Instant::now();
     loop {
+        if owes_an_end() {
+            return;
+        }
         if let Some(head) = crate::queue::moved_head(repo)
             && woke.as_ref() != Some(&head)
         {
@@ -1515,6 +1524,9 @@ fn post_started(
             rows.extend(post.start(repo, piece));
         }
     }
+    // G1241: a peer that plans next reads the pieces that started here now, not a heartbeat
+    // later; the write goes beside the pass.
+    beat.publish_beside(repo, None, depth);
     rows
 }
 

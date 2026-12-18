@@ -1,0 +1,173 @@
+//! G1241 (a fleet measurement, 2026-12-18: in 7 days, 374 post checks ran on one tip on two
+//! runners, 228 of them at once, 156 of those starting within 15 s of each other): a runner's
+//! presence said a post piece that started or ended only at its next beat, up to a heartbeat and
+//! a pass later, so a peer that planned meanwhile took the same check. A runner now says a piece
+//! in the pass that starts it, and one that ends in the wait between passes.
+//!
+//! Guards to mutate: in `Beat::due` (`src/presence.rs`), drop the posting comparison, and the
+//! presence names the piece only a heartbeat later; in `wait_for_line` (`src/executor.rs`), drop
+//! the `owes_an_end` return, and the presence says the end only at the next pass.
+
+// Each case runs shell scripts (adapters), so these run on Unix only.
+#![cfg(unix)]
+
+use crate::g822_a_post_check_runs_on_one_live_runner::{land, runs_of};
+use crate::support;
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use support::{EXECUTOR, TestBox, check_files, passing_result};
+
+/// A runner that beats every four minutes, with two minutes between its passes: either says a
+/// piece minutes late.
+const CONFIG: &str =
+    "[runner]\npost = true\nbisect_post = false\nlease_s = 450\nheartbeat_s = 240\n";
+
+/// The runner's wait between passes, in seconds.
+const INTERVAL_S: &str = "120";
+
+/// How soon the remote holds what the runner says: well inside its wait between passes.
+const SAID_WITHIN: Duration = Duration::from_secs(25);
+
+/// A child killed when the test ends, so a failed assertion never leaves it running.
+struct Reaped(std::process::Child);
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Lets the held run go when it is dropped, so a failed assertion never leaves it waiting.
+struct Release(PathBuf);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        let _ = std::fs::write(&self.0, "");
+    }
+}
+
+/// Whether `done` holds within `limit`.
+fn within(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    while !done() {
+        if start.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    true
+}
+
+/// The post pieces that the presence the remote holds for runner `name` says, or `None` before
+/// the remote holds one.
+fn posting(test_box: &TestBox, remote: &Path, name: &str) -> Option<Vec<Value>> {
+    let reference = format!("refs/bay/executor/{name}");
+    let commit = test_box.git_bare(
+        remote,
+        &["for-each-ref", "--format=%(objectname)", &reference],
+    );
+    if commit.is_empty() {
+        return None;
+    }
+    let text = test_box.git_bare(
+        remote,
+        &["cat-file", "blob", &format!("{commit}:presence.json")],
+    );
+    let presence: Value = serde_json::from_str(&text).ok()?;
+    Some(presence["posting"].as_array().cloned().unwrap_or_default())
+}
+
+/// Whether `pieces` names the post check `suite`.
+fn names_suite(pieces: &[Value]) -> bool {
+    pieces.iter().any(|piece| {
+        piece["checks"]
+            .as_array()
+            .is_some_and(|checks| checks.iter().any(|id| id == "suite"))
+    })
+}
+
+#[test]
+fn a_post_piece_that_starts_or_ends_is_said_at_once() {
+    // GIVEN a runner that beats every four minutes and waits two between passes, and a post
+    // check that wakes on `src/` and holds its run until it is let go
+    let test_box = TestBox::new();
+    let repo = test_box.repo_any("repo");
+    let remote = test_box.path().join("repo-remote.git");
+    let runs = test_box.path().join("runs");
+    let go = test_box.path().join("go");
+    let log = test_box.relay(&format!(
+        "echo suite >> '{runs}'; i=0; until [ -e '{go}' ] || [ ! -e '{runs}' ] || \
+         [ $i -ge 6000 ]; do sleep 0.05; i=$((i+1)); done",
+        runs = runs.display(),
+        go = go.display()
+    ));
+    // A relay call ends in its here-document, so the `fi` starts a line of its own.
+    let mut files = check_files(
+        &format!("if [ \"$1\" = suite ]; then\n{log}fi"),
+        &passing_result(1),
+        1,
+        60,
+    );
+    for (path, text) in &mut files {
+        if path == ".bay/policy.toml" {
+            let _ = write!(
+                text,
+                "\n[[check]]\nid = \"suite\"\nenvironment = \"local\"\nstage = \"post\"\ncommand = \"scripts/bay-check suite\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\ntimeout_s = 300\nwhen_paths = [\"src/**\"]\n"
+            );
+        }
+    }
+    files.push((".bay/config.toml".to_owned(), CONFIG.to_owned()));
+    test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
+    test_box.git_ok(&repo, &["config", "bay.runnerName", EXECUTOR]);
+
+    // WHEN the runner's loop runs the check on a landing that wakes it
+    let said_path = test_box.path().join("runner.log");
+    let _child = Reaped(
+        test_box
+            .bay_process(&repo)
+            .args(["--json", "runner", "run", "--interval-s", INTERVAL_S])
+            .env("BAY_DISABLE_AUTOUPDATE", "1")
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&said_path).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let release = Release(go);
+    let said = || std::fs::read_to_string(&said_path).unwrap_or_default();
+    land(&test_box, &repo, "src", "src/s0.rs");
+    assert!(
+        within(Duration::from_secs(240), || runs_of(&runs) >= 1),
+        "the runner never ran suite: {}",
+        said()
+    );
+
+    // THEN its presence on the remote names the piece within moments, not at its next beat
+    let began = Instant::now();
+    assert!(
+        within(SAID_WITHIN, || posting(&test_box, &remote, EXECUTOR)
+            .is_some_and(|pieces| names_suite(&pieces))),
+        "{} s after suite began, the presence did not name it: {:?}\n{}",
+        began.elapsed().as_secs(),
+        posting(&test_box, &remote, EXECUTOR),
+        said()
+    );
+
+    // AND once the run ends, its presence names no piece within moments, not at its next pass
+    drop(release);
+    let ended = Instant::now();
+    assert!(
+        within(SAID_WITHIN, || posting(&test_box, &remote, EXECUTOR)
+            .is_some_and(|pieces| pieces.is_empty())),
+        "{} s after suite ended, the presence still named a piece: {:?}\n{}",
+        ended.elapsed().as_secs(),
+        posting(&test_box, &remote, EXECUTOR),
+        said()
+    );
+    assert_eq!(runs_of(&runs), 1, "one tip, one run: {}", said());
+}

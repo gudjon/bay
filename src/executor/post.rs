@@ -57,11 +57,13 @@ impl Post {
         Arc::clone(&self.posting)
     }
 
-    /// G981: tells [`Self::posting`] the pieces `running` holds now.
+    /// G981: tells [`Self::posting`] the pieces `running` holds now. G1241: a piece whose thread
+    /// ended took itself out (`left`), and stays out.
     fn tell(&self) {
         let now: Vec<Value> = self
             .running
             .iter()
+            .filter(|running| !running.thread.is_finished())
             .map(|running| {
                 json!({
                     "environment": running.environment,
@@ -124,12 +126,16 @@ impl Post {
     }
 
     /// Starts `piece` on its own thread, which writes its own journal line when it ends (E21).
-    /// A thread that cannot start is its row, by kind.
+    /// A thread that cannot start is its row, by kind. G1241: the thread takes its piece out of
+    /// [`Self::posting`] as it ends (`left`), so the runner's next beat says it ended.
     pub fn start(&mut self, repo: &Arc<Repo>, piece: Piece) -> Option<(&'static str, Value)> {
         let environment = piece.environment.clone();
         let kind = piece.kind;
         let checks = piece.checks();
+        let since = crate::clock::now_rfc3339();
         let repo = Arc::clone(repo);
+        let posting = Arc::clone(&self.posting);
+        let mine = (environment.clone(), since.clone());
         let spawned = std::thread::Builder::new()
             .name(format!("bay post {environment}"))
             .spawn(move || {
@@ -141,6 +147,7 @@ impl Post {
                     began.elapsed().as_secs()
                 );
                 red_work_at_naming(&repo, kind, &mut done);
+                left(&posting, &mine);
                 done
             });
         match spawned {
@@ -149,7 +156,7 @@ impl Post {
                     environment,
                     kind,
                     checks,
-                    since: crate::clock::now_rfc3339(),
+                    since,
                     thread,
                 });
                 self.tell();
@@ -189,6 +196,16 @@ impl Drop for Post {
     /// A runner that stops waits for its pieces, so none ends inside a write.
     fn drop(&mut self) {
         let _ = self.finish();
+    }
+}
+
+/// G1241: takes the piece of `environment` that began at `since` out of `posting`, as its
+/// thread ends. One environment runs one piece at a time, so the two name it.
+fn left(posting: &crate::presence::Posting, (environment, since): &(String, String)) {
+    if let Ok(mut pieces) = posting.lock() {
+        pieces.retain(|piece| {
+            piece["environment"] != environment.as_str() || piece["since"] != since.as_str()
+        });
     }
 }
 
@@ -271,6 +288,31 @@ pub fn rows(parts: Vec<(&'static str, Value)>) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// G1241: a piece that ends takes only itself out of what the presence says.
+    #[test]
+    fn an_ended_piece_takes_only_itself_out_of_the_posting() {
+        // GIVEN the pieces of two environments, and an older piece of the first
+        let posting = crate::presence::Posting::default();
+        posting.lock().unwrap().extend([
+            json!({"environment": "a", "since": "2026-12-18T22:00:00Z"}),
+            json!({"environment": "b", "since": "2026-12-18T22:00:00Z"}),
+            json!({"environment": "a", "since": "2026-12-18T21:00:00Z"}),
+        ]);
+        // WHEN the first piece ends
+        left(
+            &posting,
+            &("a".to_owned(), "2026-12-18T22:00:00Z".to_owned()),
+        );
+        // THEN only it leaves
+        assert_eq!(
+            *posting.lock().unwrap(),
+            vec![
+                json!({"environment": "b", "since": "2026-12-18T22:00:00Z"}),
+                json!({"environment": "a", "since": "2026-12-18T21:00:00Z"}),
+            ]
+        );
+    }
 
     #[test]
     fn the_rows_of_one_kind_are_one_row_and_an_error_stands_alone() {

@@ -101,6 +101,8 @@ pub struct Beat {
     last: Option<Instant>,
     /// G981: the runner's post pieces, which each write says.
     posting: Option<Posting>,
+    /// G1241: the post pieces the last write said.
+    said: Vec<Value>,
     /// The last write's outcome, for `--once`'s detail.
     pub outcome: Option<Value>,
     /// BACKLOG 277: the write [`Self::publish_beside`] started, until its outcome is taken.
@@ -117,15 +119,23 @@ impl Beat {
             interval_s: interval.as_secs(),
             last: None,
             posting: None,
+            said: Vec::new(),
             outcome: None,
             beside: None,
         }
     }
 
-    /// G981: each write of the presence says the post pieces `posting` holds, so the other
-    /// runners read a piece that starts or ends at this runner's next beat, within a heartbeat.
-    /// G860: a piece makes no write of its own, so a presence push comes once a heartbeat, never
-    /// once a landing (a write as a piece started and one as it ended made a landing 6 pushes).
+    /// G981: each write of the presence says the post pieces `posting` holds, so the post
+    /// election (`crate::bisect`) passes a check to a runner free in its environment.
+    ///
+    /// G1241 (a fleet measurement, 2026-12-18: in 7 days, 374 post checks ran on one tip on two
+    /// runners, 228 of them at once, 156 of those starting within 15 s of each other): a peer read
+    /// a piece only at this runner's next beat, up to a heartbeat and a pass after it started or
+    /// ended. A runner whose long piece had just ended still read busy, so its peer took the
+    /// check, and the freed runner, which had not read that yet, took it too. A piece that starts
+    /// or ends now makes a write due: the pass that starts it writes beside it, and one that ends
+    /// ends the wait between passes ([`Self::owes_an_end`]). G860 still holds: no write on a
+    /// piece's own path, and one write at a time, beside the pass (BACKLOG 277).
     #[must_use]
     pub fn posting(mut self, posting: Posting) -> Self {
         self.posting = Some(posting);
@@ -140,10 +150,31 @@ impl Beat {
             .unwrap_or_default()
     }
 
-    /// Whether the last write is less than one heartbeat old. A post piece that starts or ends
-    /// makes no write due (G860).
+    /// Whether the last write is less than one heartbeat old.
     fn fresh(&self, heartbeat: Duration) -> bool {
         self.last.is_some_and(|last| last.elapsed() < heartbeat)
+    }
+
+    /// Whether a write is due: the last is a heartbeat old, or G1241, the post pieces differ
+    /// from what it said.
+    fn due(&self, heartbeat: Duration) -> bool {
+        !self.fresh(heartbeat) || (self.posting.is_some() && self.pieces() != self.said)
+    }
+
+    /// G1241: whether a post piece the last write said has ended since, and no write runs beside
+    /// the runner now: the wait between passes ends for it, so the next pass's beat says so. A
+    /// piece that starts is said by the pass that starts it.
+    #[must_use]
+    pub fn owes_an_end(&self) -> bool {
+        if self
+            .beside
+            .as_ref()
+            .is_some_and(|write| !write.is_finished())
+        {
+            return false;
+        }
+        let now = self.pieces();
+        self.said.iter().any(|piece| !now.contains(piece))
     }
 
     /// Beats every heartbeat on a thread of its own while `work` runs, so a runner in one long
@@ -202,6 +233,7 @@ impl Beat {
                 Some(Instant::now())
             },
             posting: self.posting.clone(),
+            said: self.said.clone(),
             outcome: None,
             beside: None,
         };
@@ -236,6 +268,7 @@ impl Beat {
         // beat waits its heartbeat from it rather than pushing again at once.
         if ticker.outcome.is_some() {
             self.last = ticker.last;
+            self.said = ticker.said;
             self.outcome = ticker.outcome;
         }
         out
@@ -253,14 +286,16 @@ impl Beat {
     }
 
     /// Writes this executor's presence and pushes it, unless the last write is less than one
-    /// heartbeat old. Best effort: the outcome goes to [`Self::outcome`] and the outcome file.
+    /// heartbeat old and said the post pieces as they are now (G1241). Best effort: the outcome
+    /// goes to [`Self::outcome`] and the outcome file.
     pub fn publish(&mut self, repo: &Repo, holding: Option<&str>, queue_depth: usize) {
-        if self.fresh(repo.config.heartbeat()) {
+        if !self.due(repo.config.heartbeat()) {
             return;
         }
         self.last = Some(Instant::now());
         let keys = Keys::load(&repo.git);
         let record = self.record(repo, &keys, holding, queue_depth);
+        self.said = said(&record);
         self.outcome = Some(written(repo, &keys, &record));
     }
 
@@ -278,12 +313,13 @@ impl Beat {
         if self.beside.as_ref().is_some_and(JoinHandle::is_finished) {
             self.settle();
         }
-        if self.beside.is_some() || self.fresh(shared.config.heartbeat()) {
+        if self.beside.is_some() || !self.due(shared.config.heartbeat()) {
             return;
         }
         self.last = Some(Instant::now());
         let keys = Keys::load(&shared.git);
         let record = self.record(shared, &keys, holding, queue_depth);
+        self.said = said(&record);
         let repo = Arc::clone(shared);
         self.beside = Some(std::thread::spawn(move || written(&repo, &keys, &record)));
     }
@@ -701,6 +737,11 @@ fn member_until(record: &Value, window: Duration) -> Option<u64> {
 fn live_until(record: &Value) -> Option<u64> {
     let at = record["at"].as_str().and_then(crate::clock::unix_of)?;
     Some(at.saturating_add(live_window_s(record)))
+}
+
+/// G1241: the post pieces presence `record` says.
+fn said(record: &Value) -> Vec<Value> {
+    record["posting"].as_array().cloned().unwrap_or_default()
 }
 
 /// How long after its `at` `record` stays live under [`serving_until`]'s strict rule: three of
@@ -1196,10 +1237,46 @@ fn reads_depth(fresh: bool, since_began: Duration, heartbeat: Duration) -> bool 
 
 #[cfg(test)]
 mod tests {
-    use super::{age, ended_before, member_until, reads_depth};
+    use super::{Beat, Posting, age, ended_before, member_until, reads_depth};
     use serde_json::json;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
+
+    /// G1241: within a heartbeat of the last write, a post piece that started or ended since it
+    /// makes a write due, and only one that ended ends the wait between passes, unless a write
+    /// still runs beside the runner.
+    #[test]
+    fn a_post_piece_that_starts_or_ends_makes_a_write_due_within_a_heartbeat() {
+        // GIVEN a beat whose last write, just now, said no piece
+        let heartbeat = Duration::from_secs(60);
+        let posting = Posting::default();
+        let mut beat = Beat::new(None, Duration::from_secs(10)).posting(posting.clone());
+        beat.last = Some(Instant::now());
+        assert!(!beat.due(heartbeat), "nothing moved, so nothing is due");
+        // WHEN a piece starts
+        let piece = json!({"environment": "local", "kind": "post", "checks": ["suite"]});
+        posting.lock().unwrap().push(piece.clone());
+        // THEN a write is due, and the wait between passes goes on: the pass that started it says it
+        assert!(beat.due(heartbeat), "a started piece is due");
+        assert!(!beat.owes_an_end(), "a start ends no wait");
+        // AND once a write said it, nothing is due
+        beat.said = vec![piece];
+        assert!(!beat.due(heartbeat), "a said piece is not due again");
+        // WHEN the piece ends while a write runs beside the runner
+        posting.lock().unwrap().clear();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        beat.beside = Some(std::thread::spawn(move || {
+            let _ = wait.recv();
+            json!({})
+        }));
+        // THEN a write is due, but the wait goes on until that write ends
+        assert!(beat.due(heartbeat), "an ended piece is due");
+        assert!(!beat.owes_an_end(), "a write runs beside the runner");
+        drop(go);
+        let _ = beat.beside.take().unwrap().join();
+        // AND with no write beside the runner, the ended piece ends the wait
+        assert!(beat.owes_an_end(), "an ended piece ends the wait");
+    }
 
     /// G1236: a beat due early in the work, because the beat before the take was nearly a
     /// heartbeat old, names the depth read at take; once the work is a heartbeat old a due beat
