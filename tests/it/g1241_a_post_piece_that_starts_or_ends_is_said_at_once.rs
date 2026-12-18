@@ -3,14 +3,15 @@
 //! presence said a post piece that started or ended only at its next beat, up to a heartbeat and
 //! a pass later, so a peer that planned meanwhile took the same check. A runner now says a piece
 //! that starts where a peer plans post work too in the pass that starts it, and one it said that
-//! ends in the wait between passes.
+//! ends in the wait between passes; a `--once` run says it before it returns.
 //!
 //! Guards to mutate: in `Beat::due` (`src/presence.rs`), drop the test of a started piece, and
 //! the presence names the piece only a heartbeat later; in `wait_for_line` (`src/executor.rs`),
 //! drop the `owes_an_end` return, and the presence says the end only at the next pass; in
 //! `post_started`, give `Beat::watched` no environment, and the presence names the piece only a
-//! heartbeat later. G860's round trips guard the other way: a piece no peer plans beside makes no
-//! write.
+//! heartbeat later; in `post_pass`, drop the write after the wait, and a `--once` run returns
+//! with its presence naming the piece. G860's round trips guard the other way: a piece no peer
+//! plans beside makes no write.
 
 // Each case runs shell scripts (adapters), so these run on Unix only.
 #![cfg(unix)]
@@ -101,12 +102,11 @@ fn names_suite(pieces: &[Value]) -> bool {
     })
 }
 
-#[test]
-fn a_post_piece_that_starts_or_ends_is_said_at_once() {
-    // GIVEN a runner that beats every four minutes and waits two between passes, a post check
-    // that wakes on `src/` and holds its run until it is let go, and a live peer that plans post
-    // work in the check's environment too
-    let test_box = TestBox::new();
+/// A runner clone that beats every four minutes, a post check `suite` that wakes on `src/` and
+/// holds each run until the `go` file exists, and a live peer that plans post work in the
+/// check's environment too. Returns the clone, its remote, the file each run of `suite` writes a
+/// line to, and the `go` file.
+fn seeded(test_box: &TestBox) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let repo = test_box.repo_any("repo");
     let remote = test_box.path().join("repo-remote.git");
     let runs = test_box.path().join("runs");
@@ -136,7 +136,16 @@ fn a_post_piece_that_starts_or_ends_is_said_at_once() {
     test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
     test_box.git_ok(&repo, &["config", "bay.runnerName", EXECUTOR]);
     assert!(weight(PEER) < weight(EXECUTOR), "the peer would own suite");
-    presence_of(&test_box, &remote, &repo, PEER, "peer-checks");
+    presence_of(test_box, &remote, &repo, PEER, "peer-checks");
+    (repo, remote, runs, go)
+}
+
+#[test]
+fn a_post_piece_that_starts_or_ends_is_said_at_once() {
+    // GIVEN a runner that waits two minutes between passes, a post check that holds its run, and
+    // a live peer in its environment
+    let test_box = TestBox::new();
+    let (repo, remote, runs, go) = seeded(&test_box);
 
     // WHEN the runner's loop runs the check on a landing that wakes it
     let said_path = test_box.path().join("runner.log");
@@ -179,6 +188,57 @@ fn a_post_piece_that_starts_or_ends_is_said_at_once() {
         "{} s after suite ended, the presence still named a piece: {:?}\n{}",
         ended.elapsed().as_secs(),
         posting(&test_box, &remote, EXECUTOR),
+        said()
+    );
+    assert_eq!(runs_of(&runs), 1, "one tip, one run: {}", said());
+}
+
+#[test]
+fn a_once_run_says_its_piece_while_it_runs_and_no_piece_when_it_returns() {
+    // GIVEN a post check that holds its run, a live peer in its environment, and a landing that
+    // wakes the check
+    let test_box = TestBox::new();
+    let (repo, remote, runs, go) = seeded(&test_box);
+    land(&test_box, &repo, "src", "src/s0.rs");
+
+    // WHEN one pass runs the check and waits for it (`--once`)
+    let said_path = test_box.path().join("once.log");
+    let mut child = Reaped(
+        test_box
+            .bay_process(&repo)
+            .args(["--json", "runner", "run", "--once"])
+            .env("BAY_DISABLE_AUTOUPDATE", "1")
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&said_path).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let release = Release(go);
+    let said = || std::fs::read_to_string(&said_path).unwrap_or_default();
+    assert!(
+        within(Duration::from_secs(240), || runs_of(&runs) >= 1),
+        "the pass never ran suite: {}",
+        said()
+    );
+
+    // THEN its presence on the remote names the piece while it runs
+    assert!(
+        within(SAID_WITHIN, || posting(&test_box, &remote, EXECUTOR)
+            .is_some_and(|pieces| names_suite(&pieces))),
+        "the presence did not name suite while it ran: {:?}\n{}",
+        posting(&test_box, &remote, EXECUTOR),
+        said()
+    );
+
+    // AND once the run is let go, the pass returns with its presence naming no piece, so no peer
+    // leaves a check to a runner that is gone
+    drop(release);
+    let status = child.0.wait().unwrap();
+    assert!(status.success(), "the pass failed: {}", said());
+    assert_eq!(
+        posting(&test_box, &remote, EXECUTOR),
+        Some(Vec::new()),
+        "the pass returned while its presence named a piece: {}",
         said()
     );
     assert_eq!(runs_of(&runs), 1, "one tip, one run: {}", said());
