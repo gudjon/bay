@@ -15,11 +15,16 @@
 //! holder alone); `accept`'s epoch number (drop it, and a follower takes a copy of an epoch it does
 //! not follow); `alone` (move no epoch, and a takeover loses the landings its peer lacks). In
 //! `src/origin/peer.rs`: `run_takeover`'s `held.alone` (drop it, the same).
+//!
+//! G1245 (2026-12-18): a copy left no line in the follower's `bay/spent`, so the time a peer took
+//! over its part of each copy could not be read. The guard to mutate, in `src/host.rs`: the
+//! `record_hook` of `host pre-receive copy` (drop it, and no copy leaves a line).
 
 #![cfg(unix)]
 
 use std::path::Path;
 
+use crate::g738_a_command_records_where_its_time_went::lines;
 use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::{serve_once, value};
 use crate::g1166_a_peer_origin_takes_main_over_while_its_holder_is_down::{
     MAIN, ORIGIN, PEER, down, land, pair, takeover, up,
@@ -131,6 +136,7 @@ fn a_follower_takes_a_copy_of_the_epoch_it_follows_and_of_no_other() {
     let test_box = TestBox::new();
     let (_, origin, peer, repo) = pair(&test_box, true);
     let first = value(&test_box, &origin, MAIN).unwrap();
+    let before = lines(&peer).len();
 
     // A copy of an epoch the peer does not follow is refused; one of epoch 1 is taken as it is.
     let (went, said) = copy(&test_box, &repo, &peer, (&first, "refs/heads/g1167-7"), 7);
@@ -143,6 +149,25 @@ fn a_follower_takes_a_copy_of_the_epoch_it_follows_and_of_no_other() {
         value(&test_box, &peer, "refs/heads/g1167-1"),
         Some(first.clone())
     );
+    // Each copy leaves its own line in the follower's `bay/spent`, as the hook decided it.
+    let recorded = lines(&peer);
+    let copies: Vec<&serde_json::Value> = recorded
+        .iter()
+        .skip(before)
+        .filter(|line| line["command"] == "host pre-receive copy")
+        .collect();
+    let [refused, taken] = copies.as_slice() else {
+        panic!("{recorded:#?}");
+    };
+    assert_eq!(refused["decision"], "refused", "{refused}");
+    assert!(
+        refused["parts"]["said"]
+            .as_str()
+            .is_some_and(|said| said.contains("takes no copy of epoch 7")),
+        "{refused}"
+    );
+    assert_eq!(taken["decision"], "accepted", "{taken}");
+    assert_eq!(taken["shown"]["as"], "hook", "{taken}");
 
     // Once the peer holds epoch 2, a copy of epoch 1 is the old holder's: it is refused.
     down(&test_box, ORIGIN);

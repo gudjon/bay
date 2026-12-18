@@ -296,14 +296,24 @@ pub const HOOK_TIMEOUT_KEY: &str = "bay.hookTimeoutS";
 /// with `HOOK_TIMEOUT`; the publisher retries the same candidate (`INTERFACES` § 2).
 fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
     // G1167b: a holder's copy of a push it judged is taken as it is, by the follower of its epoch.
+    // G1245: its line in `bay/spent` is named apart, so the follower's part of a copy is read.
+    let copying = std::time::Instant::now();
     if let Some(copied) = crate::origin::peer::take_copy(git, dir) {
-        return match copied {
-            Ok(()) => 0,
-            Err(why) => {
-                crate::stderr_line!("bay: {why}");
-                1
-            }
+        let (code, decision, said, parts) = match copied {
+            Ok(()) => (0, "accepted", None, serde_json::Value::Null),
+            Err(why) => (
+                1,
+                "refused",
+                Some(format!("bay: {why}")),
+                serde_json::json!({ "said": said_line(&why) }),
+            ),
         };
+        if let Some(said) = &said {
+            crate::stderr_line!("{said}");
+        }
+        let said = said.as_deref();
+        record_hook(dir, "host pre-receive copy", decision, copying, said, parts);
+        return code;
     }
     let bound = std::time::Duration::from_secs(
         git.config_get(HOOK_TIMEOUT_KEY)
@@ -399,15 +409,34 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
     if let (0, Some(admitted)) = (code, admitted) {
         admitted.keep();
     }
+    record_hook(
+        dir,
+        "host pre-receive",
+        decision,
+        started,
+        said.as_deref(),
+        parts,
+    );
+    code
+}
+
+/// G1042, G1245: the line a hook's judgement of one push leaves in the host's own `bay/spent`.
+fn record_hook(
+    dir: &Path,
+    command: &str,
+    decision: &str,
+    started: std::time::Instant,
+    said: Option<&str>,
+    parts: serde_json::Value,
+) {
     let output = crate::spent::Output {
         how: "hook",
         stdout: 0,
-        stderr: said.as_ref().map_or(0, |said| said.len() + 1),
+        stderr: said.map_or(0, |said| said.len() + 1),
         stderr_terminal: false,
         stale_s: None,
     };
-    crate::spent::record_parts(dir, "host pre-receive", decision, started, &output, parts);
-    code
+    crate::spent::record_parts(dir, command, decision, started, &output, parts);
 }
 
 /// G1055: how many characters of a refusal's first line the line of a refused push keeps.

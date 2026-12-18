@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.146
+
+- A follower's hook records each peer copy it takes or refuses in its own `bay/spent` (G1245).
+
 ## 0.7.145
 
 - A landing over ssh sends the origin only the objects it lacks, not a moved ref's whole history (G1244).
