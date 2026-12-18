@@ -77,7 +77,13 @@ fn chain(test_box: &TestBox, remote: &Path, id: &str) -> Vec<String> {
 
 /// Pushes to `remote` a live presence of runner `name`, on machine `elsewhere`, writing as
 /// `producer`, as a runner that started at the same time as the one under test would have.
-fn presence_of(test_box: &TestBox, remote: &Path, clone: &Path, name: &str, producer: &str) {
+pub(crate) fn presence_of(
+    test_box: &TestBox,
+    remote: &Path,
+    clone: &Path,
+    name: &str,
+    producer: &str,
+) {
     let at = String::from_utf8(
         std::process::Command::new("date")
             .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])

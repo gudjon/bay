@@ -31,6 +31,7 @@
 //! that are that old, by compare-and-swap on the value it read ([`drop_gone`]). A runner that
 //! comes back writes its presence again at its next pass.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -103,6 +104,9 @@ pub struct Beat {
     posting: Option<Posting>,
     /// G1241: the post pieces the last write said.
     said: Vec<Value>,
+    /// G1241: the environments where another runner plans post work too, as the pass that
+    /// started the runner's pieces read them ([`Self::watched`]).
+    watched: BTreeSet<String>,
     /// The last write's outcome, for `--once`'s detail.
     pub outcome: Option<Value>,
     /// BACKLOG 277: the write [`Self::publish_beside`] started, until its outcome is taken.
@@ -120,6 +124,7 @@ impl Beat {
             last: None,
             posting: None,
             said: Vec::new(),
+            watched: BTreeSet::new(),
             outcome: None,
             beside: None,
         }
@@ -135,7 +140,9 @@ impl Beat {
     /// check, and the freed runner, which had not read that yet, took it too. A piece that starts
     /// or ends now makes a write due: the pass that starts it writes beside it, and one that ends
     /// ends the wait between passes ([`Self::owes_an_end`]). G860 still holds: no write on a
-    /// piece's own path, and one write at a time, beside the pass (BACKLOG 277).
+    /// piece's own path, and one write at a time, beside the pass (BACKLOG 277); and a piece that
+    /// starts where no other runner plans post work ([`Self::watched`]) makes no write due, so a
+    /// runner alone in its environments pushes its presence once a heartbeat, as before.
     #[must_use]
     pub fn posting(mut self, posting: Posting) -> Self {
         self.posting = Some(posting);
@@ -155,10 +162,26 @@ impl Beat {
         self.last.is_some_and(|last| last.elapsed() < heartbeat)
     }
 
-    /// Whether a write is due: the last is a heartbeat old, or G1241, the post pieces differ
-    /// from what it said.
+    /// G1241: `environments` are where another runner plans post work too ([`served_by_others`]),
+    /// read by the pass that starts the runner's pieces.
+    pub fn watched(&mut self, environments: BTreeSet<String>) {
+        self.watched = environments;
+    }
+
+    /// Whether a write is due: the last is a heartbeat old, or G1241, a post piece it said has
+    /// ended, or one has started where another runner plans post work too.
     fn due(&self, heartbeat: Duration) -> bool {
-        !self.fresh(heartbeat) || (self.posting.is_some() && self.pieces() != self.said)
+        if !self.fresh(heartbeat) {
+            return true;
+        }
+        let now = self.pieces();
+        ended(&self.said, &now)
+            || now.iter().any(|piece| {
+                !self.said.contains(piece)
+                    && piece["environment"]
+                        .as_str()
+                        .is_some_and(|environment| self.watched.contains(environment))
+            })
     }
 
     /// G1241: whether a post piece the last write said has ended since, and no write runs beside
@@ -173,8 +196,7 @@ impl Beat {
         {
             return false;
         }
-        let now = self.pieces();
-        self.said.iter().any(|piece| !now.contains(piece))
+        ended(&self.said, &self.pieces())
     }
 
     /// Beats every heartbeat on a thread of its own while `work` runs, so a runner in one long
@@ -234,6 +256,7 @@ impl Beat {
             },
             posting: self.posting.clone(),
             said: self.said.clone(),
+            watched: self.watched.clone(),
             outcome: None,
             beside: None,
         };
@@ -744,6 +767,31 @@ fn said(record: &Value) -> Vec<Value> {
     record["posting"].as_array().cloned().unwrap_or_default()
 }
 
+/// G1241: whether a post piece of `said` is not among `now`.
+fn ended(said: &[Value], now: &[Value]) -> bool {
+    said.iter().any(|piece| !now.contains(piece))
+}
+
+/// G1241: of `environments`, those another member ([`members`], by `window`) serves: a runner
+/// there plans post work too, so a piece that starts there is said at once ([`Beat::watched`]).
+#[must_use]
+pub fn served_by_others(
+    git: &Git,
+    window: Duration,
+    me: &str,
+    environments: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let others: Vec<Value> = members(git, window)
+        .into_iter()
+        .filter(|record| record["executor"].as_str() != Some(me))
+        .collect();
+    environments
+        .iter()
+        .filter(|environment| others.iter().any(|record| serves(record, environment)))
+        .cloned()
+        .collect()
+}
+
 /// How long after its `at` `record` stays live under [`serving_until`]'s strict rule: three of
 /// its cadences and half a minute. G1122: the post election reads a post piece younger than
 /// this as one that may have ended already (`crate::bisect`).
@@ -1242,25 +1290,36 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    /// G1241: within a heartbeat of the last write, a post piece that started or ended since it
-    /// makes a write due, and only one that ended ends the wait between passes, unless a write
-    /// still runs beside the runner.
+    /// G1241: within a heartbeat of the last write, a post piece that started where another
+    /// runner plans post work too, or one the write said that ended since, makes a write due, and
+    /// only one that ended ends the wait between passes, unless a write still runs beside the
+    /// runner. G860: one that started where no other runner plans makes none.
     #[test]
     fn a_post_piece_that_starts_or_ends_makes_a_write_due_within_a_heartbeat() {
-        // GIVEN a beat whose last write, just now, said no piece
+        // GIVEN a beat whose last write, just now, said no piece, on a runner that another runner
+        // shares environment "local" with
         let heartbeat = Duration::from_secs(60);
         let posting = Posting::default();
         let mut beat = Beat::new(None, Duration::from_secs(10)).posting(posting.clone());
         beat.last = Some(Instant::now());
+        beat.watched(std::iter::once("local".to_owned()).collect());
         assert!(!beat.due(heartbeat), "nothing moved, so nothing is due");
-        // WHEN a piece starts
+        // WHEN a piece starts in an environment no other runner serves
+        let alone = json!({"environment": "gpu", "kind": "post", "checks": ["render"]});
+        posting.lock().unwrap().push(alone.clone());
+        // THEN no write is due: no peer plans its check
+        assert!(
+            !beat.due(heartbeat),
+            "a piece no peer could plan is not due"
+        );
+        // WHEN a piece starts in "local"
         let piece = json!({"environment": "local", "kind": "post", "checks": ["suite"]});
         posting.lock().unwrap().push(piece.clone());
         // THEN a write is due, and the wait between passes goes on: the pass that started it says it
         assert!(beat.due(heartbeat), "a started piece is due");
         assert!(!beat.owes_an_end(), "a start ends no wait");
-        // AND once a write said it, nothing is due
-        beat.said = vec![piece];
+        // AND once a write said them, nothing is due
+        beat.said = vec![alone, piece];
         assert!(!beat.due(heartbeat), "a said piece is not due again");
         // WHEN the piece ends while a write runs beside the runner
         posting.lock().unwrap().clear();

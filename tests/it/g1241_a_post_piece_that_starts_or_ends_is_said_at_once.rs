@@ -2,16 +2,21 @@
 //! runners, 228 of them at once, 156 of those starting within 15 s of each other): a runner's
 //! presence said a post piece that started or ended only at its next beat, up to a heartbeat and
 //! a pass later, so a peer that planned meanwhile took the same check. A runner now says a piece
-//! in the pass that starts it, and one that ends in the wait between passes.
+//! that starts where a peer plans post work too in the pass that starts it, and one it said that
+//! ends in the wait between passes.
 //!
-//! Guards to mutate: in `Beat::due` (`src/presence.rs`), drop the posting comparison, and the
-//! presence names the piece only a heartbeat later; in `wait_for_line` (`src/executor.rs`), drop
-//! the `owes_an_end` return, and the presence says the end only at the next pass.
+//! Guards to mutate: in `Beat::due` (`src/presence.rs`), drop the test of a started piece, and
+//! the presence names the piece only a heartbeat later; in `wait_for_line` (`src/executor.rs`),
+//! drop the `owes_an_end` return, and the presence says the end only at the next pass; in
+//! `post_started`, give `Beat::watched` no environment, and the presence names the piece only a
+//! heartbeat later. G860's round trips guard the other way: a piece no peer plans beside makes no
+//! write.
 
 // Each case runs shell scripts (adapters), so these run on Unix only.
 #![cfg(unix)]
 
-use crate::g822_a_post_check_runs_on_one_live_runner::{land, runs_of};
+use crate::g807_a_runner_under_a_live_runners_producer_is_refused_before_it_claims::presence_of;
+use crate::g822_a_post_check_runs_on_one_live_runner::{land, runs_of, weight};
 use crate::support;
 
 use std::fmt::Write as _;
@@ -29,6 +34,10 @@ const CONFIG: &str =
 
 /// The runner's wait between passes, in seconds.
 const INTERVAL_S: &str = "120";
+
+/// A live peer that serves every environment and weighs less with `suite` than the runner
+/// (`weight`): it plans post work beside the runner and leaves `suite` to it.
+const PEER: &str = "peer";
 
 /// How soon the remote holds what the runner says: well inside its wait between passes.
 const SAID_WITHIN: Duration = Duration::from_secs(25);
@@ -94,8 +103,9 @@ fn names_suite(pieces: &[Value]) -> bool {
 
 #[test]
 fn a_post_piece_that_starts_or_ends_is_said_at_once() {
-    // GIVEN a runner that beats every four minutes and waits two between passes, and a post
-    // check that wakes on `src/` and holds its run until it is let go
+    // GIVEN a runner that beats every four minutes and waits two between passes, a post check
+    // that wakes on `src/` and holds its run until it is let go, and a live peer that plans post
+    // work in the check's environment too
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let remote = test_box.path().join("repo-remote.git");
@@ -125,6 +135,8 @@ fn a_post_piece_that_starts_or_ends_is_said_at_once() {
     files.push((".bay/config.toml".to_owned(), CONFIG.to_owned()));
     test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
     test_box.git_ok(&repo, &["config", "bay.runnerName", EXECUTOR]);
+    assert!(weight(PEER) < weight(EXECUTOR), "the peer would own suite");
+    presence_of(&test_box, &remote, &repo, PEER, "peer-checks");
 
     // WHEN the runner's loop runs the check on a landing that wakes it
     let said_path = test_box.path().join("runner.log");

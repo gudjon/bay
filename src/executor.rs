@@ -1493,6 +1493,10 @@ fn post_pass(
     if post.waits && post.holds() {
         let mut placing = || arrivals.step(repo, "post");
         rows.extend(beat.meanwhile(repo, "post", depth, &mut placing, || post.finish()));
+        // G1241: a run that said its pieces started says they ended before it returns, or a
+        // peer reads them running on a runner that is gone and leaves their checks to it.
+        beat.settle();
+        beat.publish(repo, None, depth);
     }
     post::rows(rows)
 }
@@ -1520,12 +1524,23 @@ fn post_started(
             crate::stderr_line!("bay runner: {line} ({took}s)");
         }
         rows.extend(plan.rows);
+        let starts = !plan.pieces.is_empty();
         for piece in plan.pieces {
             rows.extend(post.start(repo, piece));
         }
+        if starts {
+            let me = Keys::load(&repo.git).executor_name;
+            let lease = repo.config.lease();
+            beat.watched(crate::presence::served_by_others(
+                &repo.git,
+                lease,
+                &me,
+                &post.busy(),
+            ));
+        }
     }
     // G1241: a peer that plans next reads the pieces that started here now, not a heartbeat
-    // later; the write goes beside the pass.
+    // later, where it plans post work too; the write goes beside the pass.
     beat.publish_beside(repo, None, depth);
     rows
 }
