@@ -2,11 +2,15 @@
 //! read the policy at the parent of each of 49 landings apart, to judge each one landed through
 //! bay, about 2 s). A status reads those policies in one batch, each distinct text once, and
 //! still counts every landing through bay. Four landings cost no more single policy reads than
-//! one, read from the trace a test build writes when `BAY_TEST_GIT_TRACE` names a file (G171).
+//! one in any one process. G1248: counted by a `git` wrapper on `PATH` that records the names
+//! each `cat-file` call reads, on its arguments or its input (G194, G1247), with the open reader
+//! off (G719): a read on that reader, or a batch read, takes its names on its input, which a
+//! trace of spawn arguments (G171) never sees, so a count of those arguments was 0 for one
+//! landing and for four whatever the code did.
 //!
 //! Guards to mutate: in `src/unattributed.rs` `scan`, judge each landing alone
 //! (`published.contains(commit)` back to `is_publication` of the entry), and the single reads
-//! grow with the landings; in `src/policy.rs`
+//! grow with the landings (G1248: they did not grow in the count this file made before); in `src/policy.rs`
 //! `signing_stated_many`, keep `Signing::All` for each batched text, and the landings no longer
 //! count through bay.
 
@@ -15,6 +19,7 @@
 
 use crate::support;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -60,44 +65,61 @@ fn trunk(landings: usize) -> (TestBox, PathBuf) {
     (test_box, repo)
 }
 
-/// One `bay status` in `repo`: its `unattributed` rows, and how many of bay's own git spawns
-/// read the policy file of one commit alone.
-fn status(test_box: &TestBox, repo: &Path, name: &str) -> (Value, usize) {
-    let trace = test_box.path().join(format!("{name}-trace.jsonl"));
+/// One `bay status` in `repo`, with the open reader off: its `unattributed` rows, how many
+/// `cat-file` calls read the policy file of one commit alone in the process that made the most
+/// of them, and the most policy files one call read.
+fn status(test_box: &TestBox, repo: &Path, name: &str) -> (Value, usize, usize) {
+    let log = test_box.path().join(format!("{name}-calls.log"));
+    let log_text = log.display();
+    // One record is one call: the process that made it, its arguments, then the names a batch
+    // read takes on its input.
+    test_box.wrap_git(&format!(
+        "batch=; for arg in \"$@\"; do case \"$arg\" in --batch|--batch-check*) batch=1;; esac; done\n\
+         names=; [ -n \"$batch\" ] && names=$(cat)\n\
+         record=$(printf '%s\\037' \"$PPID\" \"$@\" $names); printf '%s\\036' \"$record\" >> '{log_text}'\n\
+         if [ -n \"$batch\" ]; then {{ [ -z \"$names\" ] || printf '%s\\n' \"$names\"; }} | \"$real\" \"$@\"; exit $?; fi"
+    ));
     let (code, result) = result_json(
         test_box
             .bay(repo)
             .arg("status")
-            .env("BAY_TEST_GIT_TRACE", &trace),
+            .env("BAY_TEST_OPEN_READER", "off"),
     );
     assert_eq!(code, 0, "{result}");
-    let text = std::fs::read_to_string(&trace).expect("the trace was written");
-    let lines: Vec<Value> = text
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {line}")))
-        .collect();
-    let pid = lines.first().map(|line| line["pid"].clone());
-    let single = lines
-        .iter()
-        .filter(|line| Some(&line["pid"]) == pid.as_ref())
-        .filter(|line| {
-            line["args"].as_array().is_some_and(|args| {
-                args.iter().any(|arg| {
-                    arg.as_str()
-                        .is_some_and(|arg| arg.ends_with(":.bay/policy.toml"))
-                })
-            })
-        })
-        .count();
-    (result["detail"]["unattributed"].clone(), single)
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    let mut single: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut most = 0;
+    for call in text.split('\x1e').filter(|call| !call.is_empty()) {
+        let mut fields = call.strip_suffix('\x1f').unwrap_or(call).split('\x1f');
+        let pid = fields.next().unwrap_or_default();
+        let args: Vec<&str> = fields.collect();
+        if !args.contains(&"cat-file") {
+            continue;
+        }
+        let policies = args
+            .iter()
+            .filter(|arg| arg.ends_with(":.bay/policy.toml"))
+            .count();
+        most = most.max(policies);
+        if policies == 1 {
+            *single.entry(pid).or_insert(0) += 1;
+        }
+    }
+    let single = single.into_values().max().unwrap_or(0);
+    (result["detail"]["unattributed"].clone(), single, most)
 }
 
 #[test]
 fn four_landings_cost_no_more_single_policy_reads_than_one() {
     let (one_box, one) = trunk(1);
     let (four_box, four) = trunk(4);
-    let (_, with_one) = status(&one_box, &one, "one");
-    let (rows, with_four) = status(&four_box, &four, "four");
+    let (_, with_one, _) = status(&one_box, &one, "one");
+    let (rows, with_four, batched) = status(&four_box, &four, "four");
+    // The wrapper sees the reads: one call names the policy at each of the four landings' parents.
+    assert!(
+        batched >= 4,
+        "no call read the four landings' policies: {batched}"
+    );
     assert!(
         with_four <= with_one,
         "four landings read {with_four} policies alone, one read {with_one}"
