@@ -1271,12 +1271,7 @@ fn hook(dir: &std::path::Path, event: String) -> ExitCode {
 fn main() -> ExitCode {
     bay::git::resolve_routes_with(bay::repo::resolve_route);
     let cli = parse();
-    let otlp = match &cli.command {
-        Command::Status {
-            otlp: true, change, ..
-        } => Some(change.clone().map_or(Otlp::Flow, Otlp::Trace)),
-        _ => None,
-    };
+    let otlp = otlp_of(&cli.command);
     if let Some(saved) = saved_listing(&cli) {
         bay::update::auto();
         return finish_as(&cli.dir, &saved, cli.json, otlp.as_ref());
@@ -1374,6 +1369,17 @@ fn main() -> ExitCode {
     // (`DESIGN` § 11); a hook never writes it.
     bay::coord::after_command();
     finish_as(&cli.dir, &result, cli.json, otlp.as_ref())
+}
+
+/// What `bay status --otlp` writes in place of the result under `command`; `None` under
+/// any other command.
+fn otlp_of(command: &Command) -> Option<Otlp> {
+    match command {
+        Command::Status {
+            otlp: true, change, ..
+        } => Some(change.clone().map_or(Otlp::Flow, Otlp::Trace)),
+        _ => None,
+    }
 }
 
 /// What `bay status --otlp` writes in place of the result.

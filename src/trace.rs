@@ -169,80 +169,90 @@ fn spans(change: &str, op: &str, terminal: &Value) -> Result<Vec<Value>, String>
     let batch = &terminal["batch"];
     let head = batch["position"].as_u64() == Some(1);
     for row in terminal["checks"].as_array().into_iter().flatten() {
-        let Some(candidate) = row["candidate"].as_str() else {
-            continue;
-        };
-        let attempt = span_id(candidate);
-        let mut runs = Vec::new();
-        // Each batch candidate whose runs the row holds, with their first start and last end.
-        let mut batches: Vec<(String, u64, u64)> = Vec::new();
-        for run in row["runs"].as_array().into_iter().flatten() {
-            let (Some(id), Some(times)) = (run["id"].as_str(), run_times(run)) else {
-                continue;
-            };
-            if row.get("batch").is_none() {
-                runs.push(run_span(run, (&trace, id, &attempt), times));
-                continue;
-            }
-            let Some(of) = run["producer"]
-                .as_str()
-                .and_then(|producer| crate::check::candidate_of(id, producer))
-            else {
-                continue;
-            };
-            match batches.iter_mut().find(|(known, _, _)| known == of) {
-                Some((_, start, end)) => {
-                    *start = (*start).min(times.0);
-                    *end = (*end).max(times.1);
-                }
-                None => batches.push((of.to_owned(), times.0, times.1)),
-            }
-            if head {
-                runs.push(run_span(run, (&trace_id(of), id, &span_id(of)), times));
-            }
-        }
-        if let (Some(started), Some(finished)) =
-            (row["started_at"].as_u64(), row["finished_at"].as_u64())
-        {
-            let mut made = span(
-                (&trace, &attempt, Some(&root)),
-                "attempt",
-                (nanos(started), nanos(finished)),
-                texts(&[
-                    ("bay.candidate", &row["candidate"]),
-                    ("bay.verdict", &row["verdict"]),
-                    ("bay.batch", &row["batch"]),
-                ]),
-            );
-            if !batches.is_empty() {
-                let links: Vec<Value> = batches
-                    .iter()
-                    .map(|(of, _, _)| json!({"traceId": trace_id(of), "spanId": span_id(of)}))
-                    .collect();
-                made["links"] = json!(links);
-            }
-            spans.push(made);
-        }
-        if head {
-            for (of, start, end) in &batches {
-                let mut attributes = vec![attr("bay.candidate", of)];
-                attributes.extend(texts(&[("bay.batch", &batch["id"])]));
-                attributes.extend(
-                    batch["size"]
-                        .as_u64()
-                        .map(|size| int("bay.batch.size", size)),
-                );
-                spans.push(span(
-                    (&trace_id(of), &span_id(of), None),
-                    "batch",
-                    (*start, *end),
-                    attributes,
-                ));
-            }
-        }
-        spans.extend(runs);
+        spans.extend(attempt(row, (&trace, &root), (batch, head)));
     }
     Ok(spans)
+}
+
+/// The spans of `row`, one attempt of a terminal record's `checks`, in `trace` under the
+/// operation's span `root`: the attempt, and the runs the row holds. A batch member's runs are
+/// in the trace of their batch; `head`, the member at position 1 of `batch`, writes the
+/// batch's span and its runs.
+fn attempt(row: &Value, (trace, root): (&str, &str), (batch, head): (&Value, bool)) -> Vec<Value> {
+    let Some(candidate) = row["candidate"].as_str() else {
+        return Vec::new();
+    };
+    let mut spans = Vec::new();
+    let attempt = span_id(candidate);
+    let mut runs = Vec::new();
+    // Each batch candidate whose runs the row holds, with their first start and last end.
+    let mut batches: Vec<(String, u64, u64)> = Vec::new();
+    for run in row["runs"].as_array().into_iter().flatten() {
+        let (Some(id), Some(times)) = (run["id"].as_str(), run_times(run)) else {
+            continue;
+        };
+        if row.get("batch").is_none() {
+            runs.push(run_span(run, (trace, id, &attempt), times));
+            continue;
+        }
+        let Some(of) = run["producer"]
+            .as_str()
+            .and_then(|producer| crate::check::candidate_of(id, producer))
+        else {
+            continue;
+        };
+        match batches.iter_mut().find(|(known, _, _)| known == of) {
+            Some((_, start, end)) => {
+                *start = (*start).min(times.0);
+                *end = (*end).max(times.1);
+            }
+            None => batches.push((of.to_owned(), times.0, times.1)),
+        }
+        if head {
+            runs.push(run_span(run, (&trace_id(of), id, &span_id(of)), times));
+        }
+    }
+    if let (Some(started), Some(finished)) =
+        (row["started_at"].as_u64(), row["finished_at"].as_u64())
+    {
+        let mut made = span(
+            (trace, &attempt, Some(root)),
+            "attempt",
+            (nanos(started), nanos(finished)),
+            texts(&[
+                ("bay.candidate", &row["candidate"]),
+                ("bay.verdict", &row["verdict"]),
+                ("bay.batch", &row["batch"]),
+            ]),
+        );
+        if !batches.is_empty() {
+            let links: Vec<Value> = batches
+                .iter()
+                .map(|(of, _, _)| json!({"traceId": trace_id(of), "spanId": span_id(of)}))
+                .collect();
+            made["links"] = json!(links);
+        }
+        spans.push(made);
+    }
+    if head {
+        for (of, start, end) in &batches {
+            let mut attributes = vec![attr("bay.candidate", of)];
+            attributes.extend(texts(&[("bay.batch", &batch["id"])]));
+            attributes.extend(
+                batch["size"]
+                    .as_u64()
+                    .map(|size| int("bay.batch.size", size)),
+            );
+            spans.push(span(
+                (&trace_id(of), &span_id(of), None),
+                "batch",
+                (*start, *end),
+                attributes,
+            ));
+        }
+    }
+    spans.extend(runs);
+    spans
 }
 
 /// The span of `run`, a row of a terminal record's `runs`: `id` its record's id, in `trace`
@@ -307,7 +317,7 @@ fn span(
         "kind": INTERNAL,
         "startTimeUnixNano": start.to_string(),
         "endTimeUnixNano": end.to_string(),
-        "attributes": attributes,
+        "attributes": Value::Array(attributes),
     });
     if let Some(parent) = parent {
         span["parentSpanId"] = json!(parent);
