@@ -486,11 +486,12 @@ fn read_again_after_s(saved: &Value) -> u64 {
 }
 
 /// How long one background read again of a saved answer holds its lock before a later read may
-/// take it over as dead.
-const REFRESH_HELD_S: u64 = 120;
+/// take it over as dead, and so how long it waits for the sweep it starts (G1246).
+pub const REFRESH_HELD_S: u64 = 120;
 
 /// In the process that reads a saved answer again for the next read, `BAY_SAVED_REFRESH` is set:
-/// it builds the answer from the store and saves it, serving none.
+/// it reads as a read that waits does, waiting for the sweep it starts as long as it holds its lock
+/// (G1246), and saves the answer, serving none.
 pub const REFRESH_ENV: &str = "BAY_SAVED_REFRESH";
 
 /// Whether this process reads a saved answer again ([`REFRESH_ENV`]).

@@ -1042,7 +1042,8 @@ fn holds_named(repo: &Repo, named: Option<&str>) -> bool {
 /// G619: the sweep runs as a process of its own ([`crate::sweeper`]), and the read waits for it
 /// until `until`. Past it, or while another sweep of the store runs past it, the read is the
 /// store as the last sweep left it, and says how old ([`stale_read`]). A read of a change this
-/// store lacks waits for the sweep: nothing here can answer it.
+/// store lacks waits for the sweep: nothing here can answer it. A read again waits for it as long
+/// as it holds its lock (G1246).
 fn fetch_swept(
     dir: &Path,
     change: Option<&str>,
@@ -1092,7 +1093,15 @@ fn fetch_swept(
     } else {
         until
     };
-    let until = holds_named(&first, named.as_deref()).then_some(until);
+    // G1246 (a measurement, 2026-12-18: 26 of 129 reads again saved their listing twice, 1-2 s
+    // apart): a read again (G778) serves no one, so it waits for its sweep for as long as it holds
+    // its lock, and takes its answer. It builds the listing once, after the sweep, and the sweep
+    // builds none.
+    let until = if crate::saved::refreshing() {
+        Some(started + Duration::from_secs(crate::saved::REFRESH_HELD_S))
+    } else {
+        holds_named(&first, named.as_deref()).then_some(until)
+    };
     let sweep = match crate::sweeper::start(dir, change, until) {
         Answer::Done {
             at,
@@ -1537,18 +1546,19 @@ fn run(dir: &Path, change: Option<&str>, deadline: Duration) -> Result<BayResult
     // store stands still (G714), so only it pays for the stamp of the store. G971: stamped after
     // the read's sweep, which records itself: a stamp before it never matched, so the read's save
     // never held, and its sweep built the same listing again to save it.
+    // G1246: a read again waits for its sweep ([`fetch_swept`]), so it saves as a read that waits.
+    let waits = !deadline.is_zero() || crate::saved::refreshing();
+    let own = crate::saved::own_checkout(dir).is_some();
     let saves = timed("saved_stamp", || {
-        let stamped =
-            !deadline.is_zero() && change.is_none() && crate::saved::own_checkout(dir).is_some();
+        let stamped = waits && change.is_none() && own;
         crate::saved::Before::of(dir, change, stamped)
     });
     // G778: every read saves its answer for the next `--deadline 0` read of the same thing; only
     // a listing in a store's own checkout is served again by a read that waits (G714).
-    let stale = refreshed.stale.is_some()
-        || deadline.is_zero()
-        || change.is_some()
-        || crate::saved::own_checkout(dir).is_none();
-    crate::sweeper::listing_saved_here(saves.is_some() && !stale);
+    let stale = refreshed.stale.is_some() || !waits || change.is_some() || !own;
+    // G1246: in a linked worktree the sweep's save of the listing serves no read that this read's
+    // save does not, so a read there that took its sweep's answer saves the listing for it too.
+    crate::sweeper::listing_saved_here(saves.is_some() && change.is_none() && (!stale || !own));
     // G739: the listing keeps its ref reads too: the store stands as the read above left it.
     let kept = crate::git::ref_reads_kept();
     let result = timed("listing", || listing(dir, change, &repo, refreshed))?;
