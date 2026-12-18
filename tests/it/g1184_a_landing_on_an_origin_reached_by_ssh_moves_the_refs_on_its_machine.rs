@@ -41,14 +41,17 @@ const BY_SSH: &str = "bay: landed in place by ssh";
 
 /// A stand-in for ssh: it drops ssh's options and the host, notes each call in `<box>/ssh.log`,
 /// and runs Git's commands with git and bay's with the bay under test, unless `<box>/no-bay`
-/// exists, as on a machine with no bay. The last request bay was sent is in `<box>/request`.
-fn ssh(test_box: &TestBox) -> PathBuf {
+/// exists, as on a machine with no bay. The last request bay was sent is in `<box>/request`, and
+/// what `origin` held as bay took it in `<box>/held`: one `<ref> <value>` line per ref.
+fn ssh(test_box: &TestBox, origin: &Path) -> PathBuf {
     let ssh = test_box.path().join("box-ssh");
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o|-p|-P) shift 2 ;;\n    -*) shift ;;\n    *) break ;;\n  esac\ndone\nshift\ncommand=\"$*\"\ncase \"$command\" in\n  git-*) exec sh -c \"git ${{command#git-}}\" ;;\n  bay\\ *)\n    if [ -e '{no_bay}' ]; then\n      echo 'sh: 1: bay: not found' >&2\n      exit 127\n    fi\n    cat > '{request}'\n    exec sh -c \"'{bay}' ${{command#bay }}\" < '{request}' ;;\nesac\necho \"sh: 1: $command: not found\" >&2\nexit 127\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o|-p|-P) shift 2 ;;\n    -*) shift ;;\n    *) break ;;\n  esac\ndone\nshift\ncommand=\"$*\"\ncase \"$command\" in\n  git-*) exec sh -c \"git ${{command#git-}}\" ;;\n  bay\\ *)\n    if [ -e '{no_bay}' ]; then\n      echo 'sh: 1: bay: not found' >&2\n      exit 127\n    fi\n    git --git-dir='{origin}' for-each-ref --format='%(refname) %(objectname)' > '{held}'\n    cat > '{request}'\n    exec sh -c \"'{bay}' ${{command#bay }}\" < '{request}' ;;\nesac\necho \"sh: 1: $command: not found\" >&2\nexit 127\n",
         log = test_box.path().join("ssh.log").display(),
         no_bay = test_box.path().join("no-bay").display(),
         request = test_box.path().join("request").display(),
+        origin = origin.display(),
+        held = test_box.path().join("held").display(),
         bay = env!("CARGO_BIN_EXE_bay"),
     );
     support::write_executable(&ssh, &script);
@@ -59,7 +62,7 @@ fn ssh(test_box: &TestBox) -> PathBuf {
 /// in it as `{}`), with the ssh `variant`: (origin, repository).
 fn by_ssh(test_box: &TestBox, url: &str, variant: &str) -> (PathBuf, PathBuf) {
     let (_, origin, repo) = mirroring(test_box);
-    let ssh = ssh(test_box);
+    let ssh = ssh(test_box, &origin);
     test_box.git_ok(&repo, &["config", "core.sshCommand", ssh.to_str().unwrap()]);
     test_box.git_ok(&repo, &["config", "ssh.variant", variant]);
     let url = url.replace("{}", origin.to_str().unwrap());
@@ -177,25 +180,27 @@ fn a_landing_sends_the_origin_no_object_the_refs_it_moves_hold_there() {
     let test_box = TestBox::new();
     let (origin, repo) = by_ssh(&test_box, &format!("ssh://{ORIGIN}{{}}"), "simple");
     land(&test_box, &repo, "first");
-    let before: BTreeMap<String, String> = test_box
-        .git_bare(
-            &origin,
-            &["for-each-ref", "--format=%(refname) %(objectname)"],
-        )
+    land(&test_box, &repo, "second");
+    assert_eq!(moved_by(&test_box, &origin), BY_SSH);
+    let (count, moves) = request(&test_box);
+    // What the origin held as it took the request, not after the first landing: a ref of the
+    // second landing may reach the origin before it.
+    let before: BTreeMap<String, String> = std::fs::read_to_string(test_box.path().join("held"))
+        .unwrap()
         .lines()
         .filter_map(|line| line.split_once(' '))
         .map(|(name, oid)| (name.to_owned(), oid.to_owned()))
         .collect();
-
-    land(&test_box, &repo, "second");
-    assert_eq!(moved_by(&test_box, &origin), BY_SSH);
-    let (count, moves) = request(&test_box);
     // The evidence notes of the check ride with no lease, and the origin holds their history.
-    let notes = moves
+    let (notes, new) = moves
         .iter()
         .find(|(name, _)| name.starts_with("refs/notes/"))
         .unwrap_or_else(|| panic!("{moves:?}"));
-    assert!(before.contains_key(&notes.0), "{before:?}");
+    let old = before
+        .get(notes)
+        .unwrap_or_else(|| panic!("{notes}: {before:?}"));
+    let new = new.as_deref().unwrap_or_else(|| panic!("{moves:?}"));
+    test_box.git_bare(&origin, &["merge-base", "--is-ancestor", old.as_str(), new]);
     let mut args = vec!["rev-list".to_owned(), "--objects".to_owned()];
     args.extend(moves.iter().filter_map(|(_, new)| new.clone()));
     args.push("--not".to_owned());
