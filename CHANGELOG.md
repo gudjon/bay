@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.148
+
+- A background `bay status` read again waits for its sweep and builds the listing once, not twice (G1246).
+
 ## 0.7.147
 
 - `bay status` reads the signing behind a merge made outside bay in one batch read (G1247).
