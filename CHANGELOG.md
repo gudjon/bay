@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.147
+
+- `bay status` reads the signing behind a merge made outside bay in one batch read (G1247).
+
 ## 0.7.146
 
 - A follower's hook records each peer copy it takes or refuses in its own `bay/spent` (G1245).
