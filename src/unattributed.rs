@@ -76,7 +76,10 @@ pub fn publications(
     entries: &[&crate::trunkline::Entry],
 ) -> Vec<bool> {
     if !signatures {
-        return entries.iter().map(|entry| one_change(&entry.change)).collect();
+        return entries
+            .iter()
+            .map(|entry| one_change(&entry.change))
+            .collect();
     }
     let asked: Vec<(&str, &str, &str)> = entries
         .iter()
