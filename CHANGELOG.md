@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.149
+
+- A runner says a post check's start or end at once, so a peer does not run it too (G1241).
+
 ## 0.7.148
 
 - A background `bay status` read again waits for its sweep and builds the listing once, not twice (G1246).
