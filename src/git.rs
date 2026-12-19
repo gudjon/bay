@@ -1993,7 +1993,9 @@ impl Git {
     /// ([`crate::fetch_unchanged`]). `None`, and the fetch runs, in a store that is not a partial
     /// clone, for a fetch that module does not judge, when either read fails, and when a ref
     /// would change. G1187: a fetch it judges is a lookup of the refs tier
-    /// ([`crate::cache::REFS`]), a hit when the fetch does not run.
+    /// ([`crate::cache::REFS`]), a hit when the fetch does not run and a miss when a read
+    /// failed. G1250: one that runs because a ref moved found new data, which no cache holds
+    /// ([`crate::cache::new_data`]).
     fn fetch_unchanged(
         &self,
         args: &[&str],
@@ -2005,22 +2007,26 @@ impl Git {
             return None;
         }
         let held = self.refs_held(&plan, route, timeout)?;
-        crate::cache::lookup(crate::cache::REFS, held);
-        held.then(|| Output {
+        match held {
+            Held::All => crate::cache::lookup(crate::cache::REFS, true),
+            Held::Moved => crate::cache::new_data(crate::cache::REFS),
+            Held::Unread => crate::cache::lookup(crate::cache::REFS, false),
+        }
+        (held == Held::All).then(|| Output {
             status: std::process::ExitStatus::default(),
             stdout: Vec::new(),
             stderr: Vec::new(),
         })
     }
 
-    /// G1097: whether every ref the fetch of `plan` writes is as `route` lists its source; false
-    /// when either read fails. `None` for a remote whose config that module does not judge.
+    /// G1097: whether every ref the fetch of `plan` writes is as `route` lists its source
+    /// (G1250: [`Held`]); `Unread` when either read fails. `None` for a remote whose config that module does not judge.
     fn refs_held(
         &self,
         plan: &crate::fetch_unchanged::Plan<'_>,
         route: &Route,
         timeout: std::time::Duration,
-    ) -> Option<bool> {
+    ) -> Option<Held> {
         use crate::fetch_unchanged::{self as judge, Spec};
         let configured = judge::configured(plan.remote, &self.config_entries()?)?;
         let prunes = judge::prunes(plan, &configured)?;
@@ -2042,7 +2048,7 @@ impl Git {
             record_time(&listing, spent);
             record_tier(&listing, true, unreached_by(true, &listed).is_none(), spent);
             let Some(listed) = listed.ok().filter(|out| out.status.success()) else {
-                return Some(false);
+                return Some(Held::Unread);
             };
             listed
         };
@@ -2060,10 +2066,11 @@ impl Git {
         let read = run_bounded_for(cmd, &reading.join(" "), None, GIT_CALL_TIMEOUT);
         record_time(&reading, began.elapsed());
         let Some(read) = read.ok().filter(|out| out.status.success()) else {
-            return Some(false);
+            return Some(Held::Unread);
         };
         let local = judge::refs(&read.stdout);
-        Some(judge::unchanged(plan, &configured, prunes, &remote, &local))
+        let held = judge::unchanged(plan, &configured, prunes, &remote, &local);
+        Some(if held { Held::All } else { Held::Moved })
     }
 
     /// The answer of the call `args` that its route lets this process give without the call:
@@ -3657,6 +3664,17 @@ pub fn process_tiers() -> Vec<(&'static str, std::time::Duration, u32)> {
         .iter()
         .map(|(tier, (spent, count))| (*tier, *spent, *count))
         .collect()
+}
+
+/// G1250: what [`Git::refs_held`] found of the refs a fetch writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    /// Each is as the origin lists its source: the fetch need not run.
+    All,
+    /// One moved on the origin: the fetch brings new data.
+    Moved,
+    /// A read failed: the fetch runs with no answer.
+    Unread,
 }
 
 /// G1062: starts this process's counts again ([`process_times`], [`process_families`],

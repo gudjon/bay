@@ -12,7 +12,8 @@
 //! its calls the LAN tier served. G1062 (BACKLOG 491): a looping runner, which does not end,
 //! writes its line once an hour and as it returns (`crate::executor`'s `Roll`). G1187 (BACKLOG
 //! 447): and its cache lookups by tier (`cache`: `{"refs": [hits, misses]}`, [`crate::cache`]),
-//! which `bay doctor`'s `caches` row sums for the last day ([`lines_since`]). G1222: and the
+//! which `bay doctor`'s `caches` row sums for the last day ([`lines_since`]); G1250: with its
+//! lookups that found new data apart (`cache_new`: `{"refs": new}`). G1222: and the
 //! actor whose command it was, so `bay status --otlp` names each actor's wait on this machine
 //! ([`crate::otlp::machine`]). One `write` of
 //! one line, so commands that end together never mix their lines. A day's file is removed after
@@ -137,6 +138,7 @@ pub fn record_parts(
         "network_by_tier": by_tier,
         "retried": crate::git::process_retries(),
         "cache": crate::cache::process_counts(),
+        "cache_new": crate::cache::process_new(),
         "stale_s": output.stale_s,
         "shown": {
             "as": output.how,

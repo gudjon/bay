@@ -4,7 +4,10 @@
 //! (only the tiers it used):
 //!
 //! - `refs`: a fetch the store already held every ref of, so one listing answered it and Git's
-//!   fetch did not run (G1097), against such a fetch that ran;
+//!   fetch did not run (G1097), against such a fetch that ran because a read failed. G1250: a
+//!   fetch that ran because a ref moved on the origin brought new data, which no cache holds. It
+//!   is counted apart, as `new` (`cache_new`: `{"refs": new}`), never as a miss, so the share
+//!   neither falls when a runner finds new work nor rises when it asks more often;
 //! - `objects`: in a partial clone, a read by name that the store answered, against one that
 //!   had to fetch an absent object by id from its promisor remote (G104b). A store that lets Git
 //!   fetch lazily is not counted: Git does not say when it fetched;
@@ -49,6 +52,9 @@ const MOST_BYTES: u64 = 64 * 1024 * 1024;
 /// This process's hits and misses by tier, over every thread.
 static COUNTS: Mutex<BTreeMap<&'static str, (u64, u64)>> = Mutex::new(BTreeMap::new());
 
+/// G1250: this process's lookups by tier that found new data, over every thread.
+static NEW: Mutex<BTreeMap<&'static str, u64>> = Mutex::new(BTreeMap::new());
+
 /// Counts `hits` and `misses` of `tier`.
 pub fn count(tier: &'static str, hits: u64, misses: u64) {
     if hits == 0 && misses == 0 {
@@ -65,6 +71,13 @@ pub fn lookup(tier: &'static str, hit: bool) {
     count(tier, u64::from(hit), u64::from(!hit));
 }
 
+/// G1250: counts one lookup of `tier` that found new data, neither a hit nor a miss.
+pub fn new_data(tier: &'static str) {
+    let mut all = NEW.lock().unwrap_or_else(PoisonError::into_inner);
+    let entry = all.entry(tier).or_default();
+    *entry = entry.saturating_add(1);
+}
+
 /// This process's counts so far, as its line carries them: `{"<tier>": [hits, misses]}`.
 #[must_use]
 pub fn process_counts() -> Value {
@@ -76,20 +89,35 @@ pub fn process_counts() -> Value {
     )
 }
 
+/// G1250: this process's lookups that found new data, as its line carries them:
+/// `{"<tier>": new}`.
+#[must_use]
+pub fn process_new() -> Value {
+    let all = NEW.lock().unwrap_or_else(PoisonError::into_inner);
+    Value::Object(
+        all.iter()
+            .map(|(tier, new)| ((*tier).to_owned(), json!(new)))
+            .collect(),
+    )
+}
+
 /// Starts this process's counts again (G1062: a looping runner's next line counts its own).
 pub fn restart() {
     COUNTS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clear();
+    NEW.lock().unwrap_or_else(PoisonError::into_inner).clear();
 }
 
-/// What the row reads of a line: its tier counts and its network calls by tier
-/// (`[tier, ms, calls]`).
+/// What the row reads of a line: its tier counts, its lookups that found new data (G1250), and
+/// its network calls by tier (`[tier, ms, calls]`).
 #[derive(Debug, Default, Deserialize)]
 struct Line {
     #[serde(default)]
     cache: BTreeMap<String, (u64, u64)>,
+    #[serde(default)]
+    cache_new: BTreeMap<String, u64>,
     #[serde(default)]
     network_by_tier: Vec<(String, u64, u64)>,
 }
@@ -101,6 +129,8 @@ struct Sums {
     misses: u64,
     /// For the origin: calls sent past it on purpose, or from a store that names none.
     direct: u64,
+    /// G1250: lookups that found new data, in neither hits nor misses.
+    new: u64,
 }
 
 /// The sums by tier of `lines`: each line's `cache`, and its `network_by_tier` as the origin
@@ -112,6 +142,10 @@ fn sums(lines: &[Line]) -> BTreeMap<String, Sums> {
             let sums = all.entry(tier.clone()).or_default();
             sums.hits = sums.hits.saturating_add(*hits);
             sums.misses = sums.misses.saturating_add(*misses);
+        }
+        for (tier, new) in &line.cache_new {
+            let sums = all.entry(tier.clone()).or_default();
+            sums.new = sums.new.saturating_add(*new);
         }
         for (tier, _, calls) in &line.network_by_tier {
             let sums = all.entry(crate::git::TIER_ORIGIN.to_owned()).or_default();
@@ -155,6 +189,9 @@ fn row_of(texts: &[String], whole: bool) -> Value {
         if tier == crate::git::TIER_ORIGIN {
             entry["direct"] = json!(sums.direct);
         }
+        if sums.new > 0 {
+            entry["new"] = json!(sums.new);
+        }
         tiers.insert(tier, entry);
     }
     let mut row = json!({
@@ -179,7 +216,8 @@ fn row_of(texts: &[String], whole: bool) -> Value {
 }
 
 /// `bay doctor`'s `caches` row: by tier, the hits and misses the store's `bay/spent` lines of
-/// the last day count, and the share answered from the cache (null with no lookup). `advisory`
+/// the last day count, the share answered from the cache (null with no lookup), and apart the
+/// lookups that found new data (`new`, G1250), which the share does not count. `advisory`
 /// names in `below` each tier that answered under 99 % of at least 100 lookups; it never makes
 /// doctor red. Check records carried rather than run are in `bay status` (`detail.flow`).
 #[must_use]
@@ -194,7 +232,9 @@ pub fn row(dir: &Path) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{MEASURED, REFS, UNITS, count, lookup, process_counts, row_of};
+    use super::{
+        MEASURED, REFS, UNITS, count, lookup, new_data, process_counts, process_new, row_of,
+    };
     use serde_json::{Value, json};
 
     fn texts(lines: &[Value]) -> Vec<String> {
@@ -271,5 +311,30 @@ mod tests {
         count(UNITS, 0, 0);
         assert!(read(REFS, 0) > hits);
         assert!(read(REFS, 1) > misses);
+        let new = process_new()[REFS].as_u64().unwrap_or(0);
+        new_data(REFS);
+        assert!(process_new()[REFS].as_u64().unwrap_or(0) > new);
+    }
+
+    /// GIVEN lines whose refs tier found new data far more often than it missed
+    /// WHEN the row judges the tier
+    /// THEN it shows the new data apart, judges the share on hits and misses only, and is green.
+    #[test]
+    fn new_data_is_counted_apart_and_never_judged_as_a_miss() {
+        let lines = vec![
+            json!({"cache": {"refs": [MEASURED * 99, MEASURED]},
+                   "cache_new": {"refs": MEASURED * 40}}),
+            json!({"cache_new": {"objects": 3}}),
+        ];
+        let row = row_of(&texts(&lines), true);
+        assert_eq!(row["state"], "green", "{row}");
+        assert_eq!(
+            row["tiers"]["refs"],
+            json!({"hits": MEASURED * 99, "misses": MEASURED, "share": 0.99, "new": MEASURED * 40})
+        );
+        assert_eq!(
+            row["tiers"]["objects"],
+            json!({"hits": 0, "misses": 0, "share": null, "new": 3})
+        );
     }
 }

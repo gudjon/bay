@@ -7,13 +7,15 @@
 //! lookups.
 //!
 //! The refs tier is counted here too: a fetch through the origin in a blob-less store whose refs
-//! the store already holds (G1097) is a hit, and one whose ref moved on the origin is a miss. The
-//! units tier is counted in `g1046_`.
+//! the store already holds (G1097) is a hit. G1250: one whose ref moved on the origin found new
+//! data, which is counted apart (`cache_new`) and is not a miss. The units tier is counted in
+//! `g1046_`.
 //!
 //! Guards to mutate: drop the miss count in `with_absent` (`src/git.rs`), and the first test
 //! fails; drop its hit count, and it fails as well. Drop the `caches` row from `src/doctor.rs`,
 //! or the time filter or the day filter of `lines_since` (`src/spent.rs`), and the second test
-//! fails. Drop the refs count in `fetch_unchanged` (`src/git.rs`), and the third test fails.
+//! fails. Drop the refs count in `fetch_unchanged` (`src/git.rs`), and the third test fails;
+//! count a moved ref as a miss again there, and it fails as well.
 
 use crate::g104b_metadata_reads_never_fetch_lazily::{cache_and_view, move_trunk};
 use crate::g738_a_command_records_where_its_time_went::lines;
@@ -38,6 +40,14 @@ fn counted(lines: &[Value], tier: &str) -> (u64, u64) {
             misses + pair[1].as_u64().unwrap_or(0),
         )
     })
+}
+
+/// The lookups of `tier` that found new data, summed over `lines` (G1250).
+fn fresh(lines: &[Value], tier: &str) -> u64 {
+    lines
+        .iter()
+        .map(|line| line["cache_new"][tier].as_u64().unwrap_or(0))
+        .sum()
 }
 
 /// The lines `common` holds past the first `before`, once `done` holds for them or 20 s pass:
@@ -77,8 +87,7 @@ fn a_read_by_name_counts_a_miss_when_it_fetches_and_a_hit_when_the_store_holds_i
 }
 
 #[test]
-fn a_fetch_through_the_origin_counts_a_hit_when_the_store_holds_its_refs_and_a_miss_when_one_moved()
-{
+fn a_fetch_through_the_origin_counts_a_hit_when_it_holds_its_refs_and_new_data_when_one_moved() {
     // GIVEN a store whose trunk sends bay's traffic to an origin, read as a blob-less store
     let test_box = TestBox::new();
     let (hosted, origin, repo) = fleet(&test_box);
@@ -97,7 +106,8 @@ fn a_fetch_through_the_origin_counts_a_hit_when_the_store_holds_its_refs_and_a_m
     let new = lines_until(&common, before, |new| counted(new, "refs").0 >= 1);
     assert!(counted(&new, "refs").0 >= 1, "{new:#?}");
 
-    // AND after the trunk moved on the origin, a status counts a miss: the fetch of main ran
+    // AND after the trunk moved on the origin, a status counts new data, not a miss: the fetch
+    // of main ran (G1250)
     let moved = commit_on(&test_box, &repo, "HEAD", "moved");
     test_box.git_ok(
         &repo,
@@ -111,8 +121,9 @@ fn a_fetch_through_the_origin_counts_a_hit_when_the_store_holds_its_refs_and_a_m
     serve_once(&test_box, &origin);
     let before = lines(&common).len();
     test_box.bay_ok(&repo, &["status"]);
-    let new = lines_until(&common, before, |new| counted(new, "refs").1 >= 1);
-    assert!(counted(&new, "refs").1 >= 1, "{new:#?}");
+    let new = lines_until(&common, before, |new| fresh(new, "refs") >= 1);
+    assert!(fresh(&new, "refs") >= 1, "{new:#?}");
+    assert_eq!(counted(&new, "refs").1, 0, "{new:#?}");
 }
 
 /// `bay doctor`'s `caches` row in `repo`.
