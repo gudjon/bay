@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.150
+
+- A fetch that finds a moved ref counts as new data, not a refs-cache miss, in `bay doctor` (G1250).
+
 ## 0.7.149
 
 - A runner says a post check's start or end at once, so a peer does not run it too (G1241).
