@@ -1933,7 +1933,10 @@ fn answered_say(detail: Option<&Value>) -> Option<&'static str> {
     let waived = detail.get("waived").is_some();
     Some(match (lands_by, waived) {
         ("author_repairs", _) => "You said no; the change waits until its author fixes it.",
-        ("executor", _) => "Approved; the change is added to main on its own.",
+        ("executor", false) => "Approved; the change is added to main on its own.",
+        ("executor", true) => {
+            "Waived; the change is added to main on its own, with that check named as not passed."
+        }
         ("here", false) => "Approved; save the change again here to add it to main.",
         ("here", true) => {
             "Waived; save the change again here to add it, with that check named as not passed."

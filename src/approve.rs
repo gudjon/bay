@@ -519,12 +519,7 @@ fn next_step(repo: &Repo, held: &Held, reject: bool) -> (&'static str, String) {
             ),
         );
     }
-    crate::fleet::fetch(repo);
-    let live = matches!(
-        crate::fleet::executors(repo),
-        Ok(Some(rows)) if crate::presence::any_fresh(&rows)
-    );
-    if live {
+    if runner_live(repo) {
         (
             "executor",
             "a runner runs: its next pass merges the change; nobody needs to run bay merge again"
@@ -536,6 +531,16 @@ fn next_step(repo: &Repo, held: &Held, reject: bool) -> (&'static str, String) {
             format!("{actor}, the change's author, runs bay merge --wait, and the change merges"),
         )
     }
+}
+
+/// Whether a runner of this repository is live by the remote's presence records, read now: then
+/// its next pass merges a change that a pass asks again (G284, G1263).
+fn runner_live(repo: &Repo) -> bool {
+    crate::fleet::fetch(repo);
+    matches!(
+        crate::fleet::executors(repo),
+        Ok(Some(rows)) if crate::presence::any_fresh(&rows)
+    )
 }
 
 fn approve_in(dir: &Path, repo: &Repo, request: &Approve) -> Result<BayResult, String> {
@@ -945,6 +950,14 @@ fn waive_in(
     }
     let view = repo.view_path(id);
     let actor = &found.record.actor.name;
+    // G1263 (getbay review, 2026-12-21): a pass asks a CHECK_UNKNOWN block again while fewer than
+    // UNKNOWN_RETRIES candidates had no answer, and a waiver changes its condition, so a live
+    // runner's next pass merges it: its author need run nothing.
+    let asked = found
+        .record
+        .operations
+        .last()
+        .is_some_and(crate::publish::asked_again);
     let (lands_by, next) = if view.is_dir() {
         (
             "here",
@@ -952,6 +965,12 @@ fn waive_in(
                 "this machine holds the change's view ({}): bay merge --wait there merges it, naming the waiver as a coverage gap",
                 view.display()
             ),
+        )
+    } else if asked && runner_live(repo) {
+        (
+            "executor",
+            "a runner runs: its next pass merges the change, naming the waiver as a coverage gap; nobody needs to run bay merge again"
+                .to_owned(),
         )
     } else {
         (

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.156
+
+- A waiver of a check with no clear answer says a live runner merges the change, when one does (G1263).
+
 ## 0.7.155
 
 - On a box at its pin, `bay update` with no readable release list says `UPDATE_UNAVAILABLE`, never "nothing newer" (G1262).
