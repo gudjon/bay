@@ -2,7 +2,7 @@
 //! said its author runs `bay merge --wait`, while a runner pass asks that block again (G574, on
 //! fewer than `UNKNOWN_RETRIES` unknown candidates) and the waiver changes its condition, so a
 //! live runner's next pass merges it. With a live runner the waiver now says `lands_by:
-//! executor` and "on its own", and one pass merges the change.
+//! runner` (the output word for `executor`) and "on its own", and one pass merges the change.
 //!
 //! Guards to mutate (each makes the case here fail):
 //! - `src/approve.rs` `waive_in`: `} else if asked && runner_live(repo) {` to
@@ -59,7 +59,7 @@ fn a_waiver_a_live_runner_merges_says_so_and_one_pass_merges_it() {
 
     // THEN the answer says a runner merges it, and one pass does.
     assert_eq!(code, 0, "{waived}");
-    assert_eq!(waived["detail"]["lands_by"], "executor", "{waived}");
+    assert_eq!(waived["detail"]["lands_by"], "runner", "{waived}");
     let say = waived["say"].as_str().unwrap_or_default();
     assert!(say.starts_with("Waived"), "{waived}");
     assert!(say.contains("on its own"), "{waived}");
