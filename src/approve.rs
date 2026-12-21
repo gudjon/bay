@@ -925,7 +925,8 @@ fn waive_in(
         .as_ref()
         .and_then(|detail| detail["records"].as_array().cloned())
         .unwrap_or_default();
-    // A waiver never carries: a candidate that moved while it was written is not waived.
+    // A waiver names one candidate: one that moved while it was written is not waived here,
+    // and the new one carries it only as G638 allows (`crate::throughput::carried_waivers`).
     if let Some(now) = records_now(repo, id).filter(|now| moved(now, &found.op_id, &found.commit)) {
         let newer = now
             .operations
@@ -938,7 +939,7 @@ fn waive_in(
                 "the candidate moved: {name}'s waiver of {check} is recorded on candidate {}, and change {id} has a newer operation {newer} since",
                 found.commit
             ),
-            "read it again with bay waiting: a waiver names one candidate and never carries, so the new one is waived anew if it needs it",
+            "read it again with bay waiting: a waiver carries to a rebuilt candidate only with the same patch, manifest and outcome; else waive the new one",
             Some(json!({"records": records, "commit": found.commit})),
         ));
     }

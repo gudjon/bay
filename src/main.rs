@@ -177,7 +177,7 @@ enum Command {
         lineage: Option<String>,
         /// Every branch on the remote, classed `main`, `target`, `lane`, `merged` (with its proof),
         /// stale or unique, and the local branches no remote holds and worktrees whose folder
-        /// is gone; one ls-remote and one fetch, nothing deleted
+        /// is gone; a fetch of main, one ls-remote and one fetch of the tips, nothing deleted
         #[arg(long, conflicts_with_all = ["change", "all", "lineage"])]
         branches: bool,
         /// With --branches: a branch with commits off main whose tip is older than this is stale
@@ -574,7 +574,8 @@ struct TalkArgs {
     /// With --answer: the decision value, in place of the argument
     #[arg(long, requires = "answer")]
     value: Option<String>,
-    /// Read the talk with this id and every reply to it, in order; writes nothing
+    /// Read the talk with this id and every reply to it, in order; it writes no reply, and its
+    /// fetch acks your new talks as status does
     #[arg(long, value_name = "ID", conflicts_with_all = ["actor", "what", "to_change", "kind",
         "change", "artifact", "decision", "check", "follow_up", "decides", "context", "evidence",
         "supersedes", "expires", "target", "forecast", "commitment", "owns", "promises", "needs",

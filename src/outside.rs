@@ -437,7 +437,7 @@ fn build(
 /// stamp of what the check covers in the candidate's `tree` and its `base_tree`
 /// (`crate::throughput::stamp`), when the check carries. N-9: for a `waiver` (`kind`), each such
 /// policy whose `check` is a run check marked `waivable = true`, with no stamp: a waiver names
-/// one candidate and never carries.
+/// one candidate, and carries only as G638 allows ([`crate::throughput::carried_waivers`]).
 #[allow(clippy::type_complexity)]
 fn approval_policies(
     git: &Git,

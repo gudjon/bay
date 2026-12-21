@@ -2977,6 +2977,63 @@ mod tests {
     use serde_json::json;
     use std::collections::HashSet;
 
+    /// G1261 (a reading by a docs seat, 2026-12-21: `bay.queue/1` named a place's state
+    /// `published`, which a printed queue says as `merged`, so a reader that validates refused
+    /// it): each schema `bay help --json` exports names the words bay prints, as keys and as the
+    /// values under a key whose values print anew.
+    #[test]
+    fn an_exported_schema_names_only_the_words_bay_prints() {
+        fn walk(schema: &serde_json::Value, at: &str, word: bool, old: &mut Vec<String>) {
+            match schema {
+                serde_json::Value::Object(object) => {
+                    for (key, inner) in object {
+                        match key.as_str() {
+                            "properties" => {
+                                for (name, property) in inner.as_object().into_iter().flatten() {
+                                    if let Some((_, new)) =
+                                        super::PRINTED_KEYS.iter().find(|(was, _)| was == name)
+                                    {
+                                        old.push(format!("{at}.{name}: prints as {new}"));
+                                    }
+                                    let word = super::PRINTED_VALUE_KEYS.contains(&name.as_str());
+                                    walk(property, &format!("{at}.{name}"), word, old);
+                                }
+                            }
+                            "enum" | "const" if word => {
+                                let values = std::iter::once(inner)
+                                    .chain(inner.as_array().into_iter().flatten());
+                                for value in values.filter_map(serde_json::Value::as_str) {
+                                    let printed = super::printed_value(value);
+                                    if printed != value {
+                                        old.push(format!("{at}: {value} prints as {printed}"));
+                                    }
+                                }
+                            }
+                            _ => walk(inner, at, word, old),
+                        }
+                    }
+                }
+                serde_json::Value::Array(items) => {
+                    for item in items {
+                        walk(item, at, word, old);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // GIVEN each schema bay exports
+        let mut old = Vec::new();
+        for (name, schema) in [
+            ("bay.result/1", crate::contract::schema()),
+            ("bay.queue/1", crate::line::schema()),
+        ] {
+            // WHEN each key and each word value it names is read as the printer prints it
+            walk(&schema, name, false, &mut old);
+        }
+        // THEN none is a word the printer renames
+        assert!(old.is_empty(), "{old:#?}");
+    }
+
     #[test]
     fn a_wait_for_a_worker_on_a_copy_too_old_to_judge_says_unknown_and_asks_no_one() {
         let said = |together: serde_json::Value| {

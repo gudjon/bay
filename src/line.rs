@@ -639,8 +639,10 @@ pub fn schema() -> Value {
             "joined_at": string,
             "waited_s": count,
             "expedite": {"type": "boolean"},
+            // G1261: the printed words (`crate::result::printed`): a published operation
+            // prints as `merged`.
             "state": {"enum": [
-                "submitted", "admitted", "running", "checked", "published",
+                "submitted", "admitted", "running", "checked", "merged",
                 "blocked", "failed", "superseded", "no_effect", "unread",
             ]},
             "attempts": maybe(count.clone()),

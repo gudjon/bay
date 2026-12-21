@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.154
+
+- The queue schema names a merged place `merged`, as `bay queue` prints it (G1261).
+- A waiver refused for a moved candidate says it still carries under G638's rule.
+- `bay talk --show` help says its fetch acks new talks; `--branches` help counts its fetches.
+- The multi-repository skill says bay refuses `--after` naming another repository's change.
+
 ## 0.7.153
 
 - Clones on one machine can share one object store; `bay objects prune` keeps what each clone needs (G1255).
