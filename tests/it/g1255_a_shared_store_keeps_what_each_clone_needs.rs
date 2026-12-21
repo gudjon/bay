@@ -92,7 +92,7 @@ fn has_object(test_box: &TestBox, dir: &Path, oid: &str) -> bool {
 
 /// Makes every file under `dir` a month old, as a store's objects are after a month.
 fn age(dir: &Path) {
-    let old = SystemTime::now() - Duration::from_secs(30 * 24 * 3600);
+    let old = SystemTime::now() - Duration::from_hours(30 * 24);
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
         let path = entry.path();
         if path.is_dir() {
@@ -201,7 +201,7 @@ fn a_prune_keeps_what_a_clones_reflog_worktree_and_index_reach() {
 
 /// GIVEN a clone that borrows from the machine's store, then is deleted
 /// WHEN a prune runs, then `bay objects leave <its path>`, then a prune again
-/// THEN the first prune is blocked with BORROWER_UNREADABLE and names the clone; the leave takes
+/// THEN the first prune is blocked with `BORROWER_UNREADABLE` and names the clone; the leave takes
 ///   it off the store, and the second prune runs.
 #[test]
 fn a_clone_that_cannot_be_read_blocks_the_prune_until_it_leaves() {

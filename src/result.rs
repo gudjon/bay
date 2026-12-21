@@ -3472,7 +3472,7 @@ mod tests {
             );
             assert!(!reason.retry_when().is_empty(), "{code} has no retry_when");
         }
-        assert_eq!(Reason::ALL.len(), 72);
+        assert_eq!(Reason::ALL.len(), 73);
     }
 
     #[test]

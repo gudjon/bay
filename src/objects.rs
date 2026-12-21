@@ -41,7 +41,7 @@ const BORROWER: &str = "bay.borrower";
 /// How old an object that no borrower reaches must be before a prune deletes it: Git's default.
 pub const PRUNE_EXPIRE: &str = "2.weeks.ago";
 /// The bound of one call that copies, walks or repacks a whole store.
-const LONG: Duration = Duration::from_secs(3 * 3600);
+const LONG: Duration = Duration::from_hours(3);
 /// The object formats Git knows, each with a store of its own.
 const FORMATS: [&str; 2] = ["sha1", "sha256"];
 /// What the store's fetch runs in the borrower, so it may ask for an object no ref names.
@@ -194,7 +194,7 @@ fn write_alternates(objects: &Path, lines: &[String]) -> Result<(), String> {
     let mut text = lines.join("\n");
     text.push('\n');
     std::fs::write(&temporary, text)
-        .and_then(|()| std::fs::rename(&temporary, &file))
+        .and_then(|()| crate::durable::rename(&temporary, &file))
         .map_err(|error| format!("cannot write {}: {error}", file.display()))
 }
 
@@ -346,17 +346,24 @@ fn held(borrower: &Git, have: &str) -> Result<BTreeSet<String>, String> {
     for oid in &held {
         let _ = writeln!(not, "^{oid}");
     }
+    // Aggressive edges mark the whole tree of each excluded tip as reached: plain `--objects`
+    // lists each index entry the tips already reach, a held ref per tracked file.
     let indexed = walk(
         &[
             "rev-list",
-            "--objects",
+            "--objects-edge-aggressive",
             "--no-object-names",
             "--indexed-objects",
             "--stdin",
         ],
         &not,
     )?;
-    held.extend(indexed.split_whitespace().map(str::to_owned));
+    held.extend(
+        indexed
+            .split_whitespace()
+            .filter(|oid| !oid.starts_with('-'))
+            .map(str::to_owned),
+    );
     Ok(held)
 }
 
@@ -629,8 +636,8 @@ fn prune_all() -> Result<BayResult, String> {
 pub fn row(git: &Git) -> Option<Value> {
     let borrower = borrower_at(git.dir()).ok()?;
     for line in alternates(&borrower.objects) {
-        let borrowed = resolve(&borrower.objects, &line);
-        let Some(store_dir) = borrowed.parent() else {
+        let target = resolve(&borrower.objects, &line);
+        let Some(store_dir) = target.parent() else {
             continue;
         };
         let store = Git::new(store_dir);

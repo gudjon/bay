@@ -1291,6 +1291,14 @@ fn hook(dir: &std::path::Path, event: String) -> ExitCode {
     std::process::exit(0)
 }
 
+fn objects(dir: &std::path::Path, action: ObjectsAction) -> BayResult {
+    match action {
+        ObjectsAction::Join => bay::objects::join(dir),
+        ObjectsAction::Leave { path } => bay::objects::leave(dir, path.as_deref()),
+        ObjectsAction::Prune => bay::objects::prune(),
+    }
+}
+
 fn main() -> ExitCode {
     bay::git::resolve_routes_with(bay::repo::resolve_route);
     let cli = parse();
@@ -1384,11 +1392,7 @@ fn main() -> ExitCode {
             let code = bay::assets::store::run(&remote, &verb, &args);
             return ExitCode::from(u8::try_from(code).unwrap_or(1));
         }
-        Command::Objects { action } => match action {
-            ObjectsAction::Join => bay::objects::join(&cli.dir),
-            ObjectsAction::Leave { path } => bay::objects::leave(&cli.dir, path.as_deref()),
-            ObjectsAction::Prune => bay::objects::prune(),
-        },
+        Command::Objects { action } => objects(&cli.dir, action),
         Command::Plugin { action } => plugin(&cli.dir, action),
         Command::Help { command } => return help(&command, cli.json),
         Command::Hook { event } => return hook(&cli.dir, event),
