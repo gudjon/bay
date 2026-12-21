@@ -4,8 +4,9 @@
 //! `$CLAUDE_CONFIG_DIR/skills/bay/` when that is set) and in every other Claude config directory
 //! on the machine (`skill::config_dirs`, G319) and, when the
 //! Claude adapter is configured, bay's hook entries in the project agent settings (for the
-//! Codex adapter, in `.codex/hooks.json`, G308). Global Git config, user-global Claude settings,
-//! `user.name`, `user.email` and other tools' hook entries stay unchanged.
+//! Codex adapter, in `.codex/hooks.json`, G308). User-global Claude settings, `user.name`,
+//! `user.email` and other tools' hook entries stay unchanged. So does global Git config, except
+//! that `--machine` renames an old bay key there (`carry_over`, named in `detail.renamed_keys`).
 //!
 //! With a key registry, it also writes the repository-local signing identity (§ 15.3 item 3):
 //! `gpg.format=ssh` and `gpg.ssh.allowedSignersFile` set to the class file of the key this box

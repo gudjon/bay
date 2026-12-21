@@ -6,6 +6,7 @@
 - A waiver refused for a moved candidate says it still carries under G638's rule.
 - `bay talk --show` help says its fetch acks new talks; `--branches` help counts its fetches.
 - The multi-repository skill says bay refuses `--after` naming another repository's change.
+- `bay install --machine` help says it renames an old bay key in global Git config.
 
 ## 0.7.153
 

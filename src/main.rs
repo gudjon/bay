@@ -444,7 +444,7 @@ impl WaitArgs {
 struct InstallArgs {
     /// Only the machine's part: the binary and the skill. It never writes hook entries, a
     /// repository's agent settings or its Git config: hooks reach a clone with the project's
-    /// tracked settings file
+    /// tracked settings file. In global Git config it only renames an old bay key
     #[arg(long)]
     machine: bool,
     /// The repository's main branch, written to git config bay.main (default: what it holds,
