@@ -464,17 +464,31 @@ For agents, each docs page is also at its own `.md` address, and the index is at
 ## Windows
 
 bay runs natively on Windows, without WSL, from 0.7.131. It needs [Git for Windows](https://gitforwindows.org).
-No release carries a Windows build yet, so build bay from source, in Git Bash:
+From 0.7.151, each release carries a ready build for Windows on x86_64: `bay-x86_64-pc-windows-msvc.zip`,
+which holds `bay.exe` alone. It is built on Linux with `cargo-xwin`. We have not run it on Windows yet, so
+tell us how it goes.
+
+First put `~/.local/bin` on your `PATH`, in Git Bash. `bay install` refuses until it is there:
+
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+To install the ready build, download `bay-x86_64-pc-windows-msvc.zip` and `SHA256SUMS` from the
+[latest release](https://github.com/gudjon/bay/releases/latest). Then, in Git Bash, in the folder that holds
+them:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+/c/Windows/System32/tar.exe -xf bay-x86_64-pc-windows-msvc.zip
+./bay.exe install
+```
+
+To build bay from source instead, in Git Bash:
 
 1. Install Rust with [rustup](https://rustup.rs), and the C++ build tools it asks for.
-2. Put `~/.local/bin` on your `PATH`. `bay install` refuses until it is there:
-
-   ```sh
-   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
-   export PATH="$HOME/.local/bin:$PATH"
-   ```
-
-3. Build bay and let it install itself:
+2. Build bay and let it install itself:
 
    ```sh
    git clone https://github.com/gudjon/bay.git
@@ -499,8 +513,8 @@ still missing:
 - **Views for checks.** `bay.viewRun` and `bay.viewShadow` serve their view over FUSE, on Linux only.
 - **A runner service.** `bay runner install` writes a launchd agent or a systemd user unit. Windows needs its own;
   until then, keep `bay runner run` going in a terminal.
-- **A Windows build in each release.** `scripts/release.sh` packs `bay-x86_64-pc-windows-msvc.zip` with
-  `cargo-xwin`; no release carries one yet.
+- **A run on Windows.** Nobody has run the ready build on Windows yet: install, `doctor`, `start`, `merge`
+  and `bay update`.
 - **An installer.** `install.sh` installs the macOS and Linux builds only.
 - **Tests on Windows.** The gate compiles bay for Windows, but it does not run the tests there. The unit tests
   run on Windows; the integration tests are Unix-only.

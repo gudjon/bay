@@ -3,6 +3,7 @@
 ## 0.7.152
 
 - A run on a view says if an earlier run saw the same files and got the same verdict (G1252).
+- README tells how to install the ready Windows build, which nobody has run on Windows yet.
 
 ## 0.7.151
 
