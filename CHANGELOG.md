@@ -3,6 +3,7 @@
 ## 0.7.153
 
 - Clones on one machine can share one object store; `bay objects prune` keeps what each clone needs (G1255).
+- README sends Windows readers to the install page, which checks the release's signature first.
 
 ## 0.7.152
 

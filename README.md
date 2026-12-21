@@ -485,15 +485,8 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-To install the ready build, download `bay-x86_64-pc-windows-msvc.zip` and `SHA256SUMS` from the
-[latest release](https://github.com/gudjon/bay/releases/latest). Then, in Git Bash, in the folder that holds
-them:
-
-```sh
-sha256sum --check --ignore-missing SHA256SUMS
-/c/Windows/System32/tar.exe -xf bay-x86_64-pc-windows-msvc.zip
-./bay.exe install
-```
+To install the ready build, follow the Windows tab of [Install](https://getbay.io/docs/install). It checks the
+release's signature and `SHA256SUMS` before it unpacks `bay.exe` and runs `bay.exe install`.
 
 To build bay from source instead, in Git Bash:
 
