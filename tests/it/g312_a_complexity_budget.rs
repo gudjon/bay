@@ -122,7 +122,10 @@ use support::TestBox;
 /// - 0.7.139, one flag (`start --part`, G1229): a second seat on a card another seat's live
 ///   change worked on was refused, so it waited for the merge or named no card; now it opens a
 ///   change of its own on the card.
-const COMMANDS: usize = 35;
+/// - 0.7.153, four commands (`objects`, `objects join`, `leave`, `prune`, G1255): each clone
+///   of one project on a machine held its own copy of every object, so a machine with seven
+///   clones held seven copies; now they borrow from one store, and its prune keeps what each needs.
+const COMMANDS: usize = 39;
 const FLAGS: usize = 116;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
@@ -163,7 +166,10 @@ const FLAGS: usize = 116;
 /// - 0.7.125, one reason (`CHANGE_ABANDONED`, G1177): a start after its own abandon took the
 ///   abandoned edits back with no word, and the next merge landed them; now the start stops and
 ///   names both ways on: take the work up, or start fresh.
-const REASONS: usize = 72;
+/// - 0.7.153, one reason (`BORROWER_UNREADABLE`, G1255): a prune in a shared object store that
+///   cannot read a clone that borrows from it would delete objects that clone needs; it deletes
+///   nothing, and names the clone.
+const REASONS: usize = 73;
 const WORDS: usize = 7;
 
 /// The commands of the contract that are not hidden, nor under a hidden command.

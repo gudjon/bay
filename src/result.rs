@@ -264,6 +264,9 @@ reasons! {
     // arrival. One code for every limit; `detail.expedite.refused` names it: `off` (no
     // `[expedite]`), `live` (one expedite is already live) or `spent` (the day's budget).
     ExpediteRefused => "EXPEDITE_REFUSED", ["wait"], "by_itself", false;
+    // G1255: `bay objects prune` could not read a clone that borrows from the machine's object
+    // store, so it cannot know which objects that clone needs; it deleted nothing.
+    BorrowerUnreadable => "BORROWER_UNREADABLE", ["read", "repair"], "after_fix", false;
 }
 
 impl Reason {
@@ -1339,6 +1342,9 @@ impl Reason {
             Self::ExpediteRefused => {
                 "Wait: the change is in line as a plain arrival; `detail.expedite.refused` says why it could not go next. Do not ask again for it."
             }
+            Self::BorrowerUnreadable => {
+                "Make each clone in `detail.unreadable` readable, or run `bay objects leave <path>` for one that is gone, then prune again."
+            }
             Self::TrunkHeld => {
                 "Wait: the change stays queued and merges once the hold clears; `bay status` shows the hold. Only fixes and reverts merge now."
             }
@@ -1533,6 +1539,9 @@ impl Reason {
             }
             Self::ExpediteRefused => {
                 "Saved. It waits its turn in line: it could not go first now. Nothing to do."
+            }
+            Self::BorrowerUnreadable => {
+                "Nothing was deleted: a copy of the project on this computer could not be read. Fix or remove it, then try again."
             }
             Self::DependencyPending => "Saved. It waits until the change it depends on is added.",
             Self::DependencyAbandoned => {
@@ -3483,7 +3492,7 @@ mod tests {
     const COMMANDS: &[&str] = &[
         "start", "merge", "abandon", "save", "waiting", "approve", "reject", "enrol", "undo",
         "status", "prune", "talk", "doctor", "install", "host", "runner", "live", "share",
-        "evidence", "update", "assets", "plugin", "hook", "help",
+        "evidence", "update", "assets", "objects", "plugin", "hook", "help",
     ];
 
     #[test]

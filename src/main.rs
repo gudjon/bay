@@ -354,6 +354,12 @@ enum Command {
         #[command(subcommand)]
         action: AssetsAction,
     },
+    /// Admin: share one object store among the clones of this machine, so each object is on
+    /// its disk once
+    Objects {
+        #[command(subcommand)]
+        action: ObjectsAction,
+    },
     /// Admin: prove a plugin keeps its contract, run as bay runs it; changes nothing
     Plugin {
         #[command(subcommand)]
@@ -763,6 +769,22 @@ enum AssetsAction {
 }
 
 #[derive(Subcommand)]
+enum ObjectsAction {
+    /// Borrow from this machine's object store: the store takes a copy of every object this
+    /// clone reaches, and the clone deletes its own copies
+    Join,
+    /// Stop borrowing: copy back every object this clone needs, then leave the store. For a
+    /// clone that is gone, only take it off the store
+    Leave {
+        /// The clone, when it is not this one
+        path: Option<PathBuf>,
+    },
+    /// In each store of this machine, delete the objects no clone needs that are older than
+    /// two weeks; when a clone cannot be read, delete nothing
+    Prune,
+}
+
+#[derive(Subcommand)]
 enum PluginAction {
     /// Run the contract cases of one plugin kind against a command; exits 0 only when every
     /// case passes
@@ -892,6 +914,7 @@ fn config_refusal(cli: &Cli) -> Option<BayResult> {
             | Command::Sweep { .. }
             | Command::VirtualTree { .. }
             | Command::Plugin { .. }
+            | Command::Objects { .. }
             | Command::Assets {
                 action: AssetsAction::Store { .. }
             }
@@ -1361,6 +1384,11 @@ fn main() -> ExitCode {
             let code = bay::assets::store::run(&remote, &verb, &args);
             return ExitCode::from(u8::try_from(code).unwrap_or(1));
         }
+        Command::Objects { action } => match action {
+            ObjectsAction::Join => bay::objects::join(&cli.dir),
+            ObjectsAction::Leave { path } => bay::objects::leave(&cli.dir, path.as_deref()),
+            ObjectsAction::Prune => bay::objects::prune(),
+        },
         Command::Plugin { action } => plugin(&cli.dir, action),
         Command::Help { command } => return help(&command, cli.json),
         Command::Hook { event } => return hook(&cli.dir, event),

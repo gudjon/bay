@@ -319,6 +319,16 @@ window passes, a runner moves its refs into a small set of index refs, which ord
 `[runner] abandon_idle_days = 14` in `.bay/config.toml` has a runner give up each change that was never submitted,
 with no new work and no heartbeat of its actor for 14 days. The change's record names the runner and the reason.
 
+**Keep one copy of each object on a machine.** `bay objects join` in a clone makes it borrow from the machine's
+object store, one for each object format in bay's data directory (`$XDG_DATA_HOME/bay/objects`, else
+`~/.local/share/bay/objects`): the store takes a copy of each object the clone reaches, and the clone deletes its
+own. `bay objects prune` deletes from the store only what no clone reaches as `git gc` in that clone counts it (its
+refs, its reflogs, each worktree's `HEAD` and index), and only when it is older than two weeks. A clone that
+borrows and cannot be read blocks the prune, and nothing is deleted (`BORROWER_UNREADABLE`). Run the prune while
+the clones are idle. `bay objects leave` copies a clone's objects back and ends its borrowing. A local `git clone`
+of a clone that borrows borrows too, with no registration: `bay doctor` there says so, and `bay objects join`
+registers it.
+
 **Host main, with or without a forge.** `bay host <path>` creates a bare Git repository to serve as your
 remote. Its main is append-only, and Git on the host enforces that on every push. With a key registry,
 the host also refuses any main commit that is not a runner's merge. [Host main](https://getbay.io/docs/host).

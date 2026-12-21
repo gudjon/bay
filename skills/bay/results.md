@@ -28,6 +28,8 @@ Read with `SKILL.md`, whose "Read the result" names the fields every result carr
 - `EXPEDITE_REFUSED`: `bay merge --expedite <why>` could not put the change next. It waits its turn as usual;
   `detail.expedite.refused` says why: `off` (no `[expedite]` in the config on main), `live` (another expedite waits),
   `spent` (the UTC day's `per_day` is used; `resets_at`). Do not ask again for it.
+- `BORROWER_UNREADABLE`: `bay objects prune` could not read a clone that borrows from this machine's object store, so
+  it deleted nothing; `detail.unreadable` names each clone and why. Make it readable, or `bay objects leave <path>` for one that is gone.
 - Main is red on your paths (your change's row in `bay status` names the check in `red_on_paths`): nothing waits. Your change runs that check
   before it merges, judged against main, and merges unless it adds a failure; its result names it in
   `detail.red_checked`. A change that fixes it goes ahead of the line: `bay start <intent> --fixes <check>`, the check

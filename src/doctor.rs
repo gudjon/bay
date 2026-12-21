@@ -245,6 +245,7 @@ fn probe(dir: &Path, executor: bool) -> Result<BayResult, String> {
         report.rows.push(store_row(&git, &config, info));
         report.rows.push(crate::storage::row(&git, dir));
         report.rows.push(crate::cache::row(dir));
+        report.rows.extend(crate::objects::row(&git));
         gc_log_row(&git, &mut report);
         stuck_store_row(&git, &mut report);
         quarantine_row(&git, &config, info.bare, &mut report);

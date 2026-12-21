@@ -74,6 +74,7 @@ pub mod merge;
 pub mod names;
 pub mod notice;
 pub mod notify;
+pub mod objects;
 pub mod origin;
 pub mod origin_list;
 pub mod otlp;

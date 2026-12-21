@@ -293,6 +293,15 @@ pub const WRITES: &[(&str, &[&str], &[&str])] = &[
         &["your files", "main", "the store"],
     ),
     (
+        "objects",
+        &[
+            "the machine's object store: its copies of each clone's objects and refs that hold \
+             them; prune deletes there what no clone needs",
+            "the clone's alternates and its packs (join, leave)",
+        ],
+        &["your files", "main", "the remote", "a clone's refs"],
+    ),
+    (
         "plugin",
         &["nothing: it runs a plugin with test inputs"],
         &["your files", "main"],

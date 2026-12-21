@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.153
+
+- Clones on one machine can share one object store; `bay objects prune` keeps what each clone needs (G1255).
+
 ## 0.7.152
 
 - A run on a view says if an earlier run saw the same files and got the same verdict (G1252).
