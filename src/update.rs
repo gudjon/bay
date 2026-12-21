@@ -552,8 +552,9 @@ fn unsigned_for_us(refusal: &Refusal) -> bool {
 /// `--version` wins, then the newest release that has a build for this platform, or the pin
 /// when no release is as new as it. A release list that cannot be read moves a pinned box up
 /// to its pin, never down to it: a pin older than this bay is never the target, so only
-/// `--version` moves a box back (G601). Every release is a candidate: whether GitHub marks it a
-/// pre-release plays no part.
+/// `--version` moves a box back (G601). On a box at its pin an unread list is
+/// `UPDATE_UNAVAILABLE`, never "nothing newer": the newest release is not known (G1262).
+/// Every release is a candidate: whether GitHub marks it a pre-release plays no part.
 fn resolve(source: &Source, pin: Option<String>, version: Option<String>) -> Result<Plan, Refusal> {
     let unavailable = |why: String| {
         Box::new(
@@ -582,7 +583,13 @@ fn resolve(source: &Source, pin: Option<String>, version: Option<String>) -> Res
     let listed = list_newest(source);
     let (newest, steps) = match listed {
         Ok(listed) => listed,
-        Err(why) => return on_pin(&pin).ok_or_else(|| unavailable(why)),
+        // G1262 (fleet-install 0.7.154: two boxes at their pin said "nothing newer" two minutes
+        // after a release): only a pin above this bay is a target the list need not name.
+        Err(why) => {
+            return on_pin(&pin)
+                .filter(|plan| compare(&plan.target, BAY) == Ordering::Greater)
+                .ok_or_else(|| unavailable(why));
+        }
     };
     if let Some(floor) = &pin
         && compare(floor, &newest) == Ordering::Greater

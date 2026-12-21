@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.155
+
+- On a box at its pin, `bay update` with no readable release list says `UPDATE_UNAVAILABLE`, never "nothing newer" (G1262).
+
 ## 0.7.154
 
 - The queue schema names a merged place `merged`, as `bay queue` prints it (G1261).
