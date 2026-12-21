@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.151
+
+- A session is no longer told main is red on a check that main has passed since (G1251).
+- A red-on-main notice says when bay found the red (G1251).
+
 ## 0.7.150
 
 - A fetch that finds a moved ref counts as new data, not a refs-cache miss, in `bay doctor` (G1250).
