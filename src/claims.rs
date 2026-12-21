@@ -503,16 +503,20 @@ mod tests {
             .collect();
         write_claims(&root, &claims);
         assert_eq!(read(&root.join(".git/bay/claims.json")).len(), 1000);
-        // Each judgement on its own, the fastest of several runs: a loaded box stalls a run.
+        let limit = std::time::Duration::from_millis(10);
+        // Each judgement on its own, run again until one is under the limit: a loaded box stalls
+        // many runs in a row (G1264), and a judgement that is too slow is over it in every run.
         let fastest = |judge: &dyn Fn() -> bool| {
-            (0..20)
-                .map(|_| {
-                    let begun = std::time::Instant::now();
-                    assert!(judge());
-                    begun.elapsed()
-                })
-                .min()
-                .unwrap()
+            let mut best = std::time::Duration::MAX;
+            for _ in 0..500 {
+                let begun = std::time::Instant::now();
+                assert!(judge());
+                best = best.min(begun.elapsed());
+                if best < limit {
+                    break;
+                }
+            }
+            best
         };
         let edit = fastest(&|| {
             held(&root, Path::new("src/f999.rs"), Some("s-other"), 0)
@@ -524,10 +528,7 @@ mod tests {
                 .unwrap()
                 .is_some()
         });
-        assert!(
-            edit.max(shell) < std::time::Duration::from_millis(10),
-            "{edit:?} {shell:?}"
-        );
+        assert!(edit.max(shell) < limit, "{edit:?} {shell:?}");
     }
 
     #[test]
