@@ -4,7 +4,12 @@
 //! red: the culprit when the evidence pins one, else each merge on its paths since it last passed
 //! (G634). The event names the check and the exact fix to run, the wake adapter is asked once to
 //! wake the change's session (`cause: "red"`, `urgent`), and the owner's session hears it as one
-//! notice line. A second pass over the same red writes nothing and wakes no one.
+//! notice line, which names when bay found the red. A second pass over the same red writes
+//! nothing and wakes no one.
+//!
+//! G1251 (a fleet finding, 2026-12-21: a person's session was told main was red on a check
+//! almost five days after a later landing had passed it): the owner's session is not told a red
+//! that main no longer holds when the session reads its notices.
 //!
 //! Guards to mutate (each makes a case here fail):
 //! - `src/red_owner.rs` `told`: drop the `held.contains(&id)` skip, and the second pass writes a
@@ -12,6 +17,7 @@
 //! - `src/talk/wake.rs` `red_request`: make `"cause": "red"` `"outcome"`, and the wake case fails.
 //! - `src/notice.rs` `KINDS`: drop `"red_owner"`, and the session hears nothing.
 //! - `src/executor.rs` `pass`: drop `notes.extend(red_owners(repo))`, and no event is written.
+//! - `src/notice.rs` `Since::passes`: tell every red owner, and the late notice case fails.
 
 // Each case runs shell scripts (adapters), so these run on Unix only.
 #![cfg(unix)]
@@ -261,10 +267,11 @@ fn a_red_post_check_tells_the_change_that_owns_it_once() {
         .unwrap_or_else(|| panic!("no red notice: {heard:?}"));
     assert!(
         line.starts_with(&format!(
-            "bay: change {owner}: main is red on suite; your change "
+            "bay: change {owner}: main is red on suite (found 20"
         )),
         "{line}"
     );
+    assert!(line.contains("Z); your change "), "{line}");
     assert!(
         line.ends_with(&format!("bay start <intent> --fixes {owner}")),
         "{line}"
@@ -276,6 +283,39 @@ fn a_red_post_check_tells_the_change_that_owns_it_once() {
     assert_eq!(trunk.pass(), Vec::<Value>::new());
     assert_eq!(trunk.red_owner_events(&cursor).len(), 1);
     assert_eq!(trunk.red_wakes().len(), 1);
+}
+
+#[test]
+fn a_red_main_passed_since_is_not_told_late() {
+    let trunk = trunk();
+    // The owner's session is live before the red, so its notice cursor is older than the event.
+    let _ = trunk.hook("session.start", "01-SessionStart.json", "s-late");
+
+    // GIVEN the suite passing on one landing and failing on the next, and a runner pass that
+    // tells that landing's change it owns the red
+    let landings: Vec<(String, String)> = ["src/l0.rs", "src/l1.rs"]
+        .iter()
+        .map(|path| trunk.land(path))
+        .collect();
+    trunk.suite(&landings[0].1, "pass");
+    trunk.suite(&landings[1].1, "product_failure");
+    let told = trunk.pass();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["red_owner"], landings[1].0.as_str(), "{told:?}");
+
+    // AND a later landing the suite passes on, before the owner's session reads its notices
+    let later = trunk.land("docs/l2.md");
+    trunk.suite(&later.1, "pass");
+    let status = trunk.test_box.bay_ok(&trunk.repo, &["status"]);
+    assert_eq!(
+        status["detail"]["red"].as_array().map(Vec::len),
+        Some(0),
+        "main is green: {status}"
+    );
+
+    // WHEN the owner's session reads its notices THEN it is not told of the red
+    let heard = trunk.hook("turn.start", "02-UserPromptSubmit.json", "s-late");
+    assert!(!heard.contains("main is red"), "{heard:?}");
 }
 
 #[test]
