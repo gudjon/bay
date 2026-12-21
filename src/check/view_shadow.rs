@@ -200,8 +200,14 @@ fn keeps_outside_git(git: &Git, commit: &str) -> bool {
 /// run's `judged` `infra_failure` when the view failed (its read set names a fault) or wrote no
 /// read set, whatever the check answered: an answer read through a failed view is not the
 /// candidate's. An `unavailable` answer stays one, and a run with no read set that is already
-/// `infra_failure` (a sandbox that could not be built, say) keeps its own why.
-pub(super) fn judge(view: &View, entry: &CheckEntry, commit: &str, judged: &mut Judged) {
+/// `infra_failure` (a sandbox that could not be built, say) keeps its own why. Returns the read
+/// set when the view wrote one with no fault, for the reuse measure (G1252).
+pub(super) fn judge(
+    view: &View,
+    entry: &CheckEntry,
+    commit: &str,
+    judged: &mut Judged,
+) -> Option<Value> {
     let set: Option<Value> = std::fs::read_to_string(&view.read_set)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok());
@@ -223,14 +229,16 @@ pub(super) fn judge(view: &View, entry: &CheckEntry, commit: &str, judged: &mut 
             .then(|| "the view of the candidate wrote no read set".to_owned())
     };
     crate::stderr_line!("{line}");
-    if let Some(why) = failed
-        && judged.unavailable.is_none()
-    {
-        *judged = Judged::without_units(
-            Verdict::InfraFailure,
-            Some(format!("{why}; the check's answer is not used")),
-        );
+    if let Some(why) = failed {
+        if judged.unavailable.is_none() {
+            *judged = Judged::without_units(
+                Verdict::InfraFailure,
+                Some(format!("{why}; the check's answer is not used")),
+            );
+        }
+        return None;
     }
+    set
 }
 
 /// Starts the shadow of the run of `entry`, the `index`th check, on `candidate`, judged
@@ -447,16 +455,21 @@ impl Summary {
     fn of(judged: &Judged, seconds: f64, cpu_s: Option<f64>) -> Self {
         Self {
             verdict: judged.verdict,
-            units: judged
-                .units
-                .iter()
-                .map(|unit| (unit.id.clone(), word(unit.verdict)))
-                .collect(),
+            units: units(judged),
             seconds,
             cpu_s,
             why: judged.why.clone(),
         }
     }
+}
+
+/// A run's units, by id and verdict.
+pub(super) fn units(judged: &Judged) -> BTreeSet<(String, &'static str)> {
+    judged
+        .units
+        .iter()
+        .map(|unit| (unit.id.clone(), word(unit.verdict)))
+        .collect()
 }
 
 /// The view's run: its summary, the seconds bay spent making its adapter and listing, and the
@@ -468,9 +481,14 @@ struct Viewed {
 }
 
 impl Viewed {
+    /// Whether the view's run had `real`'s verdict and units.
+    fn same(&self, real: &Summary) -> bool {
+        self.run.verdict == real.verdict && self.run.units == real.units
+    }
+
     /// The line's text after its head, comparing the view's run with `real`.
     fn against(&self, real: &Summary) -> String {
-        let same = self.run.verdict == real.verdict && self.run.units == real.units;
+        let same = self.same(real);
         let differ = self.run.units.symmetric_difference(&real.units).count();
         let mut line = format!(
             "{} (verdict {}/{}; units {}/{}, {differ} differ); ran {:.1}s / view {:.1}s; made {:.1}s, ",
@@ -543,7 +561,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// A verdict as a record names it.
-const fn word(verdict: Verdict) -> &'static str {
+pub(super) const fn word(verdict: Verdict) -> &'static str {
     match verdict {
         Verdict::Pass => "pass",
         Verdict::ProductFailure => "product_failure",
@@ -572,13 +590,29 @@ struct Shadow {
 }
 
 impl Shadow {
-    /// Runs the check on the view, writes the line, and removes the scratch.
+    /// Runs the check on the view, writes the line, and removes the scratch. G1252: a run on
+    /// the view with the real run's verdict and units, whose view did not fail, is measured
+    /// against the check's earlier runs ([`super::reuse_measure`]).
     fn run(self) {
-        let line = match self.view_run() {
-            Ok(viewed) => viewed.against(&self.real),
-            Err(why) => format!("not run: {why}"),
+        let (line, measured) = match self.view_run() {
+            Ok(viewed) => {
+                let line = viewed.against(&self.real);
+                let same = viewed.same(&self.real);
+                let measured = viewed.read_set.filter(|set| same && set["fault"].is_null());
+                (line, measured)
+            }
+            Err(why) => (format!("not run: {why}"), None),
         };
         crate::stderr_line!("{} {line}", self.head);
+        if let Some(set) = measured {
+            super::reuse_measure::after(
+                &Git::new(&self.git_dir),
+                (&self.policy, &self.entry),
+                &self.candidate.candidate(),
+                &set,
+                (self.real.verdict, &self.real.units),
+            );
+        }
         let _ = super::remove_tree(&self.dir);
     }
 

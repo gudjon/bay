@@ -2229,8 +2229,19 @@ fn run_once(
     let seconds = ran.elapsed().as_secs_f64();
     let cpu_s = cpu_since(cpu_from);
     stamp_observed(git, candidate, &tree_dir, armed, &mut judged);
-    if let Some(view) = &view {
-        view_shadow::judge(view, entry, candidate.commit, &mut judged);
+    // G1252: a run on a view whose view did not fail is measured against the check's earlier
+    // runs; the measure writes one line and decides nothing.
+    if let Some(view) = &view
+        && let Some(set) = view_shadow::judge(view, entry, candidate.commit, &mut judged)
+        && judged.unavailable.is_none()
+    {
+        reuse_measure::after(
+            git,
+            (policy, entry),
+            candidate,
+            &set,
+            (judged.verdict, &view_shadow::units(&judged)),
+        );
     }
     // S7 step 2 (G1065): a run the box shadows runs again on a view of the candidate, on a
     // thread beside the next check; the shadow writes one line and decides nothing.
@@ -4384,6 +4395,7 @@ mod materializing;
 
 pub mod observe;
 mod reuse;
+mod reuse_measure;
 pub mod sandbox;
 pub mod view_shadow;
 pub mod virtual_tree;

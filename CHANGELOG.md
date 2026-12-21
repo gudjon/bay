@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.152
+
+- A run on a view says if an earlier run saw the same files and got the same verdict (G1252).
+
 ## 0.7.151
 
 - A session is no longer told main is red on a check that main has passed since (G1251).
