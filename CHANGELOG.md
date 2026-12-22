@@ -5,7 +5,7 @@
 - A check no longer waits minutes once a day while its files kept outside Git are fetched again (G1275).
 - `bay undo --message` puts your words in main's commit, as `bay merge --message` does (G1276).
 - The worktrees of one clone share one saved `bay status` listing for each reader, so far fewer are rebuilt (G1277).
-- A check that reaches its timeout keeps the end of its stderr in its record, so a hung test has a name (G1278).
+- A check that times out keeps the end of its stderr in its record (G1278).
 
 ## 0.7.162
 
