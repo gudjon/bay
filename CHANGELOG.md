@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.160
+
+- Doctor no longer reads a sparse clone that leaves out the tracked settings file as `HOOKS_MISSING` (G1269).
+
 ## 0.7.159
 
 - A red that names several changes of one session wakes it once and says how many it names (G1268).

@@ -945,6 +945,24 @@ fn hooks_recovery(git: &Git, file: &str) -> String {
 /// G652: the state of a checkout whose missing hook entries are on main.
 const BEHIND_MAIN: &str = "behind_main";
 
+/// G1269: the state of a checkout whose sparse set leaves out the settings file main holds whole.
+const LEFT_OUT: &str = "left_out";
+
+/// G1269: whether this checkout's sparse set leaves out the tracked settings file at `path`, as a
+/// runner's clone does: it is not on disk, and the index marks it skip-worktree. A file deleted by
+/// hand has no such mark.
+fn left_out(git: &Git, path: &Path) -> bool {
+    !path.exists()
+        && git
+            .run(&[
+                "ls-files",
+                "-v",
+                "--",
+                &format!(":/{}", agent_settings::CLAUDE_SETTINGS_FILE),
+            ])
+            .is_ok_and(|line| line.starts_with('S'))
+}
+
 /// G652: whether the settings on main's tracking ref, as of the last fetch, hold every entry of
 /// `missing`, so this checkout gets them by taking main and no one need land anything.
 fn arrives_with_main(git: &Git, config: &Config, missing: &[&str]) -> bool {
@@ -1099,8 +1117,20 @@ fn hooks_row(
     let missing = agent_settings::missing_claude_events(&settings);
     let mut row = json!({"name": "hooks", "state": state(missing.is_empty())});
     let (behind, some_there) = agent_settings::claude_events_behind(&settings);
-    let arrives = some_there && !missing.is_empty() && arrives_with_main(git, config, &missing);
-    if arrives {
+    let left_out = !some_there && left_out(git, &path);
+    let elsewhere = (!missing.is_empty()
+        && (some_there || left_out)
+        && arrives_with_main(git, config, &missing))
+    .then_some(if left_out { LEFT_OUT } else { BEHIND_MAIN });
+    if elsewhere == Some(LEFT_OUT) {
+        row["state"] = json!(LEFT_OUT);
+        row["missing"] = json!(missing);
+        row["note"] = json!(format!(
+            "{} on main holds these entries; this checkout's sparse set leaves the file out, so bay's hook runs for no session here. To work in this checkout, run git sparse-checkout add /{}",
+            agent_settings::CLAUDE_SETTINGS_FILE,
+            agent_settings::CLAUDE_SETTINGS_FILE
+        ));
+    } else if elsewhere.is_some() {
         row["state"] = json!(BEHIND_MAIN);
         row["missing"] = json!(missing);
         row["behind"] = json!(behind);
@@ -1135,8 +1165,8 @@ fn hooks_row(
     }
     report.rows.push(row);
     let mut posture = claude_hooks_posture(&settings, missing.is_empty());
-    if arrives {
-        posture["state"] = json!(BEHIND_MAIN);
+    if let Some(state) = elsewhere {
+        posture["state"] = json!(state);
     }
     report.rows.push(posture);
     let home = crate::platform::home().map(std::path::PathBuf::from);
