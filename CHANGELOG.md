@@ -3,6 +3,7 @@
 ## 0.7.160
 
 - Doctor no longer reads a sparse clone that leaves out the tracked settings file as `HOOKS_MISSING` (G1269).
+- A runner whose last run of a post check hit the timeout leaves it to another live runner (G1270).
 
 ## 0.7.159
 

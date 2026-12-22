@@ -1173,6 +1173,11 @@ const TIMED_RUNS: usize = 3;
 /// own is not compared, for itself or for the others, so each runner elects the same one: an
 /// unnamed runner that read itself slow left the check to runners that left it to its name. A
 /// slow runner's records leave the line as main moves, and then it stands and is timed again.
+///
+/// G1270 (a fleet finding, 2026-12-22: the names gave a post check to a machine that reached its
+/// 300 s timeout on 16 runs in a row, while another machine passed it in 76 s; that one never had
+/// the runs to be compared, since the first kept the check): a runner whose newest run of the
+/// check reached the timeout with no answer is slow too, whatever the others' times.
 fn slower(
     landings: &[Landing],
     entry: &crate::policy::CheckEntry,
@@ -1189,6 +1194,8 @@ fn slower(
     let limit = std::time::Duration::from_secs(entry.timeout_s).as_secs_f64();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut times: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    // G1270: each runner's newest counted run, and whether the timeout cut it.
+    let mut newest: BTreeMap<&str, (Option<u64>, bool)> = BTreeMap::new();
     for record in landings.iter().flat_map(|(_, records)| records) {
         let (Some(runner), Some(seconds)) = (
             runner_of.get(record.producer.name.as_str()).copied(),
@@ -1203,8 +1210,16 @@ fn slower(
             && seen.insert(record.id.as_str())
         {
             times.entry(runner).or_default().push(seconds);
+            let run = (crate::clock::unix_of(&record.at), !answers(record));
+            let last = newest.entry(runner).or_insert(run);
+            *last = run.max(*last);
         }
     }
+    let mut slow: BTreeSet<String> = newest
+        .into_iter()
+        .filter(|(_, (_, cut))| *cut)
+        .map(|(runner, _)| runner.to_owned())
+        .collect();
     let medians: Vec<(&str, f64)> = times
         .into_iter()
         .filter(|(_, runs)| runs.len() >= TIMED_RUNS)
@@ -1213,18 +1228,19 @@ fn slower(
             (runner, runs[runs.len() / 2])
         })
         .collect();
-    let Some(least) = medians
+    if let Some(least) = medians
         .iter()
         .map(|(_, median)| *median)
         .min_by(f64::total_cmp)
-    else {
-        return BTreeSet::new();
-    };
-    medians
-        .into_iter()
-        .filter(|(_, median)| *median > least * 1.5)
-        .map(|(runner, _)| runner.to_owned())
-        .collect()
+    {
+        slow.extend(
+            medians
+                .into_iter()
+                .filter(|(_, median)| *median > least * 1.5)
+                .map(|(runner, _)| runner.to_owned()),
+        );
+    }
+    slow
 }
 
 /// Of `runners`, the one whose name weighs most with `entry` ([`weight`]).
