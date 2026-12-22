@@ -979,7 +979,10 @@ fn tell(
             continue;
         };
         cursor.told.push(id.to_owned());
-        if since.passes(kind, event) {
+        // G1268: the event of another change of this session tells it of this red.
+        if since.passes(kind, event)
+            || (event["told_with"].is_string() && event["actor"]["name"] == scope.actor)
+        {
             continue;
         }
         let line = line(&change, kind, event);
@@ -1323,8 +1326,15 @@ fn red_line(change: &str, event: &Value) -> String {
         .as_str()
         .and_then(shown_time)
         .map_or_else(String::new, |at| format!(" (found {at})"));
+    // G1268: the session's other changes the red names, told by this line alone.
+    let more = event["more_of_yours"]
+        .as_u64()
+        .filter(|more| *more > 0)
+        .map_or_else(String::new, |more| {
+            format!(" The red names {more} more of your changes; one fix answers it.")
+        });
     let mut out: String = format!(
-        "bay: change {change}: main is red on {check}{found}; your change {how}. Changes on its paths \
+        "bay: change {change}: main is red on {check}{found}; your change {how}.{more} Changes on its paths \
          run it before they merge. Fix it with a new change: bay start <intent> --fixes {change}"
     )
     .chars()
@@ -1596,6 +1606,38 @@ mod tests {
             cursor.told,
             ["e1", "e2", "e3", "e4"],
             "a passed notice is not read again"
+        );
+    }
+
+    /// G1268: a red that names several changes of a session is one line, which says how many.
+    #[test]
+    fn a_red_told_with_another_change_of_the_session_is_passed() {
+        let told_with = |actor: &str| {
+            let mut one = event("e1", "red_owner");
+            one["told_with"] = json!("c2");
+            one["actor"] = json!({"name": actor});
+            one
+        };
+        let read = |events: &[serde_json::Value]| {
+            tell(
+                &mut Cursor::default(),
+                VIEW,
+                &nobody,
+                &OPEN,
+                events,
+                2048,
+                0,
+            )
+        };
+        assert!(read(&[told_with(VIEW.actor)]).told.is_empty());
+        assert_eq!(read(&[told_with("another")]).told, ["e1"]);
+        let mut lead = event("e2", "red_owner");
+        lead["more_of_yours"] = json!(6);
+        let told = read(&[lead]);
+        assert!(
+            told.text
+                .contains("The red names 6 more of your changes; one fix answers it."),
+            "{told:?}"
         );
     }
 

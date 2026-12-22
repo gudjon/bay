@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.159
+
+- A red that names several changes of one session wakes it once and says how many it names (G1268).
+
 ## 0.7.158
 
 - An older failure of other units no longer joins a red: `suspect.other_failed` names one read past (G1256).

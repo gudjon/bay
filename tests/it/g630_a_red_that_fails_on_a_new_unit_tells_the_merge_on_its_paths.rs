@@ -107,13 +107,31 @@ impl Suite {
     /// Opens a change with `start` (its intent and flags), edits its view, and waits until it
     /// lands. Returns its id.
     pub(crate) fn land(&self, start: &[&str], edit: &dyn Fn(&Path)) -> String {
+        self.land_as(None, start, edit)
+    }
+
+    /// [`Suite::land`] by the commands of session `session`; `None`: each command is its own.
+    pub(crate) fn land_as(
+        &self,
+        session: Option<&str>,
+        start: &[&str],
+        edit: &dyn Fn(&Path),
+    ) -> String {
+        let bay = |dir: &Path, args: &[&str]| {
+            let mut command = self.test_box.bay(dir);
+            command
+                .args(args)
+                .envs(session.map(|session| ("BAY_SESSION", session)));
+            result_json(&mut command)
+        };
         let mut args = vec!["start"];
         args.extend(start);
-        let started = self.test_box.bay_ok(&self.repo, &args);
+        let (code, started) = bay(&self.repo, &args);
+        assert_eq!(code, 0, "bay {args:?}: {started}");
         let id = started["change"].as_str().unwrap().to_owned();
         let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());
         edit(&view);
-        let (code, merged) = result_json(self.test_box.bay(&view).args(["merge", "--wait"]));
+        let (code, merged) = bay(&view, &["merge", "--wait"]);
         assert_eq!(code, 0, "{merged}");
         assert!(
             self.test_box.trunk_change_ids(&self.remote).contains(&id),
@@ -145,6 +163,22 @@ impl Suite {
 
     pub(crate) fn red(&self) -> Value {
         self.test_box.bay_ok(&self.repo, &["status"])["detail"]["red"].clone()
+    }
+
+    /// The `red_owner` events on this repository's executor logs, oldest first.
+    pub(crate) fn red_owner_events(&self) -> Vec<Value> {
+        let git = |args: &[&str]| self.test_box.git_ok(&self.repo, args);
+        let refs = git(&["for-each-ref", "--format=%(refname)", "refs/bay/log/"]);
+        let mut events = Vec::new();
+        for name in refs.lines() {
+            let commits = git(&["log", "--reverse", "--format=%H", name]);
+            for commit in commits.lines() {
+                let record = git(&["show", &format!("{commit}:record.json")]);
+                events.push(serde_json::from_str::<Value>(&record).unwrap());
+            }
+        }
+        events.retain(|event| event["kind"] == "red_owner");
+        events
     }
 }
 

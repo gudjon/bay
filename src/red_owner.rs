@@ -60,6 +60,12 @@
 //! merge that changed the check, was told to fix the red with its own change): with no merge on
 //! the check's paths after the change of the check, that change alone is told. The first failure
 //! is told only when the merge that changed the check has no change, so that someone hears of it.
+//!
+//! G1268 (a fleet measurement, 2026-12-22: 121 of 332 `red_owner` wakes in eight days asked a
+//! session that the same red had just woken for another of its changes, 16 at once the most, each
+//! with a fix of its own to run): a red is told once to a session, for one of the changes it
+//! names; the events of its other changes are written with `told_with`, the change that was told,
+//! and wake no one ([`leads`]). A culprit is told whatever else its session was told.
 
 use std::collections::BTreeSet;
 
@@ -141,17 +147,74 @@ fn told(repo: &Repo, trunk: &str) -> Result<Vec<Value>, String> {
     crate::log::fetch_with(repo, &[crate::presence::refspec()]);
     let held = crate::log::held_events(git)?;
     let live = crate::presence::members(git, repo.config.lease());
+    let mut told = Vec::new();
     for (red, owner, owns, id) in &due {
         if held.contains(id) || teller(red, &keys.executor_name, &live) != keys.executor_name {
             continue;
         }
-        let Ok((_, record)) = chain.read(owner) else {
-            continue;
+        if let Ok((_, record)) = chain.read(owner) {
+            told.push((*red, owns, id, record));
+        }
+    }
+    let one_of: Vec<_> = told
+        .iter()
+        .map(|(red, owns, _, record)| {
+            let proven = **owns == Owns::Red && red.culprit().is_some();
+            let named = matches!(owns, Owns::Red | Owns::Changed { .. });
+            let session = (&red.check, &red.environment, &record.actor);
+            (!proven).then_some((session, named))
+        })
+        .collect();
+    let leads = leads(&one_of);
+    for (at, (red, owns, id, record)) in told.iter().enumerate() {
+        let with = match leads[at] {
+            lead if lead == at => With::Told {
+                more: leads.iter().filter(|lead| **lead == at).count() - 1,
+            },
+            lead => With::Other(&told[lead].3.id),
         };
-        told_one(repo, (&keys, signer.as_ref()), red, (id, owns, &record))?;
-        notes.push(json!({"red_owner": owner, "check": red.check, "event": id}));
+        told_one(
+            repo,
+            (&keys, signer.as_ref()),
+            red,
+            (id, owns, record, &with),
+        )?;
+        notes.push(json!({"red_owner": record.id, "check": red.check, "event": id}));
     }
     Ok(notes)
+}
+
+/// G1268: how one red's event reaches the session of its change.
+enum With<'a> {
+    /// It is told, for its change and `more` other changes of the session that the red names.
+    Told { more: usize },
+    /// The session is told by the event of this change.
+    Other(&'a str),
+}
+
+/// G1268: for each event to tell, the place of the one that tells its session. `events` holds,
+/// oldest first, the red and session of each and whether its line names its change alone (the
+/// merge that changed the check, or the red's own owner); `None` for a culprit, which is always
+/// told. Of one red and session the newest that names its change alone tells, else the newest.
+fn leads<K: PartialEq>(events: &[Option<(K, bool)>]) -> Vec<usize> {
+    events
+        .iter()
+        .enumerate()
+        .map(|(at, event)| {
+            let Some((session, _)) = event else {
+                return at;
+            };
+            events
+                .iter()
+                .enumerate()
+                .filter_map(|(other, event)| {
+                    let (one, named) = event.as_ref()?;
+                    (one == session).then_some((*named, other))
+                })
+                .max()
+                .map_or(at, |(_, lead)| lead)
+        })
+        .collect()
 }
 
 /// G826: the runner that tells `red`: of the runners that are members (`live`,
@@ -173,14 +236,23 @@ pub(crate) fn teller<'a>(red: &Red, me: &'a str, live: &'a [Value]) -> &'a str {
 }
 
 /// Writes the `red_owner` event `id` of `red` to `record`'s change, wakes its session once and
-/// tells the notify adapter.
+/// tells the notify adapter, unless another event tells that session of the red (G1268).
 fn told_one(
     repo: &Repo,
     (keys, signer): (&Keys, Option<&Signer>),
     red: &Red,
-    (id, owns, record): (&str, &Owns, &ChangeRecord),
+    (id, owns, record, with): (&str, &Owns, &ChangeRecord, &With),
 ) -> Result<(), String> {
     let mut event = event(id, red, owns, record);
+    match with {
+        With::Told { more: 0 } => {}
+        With::Told { more } => event["more_of_yours"] = json!(more),
+        // The log holds every change the red names; its session hears of the red once.
+        With::Other(change) => {
+            event["told_with"] = json!(change);
+            return crate::log::append(repo, &keys.executor_name, signer, &event).map(|_| ());
+        }
+    }
     if crate::talk::wake::configured(repo) {
         event["wake"] = crate::talk::wake::wake_red(
             repo,
@@ -748,6 +820,18 @@ mod tests {
                 }
             )]
         );
+    }
+
+    /// G1268: one event of a red tells a session: the newest that names its change alone, else the
+    /// newest. Another session, another red and a culprit each have their own.
+    #[test]
+    fn a_session_is_told_a_red_by_one_event() {
+        let range = |session: &'static str| Some((session, false));
+        let named = |session: &'static str| Some((session, true));
+        assert_eq!(leads(&[range("a"), range("b"), range("a")]), [2, 1, 2]);
+        assert_eq!(leads(&[named("a"), range("a"), range("a")]), [0, 0, 0]);
+        assert_eq!(leads(&[range("a"), None, range("a")]), [2, 1, 2]);
+        assert_eq!(leads::<&str>(&[None, None]), [0, 1]);
     }
 
     /// G930: a live runner that serves the red's environment tells it, whatever a runner that
