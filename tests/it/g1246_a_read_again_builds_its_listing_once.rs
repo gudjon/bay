@@ -100,7 +100,8 @@ fn saved_after_sweep(store: &Path, dir: &Path) -> Value {
 /// window, and the sweep the answer saved after it was built after.
 fn read_again(test_box: &TestBox, store: &Path, dir: &Path) -> ((usize, String), Value, Value) {
     let first = test_box.path().join("first-sections.txt");
-    let _ = read_now(test_box, dir, OPEN, &first);
+    let answer = read_now(test_box, dir, OPEN, &first);
+    support::answered_sweep_ended(store, &answer);
     reads_again_ended(store);
     let before = saved_after_sweep(store, dir);
     // A ref of the store moved after the answer was saved, so it is no longer current (G778b).

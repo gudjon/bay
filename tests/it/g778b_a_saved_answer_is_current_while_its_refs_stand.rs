@@ -86,6 +86,7 @@ fn an_answer_whose_refs_stand_is_current_and_one_after_a_move_is_read_again() {
     settled(&repo);
     let mut again = read_now(&test_box, &view, &id);
     while again["detail"]["current"] != true && std::time::Instant::now() < until {
+        support::answered_sweep_ended(&repo, &again);
         settled(&repo);
         again = read_now(&test_box, &view, &id);
     }

@@ -1151,6 +1151,21 @@ pub fn sweeps_ended(repo: &Path) {
     }
 }
 
+/// Waits until the sweep that the read `answer` started or met has ended, and then every other
+/// sweep of the store at `repo`. A read at `--deadline 0` leaves before its sweep takes the lock
+/// (under load, 2026-12-22), so [`sweeps_ended`] alone may find no sweep to wait for.
+pub fn answered_sweep_ended(repo: &Path, answer: &serde_json::Value) {
+    let detail = &answer["detail"];
+    // A read of the line names its sweep in `sweep`, a status read in its `stale_read` warning.
+    let named = detail["warnings"].as_array().into_iter().flatten();
+    for by in named.chain([detail]).map(|row| &row["sweep"]["by"]) {
+        if let Some(pid) = by["pid"].as_u64() {
+            process_ended(pid);
+        }
+    }
+    sweeps_ended(repo);
+}
+
 /// Waits until the lease of `change` on the host `remote` names `members` (operation ids, the
 /// head first) as what its holder's check covers (G845).
 pub fn wait_lease_names(remote: &Path, change: &str, members: &[String]) {

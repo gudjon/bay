@@ -35,10 +35,7 @@ fn read_line(test_box: &TestBox, repo: &Path, window_s: &str) -> Value {
             .env("BAY_TEST_SWEPT_S", window_s),
     );
     assert_eq!(code, 0, "{line}");
-    if let Some(pid) = line["detail"]["sweep"]["by"]["pid"].as_u64() {
-        support::process_ended(pid);
-    }
-    support::sweeps_ended(repo);
+    support::answered_sweep_ended(repo, &line);
     line
 }
 

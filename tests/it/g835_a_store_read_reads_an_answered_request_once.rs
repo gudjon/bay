@@ -92,7 +92,7 @@ fn read_line(test_box: &TestBox, repo: &Path) -> Value {
             .env("BAY_TEST_FACTS", "off"),
     );
     assert_eq!(code, 0, "{line}");
-    support::sweeps_ended(repo);
+    support::answered_sweep_ended(repo, &line);
     line
 }
 

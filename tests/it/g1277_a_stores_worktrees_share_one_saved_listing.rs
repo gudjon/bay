@@ -59,7 +59,7 @@ fn a_stores_worktrees_share_one_saved_listing() {
     let second = linked(&test_box, &repo, "second");
     let answer = read_now(&test_box, &first);
     assert!(answer["detail"]["from_store"].is_null(), "{answer}");
-    support::sweeps_ended(&repo);
+    support::answered_sweep_ended(&repo, &answer);
     assert_eq!(saved_listings(&repo), 1);
 
     // WHEN the same actor reads the listing in the second
@@ -72,6 +72,6 @@ fn a_stores_worktrees_share_one_saved_listing() {
     // AND the store's own checkout keeps a listing of its own
     let answer = read_now(&test_box, &repo);
     assert!(answer["detail"]["from_store"].is_null(), "{answer}");
-    support::sweeps_ended(&repo);
+    support::answered_sweep_ended(&repo, &answer);
     assert_eq!(saved_listings(&repo), 2);
 }
