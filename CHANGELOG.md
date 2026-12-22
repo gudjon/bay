@@ -2,7 +2,7 @@
 
 ## 0.7.157
 
-- A failed check asks its run on the base for the failed units alone, in the new request field `only` (G1239).
+- A failed check asks its run on the base for the failed units alone, in the request field `only` (G1239).
 
 ## 0.7.156
 
