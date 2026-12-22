@@ -47,14 +47,12 @@ fn age_answer(repo: &Path, took_ms: u64) -> u64 {
     now - 30
 }
 
-/// A read of the listing at `--deadline 0` in `repo`, in the window of the last sweep: under load
-/// (2026-12-22) a read past it started a sweep, whose saved answer was current, so the last read
-/// started no read again.
-fn read_now(test_box: &TestBox, repo: &Path) -> Value {
+/// A read of the listing at `--deadline <deadline>` in `repo`, in the window of the last sweep.
+fn read(test_box: &TestBox, repo: &Path, deadline: &str) -> Value {
     let (code, answer) = result_json(
         test_box
             .bay(repo)
-            .args(["status", "--deadline", "0"])
+            .args(["status", "--deadline", deadline])
             .env("BAY_TEST_SWEPT_S", OPEN)
             .env("BAY_ACTOR", ACTOR),
     );
@@ -75,16 +73,17 @@ fn an_answer_is_read_again_no_sooner_than_four_times_its_build() {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &unchecked_files());
-    let _ = read_now(&test_box, &repo);
-    // The sweep of that first read saves the listing it built after the read returns: under
-    // load, after the answer is aged below. Let it end first.
+    // The first read waits for its sweep and saves the listing itself. One at `--deadline 0` left
+    // before its sweep took the lock (under load, 2026-12-22), so nothing below waited for it, and
+    // it saved a current answer over the aged one: the last read then started no read again.
+    let _ = read(&test_box, &repo, "120");
     support::sweeps_ended(&repo);
     // GIVEN a saved listing answer 30 s old, whose build took an hour, and a ref moved since
     let saved = age_answer(&repo, 3_600_000);
     test_box.git_ok(&repo, &["update-ref", "refs/bay/moved-after-save", "HEAD"]);
 
     // WHEN the listing is read at once
-    let answer = read_now(&test_box, &repo);
+    let answer = read(&test_box, &repo, "0");
 
     // THEN it is the saved answer, and no read again starts behind it
     assert_eq!(answer["detail"]["from_store"], true, "{answer}");
@@ -105,7 +104,7 @@ fn an_answer_is_read_again_no_sooner_than_four_times_its_build() {
     let saved = age_answer(&repo, 1000);
 
     // WHEN the listing is read at once
-    let answer = read_now(&test_box, &repo);
+    let answer = read(&test_box, &repo, "0");
 
     // THEN a read again behind it saves a newer answer
     assert_eq!(answer["detail"]["from_store"], true, "{answer}");
