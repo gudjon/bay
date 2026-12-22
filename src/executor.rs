@@ -1750,12 +1750,17 @@ const STALE_TMP_PACK: Duration = Duration::from_hours(24);
 /// it when it ends; on a failed fetch, or one stopped at its time bound by any signal, it leaves
 /// the file (measured: SIGTERM or SIGKILL, to the child or its group, each left one), and only
 /// `git prune` removes it, after two weeks. A pack a fetch writes now is newer, and is kept.
+///
+/// G1274 (a fleet finding, 2026-12-22: 54 whole copies of one history, 17 GB, in one clone): a
+/// fetch or push stopped after its pack is whole, and before its refs are, leaves the pack's
+/// `.keep` file, and no repack ever merges a pack that has one. The same rule removes that file
+/// ([`is_fetch_keep`]), never its pack: the next compaction ([`crate::packs::bound`]) merges it.
 pub(crate) fn sweep_tmp_packs(repo: &Repo) {
     let Ok(entries) = std::fs::read_dir(repo.common_dir.join("objects").join("pack")) else {
         return;
     };
     for entry in entries.flatten() {
-        if is_tmp_pack(&entry) && tmp_pack_is_stale(&entry) {
+        if (is_tmp_pack(&entry) || is_fetch_keep(&entry)) && tmp_pack_is_stale(&entry) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -1765,6 +1770,14 @@ pub(crate) fn sweep_tmp_packs(repo: &Repo) {
 pub(crate) fn is_tmp_pack(entry: &std::fs::DirEntry) -> bool {
     entry.file_name().to_string_lossy().starts_with("tmp_")
         && entry.file_type().is_ok_and(|kind| kind.is_file())
+}
+
+/// Whether this entry of `objects/pack` is the `.keep` file a fetch or a push holds its pack by
+/// until its refs are written: Git's text names the process. One a person made is not.
+fn is_fetch_keep(entry: &std::fs::DirEntry) -> bool {
+    entry.file_name().to_string_lossy().ends_with(".keep")
+        && std::fs::read_to_string(entry.path())
+            .is_ok_and(|text| text.starts_with("fetch-pack ") || text.starts_with("receive-pack "))
 }
 
 /// Whether nothing has touched this half-written pack for [`STALE_TMP_PACK`].

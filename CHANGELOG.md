@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.162
+
+- A clone frees the packs that stopped fetches left locked: a day on, bay removes their `.keep` files (G1274).
+
 ## 0.7.161
 
 - A machine that sets `bay.checkNice` (0 to 19) runs each check at that niceness, not at 19 (G1271).
