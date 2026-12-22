@@ -1629,7 +1629,7 @@ mod tests {
                 0,
             )
         };
-        assert!(read(&[told_with(VIEW.actor)]).told.is_empty());
+        assert_eq!(read(&[told_with(VIEW.actor)]).told, [""; 0]);
         assert_eq!(read(&[told_with("another")]).told, ["e1"]);
         let mut lead = event("e2", "red_owner");
         lead["more_of_yours"] = json!(6);
