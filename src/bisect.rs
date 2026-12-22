@@ -1169,8 +1169,10 @@ const TIMED_RUNS: usize = 3;
 /// time is the median of its runs of the check on main's newest landings (`landings`); one with
 /// fewer than [`TIMED_RUNS`] is not compared. A runner is slow when its time is more than one
 /// and a half times the least. A run counts when it answered ([`answers`]) or reached the check's
-/// timeout: a machine that fails at once is not fast. A slow runner's records leave the line as
-/// main moves, and then it stands and is timed again.
+/// timeout: a machine that fails at once is not fast. A runner whose producer has no name of its
+/// own is not compared, for itself or for the others, so each runner elects the same one: an
+/// unnamed runner that read itself slow left the check to runners that left it to its name. A
+/// slow runner's records leave the line as main moves, and then it stands and is timed again.
 fn slower(
     landings: &[Landing],
     entry: &crate::policy::CheckEntry,
@@ -1181,7 +1183,9 @@ fn slower(
         .iter()
         .filter_map(|record| Some((record["producer"].as_str()?, record["executor"].as_str()?)))
         .collect();
-    runner_of.insert(own_producer, me);
+    if own_producer != crate::signing::UNNAMED {
+        runner_of.insert(own_producer, me);
+    }
     let limit = std::time::Duration::from_secs(entry.timeout_s).as_secs_f64();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut times: BTreeMap<&str, Vec<f64>> = BTreeMap::new();

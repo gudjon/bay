@@ -51,6 +51,7 @@ fn a_runner_that_runs_a_post_check_slower_leaves_it_to_the_faster_one() {
         &files,
     );
     test_box.git_ok(&repo, &["config", "bay.runnerName", EXECUTOR]);
+    test_box.git_ok(&repo, &["config", "bay.producerName", "repo-checks"]);
     let other = test_box.clone_of(&remote, "other");
     test_box.git_ok(&other, &["config", "bay.runnerName", "other"]);
     test_box.git_ok(&other, &["config", "bay.producerName", "other-checks"]);
