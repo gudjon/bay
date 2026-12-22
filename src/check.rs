@@ -638,6 +638,10 @@ pub struct Sandbox {
     /// ([`pinned`]), and its record names the list ([`CHECK_CPUS`]). A box fact, as `read` is.
     /// `None` until [`Sandbox::of_box`] reads one.
     pub cpus: Option<String>,
+    /// G1271: the box's niceness for checks ([`NICE_KEY`]): each check starts with it ([`lowered`]), and
+    /// its record names it ([`CHECK_NICE`]). A box fact, as `cpus` is. `None` until [`Sandbox::of_box`]
+    /// reads one: the lowest priority.
+    pub nice: Option<u8>,
     /// On macOS, the active developer directory's `usr`, whose programs the `/usr/bin` shims
     /// (`git`, `make`, `cc`, …) start ([`developer_tools`]): readable in the sandbox, and its
     /// `bin` ahead of `/usr/bin` on a check's `PATH` ([`check_path`]).
@@ -687,6 +691,7 @@ impl Sandbox {
             refusal,
             read: tools.iter().cloned().collect(),
             cpus: None,
+            nice: None,
             tools,
             view_shadow: Vec::new(),
             view_run: Vec::new(),
@@ -698,7 +703,8 @@ impl Sandbox {
     /// shadows on a view (`bay.viewShadow`, G1065) and those it runs on one (`bay.viewRun`,
     /// G1094). A read path that is not absolute once a
     /// leading `~/` is expanded refuses every check, naming it; so does a CPU list this machine
-    /// cannot pin a check to ([`pinnable`]). A shadow list it cannot read shadows no check.
+    /// cannot pin a check to ([`pinnable`]), and a niceness that is not one ([`check_nice`], G1271).
+    /// A shadow list it cannot read shadows no check.
     #[must_use]
     pub fn of_box(mut self, git: &Git) -> Self {
         match read_paths(git) {
@@ -709,6 +715,12 @@ impl Sandbox {
         }
         match check_cpus(git).and_then(|cpus| cpus.map(pinnable).transpose()) {
             Ok(cpus) => self.cpus = cpus,
+            Err(why) => {
+                self.refusal.get_or_insert(why);
+            }
+        }
+        match check_nice(git) {
+            Ok(nice) => self.nice = nice,
             Err(why) => {
                 self.refusal.get_or_insert(why);
             }
@@ -877,6 +889,19 @@ pub const CPUS_KEY: &str = "bay.checkCpus";
 /// ran on. Kept in [`EvidenceRecord::unknown`]; absent when the box sets none.
 pub const CHECK_CPUS: &str = "check_cpus";
 
+/// G1271 (a fleet finding, 2026-12-22: on a box whose other work also runs at niceness 19, a check
+/// got no more CPU than a background job, and one that took 6 minutes met its 15 minute limit):
+/// the box's niceness for checks, `0` to `19`, Git config, global or for one clone, read as
+/// [`CPUS_KEY`] is. Unset is [`LOWEST`]. The runner keeps its own.
+pub const NICE_KEY: &str = "bay.checkNice";
+
+/// G1271: the record field, next to `sandbox`, that names the box's niceness for checks
+/// ([`NICE_KEY`]). Kept in [`EvidenceRecord::unknown`]; absent when the box sets none.
+pub const CHECK_NICE: &str = "check_nice";
+
+/// The niceness of a check on a box that sets none (G1111): the lowest priority there is.
+const LOWEST: u8 = 19;
+
 /// The highest CPU number a CPU list may name: a bound on what one value can make bay count.
 const CPU_MAX: u32 = 4095;
 
@@ -929,6 +954,34 @@ pub fn check_cpus(git: &Git) -> Result<Option<String>, String> {
         Ok((_, _, stderr)) => Err(format!("{CPUS_KEY} could not be read: {stderr}")),
         Err(error) => Err(format!("{CPUS_KEY} could not be read: {}", error.message())),
     }
+}
+
+/// G1271: the box's niceness for checks ([`NICE_KEY`]) as `git config --get` reads it in `git`'s
+/// clone: a whole number from 0 to [`LOWEST`]. Unset is `None`.
+///
+/// # Errors
+///
+/// Any other value, a negative one among them (a check never goes ahead of the box's own
+/// services), or a `git config` that fails.
+pub fn check_nice(git: &Git) -> Result<Option<u8>, String> {
+    match git.run_status(&["config", "--get", NICE_KEY]) {
+        // `git config --get` exits 1 for a key that is not set.
+        Ok((1, _, _)) => Ok(None),
+        Ok((0, value, _)) => niceness(value.trim()).map(Some),
+        Ok((_, _, stderr)) => Err(format!("{NICE_KEY} could not be read: {stderr}")),
+        Err(error) => Err(format!("{NICE_KEY} could not be read: {}", error.message())),
+    }
+}
+
+/// The niceness `value` names, for [`check_nice`].
+fn niceness(value: &str) -> Result<u8, String> {
+    (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| value.parse::<u8>().ok())
+        .flatten()
+        .filter(|nice| *nice <= LOWEST)
+        .ok_or_else(|| {
+            format!("{NICE_KEY} = \"{value}\" is not a niceness; write a whole number from 0 to {LOWEST}")
+        })
 }
 
 /// G955: `cpus`, when this machine can run a check on them: Linux, with `taskset` on bay's own
@@ -995,16 +1048,20 @@ fn pinned(cmd: Command, cpus: Option<&str>) -> Command {
 /// every process it starts take only the time the box's other work leaves. A priority is no wait:
 /// on an idle box the check runs as fast. Called on a command before it has an environment or a
 /// working directory, as [`pinned`] is; `cmd` as it is on a system with no `nice` on bay's `PATH`.
-fn lowered(cmd: Command) -> Command {
-    if !cfg!(unix) {
+/// G1271: `nice`, the box's own niceness for checks ([`NICE_KEY`]), in place of 19. Below 19 the
+/// check also keeps bay's I/O class: a box that gives its checks CPU does not leave them the disk
+/// time no other work wants.
+fn lowered(cmd: Command, nice: Option<u8>) -> Command {
+    let level = nice.unwrap_or(LOWEST);
+    if !cfg!(unix) || level == 0 {
         return cmd;
     }
     let Some(nice) = found("nice") else {
         return cmd;
     };
     let mut lowered = Command::new(nice);
-    lowered.args(["-n", "19"]);
-    if let Some(ionice) = found("ionice") {
+    lowered.arg("-n").arg(level.to_string());
+    if let Some(ionice) = found("ionice").filter(|_| level == LOWEST) {
         lowered.arg(ionice).arg("-c3");
     }
     lowered.arg(cmd.get_program()).args(cmd.get_args());
@@ -2195,6 +2252,7 @@ fn run_once(
         sandbox: limits.sandbox.kind,
         read: &limits.sandbox.read,
         cpus: limits.sandbox.cpus.as_deref(),
+        nice: limits.sandbox.nice,
         about,
         history: history.as_ref(),
         paths_tree: kept.as_deref(),
@@ -2340,6 +2398,9 @@ fn evidence(
     }
     if let Some(cpus) = &sandbox.cpus {
         unknown.insert(CHECK_CPUS.to_owned(), json!(cpus));
+    }
+    if let Some(nice) = sandbox.nice {
+        unknown.insert(CHECK_NICE.to_owned(), json!(nice));
     }
     // Items 1 and 2: what the run read and listed, the record's observed footprint.
     if let Some(stamp) = judged.observed {
@@ -2849,6 +2910,8 @@ struct Place<'a> {
     read: &'a [PathBuf],
     /// G955: the box's CPU list (`bay.checkCpus`), the only CPUs the check runs on.
     cpus: Option<&'a str>,
+    /// G1271: the box's niceness for checks (`bay.checkNice`); the lowest priority when unset.
+    nice: Option<u8>,
     /// The request's `base`, `change` and `messages` ([`about`]).
     about: &'a serde_json::Map<String, serde_json::Value>,
     /// The read-only history of a check with `inputs = ["history"]`.
@@ -3124,8 +3187,8 @@ fn run_one(
         None => cmd,
     };
     // G955: the box's CPUs, for the check and every process it starts; G1111: at the lowest
-    // priority.
-    let mut cmd = lowered(pinned(cmd, place.cpus));
+    // priority, or at the box's own (G1271).
+    let mut cmd = lowered(pinned(cmd, place.cpus), place.nice);
     // `INTERFACES` § 7: the check starts from a fixed baseline and nothing else, so evidence
     // names everything it could read: `PATH` from the policy, `HOME` and `TMPDIR` inside the
     // sandbox's scratch (`TMPDIR` at a short path under `bwrap`, G948), `LANG=C.UTF-8`, bay's

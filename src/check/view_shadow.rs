@@ -283,6 +283,7 @@ pub(super) fn start(
         hidden: limits.hidden.clone(),
         read: limits.sandbox.read.clone(),
         cpus: limits.sandbox.cpus.clone(),
+        nice: limits.sandbox.nice,
         tools: limits.sandbox.tools.clone(),
         dir: root.join(format!("view-{}-{index}", super::short(candidate.commit))),
         real: Summary::of(judged, seconds, cpu_s),
@@ -581,6 +582,7 @@ struct Shadow {
     hidden: Vec<PathBuf>,
     read: Vec<PathBuf>,
     cpus: Option<String>,
+    nice: Option<u8>,
     tools: Option<PathBuf>,
     /// The shadow's scratch: its adapter, listing, read set and the view's mount point.
     dir: PathBuf,
@@ -666,6 +668,7 @@ impl Shadow {
             sandbox: "bwrap",
             read: &self.read,
             cpus: self.cpus.as_deref(),
+            nice: self.nice,
             about: &self.about,
             history: None,
             paths_tree: None,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.161
+
+- A machine that sets `bay.checkNice` (0 to 19) runs each check at that niceness, not at 19 (G1271).
+
 ## 0.7.160
 
 - Doctor no longer reads a sparse clone that leaves out the tracked settings file as `HOOKS_MISSING` (G1269).

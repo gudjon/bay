@@ -275,6 +275,7 @@ would meet before opening it: `bay start <intent> --paths <paths> --dry-run`.
    machine that runs checks: `git config --global --add bay.checkReadPath ~/<dir>`. It is read-only.
 8. On Linux, a machine whose checks must leave CPUs to other work keeps them on a CPU list:
    `git config --global bay.checkCpus 8-11,20-23`. Each record names the list; `bay doctor` counts it.
+   A check runs at nice 19. Where other work also runs at 19, give checks more CPU: `git config bay.checkNice 5` (0 to 19).
 9. Only to measure a read-only view of the candidate (Linux, `bwrap`, `/dev/fuse`): `git config --global
    bay.viewShadow <check ids>`. After each run of a named check, bay runs it again on the view and writes one
    line to its log that compares the two runs. The view's run decides nothing.

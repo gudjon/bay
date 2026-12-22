@@ -2026,6 +2026,20 @@ fn box_check_rows(
 ) {
     read_paths_row(git, (sandbox, hidden), runs_checks, report);
     check_cpus_row(git, report);
+    check_nice_row(git, report);
+}
+
+/// G1271: the `check-nice` row: the box's niceness for checks (`bay.checkNice`). Degraded for a value
+/// that is not one: every check is then refused, naming it. No row when the box sets none.
+fn check_nice_row(git: &Git, report: &mut Report) {
+    let key = crate::check::NICE_KEY;
+    let row = match crate::check::check_nice(git) {
+        Ok(None) => return,
+        Ok(Some(nice)) => json!({"name": "check-nice", "key": key, "state": "green", "nice": nice}),
+        Err(why) => json!({"name": "check-nice", "key": key, "state": "degraded", "note": why,
+            "recovery": format!("set 0 to 19: git config {key} <n>; or unset it: git config --unset {key}")}),
+    };
+    report.rows.push(row);
 }
 
 /// G285: the `check-read-paths` row: the box's read-only paths for checks
