@@ -131,8 +131,8 @@ impl Release {
 
     /// Stand-ins for what `build` runs: a gate that passes, a `cargo` that logs its arguments and
     /// writes the binary it was asked for, and a `zip` whose archive names its one entry. They
-    /// read `FAKE_XWIN_EXIT` (the exit of `cargo xwin --version`) and `FAKE_IMPORTS` (text in the
-    /// built binary).
+    /// read `FAKE_XWIN_EXIT` (the exit of `cargo xwin --version`), `FAKE_IMPORTS` (text in the
+    /// built binary) and `FAKE_BROKEN` (a target that does not compile).
     fn fake_build_tools(&self) {
         let log = self.root.path().display();
         let bin = self.root.path().join("bin");
@@ -141,10 +141,16 @@ impl Release {
             r#"#!/bin/sh
 echo "$*" >> {log}/cargo-args
 [ "$1 $2" = "xwin --version" ] && exit "${{FAKE_XWIN_EXIT:-0}}"
-while [ $# -gt 0 ]; do [ "$1" = --target ] && target=$2; shift; done
-mkdir -p "target/$target/release"
-case $target in *-windows-*) name=bay.exe ;; *) name=bay ;; esac
-echo "$target ${{FAKE_IMPORTS:-}}" > "target/$target/release/$name"
+case "$*" in *"${{FAKE_BROKEN:-no such target}}"*) exit 101 ;; esac
+while [ $# -gt 0 ]; do
+    if [ "$1" = --target ]; then
+        dir="${{CARGO_TARGET_DIR:-target}}/$2/release"
+        mkdir -p "$dir"
+        case $2 in *-windows-*) name=bay.exe ;; *) name=bay ;; esac
+        echo "$2 $BAY_RELEASE_VERSION ${{FAKE_IMPORTS:-}}" > "$dir/$name"
+    fi
+    shift
+done
 "#
         );
         let zip = "#!/bin/sh\n[ $# -eq 4 ] && { echo \"$4\"; cat \"$4\"; } > \"$3\"\n";
@@ -397,6 +403,58 @@ fn a_windows_target_is_built_signed_and_published_as_a_zip() {
             args.lines().any(|arg| arg.ends_with(name)),
             "{name}: {args}"
         );
+    }
+}
+
+/// One cargo run compiles every target of a builder, beside the Windows one; `compile` does that part
+/// alone, with no gate evidence and nothing packaged, so it can run while the gate does.
+#[test]
+fn compile_builds_every_target_of_a_builder_in_one_run_and_packages_nothing() {
+    let release = Release::new();
+    release.fake_build_tools();
+    std::fs::write(
+        release.repo().join("scripts/gate.sh"),
+        "#!/bin/sh\nexit 1\n",
+    )
+    .unwrap();
+    release.git(&["commit", "-qam", "a gate that does not pass"]);
+    std::fs::remove_dir_all(release.out()).unwrap();
+    let (arm, intel) = ("aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl");
+    let targets = format!("{arm} {intel} {WINDOWS}");
+    let envs = [("BAY_RELEASE_TARGETS", targets.as_str()), EXTERNAL];
+
+    let (code, stderr) = release.script_with(&["compile", VERSION], &envs);
+    assert_eq!(code, 0, "{stderr}");
+    let ran = release.cargo_args();
+    let mut ran: Vec<&str> = ran.lines().filter(|l| !l.contains("--version")).collect();
+    ran.sort_unstable();
+    assert_eq!(
+        ran,
+        [
+            format!("xwin build -q --release --locked --target {WINDOWS}"),
+            format!("zigbuild -q --release --locked --target {arm} --target {intel}"),
+        ]
+    );
+    assert!(!release.out().exists(), "compile packaged a release");
+
+    let (code, _) = release.script_with(&["build", VERSION], &envs);
+    assert_eq!(code, 1, "build went on without the gate's evidence");
+    assert!(!release.out().exists());
+}
+
+/// A target that does not compile stops the release, whichever of the two runs it is in.
+#[test]
+fn a_target_that_does_not_compile_stops_the_build() {
+    for broken in [WINDOWS, "x86_64-unknown-linux-musl"] {
+        let release = Release::new();
+        release.fake_build_tools();
+        let (code, stderr) = release.script_with(
+            &["build", VERSION],
+            &[TARGETS, EXTERNAL, ("FAKE_BROKEN", broken)],
+        );
+        assert_eq!(code, 1, "{broken}: {stderr}");
+        assert!(stderr.contains("did not compile"), "{broken}: {stderr}");
+        assert!(!release.out().join("SHA256SUMS").exists(), "{broken}");
     }
 }
 
