@@ -428,9 +428,15 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
             continue;
         };
         let due = || overdue(git, &policy, entry, &tip, now);
+        let slow = slower(
+            &landings,
+            entry,
+            (&keys.executor_name, &writer.name),
+            &electors,
+        );
         if left_to(
             entry,
-            (&keys.executor_name, &electors),
+            (&keys.executor_name, &electors, &slow),
             last,
             (landed, now),
             due,
@@ -1023,12 +1029,12 @@ struct LastRun {
 /// answered it, until that run ends; the runner cuts a run at the check's timeout.
 fn left_to(
     entry: &crate::policy::CheckEntry,
-    (me, live): (&str, &[Value]),
+    (me, live, slow): (&str, &[Value], &BTreeSet<String>),
     last: Option<&LastRun>,
     (landed, now): (Option<u64>, u64),
     overdue: impl FnOnce() -> bool,
 ) -> Option<String> {
-    let owner = owner_of(entry, me, live);
+    let owner = owner_among(entry, me, live, slow);
     if owner == me {
         return None;
     }
@@ -1113,6 +1119,17 @@ fn overdue(
 /// ([`crate::presence::live_window_s`]), so only a long piece hands its checks on. A piece that
 /// says no start does not stand, as before.
 fn owner_of<'a>(entry: &crate::policy::CheckEntry, me: &'a str, live: &'a [Value]) -> &'a str {
+    owner_among(entry, me, live, &BTreeSet::new())
+}
+
+/// [`owner_of`], with the runners `slow` names behind every other that stands (G1265): one of
+/// them runs the check only when no other runner is free for it.
+fn owner_among<'a>(
+    entry: &crate::policy::CheckEntry,
+    me: &'a str,
+    live: &'a [Value],
+    slow: &BTreeSet<String>,
+) -> &'a str {
     let others: Vec<&Value> = live
         .iter()
         .filter(|record| {
@@ -1130,15 +1147,80 @@ fn owner_of<'a>(entry: &crate::policy::CheckEntry, me: &'a str, live: &'a [Value
     ) {
         return running;
     }
-    heaviest(
-        entry,
+    let free = || {
         others
             .iter()
             .filter(|record| !busy_in(record, &entry.environment))
             .filter_map(|record| record["executor"].as_str())
-            .chain([me]),
-    )
-    .unwrap_or(me)
+            .chain([me])
+    };
+    heaviest(entry, free().filter(|runner| !slow.contains(*runner)))
+        .or_else(|| heaviest(entry, free()))
+        .unwrap_or(me)
+}
+
+/// G1265: how many answers of a check a runner needs on main's line before its time is compared.
+const TIMED_RUNS: usize = 3;
+
+/// G1265 (a fleet measurement, 2026-12-22: the names gave a 14 min check to a loaded machine on
+/// 42 of 45 runs in a day, and a machine that ran it in 7 min stood idle; another check ran past
+/// its timeout on that machine on 7 of 16 runs and on no other): the runners of `live`, and `me`
+/// (its name and its producer's), that ran `entry` clearly slower than another. Each runner's
+/// time is the median of its runs of the check on main's newest landings (`landings`); one with
+/// fewer than [`TIMED_RUNS`] is not compared. A runner is slow when its time is more than one
+/// and a half times the least. A run counts when it answered ([`answers`]) or reached the check's
+/// timeout: a machine that fails at once is not fast. A slow runner's records leave the line as
+/// main moves, and then it stands and is timed again.
+fn slower(
+    landings: &[Landing],
+    entry: &crate::policy::CheckEntry,
+    (me, own_producer): (&str, &str),
+    live: &[Value],
+) -> BTreeSet<String> {
+    let mut runner_of: BTreeMap<&str, &str> = live
+        .iter()
+        .filter_map(|record| Some((record["producer"].as_str()?, record["executor"].as_str()?)))
+        .collect();
+    runner_of.insert(own_producer, me);
+    let limit = std::time::Duration::from_secs(entry.timeout_s).as_secs_f64();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut times: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    for record in landings.iter().flat_map(|(_, records)| records) {
+        let (Some(runner), Some(seconds)) = (
+            runner_of.get(record.producer.name.as_str()).copied(),
+            record.seconds,
+        ) else {
+            continue;
+        };
+        if record.kind == evidence::KIND_CHECK
+            && record.check.id == entry.id
+            && record.check.environment == entry.environment
+            && (answers(record) || seconds >= limit)
+            && seen.insert(record.id.as_str())
+        {
+            times.entry(runner).or_default().push(seconds);
+        }
+    }
+    let medians: Vec<(&str, f64)> = times
+        .into_iter()
+        .filter(|(_, runs)| runs.len() >= TIMED_RUNS)
+        .map(|(runner, mut runs)| {
+            runs.sort_unstable_by(f64::total_cmp);
+            (runner, runs[runs.len() / 2])
+        })
+        .collect();
+    let Some(least) = medians
+        .iter()
+        .map(|(_, median)| *median)
+        .min_by(f64::total_cmp)
+    else {
+        return BTreeSet::new();
+    };
+    medians
+        .into_iter()
+        .filter(|(_, median)| *median > least * 1.5)
+        .map(|(runner, _)| runner.to_owned())
+        .collect()
 }
 
 /// Of `runners`, the one whose name weighs most with `entry` ([`weight`]).
@@ -2851,8 +2933,15 @@ mod tests {
             )
         };
         let now = crate::clock::unix_of("2026-12-14T01:42:51Z").unwrap();
-        let ask =
-            |live: &[Value]| left_to(&entry, (me, live), None, (Some(now - 60), now), || true);
+        let ask = |live: &[Value]| {
+            left_to(
+                &entry,
+                (me, live, &BTreeSet::new()),
+                None,
+                (Some(now - 60), now),
+                || true,
+            )
+        };
         // 2,228 s into its run (the fleet case): it keeps the check.
         assert_eq!(
             ask(&[running("2026-12-14T01:05:43Z")]).as_deref(),

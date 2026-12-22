@@ -3,6 +3,7 @@
 ## 0.7.157
 
 - A failed check asks its run on the base for the failed units alone, in the request field `only` (G1239).
+- A runner that runs a post check clearly slower than another live one leaves it to that one (G1265).
 
 ## 0.7.156
 
