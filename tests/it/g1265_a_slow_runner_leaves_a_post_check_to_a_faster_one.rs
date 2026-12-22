@@ -27,7 +27,7 @@ fn a_runner_that_runs_a_post_check_slower_leaves_it_to_the_faster_one() {
     let log = test_box.relay(&format!("echo suite >> '{}'", runs.display()));
     let mut files = check_files(
         &format!(
-            "[ \"$1\" = suite ] && {{ {log}; case $(ls src | wc -l) in *[13579]) sleep 4 ;; esac; }}"
+            "[ \"$1\" = suite ] && {{ {log}\ncase $(ls src | wc -l) in *[13579]) sleep 4 ;; esac; }}"
         ),
         &passing_result(1),
         1,
