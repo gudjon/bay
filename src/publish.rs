@@ -8648,7 +8648,7 @@ fn admit(ctx: &mut Ctx, op_id: &str, revision: &str) -> Result<(), String> {
         cmd.arg("submit");
         crate::run::captured(cmd, Some(request.to_string().as_bytes()), timeout).map_err(|fault| {
             match fault {
-                crate::run::Fault::Timeout(_) => (
+                crate::run::Fault::Timeout(..) => (
                     "submission_timeout",
                     format!(
                         "the runner did not admit {op_id} within the submission timeout of {}s",

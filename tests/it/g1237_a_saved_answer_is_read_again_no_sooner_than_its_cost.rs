@@ -45,12 +45,14 @@ fn age_answer(repo: &Path, took_ms: u64) -> u64 {
     now - 30
 }
 
-/// A read of the listing at `--deadline 0` in `repo`.
+/// A read of the listing at `--deadline 0` in `repo`. A sweep it starts asks the remote 10 s on:
+/// one past its window under load saved a new answer behind a read whose answer must stand.
 fn read_now(test_box: &TestBox, repo: &Path) -> Value {
     let (code, answer) = result_json(
         test_box
             .bay(repo)
             .args(["status", "--deadline", "0"])
+            .env("BAY_TEST_SWEEP_DELAY_MS", "10000")
             .env("BAY_ACTOR", ACTOR),
     );
     assert_eq!(code, 0, "{answer}");
@@ -96,6 +98,7 @@ fn an_answer_is_read_again_no_sooner_than_four_times_its_build() {
     );
 
     // GIVEN the same answer, whose build took 1 s
+    support::sweeps_ended(&repo);
     let saved = age_answer(&repo, 1000);
 
     // WHEN the listing is read at once

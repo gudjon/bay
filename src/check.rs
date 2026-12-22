@@ -3794,8 +3794,16 @@ fn run_with_timeout(
     )
     .map_err(|fault| match fault {
         crate::run::Fault::Spawn(error) => format!("the check did not start: {error}"),
-        crate::run::Fault::Timeout(_) => {
-            format!("the check timed out after {}s", timeout.as_secs())
+        // G1278 (a fleet finding, 2026-12-22: a suite reached its 900 s timeout four times in a
+        // day, and no record said what it was running): the end of its stderr, as G979 keeps it.
+        crate::run::Fault::Timeout(_, stderr) => {
+            let why = format!("the check timed out after {}s", timeout.as_secs());
+            let tail = stderr_tail(&String::from_utf8_lossy(&stderr));
+            if tail.is_empty() {
+                why
+            } else {
+                format!("{why}; its stderr ended: {tail}")
+            }
         }
         other => other.to_string(),
     })?;

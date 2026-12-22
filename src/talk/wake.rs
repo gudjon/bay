@@ -285,7 +285,7 @@ pub fn ask(cmd: Command, request: &Value, bound: Duration) -> Answer {
             };
         }
         // `Fault::Spawn` reads "it did not start: <why>".
-        Err(Fault::Timeout(_)) => (
+        Err(Fault::Timeout(..)) => (
             true,
             format!("it did not answer within {} s", bound.as_secs_f64()),
         ),

@@ -1305,6 +1305,12 @@ fn objects(dir: &std::path::Path, action: ObjectsAction) -> BayResult {
     }
 }
 
+fn undo(dir: &std::path::Path, change: &str, message: Option<&str>, how: &WaitArgs) -> BayResult {
+    let (wait, observe) = how.wait();
+    let words = message.map_or(bay::publish::Draft::View, bay::publish::Draft::Said);
+    bay::undo::undo(dir, change, wait, observe, how.expedite.as_deref(), words)
+}
+
 fn main() -> ExitCode {
     bay::git::resolve_routes_with(bay::repo::resolve_route);
     let cli = parse();
@@ -1327,14 +1333,7 @@ fn main() -> ExitCode {
             change,
             message,
             wait: how,
-        } => {
-            let (wait, observe) = how.wait();
-            let words = message
-                .as_deref()
-                .map_or(bay::publish::Draft::View, bay::publish::Draft::Said);
-            let expedite = how.expedite.as_deref();
-            bay::undo::undo(&cli.dir, &change, wait, observe, expedite, words)
-        }
+        } => undo(&cli.dir, &change, message.as_deref(), &how),
         Command::Share {
             change,
             bundle,

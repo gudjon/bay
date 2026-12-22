@@ -303,8 +303,9 @@ pub enum Fault {
     Spawn(std::io::Error),
     /// Waiting on it failed; its group was killed.
     Wait(std::io::Error),
-    /// It ran past its bound; its whole group was killed.
-    Timeout(Duration),
+    /// It ran past its bound; its whole group was killed. What it had written on stderr by then
+    /// (G1278), empty when its streams were discarded or a child it left held them open.
+    Timeout(Duration, Vec<u8>),
     /// It exited, and a child it left behind held its output open even after its group was
     /// killed.
     LeftOpen,
@@ -317,7 +318,7 @@ impl std::fmt::Display for Fault {
         match self {
             Self::Spawn(error) => write!(f, "it did not start: {error}"),
             Self::Wait(error) => write!(f, "{error}"),
-            Self::Timeout(bound) => write!(f, "it timed out after {}s", bound.as_secs()),
+            Self::Timeout(bound, _) => write!(f, "it timed out after {}s", bound.as_secs()),
             Self::LeftOpen => f.write_str("a child it left behind held its output open"),
             Self::Stopped => f.write_str("it was stopped"),
         }
@@ -448,7 +449,9 @@ pub fn bounded_until(
         if started.elapsed() >= timeout {
             kill(group, &mut child);
             spent(cpu);
-            return Err(Fault::Timeout(timeout));
+            let written = collect(&outputs, readers, group, Duration::ZERO);
+            let stderr = written.map_or_else(|_| Vec::new(), |[_, stderr]| stderr);
+            return Err(Fault::Timeout(timeout, stderr));
         }
         if stop() {
             kill(group, &mut child);
@@ -719,7 +722,7 @@ mod tests {
         let script = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
         let started = Instant::now();
         let ran = captured(sh(&script), None, Duration::from_millis(500));
-        assert!(matches!(ran, Err(Fault::Timeout(_))), "{ran:?}");
+        assert!(matches!(ran, Err(Fault::Timeout(..))), "{ran:?}");
         assert!(started.elapsed() < Duration::from_secs(10));
         let pid = std::fs::read_to_string(&pid_file).unwrap();
         let alive = || {
