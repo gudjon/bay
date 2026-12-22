@@ -39,13 +39,38 @@ const NAMESPACES: [&str; 7] = [
 /// against the clock, and a saved answer is never older than [`SAVED_MAX_S`].
 const UNSTAMPED: [&str; 2] = [crate::names::FLEET, crate::names::FLEET_EXECUTOR];
 
+/// G1277 (a fleet finding, 2026-12-22: on a box of some fifteen worktrees whose panels each read
+/// as the person and as the seat, one store kept over a hundred listings, and 32 reads again in 90 s
+/// built the same few): the place whose saved answer a read of `change` (or the listing) at `root`
+/// takes. A listing depends on its checkout only in a view, which reads its own change; a store's
+/// own checkout keeps its stamped listing apart (G714). So every other worktree of one store
+/// shares one answer per actor, as every read of one named change does.
+fn place(common: &Path, root: &Path, change: Option<&str>) -> PathBuf {
+    let own = root.join(".git").is_dir();
+    let view = || {
+        crate::repo::views_dirs_of(common)
+            .iter()
+            .any(|views| views.canonicalize().ok().as_deref() == root.parent())
+    };
+    if change.is_none() && (own || view()) {
+        root.to_path_buf()
+    } else {
+        common.to_path_buf()
+    }
+}
+
 /// G778: the saved answer of a read in the checkout at `root` of the store whose common directory
-/// is `common`, as `actor`, of `change` (or the listing): one file each, so a seat's read in its
-/// own worktree and a read of one change keep answers of their own.
+/// is `common`, as `actor`, of `change` (or the listing): one file for each [`place`], so a read
+/// of one change keeps an answer of its own.
 fn file(common: &Path, root: &Path, actor: &str, change: Option<&str>) -> PathBuf {
     use sha2::{Digest as _, Sha256};
+    let place = place(common, root, change);
     let mut hash = Sha256::new();
-    for part in [root.to_string_lossy().as_ref(), actor, change.unwrap_or("")] {
+    for part in [
+        place.to_string_lossy().as_ref(),
+        actor,
+        change.unwrap_or(""),
+    ] {
         hash.update(part.as_bytes());
         hash.update([0]);
     }
@@ -321,7 +346,7 @@ impl Before {
         let current = (quick_now == self.quick).then(|| quick(&self.common, &views));
         let saved = json!({
             "bay": crate::version::BAY,
-            "root": self.root,
+            "root": place(&self.common, &self.root, self.change.as_deref()),
             "actor": actor(),
             "swept_at": self.swept_at,
             "saved": crate::live::unix_now(),
@@ -399,7 +424,8 @@ fn read(common: &Path, root: &Path, change: Option<&str>) -> Option<(Value, u64)
     let text = std::fs::read_to_string(file(common, root, &actor(), change)).ok()?;
     let saved: Value = serde_json::from_str(&text).ok()?;
     let age = crate::live::unix_now().checked_sub(saved["saved"].as_u64()?)?;
-    (saved["bay"] == crate::version::BAY && saved["root"] == json!(root)).then_some((saved, age))
+    (saved["bay"] == crate::version::BAY && saved["root"] == json!(place(common, root, change)))
+        .then_some((saved, age))
 }
 
 /// Whether `saved`, `age` seconds old, stands for the store at `common` as it is now: young, after
@@ -513,18 +539,23 @@ pub fn refresh(dir: &Path, change: Option<&str>) {
         return;
     };
     let lock = refresh_lock(&common, &root, change);
-    let held = std::fs::metadata(&lock)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|time| time.elapsed().ok())
-        .is_some_and(|elapsed| elapsed.as_secs() < REFRESH_HELD_S);
-    if held {
-        return;
+    if let Ok(held) = std::fs::metadata(&lock) {
+        let since = held.modified().ok().and_then(|time| time.elapsed().ok());
+        if since.is_some_and(|elapsed| elapsed.as_secs() < REFRESH_HELD_S) {
+            return;
+        }
+        let _ = std::fs::remove_file(&lock);
     }
     if let Some(parent) = lock.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if std::fs::write(&lock, std::process::id().to_string()).is_err() {
+    // G1277: readers in several worktrees share one answer, so of those that find no lock at once
+    // one alone takes it.
+    let taken = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock);
+    if taken.is_err() {
         return;
     }
     let Some(bay) = crate::update::own_binary() else {

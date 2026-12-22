@@ -71,7 +71,13 @@ fn listing_builds(trace: &Path) -> (usize, String) {
 
 /// The sweep the saved listing answer of `reader` at `dir` was built after.
 fn saved_after_sweep(store: &Path, dir: &Path) -> Value {
-    let root = dir.canonicalize().expect("the checkout exists");
+    // G1277: a linked worktree's listing is saved for all of them, at the store's directory.
+    let place = if dir == store {
+        dir.to_path_buf()
+    } else {
+        store.join(".git")
+    };
+    let root = place.canonicalize().expect("the checkout exists");
     std::fs::read_dir(store.join(".git/bay/status-answers"))
         .expect("answers were saved")
         .flatten()
