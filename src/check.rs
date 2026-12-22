@@ -3575,6 +3575,27 @@ fn missed_reruns<'a>(
         .collect()
 }
 
+/// The units a run of `entry` must complete, and the name its shortfall gives that floor: every unit
+/// of a retry's `rerun` (0.6.6), one unit of a run asked its failed units alone, or none when it
+/// names one gone (G1239: the base may hold none of them, but a run that says nothing is no
+/// answer), else the policy's `expected_minimum`.
+fn floor_of(
+    result: &CheckResult,
+    entry: &CheckEntry,
+    (rerun, retry, only): (&[String], bool, bool),
+) -> (u64, &'static str) {
+    if retry {
+        let asked = u64::try_from(rerun.len()).unwrap_or(u64::MAX);
+        (asked, "the retry's rerun count")
+    } else if only {
+        let least = u64::from(result.plan.gone.is_empty());
+        let floor = "the minimum of a run asked its failed units alone";
+        (entry.minimum().min(least), floor)
+    } else {
+        (entry.minimum(), "the policy's expected_minimum")
+    }
+}
+
 /// [`judge`] past the failing units: the plan, the selection, every unit that did not fail,
 /// and whether the result answers each unit of the request's `rerun`. A failing unit is judged
 /// by the caller. A `retry` (0.6.6) is asked for `rerun` alone, so `rerun`'s length is its
@@ -3598,21 +3619,7 @@ fn judge_units(
         gone: Vec::new(),
         reuse: Vec::new(),
     };
-    let (minimum, floor) = if retry {
-        (
-            u64::try_from(rerun.len()).unwrap_or(u64::MAX),
-            "the retry's rerun count",
-        )
-    } else if only {
-        // G1239: the base may hold none of the units, but a run that says nothing is no answer.
-        let least = u64::from(result.plan.gone.is_empty());
-        (
-            entry.minimum().min(least),
-            "the minimum of a run asked its failed units alone",
-        )
-    } else {
-        (entry.minimum(), "the policy's expected_minimum")
-    };
+    let (minimum, floor) = floor_of(result, entry, (rerun, retry, only));
     // § 7: `declared_empty` is valid only with `selected` = 0 and `expected_minimum` = 0; any
     // other combination is `unknown`.
     let declared = result.plan.selection.as_deref();
