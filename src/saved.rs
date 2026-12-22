@@ -367,8 +367,40 @@ impl Before {
         let path = file(&self.common, &self.root, &actor(), self.change.as_deref());
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
+            remove_unread(parent);
         }
         replace(&path, &saved.to_string());
+    }
+}
+
+/// G1281: after how many seconds an answer no read has had built again is removed: a week. A read
+/// of an answer that old has it read again behind it, which saves it anew.
+const UNREAD_S: u64 = 7 * 24 * 3600;
+
+/// G1281: after how many seconds a partial answer, or the lock of a read again, is one its
+/// process left: a live one is there for seconds, and a lock is taken over at [`REFRESH_HELD_S`].
+const LEFT_S: u64 = 3600;
+
+/// G1281 (a measurement, 2026-12-22: two stores kept 9,709 answers in 161 MB, 85 % of them
+/// saved over a week ago, for changes merged since and worktrees that are gone, with 84 partial
+/// ones beside them; nothing ever removed one): removes the answers in `dir` that no read has had
+/// built again for [`UNREAD_S`], and what a stopped process left there [`LEFT_S`] ago. Best effort.
+fn remove_unread(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let keep_s = match path.extension().and_then(|ext| ext.to_str()) {
+            Some("json") => UNREAD_S,
+            Some("tmp" | "refresh") => LEFT_S,
+            _ => continue,
+        };
+        let age = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| time.elapsed().ok());
+        if age.is_some_and(|age| age.as_secs() >= keep_s) {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }
 

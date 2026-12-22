@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.166
+
+- A store removes saved `bay status` answers that no read has used for a week; it kept them all (G1281).
+
 ## 0.7.165
 
 - `bay status --deadline 0` keeps the answer rebuilt behind it, though the store moved while it was built (G1280).
