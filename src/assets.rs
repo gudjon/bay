@@ -598,51 +598,29 @@ pub fn fill(
     // BACKLOG 295: each file written here holds its line's bytes (`get` hashed them), so the
     // folder's record learns it and the next freeze does not hash it again (`moved_in`).
     let mut known = known::Known::of(root);
-    for entry in &wanted {
-        let file = root.join(&entry.path);
-        if std::fs::metadata(&file).is_ok_and(|meta| meta.is_file() && meta.len() == entry.size) {
+    let lacked: Vec<&Entry> = wanted
+        .iter()
+        .filter(|entry| {
+            !std::fs::metadata(root.join(&entry.path))
+                .is_ok_and(|meta| meta.is_file() && meta.len() == entry.size)
+        })
+        .collect();
+    for (entry, placed) in lacked
+        .iter()
+        .zip(placed_all(plugin, cache.as_ref(), root, &lacked))
+    {
+        let (got, from) = placed?;
+        // A takedown: the address stays in the manifest, and the file is named, not made.
+        if matches!(got, Got::Purged) {
+            filled.purged.push(entry.path.clone());
             continue;
         }
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|error| format!("{} cannot be made: {error}", dir.display()))?;
+        match from {
+            Source::Box => {}
+            Source::BoxAsked => filled.asked += 1,
+            Source::Store => filled.fetched += 1,
         }
-        let name = file
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("asset");
-        let tmp = file.with_file_name(format!(".{name}.{}.get", std::process::id()));
-        let got = if cache
-            .as_ref()
-            .is_some_and(|cache| cache.take(&entry.id, &tmp))
-        {
-            Ok(Got::Bytes)
-        } else {
-            let got = plugin.get(&entry.id, &tmp);
-            if matches!(got, Ok(Got::Bytes))
-                && let Some(cache) = &cache
-            {
-                cache.keep(&entry.id, &tmp);
-            }
-            got
-        };
-        match got {
-            Ok(Got::Bytes) => {}
-            // A takedown: the address stays in the manifest, and the file is named, not made.
-            Ok(Got::Purged) => {
-                filled.purged.push(entry.path.clone());
-                continue;
-            }
-            Err(why) => {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(format!("{} could not be fetched: {why}", entry.path));
-            }
-        }
-        crate::durable::rename(&tmp, &file).map_err(|error| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("{} cannot be written: {error}", file.display())
-        })?;
-        if let Ok(meta) = std::fs::metadata(&file) {
+        if let Ok(meta) = std::fs::metadata(root.join(&entry.path)) {
             known.learn(&entry.path, &entry.id, known::Stat::of(&meta));
         }
         filled.written.push(entry.path.clone());
@@ -657,9 +635,132 @@ pub fn fill(
     Ok(filled)
 }
 
-/// How long a box takes a file's bytes from its [`Cache`] after the store gave them. A purge
-/// reaches each box within it.
+/// G1275 (a fleet finding, 2026-12-22: a runner's 201 copies came of age together, and the next
+/// three checks fetched them one after another, about 2 s each, so each check's tree took 300 to
+/// 400 s): how many files [`fill`] places at once. Most of a `get` is a wait for the store.
+const AT_ONCE: usize = 8;
+
+/// [`AT_ONCE`] for the remote's own store: each of its gets may open an ssh connection, and a
+/// server drops new ones past a few (`MaxStartups`, 10 by default).
+const AT_ONCE_REMOTE: usize = 4;
+
+/// Where the bytes of a file [`fill`] placed came from.
+#[derive(Clone, Copy)]
+enum Source {
+    /// The box's own copy.
+    Box,
+    /// The box's own copy, after the store said it still holds the file.
+    BoxAsked,
+    /// The store.
+    Store,
+}
+
+/// Places each of `lacked` under `root`, several at a time ([`AT_ONCE`]): what became of each, in
+/// their order, up to and with the first that failed. No file is begun after a failure.
+fn placed_all(
+    plugin: &Plugin<'_>,
+    cache: Option<&Cache>,
+    root: &Path,
+    lacked: &[&Entry],
+) -> Vec<Result<(Got, Source), String>> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let (next, stopped) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let work = || {
+        let mut done = Vec::new();
+        while !stopped.load(Ordering::SeqCst) {
+            let at = next.fetch_add(1, Ordering::SeqCst);
+            let Some(entry) = lacked.get(at) else {
+                break;
+            };
+            let placed = placed_one(plugin, cache, root, entry);
+            if placed.is_err() {
+                stopped.store(true, Ordering::SeqCst);
+            }
+            done.push((at, placed));
+        }
+        done
+    };
+    let at_once = if plugin.command.trim().is_empty() {
+        AT_ONCE_REMOTE
+    } else {
+        AT_ONCE
+    };
+    let mut all: Vec<_> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..at_once.min(lacked.len()))
+            .map(|_| scope.spawn(work))
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    all.sort_by_key(|(at, _)| *at);
+    all.into_iter().map(|(_, placed)| placed).collect()
+}
+
+/// Writes `entry`'s bytes into place under `root`, from the box's copy or the store.
+fn placed_one(
+    plugin: &Plugin<'_>,
+    cache: Option<&Cache>,
+    root: &Path,
+    entry: &Entry,
+) -> Result<(Got, Source), String> {
+    let file = root.join(&entry.path);
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|error| format!("{} cannot be made: {error}", dir.display()))?;
+    }
+    let name = file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("asset");
+    let tmp = file.with_file_name(format!(".{name}.{}.get", std::process::id()));
+    let from = match cache.and_then(|cache| cache.take(plugin, &entry.id, &tmp)) {
+        Some(from) => from,
+        None => match plugin.get(&entry.id, &tmp) {
+            Ok(Got::Bytes) => {
+                if let Some(cache) = cache {
+                    cache.keep(&entry.id, &tmp);
+                }
+                Source::Store
+            }
+            Ok(Got::Purged) => return Ok((Got::Purged, Source::Store)),
+            Err(why) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!("{} could not be fetched: {why}", entry.path));
+            }
+        },
+    };
+    crate::durable::rename(&tmp, &file).map_err(|error| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{} cannot be written: {error}", file.display())
+    })?;
+    Ok((Got::Bytes, from))
+}
+
+/// The longest a box takes a file's bytes from its [`Cache`] after the store gave them or last
+/// said it holds them. A purge reaches each box within it.
 const CACHE_FRESH: Duration = Duration::from_hours(24);
+
+/// How long the copy of the object `hex` is used without a question to the store: between half
+/// of [`CACHE_FRESH`] and all of it, by the object's own hash, so copies kept in one minute do
+/// not come of age in one minute (G1275).
+fn fresh_for(hex: &str) -> Duration {
+    let part = hex
+        .get(..4)
+        .and_then(|first| u32::from_str_radix(first, 16).ok())
+        .unwrap_or(0);
+    let half = CACHE_FRESH / 2;
+    half + half * part / 0x1_0000
+}
+
+/// How long a copy the box no longer uses stays: a day past [`CACHE_FRESH`], so a check of part
+/// of the tree does not remove the copies the next whole tree asks the store about (G1275).
+const CACHE_KEPT: Duration = Duration::from_hours(48);
 
 /// G912 (a fleet finding, 2026-11-25: one project's runners fetched its 97 offloaded files
 /// through the plugin for every check, about 2 s a file, so each check began 168 to 177 s after
@@ -682,21 +783,41 @@ impl Cache {
         Some(self.0.join(hex))
     }
 
-    /// Writes the cache's bytes of `id` to `tmp`: true when a copy younger than
-    /// [`CACHE_FRESH`] is there and hashes to `id`.
-    fn take(&self, id: &str, tmp: &Path) -> bool {
-        let Some(place) = self.place(id) else {
-            return false;
-        };
-        if !fresh(&place) {
-            return false;
+    /// Writes the cache's bytes of `id` to `tmp` when a copy is there that hashes to `id`, and
+    /// says where they came from; else `None`, and the store is asked for the bytes. G1275: a
+    /// copy past its age ([`fresh_for`]) is used only when the store says it still holds the file,
+    /// which costs no download, and is dated now. A store that does not hold it has it removed.
+    fn take(&self, plugin: &Plugin<'_>, id: &str, tmp: &Path) -> Option<Source> {
+        let place = self.place(id)?;
+        if !place.is_file() {
+            return None;
         }
+        let hex = id.strip_prefix("sha256:").unwrap_or(id);
+        let from = if younger(&place, fresh_for(hex)) {
+            Source::Box
+        } else {
+            match plugin.exists(id) {
+                Ok(true) => Source::BoxAsked,
+                Ok(false) => {
+                    let _ = std::fs::remove_file(&place);
+                    return None;
+                }
+                // Unknown is never a yes: the `get` asks again, and its failure is the answer.
+                Err(_) => return None,
+            }
+        };
         if std::fs::copy(&place, tmp).is_ok() && identity(tmp).is_ok_and(|got| got == id) {
-            return true;
+            if matches!(from, Source::BoxAsked) {
+                let _ = std::fs::File::options()
+                    .write(true)
+                    .open(&place)
+                    .and_then(|copy| copy.set_modified(std::time::SystemTime::now()));
+            }
+            return Some(from);
         }
         let _ = std::fs::remove_file(tmp);
         let _ = std::fs::remove_file(&place);
-        false
+        None
     }
 
     /// Keeps a copy of `file`, whose bytes are `id`'s, dated now; a copy that cannot be made
@@ -721,26 +842,26 @@ impl Cache {
         }
     }
 
-    /// Removes each copy no tree takes any more: those as old as [`CACHE_FRESH`].
+    /// Removes each copy no tree takes any more: those as old as [`CACHE_KEPT`].
     fn prune(&self) {
         let Ok(entries) = std::fs::read_dir(&self.0) else {
             return;
         };
         for entry in entries.flatten() {
-            if !fresh(&entry.path()) {
+            if !younger(&entry.path(), CACHE_KEPT) {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
     }
 }
 
-/// Whether `place` was written less than [`CACHE_FRESH`] ago.
-fn fresh(place: &Path) -> bool {
+/// Whether `place` was written less than `than` ago.
+fn younger(place: &Path, than: Duration) -> bool {
     std::fs::metadata(place)
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|at| at.elapsed().ok())
-        .is_some_and(|age| age < CACHE_FRESH)
+        .is_some_and(|age| age < than)
 }
 
 /// Durability before a merge (BACKLOG 49, owner ruling 2026-10-24): the manifest lines `tree`
@@ -813,6 +934,10 @@ pub enum Unanswered {
 pub struct Filled {
     pub written: Vec<String>,
     pub purged: Vec<String>,
+    /// How many files' bytes the store gave.
+    pub fetched: usize,
+    /// How many of the box's older copies the store said it still holds.
+    pub asked: usize,
 }
 
 /// [`fill`] for one of `repo`'s own trees (its main checkout or a view): the plugin of its
@@ -906,8 +1031,21 @@ pub fn fill_check(
         timeout: Duration::from_secs(assets.timeout_s.unwrap_or(DEFAULT_TIMEOUT_S)),
         store: own_store(git, &config, &assets.command),
     };
+    let began = std::time::Instant::now();
     let filled = fill(&plugin, git, commit, tree_dir, &covered, None);
     let _ = std::fs::remove_dir_all(&scratch);
+    // G1275: a tree that waited for the store says so.
+    if let Ok(filled) = &filled
+        && filled.fetched + filled.asked > 0
+    {
+        crate::stderr_line!(
+            "bay: files kept outside Git for {}: {} fetched, {} older copies confirmed, in {:.1}s",
+            commit.get(..10).unwrap_or(commit),
+            filled.fetched,
+            filled.asked,
+            began.elapsed().as_secs_f64()
+        );
+    }
     // A purged file (a takedown) is left out of the check's tree, its line kept in `.bay-assets`
     // (owner ruling 2026-10-24): one purge never blocks every later merge. A change's own new
     // files are never among them: the store must hold them before it merges (`exists`).
@@ -1414,7 +1552,16 @@ fn glob_escape(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, bay_pattern, is_id, merge3, parse, text};
+    use super::{CACHE_FRESH, Entry, bay_pattern, fresh_for, is_id, merge3, parse, text};
+
+    /// G1275: copies kept together come of age apart, and none later than a purge may take.
+    #[test]
+    fn copies_kept_together_come_of_age_apart() {
+        let ages: Vec<_> = ["0000", "4000", "8000", "ffff"].map(fresh_for).to_vec();
+        assert_eq!(ages[0], CACHE_FRESH / 2);
+        assert!(ages.windows(2).all(|pair| pair[0] < pair[1]), "{ages:?}");
+        assert!(ages.iter().all(|age| *age < CACHE_FRESH), "{ages:?}");
+    }
 
     /// G972: a sparse pattern bay writes holds its path; a negation, a wildcard or a pattern with
     /// no leading `/` is one bay did not write, so the set cannot tell what it holds.

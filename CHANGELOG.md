@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.163
+
+- A check no longer waits minutes once a day while its files kept outside Git are fetched again (G1275).
+
 ## 0.7.162
 
 - A clone frees the packs that stopped fetches left locked: a day on, bay removes their `.keep` files (G1274).

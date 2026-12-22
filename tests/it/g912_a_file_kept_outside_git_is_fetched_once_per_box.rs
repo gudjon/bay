@@ -2,19 +2,24 @@
 //! through the assets plugin for every check, about 2 s a file, so each check began 168 to 177 s
 //! after its runner took it). A box keeps the bytes a `get` brought back, under their hash, and
 //! its next tree takes them from disk: a second check asks the store nothing. Each copy is hashed
-//! before it is used: a changed copy is never used, and the store is asked again. A copy a day old
-//! is fetched again, so a purge reaches the box.
+//! before it is used: a changed copy is never used, and the store is asked again. G1275 (a fleet
+//! finding, 2026-12-22: 201 copies came of age together, and three checks each waited 300 to 400 s
+//! while they were fetched again one by one): a copy a day old is used only when the store says
+//! it still holds the file, so a purge reaches the box and nothing is downloaded twice; and a
+//! tree's files are fetched several at a time.
 //!
 //! Guards to mutate, in `src/assets.rs`:
 //! - `Cache::take`: return `false` at once (the second check asks the store).
 //! - `Cache::take`: drop the `identity` comparison (the changed copy reaches the check, which fails).
-//! - `fresh`: return `true` (the day-old copy is used, and the store is not asked).
+//! - `younger`: return `true` (the day-old copy is used after the purge).
+//! - `Cache::take`: read any `exists` answer as `Ok(false)` (the day-old copy is fetched again).
+//! - `AT_ONCE`: 1 (the two gets never meet, and the check gets no tree).
 
 // Each case runs shell scripts (a plugin, a check), so these run on Unix only.
 #![cfg(unix)]
 
 use crate::g340_a_large_file_saved_never_enters_git::{
-    MIB, STORE_PLUGIN, sha256_hex, trunk_with, video,
+    MIB, STORE_PLUGIN, sha256_hex, store, trunk_with, video,
 };
 use crate::support;
 
@@ -102,8 +107,38 @@ fn a_file_kept_outside_git_is_fetched_once_per_box() {
     save_edit(&test_box, &repo, 2);
     assert_eq!(gets(&test_box), asked + 1, "a changed copy was used");
 
-    // AND a copy a day old is fetched again
-    for copy in copies(test_box.path(), &hex) {
+    // AND a copy past its age is used once the store says it still holds the file: no download
+    age(&test_box, &hex);
+    save_edit(&test_box, &repo, 3);
+    assert_eq!(
+        gets(&test_box),
+        asked + 1,
+        "a file the store holds was downloaded again"
+    );
+
+    // AND after a purge, a copy past its age is not used: the check has no file, and fails
+    age(&test_box, &hex);
+    let purged = std::process::Command::new(repo.join("scripts/assets"))
+        .arg(store(&test_box))
+        .args(["purge", &format!("sha256:{hex}")])
+        .status()
+        .unwrap();
+    assert!(purged.success());
+    std::fs::write(repo.join("src/a.rs"), "fn a() { 4 }\n").unwrap();
+    let (_, refused) = result_json(test_box.bay(&repo).args(["save", "edit 4"]));
+    assert_ne!(
+        refused["decision"], "merged",
+        "a purged file reached a check: {refused}"
+    );
+    assert!(
+        copies(test_box.path(), &hex).is_empty(),
+        "the box keeps a purged file's copy"
+    );
+}
+
+/// Dates each copy of `hex` long ago.
+fn age(test_box: &TestBox, hex: &str) {
+    for copy in copies(test_box.path(), hex) {
         let status = std::process::Command::new("touch")
             .args(["-t", "202001010000"])
             .arg(&copy)
@@ -111,6 +146,37 @@ fn a_file_kept_outside_git_is_fetched_once_per_box() {
             .unwrap();
         assert!(status.success());
     }
-    save_edit(&test_box, &repo, 3);
-    assert_eq!(gets(&test_box), asked + 2, "a day-old copy was used");
+}
+
+/// The reference plugin, whose `get` answers only once two different files are being asked for.
+fn meeting_plugin() -> String {
+    let body = STORE_PLUGIN.strip_prefix("#!/bin/sh\n").unwrap();
+    format!(
+        "#!/bin/sh\nif [ \"${{2:-}}\" = get ]; then\n  mkdir -p \"$1.meet\"; : > \"$1.meet/${{3#sha256:}}\"; n=0\n  while [ \"$(ls \"$1.meet\" | wc -l)\" -lt 2 ]; do\n    n=$((n + 1)); [ $n -le 200 ] || {{ echo 'the gets never met' >&2; exit 1; }}; sleep 0.1\n  done\nfi\n{body}"
+    )
+}
+
+#[test]
+fn a_trees_files_are_fetched_several_at_a_time() {
+    let mut files = check_files("true", &passing_result(1), 1, 60);
+    for (path, text) in &mut files {
+        if path == ".bay/policy.toml" {
+            text.push_str("\n[limits]\nmax_file_mib = 1\n");
+        }
+    }
+    let (test_box, repo, _remote) = trunk_with(&meeting_plugin(), Some("offload"), &files);
+    // GIVEN two files kept outside Git, neither on the box, and a store that answers a `get` only
+    // while the other file is asked for too
+    let mut other = video();
+    other[0] ^= 1;
+    std::fs::create_dir_all(repo.join("video")).unwrap();
+    std::fs::write(repo.join("video/one.mov"), video()).unwrap();
+    std::fs::write(repo.join("video/two.mov"), other).unwrap();
+
+    // WHEN a check needs both
+    let (code, saved) = result_json(test_box.bay(&repo).args(["save", "add two videos"]));
+
+    // THEN its tree is made, and the change merges
+    assert_eq!(code, 0, "{saved}");
+    assert_eq!(saved["decision"], "merged", "{saved}");
 }
