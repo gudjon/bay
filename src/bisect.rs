@@ -2541,7 +2541,7 @@ fn run_at(
         let apart = body.as_object_mut().and_then(|body| body.remove(APART));
         record.unknown.insert(field.to_owned(), body);
         if let Some(apart) = apart
-            && record.verdict == Verdict::ProductFailure
+            && fails(record, rerun)
         {
             let passed_by: Vec<&str> = apart
                 .as_array()
@@ -2633,16 +2633,18 @@ fn run_at(
         },
     );
     let _ = check::remove_tree(&scratch);
-    answered(repo, writer, id, (ran?, started.elapsed()))
+    // G1256: a bisect step answers the units it asked, not the others its run failed.
+    let asked: &[String] = if field == "bisect" { rerun } else { &[] };
+    answered(repo, writer, (id, asked), (ran?, started.elapsed()))
 }
 
-/// What `ran` answered for `id` in `took`: its verdict, its record pushed; or why it gave none. A
-/// check no worker answers is noted with what its try cost, so this box waits before it tries it
-/// again (BACKLOG 117, G633).
+/// What `ran` answered for `id`, or for its units `asked`, in `took`: its verdict, its record
+/// pushed; or why it gave none. A check no worker answers is noted with what its try cost, so this
+/// box waits before it tries it again (BACKLOG 117, G633).
 fn answered(
     repo: &Repo,
     writer: &Writer,
-    id: &CheckId,
+    (id, asked): (&CheckId, &[String]),
     (ran, took): (check::Ran, std::time::Duration),
 ) -> Result<Result<Answer, String>, String> {
     if let Some((_, reason)) = ran.unavailable {
@@ -2653,7 +2655,7 @@ fn answered(
         note_unavailable(repo, id, Some(note));
         return Ok(Err(format!("no worker answers the check: {reason}")));
     }
-    let Some(answer) = Answer::of(&ran.records) else {
+    let Some(answer) = Answer::of(&ran.records, asked) else {
         return Ok(Err("the check wrote no record".to_owned()));
     };
     note_unavailable(repo, id, None);
@@ -2674,6 +2676,12 @@ fn answered(
 /// tree's records: a `product_failure` with a later `pass` is `flaky` (0.6.6: a post check's
 /// retry that passed), a `product_failure` alone a failure, a `pass` alone a pass, and a run
 /// that neither passed nor failed its last record's verdict.
+///
+/// G1256 (a fleet finding, 2026-12-21: a bisect step whose run failed another unit and passed the
+/// red's was read as a failure of the red, so the bisect went on in the older half and named a
+/// merge that broke nothing of it): a run that asked units answers for them alone. A failure of
+/// other units is no failure of them ([`fails`]): it is a pass when a record passed each one, and
+/// `unknown` when none did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Answer {
     verdict: Verdict,
@@ -2682,13 +2690,35 @@ struct Answer {
     apart: bool,
 }
 
+/// G1256: whether `record` is a failure of the units `asked`: it failed one of them, or it names
+/// no unit it failed, or none was asked.
+fn fails(record: &EvidenceRecord, asked: &[String]) -> bool {
+    let mut named = record
+        .units
+        .iter()
+        .filter(|unit| unit.verdict == Verdict::ProductFailure)
+        .peekable();
+    record.verdict == Verdict::ProductFailure
+        && (asked.is_empty()
+            || named.peek().is_none()
+            || named.any(|unit| asked.contains(&unit.id)))
+}
+
 impl Answer {
-    fn of(records: &[EvidenceRecord]) -> Option<Self> {
-        let last = records.last()?.verdict;
-        let failed = records
-            .iter()
-            .any(|record| record.verdict == Verdict::ProductFailure);
-        let passed = records.iter().any(|record| record.verdict == Verdict::Pass);
+    fn of(records: &[EvidenceRecord], asked: &[String]) -> Option<Self> {
+        let last = match records.last()? {
+            record if record.verdict == Verdict::ProductFailure && !fails(record, asked) => {
+                Verdict::Unknown
+            }
+            record => record.verdict,
+        };
+        let failed = records.iter().any(|record| fails(record, asked));
+        let passed = records.iter().any(|record| {
+            record.verdict == Verdict::Pass
+                || (record.verdict == Verdict::ProductFailure
+                    && !fails(record, asked)
+                    && asked.iter().all(|unit| record.passed_unit(unit)))
+        });
         let verdict = if failed {
             Verdict::ProductFailure
         } else if passed {

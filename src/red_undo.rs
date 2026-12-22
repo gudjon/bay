@@ -585,6 +585,7 @@ mod tests {
                 old_unrun: None,
                 apart: None,
                 unran: None,
+                other_failed: None,
             }),
             fix: fix.then(|| mark("l5")),
             changed_check: false,

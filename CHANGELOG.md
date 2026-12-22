@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.158
+
+- An older failure of other units no longer joins a red: `suspect.other_failed` names one read past (G1256).
+- A bisect run that fails another unit and passes the units it asked counts as their pass (G1256).
+
 ## 0.7.157
 
 - A failed check asks its run on the base for the failed units alone, in the request field `only` (G1239).

@@ -57,13 +57,13 @@ done
 printf '{"schema":"bay.check.result/1","exercised":{"commit":"%s","tree":"%s"},"plan":{"selected":%s,"completed":%s},"checks":[%s]}' "$commit" "$tree" "$n" "$n" "$units"
 "#;
 
-struct Trunk {
-    test_box: TestBox,
-    repo: PathBuf,
+pub(crate) struct Trunk {
+    pub(crate) test_box: TestBox,
+    pub(crate) repo: PathBuf,
 }
 
 /// A trunk with `[runner] post`, and `bisect_post` when `bisect`, whose units t1 and t2 pass.
-fn trunk(bisect: bool) -> Trunk {
+pub(crate) fn trunk(bisect: bool) -> Trunk {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let config = format!("[runner]\npost = true\nbisect_post = {bisect}\n");
@@ -87,7 +87,7 @@ fn trunk(bisect: bool) -> Trunk {
 impl Trunk {
     /// Lands a change named `name` that writes each of `files`: its change id and its commit on
     /// main.
-    fn land(&self, name: &str, files: &[(&str, &str)]) -> (String, String) {
+    pub(crate) fn land(&self, name: &str, files: &[(&str, &str)]) -> (String, String) {
         let mut start = vec!["start", name, "--paths"];
         start.extend(files.iter().map(|(path, _)| *path));
         let started = self.test_box.bay_ok(&self.repo, &start);
@@ -104,7 +104,7 @@ impl Trunk {
     }
 
     /// Lands the change that adds `suite` to main's policy.
-    fn add_suite(&self) {
+    pub(crate) fn add_suite(&self) {
         let policy = self
             .test_box
             .git_ok(
@@ -119,7 +119,7 @@ impl Trunk {
     }
 
     /// The red rows of `suite`.
-    fn red(&self) -> Vec<Value> {
+    pub(crate) fn red(&self) -> Vec<Value> {
         let red = self.test_box.bay_ok(&self.repo, &["status"])["detail"]["red"].clone();
         red.as_array()
             .unwrap()
@@ -130,14 +130,14 @@ impl Trunk {
     }
 
     /// One runner pass on the trunk's box: its whole result.
-    fn pass(&self) -> Value {
+    pub(crate) fn pass(&self) -> Value {
         self.test_box
             .bay_ok(&self.repo, &["runner", "run", "--once"])
     }
 
     /// Runner passes on the trunk's box, each with no `bisect` rows, until one runs `suite` on
     /// the tip: a pass runs one post check an environment, and `lint` may go first.
-    fn suite_pass(&self) {
+    pub(crate) fn suite_pass(&self) {
         for _ in 0..3 {
             let pass = self.pass();
             assert_eq!(bisect_rows(&pass), None, "{pass}");
@@ -156,7 +156,7 @@ impl Trunk {
     }
 
     /// Lands `name` with `files` and runs `suite` on it.
-    fn land_and_run(&self, name: &str, files: &[(&str, &str)]) -> (String, String) {
+    pub(crate) fn land_and_run(&self, name: &str, files: &[(&str, &str)]) -> (String, String) {
         let landed = self.land(name, files);
         self.suite_pass();
         landed
@@ -179,7 +179,7 @@ impl Trunk {
 }
 
 /// The `bisect` rows of runner pass `ran`, when it made any.
-fn bisect_rows(ran: &Value) -> Option<Value> {
+pub(crate) fn bisect_rows(ran: &Value) -> Option<Value> {
     ran["detail"]["ran"]
         .as_array()
         .unwrap()
@@ -187,7 +187,7 @@ fn bisect_rows(ran: &Value) -> Option<Value> {
         .find_map(|entry| entry.get("bisect").cloned())
 }
 
-fn mark((change, commit): &(String, String)) -> Value {
+pub(crate) fn mark((change, commit): &(String, String)) -> Value {
     json!({"merge": commit, "change": change})
 }
 

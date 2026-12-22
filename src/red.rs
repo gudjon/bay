@@ -294,14 +294,40 @@ pub struct Suspect {
     /// units the red's failing landings failed that no run there passed: a check that picks its
     /// units by the changed paths ran others there, so it is no pass of them.
     pub unran: Option<Unran>,
+    /// G1256: the newest landing the walk read past where the check failed on other units, with
+    /// the units that failed there: another red's cause, and no run there passed each unit this
+    /// red fails, so it is neither a failure nor a pass of them.
+    pub other_failed: Option<Unran>,
 }
 
-/// G1202: a pass a red's walk read past ([`Suspect::unran`]).
+/// G1202: a pass a red's walk read past ([`Suspect::unran`]), or G1256 a failure of other units
+/// ([`Suspect::other_failed`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unran {
     pub mark: Mark,
-    /// The units the red's failing landings failed that no run there passed.
+    /// The units the red fails that no run there passed, or the other units that failed there.
     pub units: Vec<String>,
+}
+
+impl Unran {
+    fn to_json(&self) -> Value {
+        json!({
+            "landing": self.mark.landing,
+            "change": self.mark.change,
+            "units": self.units,
+        })
+    }
+}
+
+/// G1256: what an older failure of a check says of the units a red fails
+/// ([`Answers::older_failure`]).
+enum OlderFailure {
+    /// It failed one of them, or a failure names no unit: it is the red's.
+    Same,
+    /// It failed none of them, and its runs passed each: it is their pass.
+    Passed,
+    /// It failed these other units, and no run there passed each of them.
+    Other(Vec<String>),
 }
 
 /// G1014: who answered a red's pass and its first failure right above it, when no producer did
@@ -394,11 +420,8 @@ impl Suspect {
                 "passed_by": apart.passed_by,
                 "failed_by": apart.failed_by,
             })),
-            "unran": self.unran.as_ref().map(|unran| json!({
-                "landing": unran.mark.landing,
-                "change": unran.mark.change,
-                "units": unran.units,
-            })),
+            "unran": self.unran.as_ref().map(Unran::to_json),
+            "other_failed": self.other_failed.as_ref().map(Unran::to_json),
         })
     }
 }
@@ -558,6 +581,19 @@ impl Red {
         let check = &self.check;
         if let Some(culprit) = &suspect.culprit {
             return match &suspect.passed_units {
+                Some(units)
+                    if culprit
+                        .tested
+                        .first()
+                        .is_some_and(|tested| tested.verdict == "product_failure") =>
+                {
+                    format!(
+                        "{check}: {} broke it; on the merge before it the check failed on other \
+                         units and passed {}, which fail on it.",
+                        culprit.mark.named(),
+                        units.join(", ")
+                    )
+                }
                 Some(units) => format!(
                     "{check}: {} broke it; on the merge before it the check was flaky, but no run \
                      there failed {}, which fail on it.",
@@ -614,7 +650,19 @@ impl Red {
                 few(&unran.units)
             )
         });
-        format!("{check}: {seen}, which is where it failed, not a proven cause; {cause}{unran}.")
+        let other = suspect
+            .other_failed
+            .as_ref()
+            .map_or_else(String::new, |other| {
+                format!(
+                    "; the check failed at {} on {} alone, another cause, so bay read past it",
+                    other.mark.named(),
+                    few(&other.units)
+                )
+            });
+        format!(
+            "{check}: {seen}, which is where it failed, not a proven cause; {cause}{unran}{other}."
+        )
     }
 
     /// What the evidence of [`Self::seen`]'s red says of its cause, when it pins no culprit.
@@ -1818,6 +1866,16 @@ fn few(units: &[String]) -> String {
     )
 }
 
+/// BACKLOG 340: the units the failures of a post answer `row` failed; `None` when it names none.
+fn units_of(row: &Value) -> Option<Vec<String>> {
+    let units: Vec<String> = row[crate::publish::FAILED_UNITS]
+        .as_array()?
+        .iter()
+        .filter_map(|unit| unit.as_str().map(str::to_owned))
+        .collect();
+    (!units.is_empty()).then_some(units)
+}
+
 /// What a post answer row's `state` decides: `Some(true)` for a `product_failure`, `Some(false)`
 /// for a pass, `None` for anything else.
 fn decided(state: Option<&str>) -> Option<bool> {
@@ -2007,6 +2065,7 @@ impl<'a> Answers<'a> {
         }
         Ok(self
             .on_itself(at, post)?
+            .0
             .map_or(NewCheck::Unrun, NewCheck::Ran))
     }
 
@@ -2018,14 +2077,16 @@ impl<'a> Answers<'a> {
         &self,
         at: usize,
         post: &crate::policy::ManifestEntry,
-    ) -> Result<Option<bool>, String> {
+    ) -> Result<(Option<bool>, Option<Vec<String>>), String> {
         let landing = &self.line.landings[at];
         let rows =
             crate::publish::own_answers(self.git, &landing.commit, &landing.tree, self.registry)?;
-        Ok(decided(
-            rows.iter()
-                .find(|row| row["check"] == post.id && row["environment"] == post.environment)
-                .and_then(|row| row["state"].as_str()),
+        let row = rows
+            .iter()
+            .find(|row| row["check"] == post.id && row["environment"] == post.environment);
+        Ok((
+            decided(row.and_then(|row| row["state"].as_str())),
+            row.and_then(units_of),
         ))
     }
 
@@ -2277,25 +2338,35 @@ impl<'a> Answers<'a> {
         at: usize,
         post: &crate::policy::ManifestEntry,
     ) -> Result<Option<Vec<String>>, String> {
-        Ok(self.row(at, post)?.and_then(|row| {
-            let units: Vec<String> = row[crate::publish::FAILED_UNITS]
-                .as_array()?
-                .iter()
-                .filter_map(|unit| unit.as_str().map(str::to_owned))
-                .collect();
-            (!units.is_empty()).then_some(units)
-        }))
+        Ok(self.row(at, post)?.and_then(units_of))
     }
 
-    /// BACKLOG 340: the units two failing landings failed, sorted once; `None` when either names
-    /// none.
-    fn union(failed: Option<Vec<String>>, more: Option<Vec<String>>) -> Option<Vec<String>> {
-        failed.zip(more).map(|(mut failed, more)| {
-            failed.extend(more);
-            failed.sort();
-            failed.dedup();
-            failed
-        })
+    /// G1256 (a fleet finding, 2026-12-21: a red of one unit read back through hours of failures
+    /// of other units, took their first as its own, and asked its pass to pass all of them, so its
+    /// range held merges that broke nothing of it): what the failure of `post` at landing `at`
+    /// says of `failed`, the units the red's newest failure failed. `theirs` are the units it
+    /// failed, judged by its first parent's policy, or by its own when `itself`
+    /// ([`Self::on_itself`]).
+    fn older_failure(
+        &self,
+        at: usize,
+        post: &crate::policy::ManifestEntry,
+        failed: Option<&[String]>,
+        (theirs, itself): (Option<Vec<String>>, bool),
+    ) -> Result<OlderFailure, String> {
+        let (Some(failed), Some(theirs)) = (failed, theirs) else {
+            return Ok(OlderFailure::Same);
+        };
+        if theirs.iter().any(|unit| failed.contains(unit)) {
+            return Ok(OlderFailure::Same);
+        }
+        Ok(
+            if self.unpassed(at, post, Some(failed), itself)?.is_empty() {
+                OlderFailure::Passed
+            } else {
+                OlderFailure::Other(theirs)
+            },
+        )
     }
 
     /// BACKLOG 340 (a fleet finding, 2026-11-26: a landing that changed one file the red's check
@@ -2427,7 +2498,16 @@ impl<'a> Answers<'a> {
                 break;
             }
             match self.decides(older, post)? {
-                Some(true) => failed = Self::union(failed, self.failed_units(older, post)?),
+                // G1256: as [`Self::suspect`] reads them.
+                Some(true) => {
+                    let theirs = self.failed_units(older, post)?;
+                    let named = theirs.is_some();
+                    match self.older_failure(older, post, failed.as_deref(), (theirs, false))? {
+                        OlderFailure::Same if !named => failed = None,
+                        OlderFailure::Passed => break,
+                        OlderFailure::Same | OlderFailure::Other(_) => {}
+                    }
+                }
                 // G1202: as [`Self::suspect`] reads them.
                 Some(false)
                     if self
@@ -2437,9 +2517,6 @@ impl<'a> Answers<'a> {
                     break;
                 }
                 None if self.passes_units(older, post, failed.as_deref())? => break,
-                None if self.fails_units(older, post, failed.as_deref())? => {
-                    failed = Self::union(failed, self.failed_units(older, post)?);
-                }
                 Some(false) | None => {}
             }
         }
@@ -2471,7 +2548,8 @@ impl<'a> Answers<'a> {
         // The pass and its state: `pass`, or `flaky` (BACKLOG 340).
         let mut passed: Option<(usize, &'static str)> = None;
         let mut added = None;
-        // BACKLOG 340: the units the failing landings failed, from the newest down.
+        // BACKLOG 340: the units the newest failure failed; none when a failure of the range
+        // names no unit. G1256: an older failure of other units adds none to them.
         let mut failed = self.failed_units(at, post)?;
         let mut passed_units = None;
         let mut older = at + 1;
@@ -2481,6 +2559,8 @@ impl<'a> Answers<'a> {
         let mut between = false;
         // G1202: the newest pass read past, and the units no run there passed.
         let mut unran: Option<(usize, Vec<String>)> = None;
+        // G1256: the newest failure of other units read past, and those units.
+        let mut other_failed: Option<(usize, Vec<String>)> = None;
         loop {
             while older < self.line.landings.len() || self.past()? {
                 // Landings are first-parent commits of main, newest first: `older` sits at depth
@@ -2492,8 +2572,24 @@ impl<'a> Answers<'a> {
                 }
                 match self.decides(older, post)? {
                     Some(true) => {
-                        first = older;
-                        failed = Self::union(failed, self.failed_units(older, post)?);
+                        let theirs = self.failed_units(older, post)?;
+                        let named = theirs.is_some();
+                        match self.older_failure(older, post, failed.as_deref(), (theirs, false))? {
+                            OlderFailure::Same => {
+                                first = older;
+                                if !named {
+                                    failed = None;
+                                }
+                            }
+                            OlderFailure::Passed => {
+                                passed = Some((older, "product_failure"));
+                                passed_units.clone_from(&failed);
+                                break;
+                            }
+                            OlderFailure::Other(units) => {
+                                other_failed.get_or_insert((older, units));
+                            }
+                        }
                     }
                     Some(false) => {
                         // G1202: a pass that no run there gave to a unit the failing landings
@@ -2509,13 +2605,10 @@ impl<'a> Answers<'a> {
                     }
                     None if self.passes_units(older, post, failed.as_deref())? => {
                         passed = Some((older, "flaky"));
-                        passed_units = failed.take();
+                        passed_units.clone_from(&failed);
                         break;
                     }
-                    None if self.fails_units(older, post, failed.as_deref())? => {
-                        first = older;
-                        failed = Self::union(failed, self.failed_units(older, post)?);
-                    }
+                    None if self.fails_units(older, post, failed.as_deref())? => first = older,
                     None => {}
                 }
                 older += 1;
@@ -2535,7 +2628,18 @@ impl<'a> Answers<'a> {
             // landing that added the check, or the oldest landing read.
             if passed.is_none() {
                 let base = added.unwrap_or(self.line.landings.len() - 1);
-                match self.on_itself(base, post)? {
+                let (answer, theirs) = self.on_itself(base, post)?;
+                // G1256: a failure there of other units alone is no failure of the red's.
+                let answer = if answer == Some(true) {
+                    match self.older_failure(base, post, failed.as_deref(), (theirs, true))? {
+                        OlderFailure::Same => answer,
+                        OlderFailure::Passed => Some(false),
+                        OlderFailure::Other(_) => None,
+                    }
+                } else {
+                    answer
+                };
+                match answer {
                     // G1202: a pass there that gave each unit the failing landings failed.
                     Some(false)
                         if base > first
@@ -2615,6 +2719,10 @@ impl<'a> Answers<'a> {
                 old_unrun: old_unrun.map(|change| Mark::of(&landings[change])),
                 apart,
                 unran: unran.map(|(at, units)| Unran {
+                    mark: Mark::of(&landings[at]),
+                    units,
+                }),
+                other_failed: other_failed.map(|(at, units)| Unran {
                     mark: Mark::of(&landings[at]),
                     units,
                 }),

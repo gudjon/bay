@@ -10,6 +10,7 @@ Read with `SKILL.md`, whose "Read the result" names the fields every result carr
   newest pass; with none, `suspect.last_passed` is `null` and `suspect.searched` says how many it read.
   A merge where the check was flaky is that pass when no run there failed a unit the red fails; `suspect.passed_units` names them.
   A pass is the red's only when its runs passed each unit the red fails; `suspect.unran` names the newest pass read past.
+  An older failure of other units alone is that pass when its runs passed them, else `suspect.other_failed` names it, another red's cause.
   With `[red] undo_after_s` in `.bay/config.toml`, a runner undoes that culprit that many seconds after its owner was told,
   unless a change in line fixes or undoes it; the owner is told the undo, or why bay could not make it.
   A check `[red] never_undo` names is told and never undone.
