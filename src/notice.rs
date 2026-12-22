@@ -1263,6 +1263,10 @@ fn red_line(change: &str, event: &Value) -> String {
             };
             format!("{place}: it now fails on {more}, not a proven cause")
         }
+        // G1256: only the red's failing units passed on the merge before it.
+        None if event["culprit"] == true && event["passed_by_units"] == true => {
+            "broke it: the units that fail on it did not fail on the merge before it".to_owned()
+        }
         None if event["culprit"] == true => {
             "broke it: the check passed on the merge before it and failed on it".to_owned()
         }
@@ -1294,18 +1298,25 @@ fn red_line(change: &str, event: &Value) -> String {
                 proven cause"
                 .to_owned(),
         },
-        // G634: one of the merges on its paths since it last passed.
-        None => match event["among"].as_u64() {
-            Some(1) => {
-                "is the one merge on its paths since it last passed, not a proven cause".to_owned()
-            }
-            Some(n) if n > 1 => {
-                format!(
-                    "is one of {n} merges on its paths since it last passed, not a proven cause"
-                )
-            }
-            _ => "is where it was first seen failing, not a proven cause".to_owned(),
-        },
+        // G634: one of the merges on its paths since it, or its failing units (G1256), last passed.
+        None => {
+            let place = match event["among"].as_u64() {
+                Some(1) => Some("is the one merge".to_owned()),
+                Some(n) if n > 1 => Some(format!("is one of {n} merges")),
+                _ => None,
+            };
+            let passed = if event["passed_by_units"] == true {
+                "its failing units"
+            } else {
+                "it"
+            };
+            place.map_or_else(
+                || "is where it was first seen failing, not a proven cause".to_owned(),
+                |place| {
+                    format!("{place} on its paths since {passed} last passed, not a proven cause")
+                },
+            )
+        }
     };
     // G1251: when bay found the red, so a notice read late says so.
     let found = event["at"]
@@ -2135,6 +2146,19 @@ mod tests {
         let event = serde_json::json!({"kind": "red_owner", "check": "suite", "among": 2});
         assert!(line("abcd1234", "red_owner", &event).contains(
             "your change is one of 2 merges on its paths since it last passed, not a proven cause"
+        ));
+        let event = serde_json::json!({
+            "kind": "red_owner", "check": "suite", "among": 1, "passed_by_units": true,
+        });
+        assert!(line("abcd1234", "red_owner", &event).contains(
+            "your change is the one merge on its paths since its failing units last passed, not a \
+             proven cause"
+        ));
+        let event = serde_json::json!({
+            "kind": "red_owner", "check": "suite", "culprit": true, "passed_by_units": true,
+        });
+        assert!(line("abcd1234", "red_owner", &event).contains(
+            "your change broke it: the units that fail on it did not fail on the merge before it"
         ));
         let event = serde_json::json!({"kind": "red_owner", "check": "suite", "among": 0});
         assert!(

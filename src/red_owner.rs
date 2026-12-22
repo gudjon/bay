@@ -540,6 +540,10 @@ fn event(id: &str, red: &Red, owns: &Owns, record: &ChangeRecord) -> Value {
         "detail": red.to_json(),
         "recurrence_key": format!("{KIND}/{}/{}", red.check, red.environment),
     });
+    // G1256: the hook's notice tells it from this field alone (`crate::notice`).
+    if red.passed_by_units() {
+        event["passed_by_units"] = json!(true);
+    }
     match owns {
         Owns::Red => {}
         Owns::Range { among } => event["among"] = json!(among),
@@ -576,19 +580,26 @@ pub fn with_fix(said: &str, fix: &str) -> String {
 fn said(red: &Red, owns: &Owns, record: &ChangeRecord) -> String {
     let named = crate::change::shown(&record.intent.reference, &record.id);
     let how = match owns {
+        Owns::Red if red.culprit().is_some() && red.passed_by_units() => {
+            "broke it: the units that fail on it did not fail on the merge before it".to_owned()
+        }
         Owns::Red if red.culprit().is_some() => {
             "broke it: the check passed on the merge before it and failed on it".to_owned()
         }
         Owns::Red | Owns::Range { among: 0 } => {
             "is where it was first seen failing, not a proven cause".to_owned()
         }
-        Owns::Range { among: 1 } => {
-            "is the one merge on its paths since it last passed, not a proven cause".to_owned()
-        }
         Owns::Range { among } => {
-            format!(
-                "is one of {among} merges on its paths since it last passed, not a proven cause"
-            )
+            let place = match among {
+                1 => "is the one merge".to_owned(),
+                n => format!("is one of {n} merges"),
+            };
+            let passed = if red.passed_by_units() {
+                "its failing units"
+            } else {
+                "it"
+            };
+            format!("{place} on its paths since {passed} last passed, not a proven cause")
         }
         Owns::Changed { failed } => format!(
             "changed the check, and no run of the changed check passed before it failed at {}, \

@@ -731,6 +731,15 @@ impl Red {
             .and_then(|suspect| suspect.culprit.as_ref())
     }
 
+    /// Whether the red's last pass is its failing units' alone ([`Suspect::passed_units`]): the
+    /// check itself did not pass there, so what is told of the red never says it did (G1256).
+    #[must_use]
+    pub(crate) fn passed_by_units(&self) -> bool {
+        self.suspect
+            .as_ref()
+            .is_some_and(|suspect| suspect.passed_units.is_some())
+    }
+
     /// Whether a change that names `names` answers this red: its `Fixes:` and `Reverts:` name the
     /// owning change, a landing of its suspect range, or one the check was seen failing on since
     /// ([`Suspect::failing`]), or its `Supersedes:` names one of the red's own names (G977,

@@ -163,8 +163,8 @@ fn a_red_that_fails_on_a_new_unit_tells_the_merge_on_its_paths_once() {
     assert_eq!(wakes.len(), 1, "{wakes:?}");
     assert_eq!(wakes[0]["change"], one.as_str(), "{wakes:?}");
 
-    // `other` lands off suite's paths, and `fix` mends t1 and breaks t2 on src/. suite runs on
-    // the tip alone: t1 passes and t2 fails, so the red stands, owned by `one`.
+    // `other` lands off suite's paths, and `fix` leaves t1 failing and breaks t2 on src/. suite
+    // runs on the tip alone: both fail, so the red stands, owned by `one`.
     let other = suite.land(&["other", "--paths", "conf"], &|view| {
         std::fs::write(view.join("conf/other"), "x\n").unwrap();
     });
@@ -172,7 +172,6 @@ fn a_red_that_fails_on_a_new_unit_tells_the_merge_on_its_paths_once() {
         &["fix", "--paths", "src", "units", "--fixes", &one],
         &|view| {
             std::fs::write(view.join("src/fix.rs"), "x\n").unwrap();
-            std::fs::write(view.join("units/t1"), "pass\n").unwrap();
             std::fs::write(view.join("units/t2"), "fail\n").unwrap();
         },
     );
@@ -203,8 +202,10 @@ fn a_red_that_fails_on_a_new_unit_tells_the_merge_on_its_paths_once() {
     suite.run();
     assert_eq!(suite.red_wakes().len(), 2, "a unit owner is told once");
 
-    // t2 is mended off suite's paths: the run asks for it again and passes, and no one is told.
+    // Both are mended off suite's paths: the run asks for them again and passes, and no one is
+    // told.
     suite.land(&["mend", "--paths", "units"], &|view| {
+        std::fs::write(view.join("units/t1"), "pass\n").unwrap();
         std::fs::write(view.join("units/t2"), "pass\n").unwrap();
     });
     suite.run();
@@ -214,4 +215,46 @@ fn a_red_that_fails_on_a_new_unit_tells_the_merge_on_its_paths_once() {
         "the mend clears the red"
     );
     assert_eq!(suite.red_wakes().len(), 2, "a green main tells no one");
+}
+
+/// G1256: a fix that mends the red's unit and breaks another starts a red of that unit, whose
+/// last pass is the older failing run. The merge on the check's paths since then is told, once,
+/// that the failing unit last passed there, never that the check did.
+#[test]
+fn a_fix_that_breaks_another_unit_is_told_since_that_unit_last_passed() {
+    let suite = Suite::new();
+    let one = suite.land(&["one", "--paths", "src", "units"], &|view| {
+        std::fs::write(view.join("src/one.rs"), "x\n").unwrap();
+        std::fs::write(view.join("units/t1"), "fail\n").unwrap();
+    });
+    suite.run();
+    let other = suite.land(&["other", "--paths", "conf"], &|view| {
+        std::fs::write(view.join("conf/other"), "x\n").unwrap();
+    });
+    let fix = suite.land(
+        &["fix", "--paths", "src", "units", "--fixes", &one],
+        &|view| {
+            std::fs::write(view.join("src/fix.rs"), "x\n").unwrap();
+            std::fs::write(view.join("units/t1"), "pass\n").unwrap();
+            std::fs::write(view.join("units/t2"), "fail\n").unwrap();
+        },
+    );
+    suite.run();
+
+    let wakes = suite.red_wakes();
+    assert_eq!(wakes.len(), 2, "{wakes:?}");
+    assert_eq!(wakes[1]["change"], fix.as_str(), "{wakes:?}");
+    let line = wakes[1]["line"].as_str().unwrap();
+    assert!(
+        line.contains(
+            "is the one merge on its paths since its failing units last passed, not a proven cause"
+        ),
+        "{line}"
+    );
+    assert!(
+        wakes.iter().all(|wake| wake["change"] != other.as_str()),
+        "{wakes:?}"
+    );
+    suite.run();
+    assert_eq!(suite.red_wakes().len(), 2, "the owner is told once");
 }

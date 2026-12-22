@@ -15,9 +15,14 @@ use crate::g1202_a_pass_that_never_ran_the_failing_unit_is_no_pass_of_it::{
     Trunk, bisect_rows, mark, trunk,
 };
 
+use crate::support::result_json;
+
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
 
-/// One run of `suite` on landing `commit`, by name.
+/// One run of `suite` on landing `commit`, by name: it runs the units of each path changed since
+/// the check was added, so t1 and t2.
 fn run_on(trunk: &Trunk, commit: &str) {
     let ran = trunk.test_box.bay_ok(
         &trunk.repo,
@@ -26,6 +31,24 @@ fn run_on(trunk: &Trunk, commit: &str) {
         ],
     );
     assert_eq!(ran["detail"]["named"]["check"], "suite", "{ran}");
+}
+
+/// Lands `next` with `files` as the fix of `red`, the change that turned `suite` red: a fix lands
+/// though its own run fails a unit. Its change id and its commit on main.
+fn land_fix(trunk: &Trunk, red: &str, files: &[(&str, &str)]) -> (String, String) {
+    let mut start = vec!["start", "next", "--fixes", red, "--paths"];
+    start.extend(files.iter().map(|(path, _)| *path));
+    let started = trunk.test_box.bay_ok(&trunk.repo, &start);
+    let id = started["change"].as_str().unwrap().to_owned();
+    let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());
+    for (path, text) in files {
+        let file = view.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let (code, landed) = result_json(trunk.test_box.bay(&view).args(["merge", "--wait"]));
+    assert_eq!(code, 0, "{landed}");
+    (id, landed["detail"]["commit"].as_str().unwrap().to_owned())
 }
 
 /// `next` sets t1 to fail and t2 to pass, on `src/`.
@@ -76,7 +99,7 @@ fn an_older_failure_that_never_ran_the_reds_unit_is_read_past() {
     let trunk = trunk(false);
     trunk.add_suite();
     let good = trunk.land_and_run("good", &[("src/one.rs", "fn one() {}\n")]);
-    let other = trunk.land(
+    let other = trunk.land_and_run(
         "other",
         &[
             ("units/t1", "fail\n"),
@@ -84,11 +107,11 @@ fn an_older_failure_that_never_ran_the_reds_unit_is_read_past() {
             ("lib/x.rs", "fn x() {}\n"),
         ],
     );
-    let next = trunk.land(
-        "next",
+    let next = land_fix(
+        &trunk,
+        &other.0,
         &[("units/t2", "pass\n"), ("src/two.rs", "fn two() {}\n")],
     );
-    run_on(&trunk, &other.1);
     trunk.suite_pass();
 
     // WHEN the red is read THEN t1 was first seen failing at `next`, its pass is `good`, and no
@@ -122,12 +145,11 @@ fn a_bisect_step_that_fails_another_unit_passes_the_unit_it_asked() {
     let trunk = trunk(true);
     trunk.add_suite();
     trunk.land_and_run("good", &[("src/one.rs", "fn one() {}\n")]);
-    let other = trunk.land(
+    let other = trunk.land_and_run(
         "other",
         &[("units/t2", "fail\n"), ("lib/x.rs", "fn x() {}\n")],
     );
-    let next = trunk.land("next", &NEXT);
-    run_on(&trunk, &other.1);
+    let next = land_fix(&trunk, &other.0, &NEXT);
 
     // WHEN runner passes run the tip and bisect its red
     let mut reports = Vec::new();
