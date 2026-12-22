@@ -64,11 +64,16 @@ pub(crate) struct Trunk {
 
 /// A trunk with `[runner] post`, and `bisect_post` when `bisect`, whose units t1 and t2 pass.
 pub(crate) fn trunk(bisect: bool) -> Trunk {
+    trunk_with(bisect, ADAPTER)
+}
+
+/// [`trunk`], whose checks run `adapter`.
+pub(crate) fn trunk_with(bisect: bool, adapter: &str) -> Trunk {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let config = format!("[runner]\npost = true\nbisect_post = {bisect}\n");
     let files = vec![
-        ("scripts/bay-check".to_owned(), ADAPTER.to_owned()),
+        ("scripts/bay-check".to_owned(), adapter.to_owned()),
         (".bay/policy.toml".to_owned(), POLICY.to_owned()),
         (".bay/config.toml".to_owned(), config),
     ];
@@ -104,7 +109,7 @@ impl Trunk {
     }
 
     /// Lands the change that adds `suite` to main's policy.
-    pub(crate) fn add_suite(&self) {
+    pub(crate) fn add_suite(&self) -> (String, String) {
         let policy = self
             .test_box
             .git_ok(
@@ -115,7 +120,7 @@ impl Trunk {
         self.land(
             "suite",
             &[(".bay/policy.toml", &format!("{policy}{SUITE}"))],
-        );
+        )
     }
 
     /// The red rows of `suite`.

@@ -461,12 +461,27 @@ impl EvidenceRecord {
 
     /// G1202: whether unit `id` passed in this record: in `units` with a pass, or among the
     /// passing units kept in [`PASSED`].
+    ///
+    /// G1279 (a fleet finding, 2026-12-22: a type error, or a lint's finding, is a unit only while
+    /// it fails, so no run ever listed it with a pass; a red of one read back past 249 merges, and
+    /// each run a bisect made was no pass either): or the run was asked the unit, found it gone
+    /// ([`crate::check::GONE`]) and passed. A run that failed says nothing of a unit it names
+    /// gone: the failure may be that unit under an older name.
     #[must_use]
     pub fn passed_unit(&self, id: &str) -> bool {
         self.units
             .iter()
             .any(|unit| unit.id == id && unit.verdict == Verdict::Pass)
             || self.kept_passing(id)
+            || (self.verdict == Verdict::Pass && self.names_gone(id))
+    }
+
+    /// Whether the record's run was asked unit `id` and named it gone.
+    fn names_gone(&self, id: &str) -> bool {
+        self.unknown
+            .get(crate::check::GONE)
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|gone| gone.iter().any(|named| named.as_str() == Some(id)))
     }
 
     /// Whether unit `id` is among the passing units kept in [`PASSED`] (BACKLOG 409).

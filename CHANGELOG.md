@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.164
+
+- A red whose failing unit exists only while it fails names its culprit: a pass without that unit counts (G1279).
+
 ## 0.7.163
 
 - A check no longer waits minutes once a day while its files kept outside Git are fetched again (G1275).

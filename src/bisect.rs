@@ -2090,13 +2090,40 @@ fn bisect(
         );
     }
     if let (None, Some(base)) = (&suspect.passed, suspect.landings.first()) {
-        return once(
+        // G1279: the newest pass read past runs first, asked the red's units: when it passes them,
+        // only the merges above it are left, and the base, often hundreds back, never runs.
+        let near = match read_past(suspect) {
+            Some(mark) if !ran_on(git, writer, (red, &asked), mark, Under::FirstParent)? => {
+                let report = once(
+                    repo,
+                    (keys, writer),
+                    (red, &id, &asked),
+                    (window.clone(), mark),
+                    (READ_PAST, Under::FirstParent),
+                )?;
+                if report["outcome"] == READ_PAST.0 {
+                    return Ok(report);
+                }
+                report["tested"].as_array().cloned().unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        let mut report = once(
             repo,
             (keys, writer),
             (red, &id, &asked),
             (window, base),
             (ON_BASE, Under::Itself),
-        );
+        )?;
+        // One pass runs both, so a red whose passes all fail its units costs one such run.
+        if !near.is_empty() {
+            let mut tested = near;
+            tested.extend(report["tested"].as_array().cloned().unwrap_or_default());
+            report["runs"] = json!(tested.len());
+            report["bound"] = json!(2);
+            report["tested"] = json!(tested);
+        }
+        return Ok(report);
     }
     if let (Some(apart), Some(passed)) = (&suspect.apart, &suspect.passed)
         && apart_here(git, writer, (red, &asked), suspect)?
@@ -2276,6 +2303,21 @@ fn at_pass(
 /// The outcomes of [`once`] on the base of a range with no pass (BACKLOG 348): a pass, and a
 /// failure.
 const ON_BASE: (&str, &str) = ("base_passed", "base_failed");
+
+/// The outcomes of [`once`] on the newest pass a red's walk read past (G1279).
+const READ_PAST: (&str, &str) = ("read_past_passed", "read_past_failed");
+
+/// G1279: the newest pass the walk of `suspect` read past, when it lies in the red's range or
+/// above it; one below the range says nothing of it.
+fn read_past(suspect: &Suspect) -> Option<&Mark> {
+    let mark = &suspect.unran.as_ref()?.mark;
+    suspect
+        .landings
+        .iter()
+        .chain(&suspect.failing)
+        .any(|landing| landing.landing == mark.landing)
+        .then_some(mark)
+}
 
 /// The outcomes of [`once`] on a newest failure that changed the check (BACKLOG 402).
 const NEW_CHECK: (&str, &str) = ("new_check_passed", "new_check_failed");
