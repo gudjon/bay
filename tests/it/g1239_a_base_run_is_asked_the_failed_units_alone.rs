@@ -12,8 +12,8 @@
 //! Guards to mutate:
 //! - `src/check.rs`, `request`: `if candidate.only` (make it `false`: the base's run answers
 //!   nothing, and the first merge is `CHECK_UNKNOWN`).
-//! - `src/check.rs`, `judge_units`: `else if only` (make it `false`: the base's run holds 1 unit of
-//!   the policy's 3, and the first merge is `CHECK_UNKNOWN`).
+//! - `src/check.rs`, `floor_of`: `else if only` (make it `false`: a base run that passes its 1 unit
+//!   is under the policy's 3, and the merge of the second test is `CHECK_UNKNOWN`).
 //! - `src/check.rs`, `base_answer`: `if on.only` (make it `false`: the record is a `check`).
 //! - `src/policy.rs`, `answers_base`: `record.kind != KIND_BASE` (make it `true`: the second
 //!   candidate runs the check on the base again).
@@ -86,4 +86,35 @@ fn the_base_run_names_only_the_failed_units_and_its_record_answers_the_base_alon
         Some(1),
         "{on_base:#?}"
     );
+}
+
+#[test]
+fn a_failed_unit_that_passes_on_the_base_is_the_changes_own() {
+    let test_box = TestBox::new();
+    let repo = test_box.repo_any("repo");
+    // GIVEN a policy minimum of 3, and a base that passes the one failed unit it is asked
+    let before = format!(
+        "case \"$req\" in *'\"only\":[\"u\"]'*) {}; exit 0 ;; esac\nif [ -f src/new.rs ]; then {}; exit 0; fi",
+        result_of(&[("u", "pass")]),
+        result_of(&[("t", "pass"), ("u", "product_failure"), ("v", "pass")]),
+    );
+    let files: Vec<(String, String)> = check_files(&before, "true", 3, 60)
+        .into_iter()
+        .map(|(path, text)| {
+            if path == ".bay/policy.toml" {
+                (path, format!("{text}baseline = \"base\"\n"))
+            } else {
+                (path, text)
+            }
+        })
+        .collect();
+    test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
+
+    // WHEN a candidate fails it
+    let (_, view) = test_box.start_and_edit(&repo);
+    let (code, refused) = result_json(test_box.bay(&view).args(["merge", "--wait"]));
+
+    // THEN the base's answer of 1 unit is an answer, and the failure is the change's own
+    assert_eq!(code, 10, "{refused}");
+    assert_eq!(refused["reason"], "CHECK_FAILED", "{refused}");
 }
