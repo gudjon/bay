@@ -118,19 +118,26 @@ else
         print a " " b }')
     # The script's own arguments stay as they are: the halves are read by position here.
     half=1
+    per_cpu=2
     pids=
     for format in $formats; do
         name="test-$(echo "$format" | tr / -)"
         pin=$(echo "$cpus" | cut -s -d' ' -f"$half")
         half=$((half + 1))
-        echo "gate: $name${pin:+ on CPUs $pin}$(loadavg)" >&2
+        # Most of a test's time is a wait (a child process, a poll, a lock), so a half runs this
+        # many tests at once for each of its CPUs, not libtest's one (G1273: both halves at once
+        # on 6 CPUs each took 1758 s with 6 tests at once, 1274 s with 12 and 1421 s with 24).
+        threads=
+        [ -z "$pin" ] || threads=$(($(echo "$pin" | tr , '\n' | grep -c .) * per_cpu))
+        echo "gate: $name${pin:+ on CPUs $pin}${threads:+, $threads tests at once}$(loadavg)" >&2
         # G1189: each test's line names its time (libtest's --report-time, which a stable
         # toolchain's harness takes under RUSTC_BOOTSTRAP=1, set on this run alone), so the
         # slowest tests can be named below. The test box clears it from every command it runs.
         (
             export BAY_TEST_FORMATS="$format"
             for binary in $binaries; do
-                ${pin:+taskset -c "$pin"} env RUSTC_BOOTSTRAP=1 "$binary" -Z unstable-options --report-time || exit 1
+                ${pin:+taskset -c "$pin"} env RUSTC_BOOTSTRAP=1 "$binary" -Z unstable-options --report-time \
+                    ${threads:+--test-threads="$threads"} || exit 1
             done
             cargo test -q --doc
         ) >"$logs/$name.log" 2>&1 &
