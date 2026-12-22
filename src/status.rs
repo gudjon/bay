@@ -1371,7 +1371,8 @@ fn save_listing(dir: &Path, repo: &Repo, refreshed: Refreshed) {
 
 /// In a test build, the milliseconds the variable `name` sets hold the sweep: before it asks the
 /// remote (`BAY_TEST_SWEEP_DELAY_MS`, a sweep slower than a read's deadline), or after it
-/// (`BAY_TEST_SWEEP_HOLD_MS`, a sweep that takes that long from its start to its end).
+/// (`BAY_TEST_SWEEP_HOLD_MS`, a sweep that takes that long from its start to its end). A read
+/// waits `BAY_TEST_SAVE_DELAY_MS` between its listing and its save, for a test that moves the store.
 fn test_wait(name: &str) {
     if let Some(delay) = std::env::var(name)
         .ok()
@@ -1564,6 +1565,7 @@ fn run(dir: &Path, change: Option<&str>, deadline: Duration) -> Result<BayResult
     let result = timed("listing", || listing(dir, change, &repo, refreshed))?;
     drop(kept);
     if let Some(before) = saves {
+        test_wait("BAY_TEST_SAVE_DELAY_MS");
         timed("saved_save", || before.save(&result, stale));
     }
     section_line("total", started);

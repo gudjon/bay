@@ -15,8 +15,9 @@
 //! but a lease, a presence and a talk's due time are judged against the clock), by the bay that
 //! saved it, to the actor it was built for, in the checkout it was built in (never a view), and
 //! with the sweep record it was built after. It is saved by a listing that read the store whole,
-//! and by the sweep that settled the store when its read did not save one (G971); never one that
-//! answered stale, and never a talk accept, which happened once.
+//! and by the sweep that settled the store when its read did not save one (G971); never a talk
+//! accept, which happened once. One that answered stale, or whose store moved while it was built
+//! (G1280), is saved for a read at `--deadline 0` alone.
 
 use std::path::{Path, PathBuf};
 use std::time::{Instant, UNIX_EPOCH};
@@ -282,7 +283,7 @@ fn actor() -> String {
 }
 
 /// What a listing's answer is built from, stamped before it is built: saved by [`Before::save`]
-/// only when the store is as it was after the answer is built.
+/// for the reads that wait only when the store is as it was after the answer is built.
 pub struct Before {
     root: PathBuf,
     common: PathBuf,
@@ -321,18 +322,18 @@ impl Before {
         })
     }
 
-    /// Saves `result`, a listing of the store, when nothing it was built from moved while it was
-    /// built. A talk accept is never saved: it happened once. A `stale` answer, one read from the
-    /// store with no sweep, is saved for `--deadline 0` reads alone (G778): a read that waits
-    /// never serves it ([`answer`]).
+    /// Saves `result`, a listing of the store. A talk accept is never saved: it happened once. A
+    /// `stale` answer, one read from the store with no sweep, is saved for `--deadline 0` reads
+    /// alone (G778): a read that waits never serves it ([`answer`]). So is one whose store moved
+    /// while it was built (G1280: such an answer was dropped, so on a store that moves all the
+    /// time each background read again was built for nothing, and its reader kept the old one).
     pub fn save(self, result: &BayResult, stale: bool) {
-        let moved = || {
-            stamp(&self.common, &self.paths) != self.stamp
-                || swept_at(&self.common) != self.swept_at
-        };
-        if result.decision != crate::result::Decision::Ok || (!stale && moved()) {
+        if result.decision != crate::result::Decision::Ok {
             return;
         }
+        let stale = stale
+            || stamp(&self.common, &self.paths) != self.stamp
+            || swept_at(&self.common) != self.swept_at;
         let Some(mut detail) = result.detail.clone() else {
             return;
         };

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.165
+
+- `bay status --deadline 0` keeps the answer rebuilt behind it, though the store moved while it was built (G1280).
+
 ## 0.7.164
 
 - A red whose failing unit exists only while it fails names its culprit: a pass without that unit counts (G1279).
