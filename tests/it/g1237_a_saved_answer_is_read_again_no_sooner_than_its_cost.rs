@@ -15,6 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use support::{TestBox, result_json, unchecked_files};
 
+use crate::g617_a_listings_sweep_serves_the_reads_in_its_window::OPEN;
+
 const ACTOR: &str = "seat-one";
 
 /// The saved answer of the listing as [`ACTOR`] in `repo`'s store: its file and its content.
@@ -45,14 +47,15 @@ fn age_answer(repo: &Path, took_ms: u64) -> u64 {
     now - 30
 }
 
-/// A read of the listing at `--deadline 0` in `repo`. A sweep it starts asks the remote 10 s on:
-/// one past its window under load saved a new answer behind a read whose answer must stand.
+/// A read of the listing at `--deadline 0` in `repo`, in the window of the last sweep: under load
+/// (2026-12-22) a read past it started a sweep, whose saved answer was current, so the last read
+/// started no read again.
 fn read_now(test_box: &TestBox, repo: &Path) -> Value {
     let (code, answer) = result_json(
         test_box
             .bay(repo)
             .args(["status", "--deadline", "0"])
-            .env("BAY_TEST_SWEEP_DELAY_MS", "10000")
+            .env("BAY_TEST_SWEPT_S", OPEN)
             .env("BAY_ACTOR", ACTOR),
     );
     assert_eq!(code, 0, "{answer}");

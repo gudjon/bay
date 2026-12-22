@@ -1,7 +1,7 @@
-//! G1280 (a gate failure, 2026-12-22: the one read again behind a saved answer saved nothing in
-//! 60 s). A read again in a store's own checkout dropped its answer when any ref moved while it was
-//! built, so on a store that moves all the time each one was built for nothing, and the reader kept
-//! the old answer. It is saved for the reads at `--deadline 0`; a read that waits never serves it.
+//! G1280 (read in the code, 2026-12-22): a read again in a store's own checkout dropped its answer
+//! when any ref moved while it was built, so on a store that moves all the time each one was built
+//! for nothing, and the reader kept the old answer. It is saved for the reads at `--deadline 0`; a
+//! read that waits never serves it.
 //!
 //! Guard to mutate: in `src/saved.rs` `Before::save`, return when the store moved, and the old
 //! answer stays.
