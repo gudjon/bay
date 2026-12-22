@@ -1156,7 +1156,8 @@ fn remove_partials(dir: &Path) {
         let name = entry.file_name();
         let left = name
             .to_str()
-            .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".tmp"));
+            .and_then(|name| name.strip_prefix(&prefix)?.strip_suffix(".tmp"))
+            .is_some();
         let old = || {
             entry
                 .metadata()
