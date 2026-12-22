@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.157
+
+- A failed check asks its run on the base for the failed units alone, in the new request field `only` (G1239).
+
 ## 0.7.156
 
 - A waiver of a check with no clear answer says a live runner merges the change, when one does (G1263).

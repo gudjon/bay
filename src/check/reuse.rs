@@ -48,7 +48,8 @@ impl Offer {
 /// `check` record of it with an answer, made under this manifest with the same fixtures, and
 /// keys its groups: each group whose every unit passed there, less each group that holds a unit
 /// of the run's `rerun` (G540, G815: a failed unit always runs). `None` for a check without
-/// `reuse`, for a retry (0.6.6: it runs only what failed), and when no group is offered.
+/// `reuse`, for a retry and a base run asked its failed units alone (0.6.6, G1239: each runs only
+/// what failed), and when no group is offered.
 #[must_use]
 pub fn offer(
     entry: &CheckEntry,
@@ -56,7 +57,7 @@ pub fn offer(
     candidate: &Candidate,
     records: &[EvidenceRecord],
 ) -> Option<Offer> {
-    if entry.reuse != Some(Reuse::Units) || candidate.retry > 0 {
+    if entry.reuse != Some(Reuse::Units) || candidate.retry > 0 || candidate.only {
         return None;
     }
     let id = CheckId::new(&entry.id, &entry.environment);

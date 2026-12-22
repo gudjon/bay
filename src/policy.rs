@@ -1457,6 +1457,23 @@ impl Policy {
         })
     }
 
+    /// G1239: whether `record` may answer its check on a base a candidate is judged against: one
+    /// that answers the check ([`Policy::listed`]), or a run on the base asked the failed units
+    /// alone ([`crate::evidence::KIND_BASE`]) by a producer the check's list names.
+    #[must_use]
+    pub fn answers_base(&self, record: &crate::evidence::EvidenceRecord) -> bool {
+        if record.kind != crate::evidence::KIND_BASE {
+            return self.listed(record);
+        }
+        self.check(&record.check).is_some_and(|check| {
+            !check.is_approval()
+                && check
+                    .producers
+                    .as_ref()
+                    .is_none_or(|names| names.contains(&record.producer.name))
+        })
+    }
+
     /// `records` without those whose producer the check's `producers` list leaves out.
     #[must_use]
     pub fn answering(

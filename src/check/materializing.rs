@@ -134,6 +134,7 @@ fn run_with(
         rerun: &[],
         retry: 0,
         may_lack: &[],
+        only: false,
     };
     let limits = Limits {
         budget,

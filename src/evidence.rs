@@ -15,6 +15,11 @@ pub const EVIDENCE_SCHEMA: &str = "bay.evidence/1";
 /// The kind of a check record: the only kind a check's verdict is combined from. A runtime
 /// record (`running`, `effective`; [`crate::runtime`]) or a review never stands for a check.
 pub const KIND_CHECK: &str = "check";
+/// G1239: the kind of a check's run on a base that was asked the candidate's failed units alone
+/// (the request's `only`). It answers a later candidate's failure on that base
+/// ([`crate::policy::Policy::answers_base`]) and nothing else: a run of a few units never
+/// combines into the check's verdict on that tree, so a tree that lands again is checked whole.
+pub const KIND_BASE: &str = "base";
 /// The kind of an outside review record. It verifies only against the reviewer class file, and
 /// it never combines into a verdict (ruled 2026-10-19, rulings-open-questions.md Q12).
 pub const KIND_REVIEW: &str = "review";

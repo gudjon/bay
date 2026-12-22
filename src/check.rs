@@ -68,6 +68,10 @@ pub struct Candidate<'a> {
     /// A check's run on the base names the units the candidate's run failed and main's red did
     /// not: the candidate may add a unit the base lacks (N-3). Empty for every other run.
     pub may_lack: &'a [String],
+    /// G1239: the run is asked `rerun` alone: a check's run on the base of a candidate that failed
+    /// units. The request then names those units in `only` as well, and the record is of
+    /// [`crate::evidence::KIND_BASE`]. `false` for every other run.
+    pub only: bool,
 }
 
 /// The change behind a candidate, as its check request names it (`INTERFACES` § 3).
@@ -2443,7 +2447,8 @@ fn answers_on_base(
     base: &str,
 ) -> bool {
     // N-18: a changed-only check's base record is the base's own, on its own first parent.
-    record.kind == crate::evidence::KIND_CHECK
+    // G1239: or a run on this base asked failed units alone; [`answers_units`] says which.
+    [crate::evidence::KIND_CHECK, crate::evidence::KIND_BASE].contains(&record.kind.as_str())
         && record.check == CheckId::new(&entry.id, &entry.environment)
         && record.subject.tree == candidate.base_tree
         && (entry.tree_keyed() || record.subject.commit == base)
@@ -2579,6 +2584,9 @@ fn base_answer(
         rerun: &rerun,
         retry: 0,
         may_lack: &may_lack,
+        // G1239 (a fleet reading, 2026-12-17: a base run took 1320 s and 1593 s, and its failed
+        // units alone 133 s and 35 s, while the line waited): only these units decide.
+        only: !failing.is_empty(),
     };
     let run = run_id(producer, on.id, index, 0);
     let (mut judged, ran) = run_once(
@@ -2622,6 +2630,9 @@ fn base_answer(
         ran,
         &limits.sandbox,
     );
+    if on.only {
+        crate::evidence::KIND_BASE.clone_into(&mut record.kind);
+    }
     record.unknown.insert(
         "baseline_for".to_owned(),
         serde_json::Value::String(candidate.commit.to_owned()),
@@ -2901,6 +2912,13 @@ struct Place<'a> {
 ///   `plan.gone`, never dropping one silently. A result that reports a requested unit neither
 ///   among its `checks` nor in `plan.gone` is `unknown`, whatever its other units say: a run that
 ///   did not answer the failed units never clears the red.
+/// - `only` (G1239): only on a check's run on the base of a candidate that failed: the units of
+///   `rerun`, which alone decide. An adapter may run them and nothing else, whatever
+///   `changed_paths` holds, and names in `plan.gone` each one the base does not have; one that
+///   does not know `only` runs its usual selection as well, which is slower and as right. The
+///   policy's `expected_minimum` then reads as at most one unit, and as none when `plan.gone`
+///   names one. The record answers later candidates on that base, and is never the check's
+///   verdict on that tree.
 /// - `reusable` (S5): only for a check with `reuse = "units"`, when the newest record of the
 ///   check on the base keys groups of units whose every unit passed: `{"record", "keys":
 ///   {<prefix>: <key>}}`. An adapter does not run a group whose key is still the offered one,
@@ -2938,6 +2956,9 @@ fn request(
     });
     if !candidate.rerun.is_empty() {
         request["rerun"] = json!(candidate.rerun);
+    }
+    if candidate.only {
+        request["only"] = json!(candidate.rerun);
     }
     if candidate.retry > 0 {
         request["retry"] = json!(candidate.retry);
@@ -3506,7 +3527,12 @@ fn judge(
         .filter(|id| !candidate.may_lack.contains(id))
         .cloned()
         .collect();
-    let mut judged = judge_units(result, entry, units, (&required, candidate.retry > 0));
+    let mut judged = judge_units(
+        result,
+        entry,
+        units,
+        (&required, candidate.retry > 0, candidate.only),
+    );
     judged.reuse = reused.fields.into_iter().collect();
     // G1026: a unit of `may_lack` the result leaves out is gone from this tree as well, so the
     // record answers it for the next candidate that fails it.
@@ -3552,12 +3578,14 @@ fn missed_reruns<'a>(
 /// [`judge`] past the failing units: the plan, the selection, every unit that did not fail,
 /// and whether the result answers each unit of the request's `rerun`. A failing unit is judged
 /// by the caller. A `retry` (0.6.6) is asked for `rerun` alone, so `rerun`'s length is its
-/// minimum and `plan.gone` answers none of it: the tree is the one that failed them.
+/// minimum and `plan.gone` answers none of it: the tree is the one that failed them. A run on the
+/// base asked its units alone (`only`, G1239) has a minimum of one, or of none when it names a
+/// unit gone.
 fn judge_units(
     result: &CheckResult,
     entry: &CheckEntry,
     units: Vec<Unit>,
-    (rerun, retry): (&[String], bool),
+    (rerun, retry, only): (&[String], bool, bool),
 ) -> Judged {
     let with = |verdict: Verdict, why: Option<String>, units: Vec<Unit>| Judged {
         verdict,
@@ -3574,6 +3602,13 @@ fn judge_units(
         (
             u64::try_from(rerun.len()).unwrap_or(u64::MAX),
             "the retry's rerun count",
+        )
+    } else if only {
+        // G1239: the base may hold none of the units, but a run that says nothing is no answer.
+        let least = u64::from(result.plan.gone.is_empty());
+        (
+            entry.minimum().min(least),
+            "the minimum of a run asked its failed units alone",
         )
     } else {
         (entry.minimum(), "the policy's expected_minimum")
@@ -4275,6 +4310,7 @@ printf '{"schema":"bay.check.result/1","exercised":{"commit":"%s","tree":"%s"},"
                 rerun: &[],
                 retry: 0,
                 may_lack: &[],
+                only: false,
             };
             let limits = Limits {
                 budget: None,

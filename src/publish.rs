@@ -10799,6 +10799,7 @@ fn run_policy(
                 rerun: &[],
                 retry: 0,
                 may_lack: &[],
+                only: false,
             },
             &producer,
             &check::Limits {
@@ -10998,11 +10999,13 @@ fn base_records(
 ) -> Result<Vec<evidence::EvidenceRecord>, String> {
     let git = &ctx.repo.git;
     ctx.repo.fetch_evidence(&ctx.keys);
-    Ok(policy.answering(evidence::counted(
+    let mut records = evidence::counted(
         git,
         evidence::records_for(git, base_tree)?,
         ctx.registry.as_ref(),
-    )?))
+    )?;
+    records.retain(|record| policy.answers_base(record));
+    Ok(records)
 }
 
 /// What one run of a policy's checks saw on a candidate, for its verdict (§ 7).
