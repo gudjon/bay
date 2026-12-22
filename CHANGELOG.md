@@ -4,6 +4,7 @@
 
 - An older failure of other units no longer joins a red: `suspect.other_failed` names one read past (G1256).
 - A bisect run that fails another unit and passes the units it asked counts as their pass (G1256).
+- A saved red judgement removes the partial ones that stopped writers left an hour ago or more (G1258).
 
 ## 0.7.157
 

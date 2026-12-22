@@ -1099,6 +1099,10 @@ fn judged_from(
 /// made, for the next status to start from ([`shown`]).
 const SAVED_FILE: &str = "red-judged.json";
 
+/// G1258: after how many seconds a partial [`SAVED_FILE`] is one its writer left: a live one is
+/// renamed within seconds.
+const PARTIAL_S: u64 = 3600;
+
 /// G606: a judgement as a status saved it: what decided it and the answers it read, by the bay
 /// that read them. Another bay's answers may differ, so it reads none of them.
 #[derive(Serialize, Deserialize)]
@@ -1139,6 +1143,31 @@ fn save(git: &Git, judged: &Judged, answers: &Answered) {
         .and_then(|()| crate::durable::rename(&partial, dir.join(SAVED_FILE)));
     if written.is_err() {
         let _ = std::fs::remove_file(&partial);
+    }
+    remove_partials(&dir);
+}
+
+/// G1258 (a fleet finding, 2026-12-21: 16 partial judgements of up to 0.8 MB stood in one store
+/// for weeks): removes each file a [`save`] stopped in the middle left in `dir`, one
+/// [`PARTIAL_S`] old. Best effort.
+fn remove_partials(dir: &Path) {
+    let prefix = format!("{SAVED_FILE}.");
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let left = name
+            .to_str()
+            .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".tmp"));
+        let old = || {
+            entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|at| at.elapsed().ok())
+                .is_some_and(|age| age.as_secs() >= PARTIAL_S)
+        };
+        if left && old() {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
