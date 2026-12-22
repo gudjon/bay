@@ -417,7 +417,8 @@ fn compile_builds_every_target_of_a_builder_in_one_run_and_packages_nothing() {
         "#!/bin/sh\nexit 1\n",
     )
     .unwrap();
-    release.git(&["commit", "-qam", "a gate that does not pass"]);
+    release.git(&["add", "scripts/gate.sh"]);
+    release.git(&["commit", "-qm", "a gate that does not pass"]);
     std::fs::remove_dir_all(release.out()).unwrap();
     let (arm, intel) = ("aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl");
     let targets = format!("{arm} {intel} {WINDOWS}");

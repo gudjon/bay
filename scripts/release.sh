@@ -94,7 +94,8 @@ builder() {
 }
 
 # The directory that holds target $1's binary. The Windows build has a target directory of its own: cargo
-# locks the one it builds in, so in one directory it would wait for the others.
+# locks the one it builds in, so in one directory it would wait for the others. compile_all names both
+# directories to cargo, so a CARGO_TARGET_DIR of the caller changes nothing.
 built_in() {
     case "$(builder "$1")" in
         "xwin build") echo "$root/target/windows/$1/release" ;;
@@ -120,7 +121,7 @@ compile_all() {
             *) native="$native --target $target" ;;
         esac
     done
-    export BAY_RELEASE_VERSION="$1"
+    export BAY_RELEASE_VERSION="$1" CARGO_TARGET_DIR="$root/target"
     beside=""
     # Unquoted below: each list is several words.
     if [ -n "$windows" ]; then
