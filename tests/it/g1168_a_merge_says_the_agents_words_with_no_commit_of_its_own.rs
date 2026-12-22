@@ -6,12 +6,14 @@
 //! refresh the agent also had to amend bay's `checkpoint` commit. `bay merge --message <text>`
 //! commits the view's edits with those words itself, as bay, so no `git commit` is needed: main's
 //! commit is titled by their first line, as by an agent's own commit's, and they win over a
-//! commit's own words in the view. A later `merge` with no words keeps them.
+//! commit's own words in the view. A later `merge` with no words keeps them. G1276 (a site's ask,
+//! 2026-12-22): `bay undo --message` says why, and for whom, a merge is undone in the same way.
 //!
 //! Guards to mutate (each makes a case here fail):
 //! - `src/change.rs` `commit_said`: return at once (main's title is the intent).
 //! - `src/publish.rs` `freeze`: skip `commit_said` (the same).
 //! - `src/main.rs` `Command::Merge`: land `Draft::View` whatever `--message` says (the same).
+//! - `src/main.rs` `Command::Undo`: the same (the undo's title is its intent).
 
 // Each case runs shell scripts (adapters), so these run on Unix only.
 #![cfg(unix)]
@@ -124,4 +126,35 @@ fn an_empty_message_is_a_usage_error() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
+#[test]
+fn an_undo_with_a_message_says_those_words_in_mains_commit() {
+    let (test_box, repo, remote, id, view) = edited();
+    let (code, merged) = result_json(test_box.bay(&view).args(["merge", "--wait"]));
+    assert_eq!(code, 0, "{merged}");
+
+    let words = "Take the parser change back\n\nIt broke a page.\n\nSaved-By: person-7";
+    let (code, undone) =
+        result_json(
+            test_box
+                .bay(&repo)
+                .args(["undo", &id, "--message", words, "--wait"]),
+        );
+    assert_eq!(code, 0, "{undone}");
+    assert_eq!(undone["decision"], "merged", "{undone}");
+
+    let message = main_message(&test_box, &remote);
+    let undo = undone["change"].as_str().unwrap();
+    assert!(
+        message.starts_with(&format!("Take the parser change back: change {undo}\n\n")),
+        "{message}"
+    );
+    assert!(message.contains("It broke a page."), "{message}");
+    assert!(message.contains("\nSaved-By: person-7"), "{message}");
+    assert!(message.contains(&format!("Reverts: {id}")), "{message}");
+    assert_eq!(
+        test_box.git_bare(&remote, &["show", "main:src/a.rs"]),
+        "fn a() {}"
+    );
 }

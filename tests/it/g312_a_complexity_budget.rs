@@ -125,8 +125,10 @@ use support::TestBox;
 /// - 0.7.153, four commands (`objects`, `objects join`, `leave`, `prune`, G1255): each clone
 ///   of one project on a machine held its own copy of every object, so a machine with seven
 ///   clones held seven copies; now they borrow from one store, and its prune keeps what each needs.
+/// - 0.7.163, one flag (`undo --message`, G1276): a site that undoes a merge for a person could
+///   not say in main's commit who asked or why; now the undo takes the words, as a merge does.
 const COMMANDS: usize = 39;
-const FLAGS: usize = 116;
+const FLAGS: usize = 117;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,

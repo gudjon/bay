@@ -30,7 +30,8 @@ use crate::start::{self, StartRequest};
 const UNDO_REVISION: &str = "1";
 
 /// `wait` runs the undo's publication here; `observe` (`--wait=SECONDS`) watches it that long
-/// at most, then returns while the run goes on, as `bay merge --wait=SECONDS` does.
+/// at most, then returns while the run goes on, as `bay merge --wait=SECONDS` does. `words` is
+/// the draft the undo lands: its view, or that with the person's words (`--message`, G1276).
 #[must_use]
 pub fn undo(
     dir: &Path,
@@ -38,8 +39,9 @@ pub fn undo(
     wait: bool,
     observe: Option<Duration>,
     expedite: Option<&str>,
+    words: publish::Draft<'_>,
 ) -> BayResult {
-    run(dir, change, wait, observe, expedite).unwrap_or_else(BayResult::failed)
+    run(dir, change, wait, observe, expedite, words).unwrap_or_else(BayResult::failed)
 }
 
 fn run(
@@ -48,6 +50,7 @@ fn run(
     wait: bool,
     observe: Option<Duration>,
     expedite: Option<&str>,
+    words: publish::Draft<'_>,
 ) -> Result<BayResult, String> {
     if !is_change_id(change) {
         return Err(format!("{change} is not a change id"));
@@ -60,7 +63,7 @@ fn run(
     // its result. A talk never blocks an undo.
     let open_talks = crate::talk::open_on(&repo, change);
     // G80: every result says which trunk it reflects, and when that trunk was fetched.
-    let mut result = undo_in(dir, &repo, change, wait, observe, expedite)?;
+    let mut result = undo_in(dir, &repo, change, wait, observe, expedite, words)?;
     result.freshness = result.freshness.or_else(|| repo.freshness());
     crate::talk::name_open_talks(&mut result, open_talks);
     Ok(result)
@@ -73,6 +76,7 @@ fn undo_in(
     wait: bool,
     observe: Option<Duration>,
     expedite: Option<&str>,
+    words: publish::Draft<'_>,
 ) -> Result<BayResult, String> {
     let trunk = repo.fetch_trunk().map_err(|error| error.message())?;
     let Some(commit) = landed_commit(repo, change, &trunk)? else {
@@ -160,13 +164,14 @@ fn undo_in(
             }));
         return Ok(publish::with_receipt(repo, &id, "undo", refused));
     }
-    Ok(publish::land(
+    Ok(publish::land_with(
         view,
         Some(&id),
         wait,
         observe,
         None,
         expedite,
+        words,
     ))
 }
 

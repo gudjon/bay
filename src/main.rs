@@ -159,6 +159,11 @@ enum Command {
     Undo {
         /// The merged change to undo
         change: String,
+        /// Why it is undone, in your words, as `bay merge --message` takes them: main's commit
+        /// says them (the first line is its title)
+        #[arg(long, short = 'm', value_name = "TEXT",
+            value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        message: Option<String>,
         #[command(flatten)]
         wait: WaitArgs,
     },
@@ -1318,9 +1323,17 @@ fn main() -> ExitCode {
         approve @ (Command::Approve { .. } | Command::Reject { .. }) => {
             approve_change(&cli.dir, approve)
         }
-        Command::Undo { change, wait: how } => {
+        Command::Undo {
+            change,
+            message,
+            wait: how,
+        } => {
             let (wait, observe) = how.wait();
-            bay::undo::undo(&cli.dir, &change, wait, observe, how.expedite.as_deref())
+            let words = message
+                .as_deref()
+                .map_or(bay::publish::Draft::View, bay::publish::Draft::Said);
+            let expedite = how.expedite.as_deref();
+            bay::undo::undo(&cli.dir, &change, wait, observe, expedite, words)
         }
         Command::Share {
             change,

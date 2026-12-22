@@ -42,7 +42,7 @@ Docs: https://getbay.io/docs (each page also reads as markdown: add `.md` to its
 | Start over after abandoning, with a fresh change | `bay start <intent> --new` |
 | Take up a change you abandoned again, with its work | `bay start <change>` (it is open again) |
 | Read state, and main commits that did not merge through bay (`unattributed`; `by_writer` counts them per committer) | `bay status` (lists live changes only: your own described, at most 20; the rest are named in `detail.more_changes`, and `bay status <change>` reads any one, merged too) |
-| Reverse a merged change with a new, checked change | `bay undo <change> [--wait[=<seconds>]]` |
+| Reverse a merged change with a new, checked change | `bay undo <change> [-m "<why>"] [--wait[=<seconds>]]` |
 
 After a merge, a plain `bay start <intent>` opens the next change. `bay start <change>` picks up an
 existing change.

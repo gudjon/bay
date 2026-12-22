@@ -3,6 +3,7 @@
 ## 0.7.163
 
 - A check no longer waits minutes once a day while its files kept outside Git are fetched again (G1275).
+- `bay undo --message` puts your words in main's commit, as `bay merge --message` does (G1276).
 
 ## 0.7.162
 
