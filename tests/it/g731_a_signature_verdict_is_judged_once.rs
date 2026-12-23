@@ -16,13 +16,15 @@ use std::path::Path;
 
 use support::{TestBox, check_files, passing_result, result_json, write_executable};
 
-/// How many producer records one `bay status` in `repo` verified.
-fn verified(test_box: &TestBox, repo: &Path, log: &Path) -> usize {
+/// How many producer records one `bay status` of `change` in `repo` verified: the status of a
+/// landed change reads its results, where the status of the repository verifies the results only
+/// of a landing a check failed on (G1286).
+fn verified(test_box: &TestBox, repo: &Path, change: &str, log: &Path) -> usize {
     let _ = std::fs::remove_file(log);
     let (code, status) = result_json(
         test_box
             .bay(repo)
-            .args(["status"])
+            .args(["status", change])
             .env("BAY_TEST_SAVED", "off"),
     );
     assert_eq!(code, 0, "{status}");
@@ -46,7 +48,7 @@ fn a_second_status_verifies_no_producer_record_again() {
     test_box.enroll(&repo, &keys);
     test_box.use_keys(&repo, &keys);
     // GIVEN a landing whose check evidence is producer-signed
-    let (_, view) = test_box.start_and_edit(&repo);
+    let (change, view) = test_box.start_and_edit(&repo);
     let (code, out) = result_json(test_box.bay(&view).args(["merge", "--wait"]));
     assert_eq!(code, 0, "{out}");
 
@@ -63,8 +65,8 @@ fn a_second_status_verifies_no_producer_record_again() {
     // WHEN two statuses read the same store
     // No verdict kept yet: the merge kept its own, so its answers go.
     std::fs::remove_dir_all(repo.join(".git/bay/answers")).unwrap();
-    let first = verified(&test_box, &repo, &log);
-    let second = verified(&test_box, &repo, &log);
+    let first = verified(&test_box, &repo, &change, &log);
+    let second = verified(&test_box, &repo, &change, &log);
 
     // THEN the first verified the records and the second took every verdict from the answers
     assert!(first > 0, "the first status verified no producer record");
