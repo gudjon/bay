@@ -9,7 +9,7 @@
 //! - `refused`: from the first land request to the last one, when a refusal was answered;
 //! - `in_line`: until a runner first took it (`queue_wait_s`);
 //! - `redone`: work done again, from the first claim to the last (`rework_s`);
-//! - `check`: the last attempt's checks;
+//! - `check`: the last attempt's checks, or, in a batch, all the time since its last claim;
 //! - `to_main`: the rest of the time from the last claim to main (`final_s` less `check`).
 //!
 //! `to_running` is one row for each place that says what it runs. Deployment stays outside bay
@@ -74,46 +74,59 @@ struct Ran {
     held: Option<String>,
 }
 
+/// How long one landing waited, and when that ended; for one that still waits, now.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Time {
+    seconds: u64,
+    change: String,
+    until: u64,
+}
+
 /// One wait: the time of each landing it is over for, and the time so far of each it is not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Wait {
-    done: Vec<(u64, String)>,
-    open: Vec<(u64, String)>,
+    done: Vec<Time>,
+    open: Vec<Time>,
 }
 
 impl Wait {
     fn total(&self) -> u64 {
-        self.each().map(|(time, _)| time).sum()
+        self.each().map(|time| time.seconds).sum()
     }
 
     /// The time of every landing, over or not, with its change.
-    fn each(&self) -> impl Iterator<Item = &(u64, String)> {
+    fn each(&self) -> impl Iterator<Item = &Time> {
         self.done.iter().chain(&self.open)
     }
 
-    /// Its row, with `all` the total of every ranked wait.
-    fn row(&self, name: &str, all: u64) -> Value {
-        let mut each: Vec<&(u64, String)> = self.each().filter(|(time, _)| *time > 0).collect();
+    /// Its row, with `all` the total of every ranked wait and `day` the start of the last day.
+    fn row(&self, name: &str, all: u64, day: u64) -> Value {
+        let mut each: Vec<&Time> = self.each().filter(|time| time.seconds > 0).collect();
         each.sort_unstable_by(|a, b| b.cmp(a));
         let longest: Vec<Value> = each
             .iter()
             .take(LONGEST)
-            .map(|(time, change)| json!({"change": change, "waited_s": time}))
+            .map(|time| json!({"change": time.change, "waited_s": time.seconds}))
             .collect();
-        let mut times: Vec<u64> = self.each().map(|(time, _)| *time).collect();
+        let mut times: Vec<u64> = self.each().map(|time| time.seconds).collect();
         times.sort_unstable();
         let total = self.total();
         let oldest = self.open.iter().max();
         json!({
             "wait": name,
             "total_s": total,
+            "last_day_s": self
+                .each()
+                .filter(|time| time.until >= day)
+                .map(|time| time.seconds)
+                .sum::<u64>(),
             "share_pct": (all > 0).then(|| (total * 100 + all / 2) / all),
             "merged": times.len(),
             "p50_s": (!times.is_empty()).then(|| crate::flow::percentile(&times, 50)),
             "p90_s": (!times.is_empty()).then(|| crate::flow::percentile(&times, 90)),
             "longest": longest,
             "waiting": self.open.len(),
-            "oldest": oldest.map(|(age, change)| json!({"change": change, "age_s": age})),
+            "oldest": oldest.map(|time| json!({"change": time.change, "age_s": time.seconds})),
         })
     }
 }
@@ -155,7 +168,7 @@ fn run(dir: &Path) -> Result<BayResult, String> {
         "days": DAYS,
         "since": crate::clock::rfc3339_of(since),
         "merged": landings.len(),
-        "waits": ranked(rows, &ran, since),
+        "waits": ranked(rows, &ran, now),
         "before_submit": before_submit(&before),
     }));
     result.freshness = repo.freshness();
@@ -163,7 +176,7 @@ fn run(dir: &Path) -> Result<BayResult, String> {
 }
 
 /// The rows of `waits`, the longest total first; a wait nothing met is left out.
-fn ranked(waits: Vec<(String, Option<String>, Wait)>, ran: &[Ran], since: u64) -> Vec<Value> {
+fn ranked(waits: Vec<(String, Option<String>, Wait)>, ran: &[Ran], now: u64) -> Vec<Value> {
     let all: u64 = waits.iter().map(|(_, _, wait)| wait.total()).sum();
     let mut waits: Vec<_> = waits
         .into_iter()
@@ -173,7 +186,7 @@ fn ranked(waits: Vec<(String, Option<String>, Wait)>, ran: &[Ran], since: u64) -
     waits
         .iter()
         .map(|(name, place, wait)| {
-            let mut row = wait.row(name, all);
+            let mut row = wait.row(name, all, now.saturating_sub(DAY_S));
             if let Some(place) = place {
                 let here = || ran.iter().filter(|ran| ran.place == *place);
                 let runs = here()
@@ -193,7 +206,7 @@ fn ranked(waits: Vec<(String, Option<String>, Wait)>, ran: &[Ran], since: u64) -
                         "said_at": crate::clock::rfc3339_of(ran.at),
                     })
                 }));
-                row["reasons"] = json!(reasons(ran, place, since));
+                row["reasons"] = json!(reasons(ran, place, now.saturating_sub(DAYS * DAY_S)));
             }
             row
         })
@@ -231,7 +244,12 @@ fn before_main(published: &[Value]) -> Vec<(String, Option<String>, Wait)> {
     );
     for record in published {
         let change = record["change"].as_str().unwrap_or_default();
-        let of = |time: u64| (time, change.to_owned());
+        let until = record["published_at"].as_u64().unwrap_or(0);
+        let of = |seconds: u64| Time {
+            seconds,
+            change: change.to_owned(),
+            until,
+        };
         line.done.extend(record["queue_wait_s"].as_u64().map(of));
         redone.done.extend(record["rework_s"].as_u64().map(of));
         let Some(last) = record["final_s"].as_u64() else {
@@ -240,7 +258,9 @@ fn before_main(published: &[Value]) -> Vec<(String, Option<String>, Wait)> {
         let checked = record["checks"]
             .as_array()
             .and_then(|rows| rows.last()?["seconds"].as_u64())
-            .unwrap_or(0)
+            // A batch checks its members in one run, whose time no member's record holds: the
+            // member that led the batch waited for that run from its claim on.
+            .unwrap_or(if record["batch"].is_object() { last } else { 0 })
             .min(last);
         check.done.push(of(checked));
         to_main.done.push(of(last - checked));
@@ -304,12 +324,16 @@ fn to_running(
                     .rev()
                     .take_while(|(_, covers)| *covers >= spot);
                 match covering.last() {
-                    Some((at, _)) => wait
-                        .done
-                        .push((at.saturating_sub(landing.at), landing.change.clone())),
-                    None => wait
-                        .open
-                        .push((now.saturating_sub(landing.at), landing.change.clone())),
+                    Some((at, _)) => wait.done.push(Time {
+                        seconds: at.saturating_sub(landing.at),
+                        change: landing.change.clone(),
+                        until: *at,
+                    }),
+                    None => wait.open.push(Time {
+                        seconds: now.saturating_sub(landing.at),
+                        change: landing.change.clone(),
+                        until: now,
+                    }),
                 }
             }
             (place, wait)
@@ -403,10 +427,12 @@ fn around_requests(
         if let Some(start) = started.get(&held.id) {
             before.push(first.saturating_sub(*start));
         }
-        refused.done.push((
-            last[held.id.as_str()].saturating_sub(first),
-            held.id.clone(),
-        ));
+        let until = last[held.id.as_str()];
+        refused.done.push(Time {
+            seconds: until.saturating_sub(first),
+            change: held.id.clone(),
+            until,
+        });
     }
     Ok((before, refused))
 }
@@ -433,7 +459,15 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{Landing, Ran, Wait, before_main, ranked, to_running};
+    use super::{DAY_S, Landing, Ran, Time, Wait, before_main, ranked, to_running};
+
+    fn time(seconds: u64, change: &str, until: u64) -> Time {
+        Time {
+            seconds,
+            change: change.to_owned(),
+            until,
+        }
+    }
 
     fn landing(commit: &str, at: u64) -> Landing {
         Landing {
@@ -478,8 +512,8 @@ mod tests {
         assert_eq!(
             places["east"],
             Wait {
-                done: vec![(150, "change-b".to_owned()), (50, "change-c".to_owned())],
-                open: vec![(600, "change-d".to_owned())],
+                done: vec![time(150, "change-b", 350), time(50, "change-c", 350)],
+                open: vec![time(600, "change-d", 1_000)],
             }
         );
     }
@@ -499,11 +533,11 @@ mod tests {
         ];
         let places = to_running(&landings, &records, &order(), 1_000);
         assert_eq!(places["east"].done.len(), 0);
-        assert_eq!(places["east"].open, [(800, "change-b".to_owned())]);
+        assert_eq!(places["east"].open, [time(800, "change-b", 1_000)]);
         assert!(!places.contains_key("west"));
         records.push(ran("east", "c", 500));
         let places = to_running(&landings, &records, &order(), 1_000);
-        assert_eq!(places["east"].done, [(300, "change-b".to_owned())]);
+        assert_eq!(places["east"].done, [time(300, "change-b", 500)]);
         assert_eq!(places["east"].open.len(), 0);
     }
 
@@ -523,7 +557,7 @@ mod tests {
                 .into_iter()
                 .map(|(place, wait)| ("to_running".to_owned(), Some(place), wait))
                 .collect();
-            ranked(waits, records, 0)
+            ranked(waits, records, 1_000)
         };
         let row = &rows(&records)[0];
         assert_eq!(row["held"]["why"], "a match is on");
@@ -541,15 +575,25 @@ mod tests {
     #[test]
     fn the_longest_wait_is_first_and_no_second_is_counted_twice() {
         let mut rows = before_main(&[json!({
-            "change": "y", "queue_wait_s": 10, "rework_s": 0, "final_s": 50,
+            "change": "y", "published_at": 60, "queue_wait_s": 10, "rework_s": 0, "final_s": 50,
             "checks": [{"seconds": 9}, {"seconds": 40}],
         })]);
         let place = Wait {
             done: vec![],
-            open: vec![(100, "x".to_owned())],
+            open: vec![time(100, "x", DAY_S * 2)],
         };
+        // A batch's one check run is in no member's record, so its time counts as the check's.
+        let batched = before_main(&[json!({
+            "change": "z", "final_s": 70, "batch": {"position": 1}, "checks": [{"seconds": null}],
+        })]);
+        let times: Vec<u64> = batched.iter().map(|(_, _, wait)| wait.total()).collect();
+        assert_eq!(times, [0, 0, 70, 0]);
         rows.push(("to_running".to_owned(), Some("east".to_owned()), place));
-        let rows = ranked(rows, &[ran("east", "a", 150), ran("east", "b", 160)], 0);
+        let rows = ranked(
+            rows,
+            &[ran("east", "a", 150), ran("east", "b", 160)],
+            DAY_S * 2,
+        );
         let read: Vec<_> = rows
             .iter()
             .map(|row| {
@@ -569,6 +613,11 @@ mod tests {
             ]
         );
         assert_eq!(rows[0]["share_pct"], 63);
+        // The check was over before the last day began.
+        assert_eq!(
+            (&rows[0]["last_day_s"], &rows[1]["last_day_s"]),
+            (&100.into(), &0.into())
+        );
         assert_eq!(rows[0]["waiting"], 1);
         assert_eq!(rows[0]["oldest"]["change"], "x");
         assert_eq!(rows[1]["longest"], json!([{"change": "y", "waited_s": 40}]));
