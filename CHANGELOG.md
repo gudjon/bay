@@ -4,6 +4,7 @@
 
 - With a local origin, bay reads a record from it when the hosted remote does not hold it yet.
 - `bay start --paths "a b"` with several paths in one pair of quotes is refused and shows the right form.
+- A deploy tool can name the paths a place installs, so `bay status --waits` counts no other change there.
 - The record of a retry names the failed run in `retry_of`, so nobody reads it as a full pass.
 
 ## 0.7.171

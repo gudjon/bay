@@ -25,6 +25,10 @@
 //!   ends is not hidden.
 //! - The records of the last [`PLACE_DAYS`] days are read. A place's first one starts its measure:
 //!   how long the landings it covers waited is not known, so they are left out.
+//! - A place that installs a part of the repository says which: `"paths"` in the `--body` of its
+//!   records, globs read as `when_paths` reads them. The newest `pass` decides (G1295). A landing
+//!   that changed none of them never waits there; the row counts it under `elsewhere`. With no
+//!   `paths`, the place waits for every landing.
 //! - A record's `waits`, a list of `{"why", "seconds"}` the tool may add with `--body`, are summed
 //!   by reason: they are the time of one deploy, never of each landing it carried.
 //! - A record with the verdict `unknown` and a `--why` says the place does not run the commit yet
@@ -57,6 +61,11 @@ pub const PLACE_DAYS: u64 = 30;
 const LONGEST: usize = 3;
 /// One day, in seconds.
 const DAY_S: u64 = 86_400;
+/// The field of a `running` record that names what its place installs, as globs.
+pub const PATHS: &str = "paths";
+
+/// The paths each commit changed.
+type Changed = HashMap<String, Vec<String>>;
 
 /// One landing of the window: its change, its commit on main and when it got there.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +84,8 @@ struct Ran {
     at: u64,
     waits: Vec<(String, u64)>,
     held: Option<String>,
+    /// The globs of what the place installs; `None` for a place that installs everything.
+    paths: Option<Vec<String>>,
 }
 
 /// How long one landing waited, and when that ended; for one that still waits, now.
@@ -90,6 +101,8 @@ struct Time {
 struct Wait {
     done: Vec<Time>,
     open: Vec<Time>,
+    /// How many landings of the window changed nothing the place installs.
+    elsewhere: usize,
 }
 
 impl Wait {
@@ -160,7 +173,8 @@ fn run(dir: &Path) -> Result<BayResult, String> {
     let ran = ran_since(git, now.saturating_sub(PLACE_DAYS * DAY_S))?;
     let order = line(git, &trunk)?;
     let landings = landings(&published);
-    let places = to_running(&landings, &ran, &order, now);
+    let changed = changed_by(git, &trunk, &landings, &ran, &order)?;
+    let places = to_running(&landings, &ran, (&order, &changed), now);
     rows.extend(
         places
             .into_iter()
@@ -191,14 +205,14 @@ fn ranked(waits: Vec<(String, Option<String>, Wait)>, ran: &[Ran], now: u64) -> 
         .map(|(name, place, wait)| {
             let mut row = wait.row(name, all, now.saturating_sub(DAY_S));
             if let Some(place) = place {
-                let here = || ran.iter().filter(|ran| ran.place == *place);
-                let runs = here()
-                    .filter(|ran| ran.held.is_none())
-                    .max_by_key(|ran| ran.at);
-                let held = here()
+                let runs = runs_at(ran, place);
+                let held = ran
+                    .iter()
+                    .filter(|ran| ran.place == *place)
                     .filter(|ran| runs.is_none_or(|runs| ran.at > runs.at))
                     .max_by_key(|ran| ran.at);
                 row["place"] = json!(place);
+                row["elsewhere"] = json!(wait.elsewhere);
                 row["running"] = json!(runs.map(|ran| {
                     json!({"commit": ran.commit, "at": crate::clock::rfc3339_of(ran.at)})
                 }));
@@ -214,6 +228,13 @@ fn ranked(waits: Vec<(String, Option<String>, Wait)>, ran: &[Ran], now: u64) -> 
             row
         })
         .collect()
+}
+
+/// The newest record that says what `place` runs.
+fn runs_at<'a>(ran: &'a [Ran], place: &str) -> Option<&'a Ran> {
+    ran.iter()
+        .filter(|ran| ran.place == place && ran.held.is_none())
+        .max_by_key(|ran| ran.at)
 }
 
 /// What the deploys to `place` since `since` said they waited for, summed by reason, the longest
@@ -296,11 +317,11 @@ fn landings(published: &[Value]) -> Vec<Landing> {
 /// each commit on main's first-parent line. A landing runs at a place from the first record about
 /// a commit at or after it with none about an earlier commit since. The landings a place's first
 /// record covers are left out ([module doc](self)), and so is a record or a landing not on that
-/// line.
+/// line. One that `changed` nothing the place installs is counted, and waits for nothing there.
 fn to_running(
     landings: &[Landing],
     ran: &[Ran],
-    order: &HashMap<String, usize>,
+    (order, changed): (&HashMap<String, usize>, &Changed),
     now: u64,
 ) -> BTreeMap<String, Wait> {
     let mut places: BTreeMap<String, Vec<(u64, usize)>> = BTreeMap::new();
@@ -318,10 +339,15 @@ fn to_running(
             records.sort_unstable();
             let first = records[0].1;
             let mut wait = Wait::default();
+            let installs = runs_at(ran, &place).and_then(|runs| runs.paths.as_deref());
             for landing in landings {
                 let Some(&spot) = order.get(&landing.commit).filter(|spot| **spot > first) else {
                     continue;
                 };
+                if !installed(installs, changed.get(&landing.commit)) {
+                    wait.elsewhere += 1;
+                    continue;
+                }
                 let covering = records
                     .iter()
                     .rev()
@@ -342,6 +368,67 @@ fn to_running(
             (place, wait)
         })
         .collect()
+}
+
+/// Whether a place that installs the globs `installs` takes anything of a landing that changed
+/// `paths`. It does when either is not known: a wait is never hidden by a guess.
+fn installed(installs: Option<&[String]>, paths: Option<&Vec<String>>) -> bool {
+    let (Some(installs), Some(paths)) = (installs, paths) else {
+        return true;
+    };
+    paths
+        .iter()
+        .any(|path| crate::policy::globs_match(installs, path))
+}
+
+/// The paths each landing changed against main before it, read by one walk of main back to the
+/// oldest of them; nothing is read when no place says what it installs.
+fn changed_by(
+    git: &Git,
+    trunk: &str,
+    landings: &[Landing],
+    ran: &[Ran],
+    order: &HashMap<String, usize>,
+) -> Result<Changed, String> {
+    let oldest = landings
+        .iter()
+        .filter_map(|landing| order.get(&landing.commit))
+        .min();
+    let Some(oldest) = oldest.filter(|_| ran.iter().any(|ran| ran.paths.is_some())) else {
+        return Ok(Changed::new());
+    };
+    let log = git
+        .run(&[
+            "log",
+            "--first-parent",
+            "--diff-merges=first-parent",
+            "--root",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            "--format=%x01%H",
+            &format!("--max-count={}", order.len() - oldest),
+            trunk,
+        ])
+        .map_err(|error| error.message())?;
+    Ok(changed_in(&log))
+}
+
+/// The commits of `log`, each `\x01<commit>` and then the paths it changed, NUL between them.
+fn changed_in(log: &str) -> Changed {
+    let mut changed = Changed::new();
+    let mut commit = String::new();
+    for part in log.split('\0').map(|part| part.trim_start_matches('\n')) {
+        if let Some(next) = part.strip_prefix('\u{1}') {
+            next.trim_end().clone_into(&mut commit);
+            changed.entry(commit.clone()).or_default();
+        } else if !part.is_empty()
+            && let Some(paths) = changed.get_mut(&commit)
+        {
+            paths.push(part.to_owned());
+        }
+    }
+    changed
 }
 
 /// Where each commit of main's first-parent line stands on it, the oldest at 0.
@@ -390,7 +477,15 @@ fn ran_of(record: &EvidenceRecord) -> Option<Ran> {
         at: crate::clock::unix_of(&record.at)?,
         waits,
         held,
+        paths: record.unknown.get(PATHS).and_then(globs_in),
     })
+}
+
+/// The globs a `running` record names under [`PATHS`]: a list of one or more texts, none empty.
+#[must_use]
+pub fn globs_in(paths: &Value) -> Option<Vec<String>> {
+    let globs: Vec<String> = serde_json::from_value(paths.clone()).ok()?;
+    (!globs.is_empty() && globs.iter().all(|glob| !glob.trim().is_empty())).then_some(globs)
 }
 
 /// For each landing of `published` whose chain this store holds: the time from its start to its
@@ -507,7 +602,8 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{DAY_S, Landing, Ran, Time, Wait, before_main, ranked, to_running};
+    use super::{Changed, DAY_S, Landing, Ran, Time, Wait};
+    use super::{before_main, changed_in, globs_in, ranked, to_running};
 
     fn time(seconds: u64, change: &str, until: u64) -> Time {
         Time {
@@ -532,6 +628,7 @@ mod tests {
             at,
             waits: vec![("in use".to_owned(), 5)],
             held: None,
+            paths: None,
         }
     }
 
@@ -556,14 +653,42 @@ mod tests {
             landing("d", 400),
         ];
         let records = [ran("east", "c", 350), ran("east", "a", 150)];
-        let places = to_running(&landings, &records, &order(), 1_000);
+        let places = to_running(&landings, &records, (&order(), &Changed::new()), 1_000);
         assert_eq!(
             places["east"],
             Wait {
                 done: vec![time(150, "change-b", 350), time(50, "change-c", 350)],
                 open: vec![time(600, "change-d", 1_000)],
+                elsewhere: 0,
             }
         );
+    }
+
+    /// GIVEN landings that changed a service, only its notes, or a path not known
+    /// WHEN the wait of a place that installs the service without its notes is read
+    /// THEN only the landing known to change nothing there is left out, and it is counted; an
+    /// older record's list decides nothing
+    #[test]
+    fn a_landing_that_changes_nothing_a_place_installs_never_waits_there() {
+        let landings = [landing("b", 200), landing("c", 300), landing("d", 400)];
+        let globs = json!(["service/", "!service/*.md"]);
+        let mut first = ran("east", "a", 150);
+        first.paths = globs_in(&globs);
+        let changed = changed_in("\u{1}c\0\nservice/notes.md\0docs/x.md\0\u{1}b\0\nservice/a.rs\0");
+        let read = |records: &[Ran]| {
+            to_running(&landings, records, (&order(), &changed), 1_000)["east"].clone()
+        };
+        let wait = read(&[first.clone()]);
+        assert_eq!(
+            wait.open,
+            [time(800, "change-b", 1_000), time(600, "change-d", 1_000)]
+        );
+        assert_eq!(wait.elsewhere, 1);
+        let wait = read(&[first, ran("east", "a", 160)]);
+        assert_eq!((wait.open.len(), wait.elsewhere), (3, 0));
+        for wrong in [json!([]), json!([" "]), json!("service/"), json!([1])] {
+            assert_eq!(globs_in(&wrong), None, "{wrong}");
+        }
     }
 
     /// GIVEN a place that went back to an older commit, and a record of a commit not on main
@@ -579,12 +704,12 @@ mod tests {
             ran("east", "a", 300),
             ran("west", "stray", 300),
         ];
-        let places = to_running(&landings, &records, &order(), 1_000);
+        let places = to_running(&landings, &records, (&order(), &Changed::new()), 1_000);
         assert_eq!(places["east"].done.len(), 0);
         assert_eq!(places["east"].open, [time(800, "change-b", 1_000)]);
         assert!(!places.contains_key("west"));
         records.push(ran("east", "c", 500));
-        let places = to_running(&landings, &records, &order(), 1_000);
+        let places = to_running(&landings, &records, (&order(), &Changed::new()), 1_000);
         assert_eq!(places["east"].done, [time(300, "change-b", 500)]);
         assert_eq!(places["east"].open.len(), 0);
     }
@@ -600,7 +725,7 @@ mod tests {
         hold.waits.clear();
         let mut records = vec![ran("east", "a", 150), hold];
         let rows = |records: &[Ran]| {
-            let places = to_running(&landings, records, &order(), 1_000);
+            let places = to_running(&landings, records, (&order(), &Changed::new()), 1_000);
             let waits = places
                 .into_iter()
                 .map(|(place, wait)| ("to_running".to_owned(), Some(place), wait))
@@ -629,6 +754,7 @@ mod tests {
         let place = Wait {
             done: vec![],
             open: vec![time(100, "x", DAY_S * 2)],
+            elsewhere: 0,
         };
         // A batch's one check run is in no member's record, so its time counts as the check's.
         let batched = before_main(&[json!({

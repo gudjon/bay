@@ -114,6 +114,15 @@ fn run(dir: &Path, request: &Record) -> Result<BayResult, String> {
         inputs: inputs(&request.inputs)?,
         body: body(request.body.as_deref())?,
     };
+    if request.kind == crate::runtime::KIND_RUNNING
+        && let Some(paths) = common.body.get(crate::waits::PATHS)
+        && crate::waits::globs_in(paths).is_none()
+    {
+        return Err(
+            "`paths` in the body is a list of one or more globs: what the place installs"
+                .to_owned(),
+        );
+    }
     repo.fetch_trunk().map_err(|error| error.message())?;
     // The writer's own notes ref is never overwritten from the remote: a record written here
     // whose push failed would be lost. It only moves forward to the remote's.
