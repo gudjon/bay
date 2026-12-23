@@ -138,7 +138,7 @@ fn deploy_tools_that_record_at_once_in_one_clone_lose_no_record() {
     let tools: Vec<_> = places
         .iter()
         .map(|place| {
-            let mut tool = test_box.bay(&repo);
+            let mut tool = test_box.bay_process(&repo);
             tool.args([
                 "evidence",
                 "record",

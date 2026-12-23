@@ -120,46 +120,7 @@ fn run(dir: &Path, request: &Record) -> Result<BayResult, String> {
     refresh_own(&repo, &name)?;
     repo.fetch_evidence(&crate::signing::Keys::load(git));
 
-    // Every record is built and judged before any is written: a conflict or an oversized
-    // record anywhere writes nothing.
-    let mut built = Vec::new();
-    for commit in &request.commits {
-        for mut record in build(git, request, &common, commit)? {
-            if record.kind == crate::runtime::KIND_RUNNING {
-                match said_last(git, &record)? {
-                    Some(held) => {
-                        built.push((held, false));
-                        continue;
-                    }
-                    None => record.id = evidence::unused_id(git, &name, &record)?,
-                }
-            }
-            if let Some(key) = &key {
-                record.sign(key)?;
-            }
-            let size = serde_json::to_vec(&record)
-                .map_err(|error| error.to_string())?
-                .len();
-            if size > RECORD_MAX_BYTES {
-                return Err(format!(
-                    "the record about {commit} is {size} bytes; the limit is {RECORD_MAX_BYTES}, and a record is never cut"
-                ));
-            }
-            let existing = evidence::producer_records(git, &name, &record.subject.tree)?
-                .into_iter()
-                .find(|held| held.id == record.id);
-            match existing {
-                Some(held) if same_content(&held, &record) => built.push((held, false)),
-                Some(_) => {
-                    return Err(format!(
-                        "{} already holds a different record; one id is one record (rerun only with the same content, or under a new --version)",
-                        record.id
-                    ));
-                }
-                None => built.push((record, true)),
-            }
-        }
-    }
+    let built = judged(git, request, &common, key.as_deref())?;
     let mut written = 0;
     for (record, new) in &built {
         if *new {
@@ -186,6 +147,56 @@ fn run(dir: &Path, request: &Record) -> Result<BayResult, String> {
     }));
     result.freshness = repo.freshness();
     Ok(result)
+}
+
+/// Every record `request` asks for, signed, with whether it is new. All are built and judged before
+/// any is written: a conflict or an oversized record anywhere writes nothing.
+fn judged(
+    git: &Git,
+    request: &Record,
+    common: &Common,
+    key: Option<&Path>,
+) -> Result<Vec<(EvidenceRecord, bool)>, String> {
+    let name = &common.name;
+    let mut built = Vec::new();
+    for commit in &request.commits {
+        for mut record in build(git, request, common, commit)? {
+            if record.kind == crate::runtime::KIND_RUNNING {
+                match said_last(git, &record)? {
+                    Some(held) => {
+                        built.push((held, false));
+                        continue;
+                    }
+                    None => record.id = evidence::unused_id(git, name, &record)?,
+                }
+            }
+            if let Some(key) = key {
+                record.sign(key)?;
+            }
+            let size = serde_json::to_vec(&record)
+                .map_err(|error| error.to_string())?
+                .len();
+            if size > RECORD_MAX_BYTES {
+                return Err(format!(
+                    "the record about {commit} is {size} bytes; the limit is {RECORD_MAX_BYTES}, and a record is never cut"
+                ));
+            }
+            let existing = evidence::producer_records(git, name, &record.subject.tree)?
+                .into_iter()
+                .find(|held| held.id == record.id);
+            match existing {
+                Some(held) if same_content(&held, &record) => built.push((held, false)),
+                Some(_) => {
+                    return Err(format!(
+                        "{} already holds a different record; one id is one record (rerun only with the same content, or under a new --version)",
+                        record.id
+                    ));
+                }
+                None => built.push((record, true)),
+            }
+        }
+    }
+    Ok(built)
 }
 
 /// Brings `name`'s notes ref here up to the remote's, never losing a record written here. The

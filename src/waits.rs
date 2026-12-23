@@ -483,13 +483,13 @@ mod tests {
             ran("west", "stray", 300),
         ];
         let places = to_running(&landings, &records, &order(), 1_000);
-        assert!(places["east"].done.is_empty());
+        assert_eq!(places["east"].done.len(), 0);
         assert_eq!(places["east"].open, [(800, "change-b".to_owned())]);
         assert!(!places.contains_key("west"));
         records.push(ran("east", "c", 500));
         let places = to_running(&landings, &records, &order(), 1_000);
         assert_eq!(places["east"].done, [300]);
-        assert!(places["east"].open.is_empty());
+        assert_eq!(places["east"].open.len(), 0);
     }
 
     /// GIVEN a place that says what holds its next commit
