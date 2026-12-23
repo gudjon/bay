@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.168
+
+- One agent key serves every agent of a machine: name them `<agent>@<machine>`. Upgrade your bay hosts first.
+- Such a signature proves the machine, not which agent; an agent with its own key signs with it.
+- `bay` alone prints a short page: where you are and the next command.
+- `bay status` answers sooner on a repository with many records.
+- An idle runner uses less CPU and memory while main's results grow.
+- Bugs and ideas have issue forms on GitHub again.
+
 ## 0.7.167
 
 - `bay install` finds main in a project made with `git init`; before, every later command was refused.
