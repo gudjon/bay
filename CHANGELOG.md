@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.167
+
+- `bay install` finds main in a project made with `git init`; before, every later command was refused.
+- `bay install` says what is left to do when the project has no bay files yet.
+- `bay merge --wait=<seconds>` names the check that failed and why, as `--wait` alone does.
+- A merge conflict names the command to run, then the folder that holds both versions.
+- `bay start` names the folder to edit in and the command that ends the change.
+- A failed check quotes the test that failed, under Node's own test runner too.
+
 ## 0.7.166
 
 - A store removes saved `bay status` answers that no read has used for a week; it kept them all (G1281).
