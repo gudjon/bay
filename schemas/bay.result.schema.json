@@ -64,6 +64,7 @@
         "CHANGE_SUPERSEDED",
         "CHANGE_HELD",
         "CHANGE_ABANDONED",
+        "WORK_STOPPED",
         "ABANDON_REFUSED",
         "ACTOR_UNNAMED",
         "ACTOR_UNPROVEN",

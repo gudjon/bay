@@ -130,6 +130,8 @@ reasons! {
     // G1177; not yet in INTERFACES § 2: a plain start by intent of its own actor's abandoned
     // change, which it never takes up again unasked.
     ChangeAbandoned => "CHANGE_ABANDONED", ["read"], "never", false;
+    // G1298; not yet in INTERFACES § 2: `bay status --stuck` found something that stands still.
+    WorkStopped => "WORK_STOPPED", ["read"], "after_fix", false;
     AbandonRefused => "ABANDON_REFUSED", ["read"], "after_wait", false;
     // G152; not yet in INTERFACES § 2: the policy at the base sets `[agent] require_actor` and
     // the actor's name came from a default, not `BAY_ACTOR`.
@@ -1271,6 +1273,9 @@ impl Reason {
             Self::ChangeAbandoned => {
                 "You abandoned this change: `bay start <change>` takes it up with its work; `bay start <intent> --new` opens a fresh change."
             }
+            Self::WorkStopped => {
+                "Run the `next` command of each row of `detail.stuck`, the first row first; a row with an `actor` is that actor's to run."
+            }
             Self::AbandonRefused => {
                 "Ask the change's owner (`detail.owner`) to abandon it; if that owner is gone, run `bay start <change> --adopt` first, then abandon it."
             }
@@ -1492,6 +1497,7 @@ impl Reason {
             Self::ChangeAbandoned => {
                 "Nothing was started: you gave this work up before. Take it up again with its edits, or start it fresh."
             }
+            Self::WorkStopped => "Some work stands still; each row says what moves it.",
             Self::AbandonRefused => {
                 "Nothing was given up: only the change's owner can give it up. If the owner is gone, take the change over first."
             }
@@ -1610,6 +1616,11 @@ impl Reason {
             return format!(
                 "Not updated: GitHub limits reads until {at}. Try again then, or set GH_TOKEN."
             );
+        }
+        if self == Self::WorkStopped
+            && let Some(said) = detail.and_then(stuck_say)
+        {
+            return said;
         }
         // G817: a wait for a worker that no live runner serves whole names the environments and
         // who acts.
@@ -1933,6 +1944,7 @@ impl BayResult {
                 preview_say(self)
                     .or_else(|| checks_say(self))
                     .or_else(|| waits_say(self))
+                    .or_else(|| self.detail.as_ref().and_then(stuck_say))
                     .or_else(|| queue_say(self))
                     .or_else(|| change_say(self))
                     .or_else(|| status_say(self))
@@ -2257,6 +2269,41 @@ fn waits_say(result: &BayResult) -> Option<String> {
         day.unwrap_or_default(),
         held.unwrap_or_default()
     ))
+}
+
+/// G1298: the sentence of `bay status --stuck`: how many things stand still, and the first three.
+fn stuck_say(detail: &serde_json::Value) -> Option<String> {
+    let stopped = detail.get("stopped")?.as_u64()?;
+    let first: Vec<String> = detail
+        .get("stuck")?
+        .as_array()?
+        .iter()
+        .take(3)
+        .filter_map(|row| {
+            let name = row["name"].as_str()?;
+            let named = match row["kind"].as_str()? {
+                "red" => format!("main fails {name}"),
+                "runner" => format!("runner {name}"),
+                _ => match row["actor"].as_str() {
+                    Some(actor) => format!("change {name} of {actor}"),
+                    None => format!("change {name}"),
+                },
+            };
+            Some(match row["age_s"].as_u64() {
+                Some(age) => format!("{named} ({})", long(age)),
+                None => named,
+            })
+        })
+        .collect();
+    if stopped == 0 {
+        return Some("Nothing stands still.".to_owned());
+    }
+    let count = if stopped == 1 {
+        "1 thing stands".to_owned()
+    } else {
+        format!("{stopped} things stand")
+    };
+    Some(format!("{count} still, first {}.", first.join(", ")))
 }
 
 /// A sum of waits: in whole hours from two hours on, else as [`waited`] says it.
@@ -3714,7 +3761,7 @@ mod tests {
             );
             assert!(!reason.retry_when().is_empty(), "{code} has no retry_when");
         }
-        assert_eq!(Reason::ALL.len(), 73);
+        assert_eq!(Reason::ALL.len(), 74);
     }
 
     #[test]

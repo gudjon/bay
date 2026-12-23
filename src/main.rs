@@ -235,10 +235,15 @@ enum Command {
         /// `running` records of a deploy tool say (`bay evidence record --kind running`)
         #[arg(long, conflicts_with_all = ["change", "all", "lineage", "branches", "since", "deadline", "green_tip", "checks"])]
         waits: bool,
+        /// Everything that stands still, of every actor and machine: red checks, stopped runners,
+        /// and changes nobody acts on, each with the one command that moves it (`detail.stuck`),
+        /// what holds the most first; exit code 10 when there is any, 0 when there is none
+        #[arg(long, conflicts_with_all = ["change", "all", "lineage", "branches", "since", "deadline", "green_tip", "checks", "waits"])]
+        stuck: bool,
         /// The flow of work (`detail.flow`) as one OTLP/JSON metrics document on stdout, in place
         /// of the result, for an OpenTelemetry collector; nothing read beyond the listing. With a
         /// change, its trace instead: one OTLP/JSON traces document of its last operation
-        #[arg(long, conflicts_with_all = ["all", "lineage", "branches", "since", "green_tip", "checks", "waits"])]
+        #[arg(long, conflicts_with_all = ["all", "lineage", "branches", "since", "green_tip", "checks", "waits", "stuck"])]
         otlp: bool,
     },
     /// The live line, head first: each place's change, intent, actor, paths, wait, operation
@@ -911,6 +916,7 @@ fn saved_listing(cli: &Cli) -> Option<BayResult> {
         green_tip: false,
         checks: false,
         waits: false,
+        stuck: false,
         ..
     } = &cli.command
     else {
@@ -1660,6 +1666,7 @@ fn status(dir: &std::path::Path, command: Command) -> BayResult {
         green_tip,
         checks,
         waits,
+        stuck,
         otlp: _,
     } = command
     else {
@@ -1673,6 +1680,9 @@ fn status(dir: &std::path::Path, command: Command) -> BayResult {
     }
     if waits {
         return bay::waits::waits(dir);
+    }
+    if stuck {
+        return bay::stuck::stuck(dir);
     }
     if every_branch {
         return heads(dir, false, stale_days);

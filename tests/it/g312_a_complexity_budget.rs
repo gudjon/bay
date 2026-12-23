@@ -132,8 +132,10 @@ use support::TestBox;
 /// - 0.7.171, one command and three flags (`pause --for`, `--why`, `--over`, G1300): an open
 ///   change showed only its age, so a team asked each agent what held it; now the agent says it
 ///   once, and the time it waited is summed by what it waited for.
+/// - 0.7.171, one flag (`status --stuck`, G1298): an agent that keeps a group of agents working
+///   put four reads together to find what stood still; now one read says it, with its exit code.
 const COMMANDS: usize = 40;
-const FLAGS: usize = 121;
+const FLAGS: usize = 122;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,
@@ -176,7 +178,9 @@ const FLAGS: usize = 121;
 /// - 0.7.153, one reason (`BORROWER_UNREADABLE`, G1255): a prune in a shared object store that
 ///   cannot read a clone that borrows from it would delete objects that clone needs; it deletes
 ///   nothing, and names the clone.
-const REASONS: usize = 73;
+/// - 0.7.171, one reason (`WORK_STOPPED`, G1298): what `status --stuck` exits 10 with, so a
+///   timer acts only when something stands still.
+const REASONS: usize = 74;
 const WORDS: usize = 7;
 
 /// The commands of the contract that are not hidden, nor under a hidden command.
