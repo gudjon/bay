@@ -975,14 +975,18 @@ fn failed_unit(detail: Option<&Value>) -> Option<String> {
 ///
 /// A line that only surrounds the failure is never read as it: the source a runtime prints above
 /// an error (`node:assert:152`, `throw new AssertionError(obj);`), a count (`ℹ fail 1`), a ruled
-/// heading (`=== FAILURES ===`), or a command a runner echoes (`> app@1.0.0 test`).
+/// heading (`=== FAILURES ===`), a comment or a bare field of TAP (`# fail 1`, `failureType:`),
+/// or a command a runner echoes (`> app@1.0.0 test`).
 fn failing_line<'a>(lines: &[&'a str]) -> Option<&'a str> {
-    const FAILURE: [&str; 8] = [
-        "fail", "error", "panic", "assert", "expected", "refused", "✖", "✕",
+    const FAILURE: [&str; 9] = [
+        "not ok ", "fail", "error", "panic", "assert", "expected", "refused", "✖", "✕",
     ];
     let passing = |line: &str| {
         let lower = line.to_ascii_lowercase();
-        lower.ends_with(" ok") || lower.ends_with("... ok") || lower == "ok"
+        // TAP's own words, which Node prints away from a terminal: `ok 2 - names the error`.
+        lower.starts_with("ok ")
+            || (!lower.starts_with("not ok ") && lower.ends_with(" ok"))
+            || lower == "ok"
     };
     let around = |line: &str| {
         [
@@ -993,6 +997,9 @@ fn failing_line<'a>(lines: &[&'a str]) -> Option<&'a str> {
             "---------",
             "> ",
             "✖ failing tests",
+            "# ",
+            "failureType:",
+            "error: |-",
         ]
         .iter()
         .any(|start| line.starts_with(start))
@@ -1509,7 +1516,7 @@ impl Reason {
                 "Nothing was shown: this machine has not yet read what the other machines last said. Run bay status first, then this again."
             }
             Self::ConfigMissing => {
-                "Nothing was done: bay is not set up in this project yet. Ask whoever runs it, or set it up."
+                "Nothing was done: bay is not set up in this project yet. To set it up, follow https://getbay.io/docs/quickstart."
             }
             Self::RemoteUnreachable => {
                 "Nothing was done: bay cannot reach main from here. Check the network and the access key."
@@ -1935,7 +1942,9 @@ impl BayResult {
             ) {
                 (Some(said), Some(stale)) => format!("{said} {stale}"),
                 (None, Some(stale)) => format!("Nothing to report yet. {stale}"),
-                (said, None) => said.unwrap_or_else(|| ok_say(self).to_owned()),
+                (said, None) => {
+                    said.unwrap_or_else(|| in_folder(ok_say(self), self.detail.as_ref()))
+                }
             },
             Decision::Blocked => {
                 "Not done yet; read the detail for what is needed, then try again.".to_owned()
@@ -2919,6 +2928,15 @@ fn talk_say(result: &BayResult) -> Option<String> {
     })
 }
 
+/// `said` with the folder it speaks of. A terminal prints the sentence and no field, so a
+/// sentence that says "the folder shown" there would show none.
+fn in_folder(said: &str, detail: Option<&Value>) -> String {
+    match detail.and_then(|detail| detail["view"].as_str()) {
+        Some(folder) => said.replace("the folder shown", folder),
+        None => said.to_owned(),
+    }
+}
+
 /// The sentence of an `ok` result with no reason, by what it carries.
 fn ok_say(result: &BayResult) -> &'static str {
     let detail = result.detail.as_ref();
@@ -3010,9 +3028,9 @@ fn ok_say(result: &BayResult) -> &'static str {
     if view && saved_first && moved {
         "Ready; your edits so far were kept and now sit on the newest main. Keep editing in the folder shown."
     } else if view && saved_first {
-        "Ready; your edits so far were kept. Keep editing in the folder shown, then save them."
+        "Ready; your edits so far were kept. Keep editing in the folder shown, then run bay merge."
     } else if view {
-        "Ready; make your edits in the folder shown, then save them."
+        "Ready; make your edits in the folder shown, then run bay merge."
     } else if nothing_saved {
         "Nothing to save; no files were changed."
     } else {
@@ -3976,6 +3994,14 @@ mod tests {
             (
                 "✔ fine (1ms)\nℹ tests 2\nℹ fail 1\n\n✖ failing tests:\n✖ adds two numbers (2ms)\n  AssertionError: 2 !== 3",
                 ": test: ✖ adds two numbers (2ms)",
+            ),
+            (
+                "> app@1.0.0 test\n> node --test\n\nTAP version 13\n# Subtest: names the error\nok 1 - names the error\n# Subtest: adds two numbers\nnot ok 2 - adds two numbers\n  ---\n  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly equal:\n# fail 1",
+                ": test: not ok 2 - adds two numbers",
+            ),
+            (
+                "  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly equal:\n# fail 1",
+                ": test: Expected values to be strictly equal:",
             ),
             ("\n> app@1.0.0 test\n> node a.js\n\n", ": test"),
         ] {
