@@ -2854,7 +2854,7 @@ impl<'a> Answers<'a> {
 }
 
 /// The tip of each producer's evidence notes ref, by producer.
-fn evidence_tips(git: &Git) -> Result<BTreeMap<String, String>, String> {
+pub(crate) fn evidence_tips(git: &Git) -> Result<BTreeMap<String, String>, String> {
     let refs = git
         .run(&[
             "for-each-ref",
@@ -2874,8 +2874,7 @@ fn evidence_tips(git: &Git) -> Result<BTreeMap<String, String>, String> {
 
 /// What may answer differently since `before`, or `None` when `before` cannot say: its trunk
 /// is not in `landings` (trunk moved past the window, or was rewritten), the registry moved,
-/// a producer's ref went away, or a moved ref cannot be compared. The trees come from one
-/// `diff-tree` per moved ref, and one `ls-tree` per new one: a note's path is its tree's id.
+/// a producer's ref went away, or a moved ref cannot be compared ([`noted_since`]).
 fn moved(
     git: &Git,
     before: &Judged,
@@ -2884,21 +2883,30 @@ fn moved(
     landings: &[Landing],
     window: usize,
 ) -> Option<Moved> {
-    if before.window != window
-        || before.registry != registry.map(Registry::judged_key)
-        || before
-            .evidence
-            .keys()
-            .any(|producer| !evidence.contains_key(producer))
-    {
+    if before.window != window || before.registry != registry.map(Registry::judged_key) {
         return None;
     }
     let new = landings
         .iter()
         .position(|landing| landing.commit == before.trunk)?;
+    let trees = noted_since(git, &before.evidence, evidence)?;
+    Some(Moved { new, trees })
+}
+
+/// The trees whose notes moved between two reads of the evidence tips ([`evidence_tips`]), or
+/// `None` when a producer's ref went away or a moved ref cannot be compared. One `diff-tree` per
+/// moved ref, and one `ls-tree` per new one: a note's path is its tree's id.
+pub(crate) fn noted_since(
+    git: &Git,
+    before: &BTreeMap<String, String>,
+    now: &BTreeMap<String, String>,
+) -> Option<HashSet<String>> {
+    if before.keys().any(|producer| !now.contains_key(producer)) {
+        return None;
+    }
     let mut trees = HashSet::new();
-    for (producer, tip) in evidence {
-        let paths = match before.evidence.get(producer) {
+    for (producer, tip) in now {
+        let paths = match before.get(producer) {
             Some(then) if then == tip => continue,
             Some(then) => git.run(&["diff-tree", "-r", "--name-only", then, tip]),
             None => git.run(&["ls-tree", "-r", "--name-only", tip]),
@@ -2906,7 +2914,7 @@ fn moved(
         .ok()?;
         trees.extend(paths.lines().map(|path| path.replace('/', "")));
     }
-    Some(Moved { new, trees })
+    Some(trees)
 }
 
 /// N-20: the landing line ([`crate::trunkline`]) of the newest `window` first-parent commits

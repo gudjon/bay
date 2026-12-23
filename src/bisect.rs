@@ -388,11 +388,26 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
         reds.iter()
             .find(|red| red.check == entry.id && red.environment == entry.environment)
     };
-    let trust = (registry.as_ref(), &writer, &policy);
-    let landings = main_line(git, &tip);
-    let (entries, ran) = in_turn(git, trust, (&tip, &landings), entries, &reds);
-    let here = evidence::records_for(git, &tree)?;
-    let elsewhere = answered_elsewhere(git, trust, &entries, (&tip, &here))?;
+    let trust = (&writer, &policy);
+    let landings = main_line(git, registry.as_ref(), &tip);
+    let (entries, ran) = in_turn(
+        git,
+        (registry.as_ref(), trust),
+        (&tip, &landings),
+        entries,
+        &reds,
+    );
+    // The tip's records, which the line holds; a line bay could not read is read here again, so
+    // its fault is told.
+    let here = match landings.first() {
+        Some((_, noted)) => std::sync::Arc::clone(noted),
+        None => std::sync::Arc::new(Noted::of(
+            git,
+            registry.as_ref(),
+            evidence::records_for(git, &tree)?,
+        )?),
+    };
+    let elsewhere = answered_elsewhere(trust, &entries, (&tip, &here));
     let live = fresh.live(repo);
     let now = crate::presence::reader_now();
     let landed = git
@@ -628,7 +643,7 @@ pub fn named(repo: &Repo, check: &str, tip: Option<&str>) -> Result<Piece, Strin
         git,
         registry.as_ref(),
         red,
-        (None, &main_line(git, &tip)),
+        (None, &main_line(git, registry.as_ref(), &tip)),
         (&tip, &id),
     )?;
     let (post, rerun) = post_request(failing.units, &tip);
@@ -673,7 +688,7 @@ fn on_main_line(git: &Git, tip: &str, main: &str) -> Result<bool, String> {
 /// ago (G433), then the ones no landing in the red window answers (`crate::red`'s pending).
 fn in_turn<'a>(
     git: &Git,
-    (registry, writer, policy): (Option<&Registry>, &Writer, &crate::policy::Policy),
+    (registry, trust): (Option<&Registry>, (&Writer, &crate::policy::Policy)),
     (tip, line): (&str, &[Landing]),
     mut entries: Vec<&'a crate::policy::CheckEntry>,
     reds: &[Red],
@@ -697,7 +712,7 @@ fn in_turn<'a>(
     // so it went first on every tip, and a check in the policy's tail (a Python check, fifth on its
     // box) ran on no tip for eight hours. The check this box ran longest ago goes first; ties
     // keep the rule above.
-    let ran = last_runs(git, (registry, writer, policy), line, &entries);
+    let ran = last_runs(trust, line, &entries);
     // G582 (a fleet finding, 2026-10-30: with one runner for its environment and red Python check
     // runs of ~30 min, a scripts check ran on no tip for 49 merges and passed the red window, so a
     // failure there could no longer be ranged): a red check goes first on each new tip, and one
@@ -743,7 +758,7 @@ fn post_request(rerun: Vec<String>, tip: &str) -> (Value, Vec<String>) {
 fn all_gone(line: &[Landing], newest_failed: &str, id: &CheckId) -> bool {
     line.iter()
         .take_while(|(commit, _)| commit != newest_failed)
-        .flat_map(|(_, records)| records)
+        .flat_map(|(_, noted)| &noted.records)
         .any(|record| {
             let asked = strings(
                 record
@@ -858,21 +873,122 @@ fn strings(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// A landing of main's first-parent line and the evidence records on its tree ([`main_line`]).
-type Landing = (String, Vec<EvidenceRecord>);
+/// A landing of main's first-parent line and the check records on its tree ([`main_line`]).
+type Landing = (String, std::sync::Arc<Noted>);
+
+/// The check records of a tree, as a runner's pass reads them on main's line.
+#[derive(Debug, Default)]
+struct Noted {
+    /// Without what each check was seen to read (`throughput::FOOTPRINT`) and without the
+    /// signature, so none of them can be verified again.
+    records: Vec<EvidenceRecord>,
+    /// The ids of the `records` that do not verify under the registry.
+    unverified: BTreeSet<String>,
+}
+
+impl Noted {
+    /// The check records of `records`, each verified under `registry` while it is whole.
+    ///
+    /// # Errors
+    ///
+    /// A class file cannot be written.
+    fn of(
+        git: &Git,
+        registry: Option<&Registry>,
+        mut records: Vec<EvidenceRecord>,
+    ) -> Result<Self, String> {
+        records.retain(|record| record.kind == evidence::KIND_CHECK);
+        let mut noted = Self::default();
+        for (mut record, verified) in evidence::tagged(git, records, registry)? {
+            if verified == evidence::Verified::Unverifiable {
+                noted.unverified.insert(record.id.clone());
+            }
+            record.unknown.remove(crate::throughput::FOOTPRINT);
+            record.signature = None;
+            noted.records.push(record);
+        }
+        Ok(noted)
+    }
+}
+
+/// What [`noted_on`] read last, for the next pass of this process.
+struct Kept {
+    /// The store, and the registry its records were verified under ([`Registry::judged_key`]).
+    under: (std::path::PathBuf, Option<String>),
+    /// Each producer's evidence tip before the read.
+    tips: BTreeMap<String, String>,
+    trees: std::collections::HashMap<String, std::sync::Arc<Noted>>,
+}
+
+/// The check records on each of `trees`, in their order.
+///
+/// G1287 (a fleet measurement, 2026-12-23: idle runners used a quarter of a core each, all day.
+/// Every pass read and parsed all the notes of main's newest 64 landings again, 140 MB on a store
+/// whose checks observe what they read): a tree's records are kept from one pass to the next, and
+/// only a tree whose note moved since, or one new on the line, is read. A tree with a record that
+/// did not verify is not kept: `ssh-keygen` may have failed for a reason of the moment (G731).
+///
+/// # Errors
+///
+/// A git fault, an unreadable note, or a class file that cannot be written.
+fn noted_on(
+    git: &Git,
+    registry: Option<&Registry>,
+    trees: &[&str],
+) -> Result<Vec<std::sync::Arc<Noted>>, String> {
+    static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    let under = (git.dir().to_path_buf(), registry.map(Registry::judged_key));
+    // Before the notes: one that moves while they are read is read again by the next pass.
+    let tips = crate::red::evidence_tips(git)?;
+    let mut kept = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut held = kept
+        .take()
+        .filter(|last| last.under == under)
+        .and_then(|mut last| {
+            let moved = crate::red::noted_since(git, &last.tips, &tips)?;
+            last.trees.retain(|tree, _| !moved.contains(tree));
+            Some(last.trees)
+        })
+        .unwrap_or_default();
+    let unread: BTreeSet<&str> = trees
+        .iter()
+        .copied()
+        .filter(|tree| !held.contains_key(*tree))
+        .collect();
+    if !unread.is_empty() {
+        let unread: Vec<&str> = unread.into_iter().collect();
+        let read = evidence::records_for_many(git, &unread)?;
+        for (tree, records) in unread.into_iter().zip(read) {
+            let noted = Noted::of(git, registry, records)?;
+            held.insert(tree.to_owned(), std::sync::Arc::new(noted));
+        }
+    }
+    let noted = trees
+        .iter()
+        .filter_map(|tree| held.get(*tree).cloned())
+        .collect();
+    held.retain(|tree, noted| trees.contains(&tree.as_str()) && noted.unverified.is_empty());
+    *kept = Some(Kept {
+        under,
+        tips,
+        trees: held,
+    });
+    Ok(noted)
+}
 
 /// Main's newest [`RAN_SPAN`] first-parent landings from `tip`, newest first, each with the
-/// records on its tree: one read for every landing's records (G196). Empty when the line or a
-/// note cannot be read, which [`last_runs`] and [`unable_machines`] read as no record, never as
-/// no post work.
-fn main_line(git: &Git, tip: &str) -> Vec<Landing> {
+/// check records on its tree ([`noted_on`]). Empty when the line or a note cannot be read, which
+/// [`last_runs`] and [`unable_machines`] read as no record, never as no post work.
+fn main_line(git: &Git, registry: Option<&Registry>, tip: &str) -> Vec<Landing> {
     let span = RAN_SPAN.to_string();
     let Ok(line) = git.run(&["log", "--first-parent", "-n", &span, "--format=%H %T", tip]) else {
         return Vec::new();
     };
     let landings: Vec<(&str, &str)> = line.lines().filter_map(|l| l.split_once(' ')).collect();
     let trees: Vec<&str> = landings.iter().map(|(_, tree)| *tree).collect();
-    let Ok(records) = evidence::records_for_many(git, &trees) else {
+    let Ok(records) = noted_on(git, registry, &trees) else {
         return Vec::new();
     };
     landings
@@ -890,21 +1006,21 @@ fn main_line(git: &Git, tip: &str) -> Vec<Landing> {
 /// run is read from this box's own records on `line`, which are already read, so it costs no
 /// Git call; another producer's answer there is not read, so the range is wider, never narrower.
 fn last_runs(
-    git: &Git,
-    trust: (Option<&Registry>, &Writer, &crate::policy::Policy),
+    trust: (&Writer, &crate::policy::Policy),
     line: &[Landing],
     entries: &[&crate::policy::CheckEntry],
 ) -> std::collections::HashMap<(String, String), LastRun> {
     let mut ran: std::collections::HashMap<(String, String), LastRun> =
         std::collections::HashMap::new();
-    for (ago, (commit, records)) in line.iter().enumerate() {
+    for (ago, (commit, noted)) in line.iter().enumerate() {
+        let records = &noted.records;
         if ran.len() == entries.len() {
             break;
         }
         let own: Vec<(CheckId, bool)> = records
             .iter()
             .filter(|record| {
-                record.producer.name == trust.1.name && record.kind == evidence::KIND_CHECK
+                record.producer.name == trust.0.name && record.kind == evidence::KIND_CHECK
             })
             .map(|record| (record.check.clone(), answers(record)))
             .collect();
@@ -913,8 +1029,7 @@ fn last_runs(
             .filter(|record| record.kind == evidence::KIND_CHECK)
             .filter_map(|record| Some((record.check.clone(), crate::clock::unix_of(&record.at)?)))
             .collect();
-        let elsewhere =
-            answered_elsewhere(git, trust, entries, (commit, records)).unwrap_or_default();
+        let elsewhere = answered_elsewhere(trust, entries, (commit, noted));
         for (check, answer) in own
             .into_iter()
             .chain(elsewhere.into_iter().map(|check| (check, true)))
@@ -946,9 +1061,9 @@ fn last_runs(
                 .iter()
                 .enumerate()
                 .skip(last.ago + 1)
-                .find(|(_, (_, records))| {
-                    records.iter().any(|record| {
-                        record.producer.name == trust.1.name
+                .find(|(_, (_, noted))| {
+                    noted.records.iter().any(|record| {
+                        record.producer.name == trust.0.name
                             && record.kind == evidence::KIND_CHECK
                             && record.check == check
                             && answers(record)
@@ -1196,7 +1311,7 @@ fn slower(
     let mut times: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
     // G1270: each runner's newest counted run, and whether the timeout cut it.
     let mut newest: BTreeMap<&str, (Option<u64>, bool)> = BTreeMap::new();
-    for record in landings.iter().flat_map(|(_, records)| records) {
+    for record in landings.iter().flat_map(|(_, noted)| &noted.records) {
         let (Some(runner), Some(seconds)) = (
             runner_of.get(record.producer.name.as_str()).copied(),
             record.seconds,
@@ -1375,7 +1490,7 @@ fn unable_machines(
     // Each record's time, whether it could not run the check, and whether it is a failure at a
     // red's pass that is the machine's (G1014).
     let mut runs: BTreeMap<&str, Vec<(u64, bool, bool)>> = BTreeMap::new();
-    for record in landings.iter().flat_map(|(_, records)| records) {
+    for record in landings.iter().flat_map(|(_, noted)| &noted.records) {
         if record.kind != evidence::KIND_CHECK
             || record.check != *id
             || !seen.insert(record.id.as_str())
@@ -1461,42 +1576,37 @@ pub(crate) fn rendezvous(check: &str, environment: &str, runner: &str) -> u64 {
 /// for a check keyed by it), with a verdict that is not unknown. Only a record already there
 /// answers, so two runners that start one run together would both run it: G822 ([`left_to`])
 /// leaves each check to one of them.
-///
-/// # Errors
-///
-/// A class file cannot be written.
 fn answered_elsewhere(
-    git: &Git,
-    (registry, writer, policy): (Option<&Registry>, &Writer, &crate::policy::Policy),
+    (writer, policy): (&Writer, &crate::policy::Policy),
     entries: &[&crate::policy::CheckEntry],
-    (commit, records): (&str, &[EvidenceRecord]),
-) -> Result<Vec<CheckId>, String> {
+    (commit, noted): (&str, &Noted),
+) -> Vec<CheckId> {
     let ids: Vec<CheckId> = entries
         .iter()
         .map(|entry| CheckId::new(&entry.id, &entry.environment))
         .collect();
-    let others: Vec<EvidenceRecord> = records
+    let others: Vec<EvidenceRecord> = noted
+        .records
         .iter()
         .filter(|record| {
             record.producer.name != writer.name
-                && record.kind == evidence::KIND_CHECK
                 && ids.contains(&record.check)
+                && !noted.unverified.contains(&record.id)
         })
         .cloned()
         .collect();
     if others.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
-    let counted = policy.answering(evidence::counted(git, others, registry)?);
-    Ok(ids
-        .into_iter()
+    let counted = policy.answering(others);
+    ids.into_iter()
         .filter(|id| {
             // A post check runs on main's own commit (`crate::policy::CheckEntry::key`).
             let key = policy.key(id, (commit, None));
             evidence::combine(&counted, id, &policy.manifest_digest, key)
                 != evidence::Combined::Unknown
         })
-        .collect())
+        .collect()
 }
 
 /// How far back main's line [`last_runs`] reads: a check this box ran on none of these many
@@ -3077,10 +3187,16 @@ mod tests {
             }))
             .unwrap()
         };
+        let noted = |records: Vec<EvidenceRecord>| {
+            std::sync::Arc::new(Noted {
+                records,
+                unverified: BTreeSet::new(),
+            })
+        };
         let after = |record: EvidenceRecord| {
             vec![
-                ("new".to_owned(), vec![record]),
-                ("failed".to_owned(), Vec::new()),
+                ("new".to_owned(), noted(vec![record])),
+                ("failed".to_owned(), noted(Vec::new())),
             ]
         };
         let ran = json!([{"id": "u3", "verdict": "pass"}]);
@@ -3098,13 +3214,106 @@ mod tests {
             assert!(!all_gone(&after(kept), "failed", &id));
         }
         let on_the_failure = vec![
-            ("new".to_owned(), Vec::new()),
+            ("new".to_owned(), noted(Vec::new())),
             (
                 "failed".to_owned(),
-                vec![run("suite", json!([]), &["u1"], &["u1"])],
+                noted(vec![run("suite", json!([]), &["u1"], &["u1"])]),
             ),
         ];
         assert!(!all_gone(&on_the_failure, "failed", &id));
+    }
+
+    /// G1287: a tree's records are read once, and again only when its note moves; a record that
+    /// did not verify is asked again each time.
+    #[test]
+    fn a_trees_records_are_read_again_only_when_its_note_moved() {
+        // GIVEN two trees, each with the record of one producer
+        let dir = std::env::temp_dir().join(format!("bay-bisect-noted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = Git::new(&dir);
+        git.run(&["init", "-q"]).unwrap();
+        git.run(&["config", "user.name", "t"]).unwrap();
+        git.run(&["config", "user.email", "t@example.com"]).unwrap();
+        let tree = |text: &str| -> String {
+            std::fs::write(dir.join("f"), text).unwrap();
+            git.run(&["add", "f"]).unwrap();
+            git.run(&["write-tree"]).unwrap().trim().to_owned()
+        };
+        let (one, two) = (tree("1"), tree("2"));
+        let note = |producer: &str, tree: &str, verdict: &str| {
+            let record = json!([{
+                "schema": evidence::EVIDENCE_SCHEMA, "id": format!("{producer}/1"), "kind": "check",
+                "subject": {"tree": tree, "commit": "c", "base_tree": "b"},
+                "check": {"id": "suite", "environment": "lab"},
+                "policy_revision": 1, "manifest_digest": "m",
+                "producer": {"name": producer, "version": "1"},
+                "verdict": verdict, "at": "now", "signature": "s",
+                "footprint": {"read": ["a", "b"]}, "gone": ["u1"],
+            }]);
+            let name = format!("--ref={}", evidence::notes_ref(producer));
+            git.run(&["notes", &name, "add", "-f", "-m", &record.to_string(), tree])
+                .unwrap();
+        };
+        note("ci", &one, "pass");
+        note("ci", &two, "pass");
+        let trees = [one.as_str(), two.as_str()];
+        let verdicts = |noted: &Noted| -> Vec<(String, Verdict)> {
+            noted
+                .records
+                .iter()
+                .map(|record| (record.id.clone(), record.verdict))
+                .collect()
+        };
+
+        // WHEN they are read, THEN each record is there without what its check read
+        let first = noted_on(&git, None, &trees).unwrap();
+        assert_eq!(verdicts(&first[1]), [("ci/1".to_owned(), Verdict::Pass)]);
+        let record = &first[0].records[0];
+        assert!(!record.unknown.contains_key("footprint") && record.signature.is_none());
+        assert!(record.unknown.contains_key("gone"));
+
+        // AND a read after nothing moved reads no note
+        let again = noted_on(&git, None, &trees).unwrap();
+        assert!(
+            first
+                .iter()
+                .zip(&again)
+                .all(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+        );
+
+        // AND once one note moves, and another producer answers there, that tree alone is read
+        note("ci", &two, "product_failure");
+        note("other", &two, "pass");
+        let moved = noted_on(&git, None, &trees).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first[0], &moved[0]));
+        assert_eq!(
+            verdicts(&moved[1]),
+            [
+                ("ci/1".to_owned(), Verdict::ProductFailure),
+                ("other/1".to_owned(), Verdict::Pass)
+            ]
+        );
+
+        // AND under a registry that names no such key each record is unverified, and is not kept
+        let empty = git.run_with(&["mktree"], &[], Some(b"")).unwrap();
+        let registry = git
+            .run(&["commit-tree", "--no-gpg-sign", "-m", "r", empty.trim()])
+            .unwrap();
+        let registry = Registry::load_at(&git, registry.trim()).unwrap();
+        let unverified = noted_on(&git, Some(&registry), &trees).unwrap();
+        assert_eq!(unverified[1].records.len(), 2);
+        assert_eq!(unverified[1].unverified.len(), 2);
+        let again = noted_on(&git, Some(&registry), &trees).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&unverified[0], &again[0]));
+
+        // AND a tree off the line is kept no more
+        let whole = noted_on(&git, None, &trees).unwrap();
+        noted_on(&git, None, &trees[1..]).unwrap();
+        let back = noted_on(&git, None, &trees).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&whole[0], &back[0]));
+        assert!(std::sync::Arc::ptr_eq(&whole[1], &back[1]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
