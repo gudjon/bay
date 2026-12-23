@@ -2833,7 +2833,7 @@ fn answered(
     };
     note_unavailable(repo, id, None);
     let notes = evidence::notes_ref(&writer.name);
-    let _writing = evidence::writing();
+    let _writing = evidence::writing(&repo.git);
     repo.git
         .run(&["push", "-q", repo.remote(), &format!("{notes}:{notes}")])
         .map_err(|error| {

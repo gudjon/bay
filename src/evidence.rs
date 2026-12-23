@@ -657,7 +657,7 @@ fn failed_on_absent_note(error: &GitError) -> bool {
     matches!(error, GitError::Failed { stderr, .. } if stderr.contains("fatal: bad object "))
 }
 
-/// The one writer of this process's evidence notes at a time.
+/// The one writer of this process's evidence notes at a time ([`writing`]).
 static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// #123: a runner writes evidence from more than one thread (an operation's checks, and each
@@ -665,10 +665,36 @@ static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// note back. Two such writes at once keep only the later note, and a push read back against
 /// the local ref (`crate::publish`) reads another thread's write as a collision. Each write of
 /// the notes, and each push of them, holds this; none takes it twice.
-pub fn writing() -> std::sync::MutexGuard<'static, ()> {
-    WRITE
+///
+/// G1290: other processes write one clone's notes too, as a deploy tool that records what its
+/// place runs beside the runner does, so a lock file of the store is held with it. A store where
+/// the file cannot be made has the guard of this process alone.
+pub fn writing(git: &Git) -> Writing {
+    let guard = WRITE
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let file = git.common_dir().ok().and_then(|common| {
+        let dir = std::path::PathBuf::from(common).join("bay");
+        std::fs::create_dir_all(&dir).ok()?;
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join("notes.lock"))
+            .ok()?;
+        file.lock().ok()?;
+        Some(file)
+    });
+    Writing {
+        _file: file,
+        _guard: guard,
+    }
+}
+
+/// The hold on a store's evidence notes, while it lives ([`writing`]).
+pub struct Writing {
+    _file: Option<std::fs::File>,
+    _guard: std::sync::MutexGuard<'static, ()>,
 }
 
 /// G958: the id `record` takes in `producer`'s note on its subject tree: its own when no record
@@ -702,7 +728,7 @@ pub fn unused_id(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<S
 ///
 /// A git fault, or an existing record with the same id and different content.
 pub fn append(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<(), String> {
-    let _writing = writing();
+    let _writing = writing(git);
     let tree = &record.subject.tree;
     let mut records = producer_records(git, producer, tree)?;
     if let Some(existing) = records.iter().find(|existing| existing.id == record.id) {

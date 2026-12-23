@@ -18,7 +18,8 @@
 //! - **Signer:** a `review` record is signed by the box's reviewer key (`bay.reviewerName`,
 //!   `bay.reviewerKey`), an `approval` by its approver key (`bay.approverName`,
 //!   `bay.approverKey`; a `waiver` too), every other kind by its producer key (`bay.producerName`,
-//!   `bay.producerKey`), as the readers verify them (Q12, G245).
+//!   `bay.producerKey`), as the readers verify them (Q12, G245). A `running` record needs no key
+//!   where no registry signs every write.
 //! - **An approval** (G245) is about a candidate, not a landing: `--commit` names the candidate
 //!   commit a land refused with `APPROVAL_PENDING` (its first parent is the trunk it was merged
 //!   onto), and `--check` an approval check of the policy there, whose environment it takes when
@@ -36,6 +37,7 @@ use serde_json::{Map, Value, json};
 use crate::clock::now_rfc3339;
 use crate::evidence::{self, CheckId, EVIDENCE_SCHEMA, EvidenceRecord, Producer, Subject, Verdict};
 use crate::git::Git;
+use crate::registry::Registry;
 use crate::repo::Repo;
 use crate::result::BayResult;
 
@@ -76,6 +78,7 @@ fn run(dir: &Path, request: &Record) -> Result<BayResult, String> {
         Err(error) => return Ok(error.into_result()),
     };
     let git = &repo.git;
+    repo.fetch_registry();
     let (name, key) = writer(git, &request.kind)?;
     let verdict: Verdict = serde_json::from_value(json!(request.verdict)).map_err(|_| {
         format!(
@@ -112,7 +115,6 @@ fn run(dir: &Path, request: &Record) -> Result<BayResult, String> {
         body: body(request.body.as_deref())?,
     };
     repo.fetch_trunk().map_err(|error| error.message())?;
-    repo.fetch_registry();
     // The writer's own notes ref is never overwritten from the remote: a record written here
     // whose push failed would be lost. It only moves forward to the remote's.
     refresh_own(&repo, &name)?;
@@ -132,7 +134,9 @@ fn run(dir: &Path, request: &Record) -> Result<BayResult, String> {
                     None => record.id = evidence::unused_id(git, &name, &record)?,
                 }
             }
-            record.sign(&key)?;
+            if let Some(key) = &key {
+                record.sign(key)?;
+            }
             let size = serde_json::to_vec(&record)
                 .map_err(|error| error.to_string())?
                 .len();
@@ -164,6 +168,7 @@ fn run(dir: &Path, request: &Record) -> Result<BayResult, String> {
         }
     }
     let notes = evidence::notes_ref(&name);
+    let _writing = evidence::writing(git);
     // Pushed on every run, so a record an earlier run wrote but could not push goes too.
     git.run(&["push", "-q", repo.remote(), &format!("{notes}:{notes}")])
         .map_err(|error| {
@@ -230,8 +235,9 @@ fn refresh_own(repo: &Repo, name: &str) -> Result<(), String> {
 }
 
 /// The name and key that sign a record of `kind`: the reviewer's for `review`, the approver's
-/// for `approval`, the producer's for every other kind.
-fn writer(git: &Git, kind: &str) -> Result<(String, PathBuf), String> {
+/// for `approval`, the producer's for every other kind. A `running` record needs no key where no
+/// registry signs every write (G1290): an unsigned record counts there, as a check's does.
+fn writer(git: &Git, kind: &str) -> Result<(String, Option<PathBuf>), String> {
     let (name_key, key_key) = match kind {
         evidence::KIND_REVIEW => ("bay.reviewerName", "bay.reviewerKey"),
         evidence::KIND_APPROVAL | evidence::KIND_WAIVER => ("bay.approverName", "bay.approverKey"),
@@ -243,12 +249,20 @@ fn writer(git: &Git, kind: &str) -> Result<(String, PathBuf), String> {
             .flatten()
             .filter(|value| !value.is_empty())
     };
+    if kind == crate::runtime::KIND_RUNNING
+        && get(key_key).is_none()
+        && Registry::signing(Registry::current(git)?.as_ref()).is_none()
+    {
+        let name = get(name_key).unwrap_or_else(|| crate::signing::own_producer_name(git));
+        crate::coverage::producer_name(&name).map_err(|why| format!("{name_key}: {why}"))?;
+        return Ok((name, None));
+    }
     let name = get(name_key).ok_or(format!("a {kind} record needs {name_key}"))?;
     crate::coverage::producer_name(&name).map_err(|why| format!("{name_key}: {why}"))?;
     let key = get(key_key).ok_or(format!(
         "a {kind} record is signed by {key_key}, and this box sets none"
     ))?;
-    Ok((name, PathBuf::from(key)))
+    Ok((name, Some(PathBuf::from(key))))
 }
 
 /// The `key=value` pairs as the record's `inputs`, or `None` when there are none.

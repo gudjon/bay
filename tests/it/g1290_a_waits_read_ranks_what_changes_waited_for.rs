@@ -3,8 +3,9 @@
 //! says what a place runs with `bay evidence record --kind running`.
 //!
 //! Guards to mutate: in `src/outside.rs`, leave the environment out of a `running` record's id,
-//! or drop `said_last`; in `src/evidence.rs`, write a `running` record under bay's own author; in
-//! `src/waits.rs` `ran_of`, count a record of any verdict as running.
+//! or drop `said_last`; in `src/evidence.rs`, write a `running` record under bay's own author, or
+//! take no lock file in `writing`; in `src/waits.rs` `ran_of`, count a record of any verdict as
+//! running.
 
 // The box's check is a shell adapter, so these run on Unix only.
 #![cfg(unix)]
@@ -124,4 +125,42 @@ fn a_repository_without_a_registry_reads_its_waits_too() {
     let read = test_box.bay_ok(&repo, &["status", "--waits"]);
     assert_eq!(read["detail"]["merged"], 2, "{read}");
     assert_eq!(read["detail"]["before_submit"]["merged"], 2, "{read}");
+}
+
+/// GIVEN several deploy tools that share one clone and its producer
+/// WHEN they record what their places run at the same time
+/// THEN every record is kept and pushed
+#[test]
+fn deploy_tools_that_record_at_once_in_one_clone_lose_no_record() {
+    let (test_box, repo) = a_box(false);
+    let commit = land(&test_box, &repo, "one");
+    let places: Vec<String> = (0..8).map(|at| format!("place-{at}")).collect();
+    let tools: Vec<_> = places
+        .iter()
+        .map(|place| {
+            let mut tool = test_box.bay(&repo);
+            tool.args([
+                "evidence",
+                "record",
+                "--kind",
+                "running",
+                "--verdict",
+                "pass",
+            ]);
+            tool.args(["--commit", &commit, "--environment", place]);
+            tool.stdout(std::process::Stdio::piped()).spawn().unwrap()
+        })
+        .collect();
+    for tool in tools {
+        let out = tool.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let remote = test_box.path().join("repo-remote.git");
+    let reader = test_box.clone_of(&remote, "reader");
+    for place in &places {
+        assert_eq!(
+            row(&test_box, &reader, place)["running"]["commit"],
+            commit.as_str()
+        );
+    }
 }

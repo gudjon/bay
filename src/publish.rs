@@ -1477,7 +1477,7 @@ impl<'a> Ctx<'a> {
             return Ok(self.push_chain());
         };
         // #123: no post piece writes the notes between the read of the local ref and the push.
-        let writing = evidence::writing();
+        let writing = evidence::writing(&self.repo.git);
         let notes = evidence::notes_ref(&producer);
         if self
             .repo
@@ -12957,7 +12957,7 @@ fn push_evidence(repo: &Repo, producer: &str) -> Result<(), String> {
     let mut tries = 0;
     loop {
         // #123: no post piece writes the notes between the read of the local ref and the push.
-        let writing = evidence::writing();
+        let writing = evidence::writing(&repo.git);
         if repo
             .git
             .ref_target(&notes)
