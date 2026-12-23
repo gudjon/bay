@@ -352,6 +352,9 @@ pub fn preview(dir: &Path, paths: &[String], input_names: &[InputName]) -> BayRe
     detail.insert("dry_run".to_owned(), json!(true));
     detail.insert("paths".to_owned(), json!(paths));
     let main = repo.trunk_tracking_ref();
+    if let Err(why) = several_in_one(&repo, paths, &main) {
+        return BayResult::failed(why);
+    }
     let policy = crate::policy::load_at(&repo.git, &main).ok().flatten();
     if let Some((said, post)) = policy
         .as_ref()
@@ -669,6 +672,42 @@ fn moved_end(
     crate::compact::is_object_id(draft).then(|| (vec![draft.to_owned()], published))
 }
 
+/// Refuses a `--paths` value that holds several paths in one, before anything is written: a value
+/// main holds no path by, joined by commas (fleet findings, 2026-10-27: `--paths a,b,c` was read as
+/// one path named `a,b,c`), or by spaces in one pair of quotes, of which main holds two or more
+/// (G1293, a fleet finding, 2026-12-23: `--paths "a b c"` made a view that held none of the three).
+///
+/// # Errors
+///
+/// The refusal, naming the value.
+fn several_in_one(repo: &Repo, paths: &[String], base: &str) -> Result<(), String> {
+    let held = |names: &[&str]| {
+        let mut args = vec!["ls-tree", "--name-only", base, "--"];
+        args.extend(names.iter().map(|name| name.trim_end_matches('/')));
+        repo.git.run(&args).ok().map(|out| out.lines().count())
+    };
+    for path in paths {
+        if path.contains(',') && held(&[path]) == Some(0) {
+            return Err(format!(
+                "--paths {path}: paths are separated by spaces, not commas; main holds no path by \
+                 that name"
+            ));
+        }
+        let words: Vec<&str> = path.split_whitespace().collect();
+        if words.len() > 1
+            && held(&[path]) == Some(0)
+            && held(&words).is_some_and(|count| count > 1)
+        {
+            return Err(format!(
+                "--paths \"{path}\" is one path with spaces in it, and main holds no path by that \
+                 name: give each path by itself, --paths {}",
+                words.join(" ")
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The refusal of a start whose `--lane` the config at trunk does not declare, whose `--fixes`
 /// names no change on trunk at `base`, or whose `--after` names no change; nothing is created
 /// then.
@@ -692,25 +731,7 @@ fn named_or_refused(
              or pass --new"
         ));
     }
-    // Fleet findings (2026-10-27): `--paths a,b,c` was read as one path named `a,b,c`.
-    if let Some(joined) = request.paths.iter().find(|path| {
-        path.contains(',')
-            && repo
-                .git
-                .run(&[
-                    "ls-tree",
-                    "--name-only",
-                    base,
-                    "--",
-                    path.trim_end_matches('/'),
-                ])
-                .is_ok_and(|listed| listed.is_empty())
-    }) {
-        return Err(format!(
-            "--paths {joined}: paths are separated by spaces, not commas; main holds no path by \
-             that name"
-        ));
-    }
+    several_in_one(repo, &request.paths, base)?;
     // NEW-4: a lane is one the config at trunk declares, or nothing is created.
     if let Some(lane) = &request.lane
         && repo.config.lane(lane).is_none()
@@ -2854,6 +2875,7 @@ fn resume(
     }
     chain.sign_with(agent_signer(repo, &record.actor.name)?);
     let trunk = repo.fetch_trunk().map_err(|error| error.message())?;
+    several_in_one(repo, paths, &trunk)?;
     // BACKLOG 234 (a fleet finding, 2026-11-03: a change that waited on main's red was itself
     // its repair, and only a new change could say so, at the back of the line and without the
     // approver's waiver): `--fixes` names this change the repair, judged as an opening start

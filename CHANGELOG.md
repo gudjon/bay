@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.172
+
+- With a local origin, bay reads a record from it when the hosted remote does not hold it yet.
+- `bay start --paths "a b"` with several paths in one pair of quotes is refused and shows the right form.
+
 ## 0.7.171
 
 - A change passes a slow head whose checks all have `footprint = true` and read none of its files.
