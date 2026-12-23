@@ -7684,7 +7684,7 @@ fn push_owed(owners: &mut [&mut Ctx]) -> Result<bool, String> {
         .collect();
     producers.sort();
     producers.dedup();
-    let writing = (!producers.is_empty()).then(evidence::writing);
+    let writing = (!producers.is_empty()).then(|| evidence::writing(&repo.git));
     let mut leases = Vec::new();
     let mut specs = Vec::new();
     for &index in &owed {
@@ -13131,7 +13131,10 @@ fn land_with_records(
     let leased = riding.lease(ctx, op_id);
     // G897: and the candidate's evidence, whose checked record rides on the chain. #123: no post
     // piece writes the notes between the read of the local ref and the push.
-    let writing = ctx.evidence_rides.is_some().then(evidence::writing);
+    let writing = ctx
+        .evidence_rides
+        .is_some()
+        .then(|| evidence::writing(&ctx.repo.git));
     let notes = match riding.evidence(ctx) {
         Ok(notes) => notes,
         Err(why) => {
