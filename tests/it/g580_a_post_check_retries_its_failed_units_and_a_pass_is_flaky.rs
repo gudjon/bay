@@ -196,6 +196,9 @@ fn a_post_check_retries_its_failed_units_and_a_pass_is_flaky() {
         one[1]
     );
     assert_eq!(one[1]["verdict"], "pass", "{}", one[1]);
+    // A reader of that record alone sees that its pass is not one of the whole check.
+    assert_eq!(one[1]["retry_of"], one[0]["id"], "{}", one[1]);
+    assert_eq!(one[0].get("retry_of"), None, "{}", one[0]);
     let green = status();
     assert_eq!(
         green["detail"]["red"],

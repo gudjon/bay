@@ -1500,6 +1500,14 @@ pub fn combine(
 /// bay older than 0.6.23.
 pub const RERUN: &str = "rerun";
 
+/// The record field of a retry (`retry_on_failure`) that was asked for the failed units of the run
+/// before it, and no others: the id of that run's record. Its pass is a pass of those units, not
+/// of the whole check, which the tree's records answer together ([`combine`]). Absent on a first
+/// run, and on a retry of a failure that named no unit, which runs the whole check. (A fleet
+/// finding, 2026-12-23: a release gate that read one record took a retry of five units for a run
+/// of the whole check.)
+pub const RETRY_OF: &str = "retry_of";
+
 /// Test builds honour `BAY_TEST_RERUN_CLOCK_SKEW_S`; a release build never does.
 use crate::version::TEST_HOOKS;
 

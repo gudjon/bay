@@ -215,6 +215,8 @@ would meet before opening it: `bay start <intent> --paths <paths> --dry-run`.
    to a new bay binary only once they end. While it is red, its request names `rerun`: the units that
    failed last. The check's command runs them too, and lists in `plan.gone` each one it no longer has;
    a run that answers neither is `unknown`, not green.
+   With `retry_on_failure`, a run that fails asks again for its failed units alone. The retry's record names
+   the failed run's in `retry_of`: its pass is a pass of those units, not of the whole check.
    With `baseline = "base"`, a check that fails runs on the base too, and that request names `only`: the units
    that failed. The command may run those alone and list in `plan.gone` each one the base lacks; a command that
    ignores `only` runs its usual selection, which is slower and as right.

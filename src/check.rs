@@ -1729,7 +1729,7 @@ fn run_in_slot(shared: Shared, (index, entry): (usize, &CheckEntry)) -> Result<S
             ran,
             &shared.limits.sandbox,
         );
-        stamp_rerun(&mut record, entry, run);
+        stamp_rerun(&mut record, entry, run, &failed);
         let verdict = record.verdict;
         failed = failed_ids(&record);
         runs.push(record);
@@ -2016,7 +2016,7 @@ fn run_serial(
             ran,
             &limits.sandbox,
         );
-        stamp_rerun(&mut record, entry, run);
+        stamp_rerun(&mut record, entry, run, &failed);
         // N-3: the record names the base record it was judged against, and each unit that
         // failed on both, so its verdict is auditable.
         if let Some(compared) = compared {
@@ -2450,7 +2450,22 @@ fn evidence(
 /// `entry` that failed, with a rerun to follow (`retry_on_failure`), says so in `record`, and
 /// when the last rerun's record is due. Until then a red judgement reads it as no answer yet
 /// ([`crate::evidence::answer`]). A run on the base is never rerun, so it is never stamped.
-fn stamp_rerun(record: &mut EvidenceRecord, entry: &CheckEntry, run: u32) {
+///
+/// A rerun that was asked for the units the run before `failed`, and no others, names that run's
+/// record ([`crate::evidence::RETRY_OF`]).
+fn stamp_rerun(record: &mut EvidenceRecord, entry: &CheckEntry, run: u32, failed: &[String]) {
+    if run > 0
+        && !failed.is_empty()
+        && let Some((first, _)) = record.id.rsplit_once("-rerun-")
+    {
+        let before = match run - 1 {
+            0 => first.to_owned(),
+            before => format!("{first}-rerun-{before}"),
+        };
+        record
+            .unknown
+            .insert(crate::evidence::RETRY_OF.to_owned(), json!(before));
+    }
     if entry.stage != crate::policy::Stage::Post
         || record.verdict != Verdict::ProductFailure
         || run >= entry.retry_on_failure
