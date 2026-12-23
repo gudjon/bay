@@ -49,26 +49,29 @@ fn case() -> TalkCase {
 }
 
 /// `bay` in `dir` as `actor`.
-fn bay_as(case: &TalkCase, dir: &Path, actor: &str) -> Command {
+fn bay_as(case: &TalkCase, dir: &Path, actor: &str) -> assert_cmd::Command {
     let mut cmd = case.test_box.bay(dir);
     cmd.env("BAY_ACTOR", actor).env("BAY_SESSION", "s-worker");
     cmd
 }
 
-/// `tool.before` of `actor` writing `file` in `view`: exit and stderr.
-fn edit(case: &TalkCase, actor: &str, view: &Path, file: &str) -> (Option<i32>, String) {
-    let payload = json!({
-        "session_id": "s-worker",
-        "hook_event_name": "PreToolUse",
-        "tool_name": "Write",
-        "tool_input": {"file_path": view.join(file), "content": "x"},
-        "cwd": view,
-    });
+/// `bay hook <event>` of `actor` in `view`, with `more` in the payload: exit and stderr.
+fn hook(
+    case: &TalkCase,
+    actor: &str,
+    view: &Path,
+    event: &str,
+    more: &[(&str, Value)],
+) -> (Option<i32>, String) {
+    let mut payload = json!({"session_id": "s-worker", "cwd": view});
+    for (field, value) in more {
+        payload[*field] = value.clone();
+    }
     let mut child = case
         .test_box
         .bay_process(view)
         .env("BAY_ACTOR", actor)
-        .args(["hook", "tool.before"])
+        .args(["hook", event])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -109,7 +112,31 @@ fn an_agent_of_a_machine_merges_locks_and_shows_itself_live_with_the_machines_ke
     let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());
 
     // Its lock counts: the host took it, and the merge below needs it.
-    let (code, err) = edit(&case, WORKER, &view, "art/logo.bin");
+    let (code, err) = hook(
+        &case,
+        WORKER,
+        &view,
+        "session.start",
+        &[
+            ("hook_event_name", json!("SessionStart")),
+            ("source", json!("startup")),
+        ],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    let (code, err) = hook(
+        &case,
+        WORKER,
+        &view,
+        "tool.before",
+        &[
+            ("hook_event_name", json!("PreToolUse")),
+            ("tool_name", json!("Write")),
+            (
+                "tool_input",
+                json!({"file_path": view.join("art/logo.bin"), "content": "x"}),
+            ),
+        ],
+    );
     assert_eq!(code, Some(0), "the lock was not taken: {err}");
     assert!(
         case.host_tip(&bay::locks::lock_ref("art/logo.bin"))
@@ -122,7 +149,7 @@ fn an_agent_of_a_machine_merges_locks_and_shows_itself_live_with_the_machines_ke
     assert_eq!(code, 0, "{pushed}");
     let live = case
         .host_tip("refs/bay/live/box-a")
-        .expect("no live ref on the host");
+        .unwrap_or_else(|| panic!("no live ref on the host: {pushed}"));
     let text = case
         .test_box
         .git_bare(&case.host, &["show", &format!("{live}:live.json")]);
@@ -174,11 +201,14 @@ fn an_agent_of_a_machine_sends_a_talk_under_its_own_name() {
         case.host_tip(&talk_ref("agent-b", id)).is_some(),
         "the host holds no talk: {sent}"
     );
-    let (code, accepted) = case.talk("agent-b", &["accept"]);
-    assert_eq!(code, 0, "{accepted}");
-    let (code, shown) = case.talk("agent-b", &["show", id]);
-    assert_eq!(code, 0, "{shown}");
-    assert!(shown.to_string().contains(WORKER), "{shown}");
+    // The receiver's next command checks the signature, then acks it.
+    let (_, status) = case.status("agent-b");
+    assert!(
+        status["detail"]["talk_accept"]["acked"]
+            .to_string()
+            .contains(id),
+        "{status}"
+    );
 }
 
 #[test]
