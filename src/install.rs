@@ -220,8 +220,31 @@ pub(crate) fn carry_over(git: &Git, scope: &str) -> Result<Vec<serde_json::Value
     Ok(moved)
 }
 
+/// The main that `remote` itself names: its default branch, else its only branch. Git records a
+/// remote's default branch only in a clone of a repository that had commits, so a project made
+/// here with `git init`, or cloned while it was empty, has no record of it to read.
+fn remote_main(git: &Git, remote: &str) -> Option<String> {
+    let listed = git
+        .run(&["ls-remote", "--symref", remote, "HEAD", "refs/heads/*"])
+        .ok()?;
+    let branch = |name: &str| name.strip_prefix("refs/heads/").map(str::to_owned);
+    let mut branches = Vec::new();
+    for (value, name) in listed.lines().filter_map(|line| line.split_once('\t')) {
+        if name == "HEAD"
+            && let Some(target) = value.strip_prefix("ref: ")
+        {
+            return branch(target);
+        }
+        branches.extend(branch(name));
+    }
+    match branches.as_slice() {
+        [only] => Some(only.clone()),
+        _ => None,
+    }
+}
+
 /// Writes `bay.main` and `bay.remote` (repository-local): the names given, else what they
-/// hold, else the remote's default branch and `origin`. With no trunk to write, writes nothing
+/// hold, else the remote's default branch ([`remote_main`] asks it) and `origin`. With no trunk to write, writes nothing
 /// and says so: bay's commands are `CONFIG_MISSING` until one is set.
 fn write_bootstrap(git: &Git, trunk: &Trunk) -> Result<serde_json::Value, String> {
     let get = |key: &str| {
@@ -241,7 +264,7 @@ fn write_bootstrap(git: &Git, trunk: &Trunk) -> Result<serde_json::Value, String
         head.strip_prefix(&format!("refs/remotes/{remote}/"))
             .map(str::to_owned)
     });
-    let Some(name) = name else {
+    let Some(name) = name.or_else(|| remote_main(git, &remote)) else {
         return Ok(json!({
             "trunk": null,
             "remote": remote,

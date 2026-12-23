@@ -1760,6 +1760,11 @@ impl Reason {
             Self::HookInputInvalid => {
                 "Stopped: bay could not read what the assistant asked to do.".to_owned()
             }
+            // The project may be set up; only this copy of it does not know its main.
+            Self::ConfigMissing if detail.is_some_and(|detail| detail.get("missing").is_some()) => {
+                "Nothing was done: bay does not know this project's main yet. Run bay install in the project, then try again."
+                    .to_owned()
+            }
             Self::ToolBelowFloor => match text_at(detail, &["/tool"]) {
                 Some("git") => "Nothing was done: the Git program on this computer is too old. Update it, then try again.",
                 Some("claude") => "Nothing was done: Claude Code on this computer is too old for bay. Update it.",
@@ -2925,6 +2930,17 @@ fn ok_say(result: &BayResult) -> &'static str {
             "Done: you can now approve changes. See what waits for you with bay waiting, and approve one with bay approve <change>."
         } else {
             "Already set up: you can approve changes. See what waits for you with bay waiting."
+        };
+    }
+    // An install that leaves the project unusable says the step that is left, never "Done".
+    if let Some(config) = detail
+        .filter(|detail| detail.get("bootstrap").is_some())
+        .and_then(|detail| detail.get("config"))
+    {
+        return if config.get("missing").is_some() {
+            "bay is on this computer, but it does not know this project's main yet. Push main and run bay install again, or run bay install --main <name>."
+        } else {
+            "bay is on this computer, but this project is not set up yet. Put .bay/config.toml and .bay/policy.toml on main, then run bay install again."
         };
     }
     // G320: a clone install wrote hook entries that main does not hold yet.
