@@ -1164,7 +1164,7 @@ mod tests {
     /// opened it would answer it.
     ///
     /// Mutants: `published_since` keeps every record (`old.1` is answered); `records_for` does
-    /// (`other.1` is); `filed` lists one log only (`far.1` is lost); `CLOCK_SLACK_S` is 0
+    /// (`other.1` is); `filed` lists one log only (`new.2` is lost); `CLOCK_SLACK_S` is 0
     /// (`back.1` is lost).
     #[test]
     fn a_read_of_the_logs_opens_only_the_records_it_asks_for() {
@@ -1225,8 +1225,8 @@ mod tests {
         at(
             "y",
             2_000_002,
-            &terminal("far.1", "new"),
-            "terminal record far.1",
+            &terminal("new.2", "new"),
+            "terminal record new.2",
         );
         // The log `add` wrote its commits to is none of this case's.
         git.run(&["update-ref", "-d", &format!("{LOG_PREFIX}a")])
@@ -1239,11 +1239,11 @@ mod tests {
         };
         assert_eq!(
             ops(super::published_since(&git, 1_999_990).unwrap()),
-            ["back.1", "other.1", "new.1", "far.1"]
+            ["back.1", "other.1", "new.1", "new.2"]
         );
         assert_eq!(
             ops(super::records_for(&git, "new").unwrap()),
-            ["new.1", "far.1"]
+            ["new.1", "new.2"]
         );
         assert_eq!(
             ops(super::records_for(&git, "none").unwrap()),
