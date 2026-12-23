@@ -130,8 +130,8 @@ agent leaves. Without one, `bay merge --wait` and `bay save` merge right where t
 **6. Make a first change.**
 
 ```sh
-bay start "fix the login page" --paths src/api tests/api   # the result names the view in detail.view
-cd <the view>                                              # edit the files there
+bay start "fix the login page" --paths src/api tests/api   # bay answers with the folder it made
+cd <that folder>                                           # edit the files there
 bay merge --wait=600                                       # watch for up to 600 s; the run goes on
 ```
 
