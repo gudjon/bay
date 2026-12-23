@@ -1028,7 +1028,6 @@ fn terminals(git: &Git, keep: &dyn Fn(&Filed) -> bool) -> Result<Vec<Value>, Str
         .filter(|filed| keep(filed))
         .map(|filed| filed.commit.as_str())
         .collect();
-    // G104b: a record the commit holds and bay cannot read is an error, never skipped.
     Ok(records(git, &commits)?
         .into_iter()
         .flatten()
@@ -1161,67 +1160,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// G1286. The blob of a record that a read has no need of is lost: a read that asked for it
-    /// would say so (G104b).
+    /// G1286. A record that a read has no need of holds what the read asks for, so a read that
+    /// opened it would answer it.
     ///
-    /// Mutants: `published_since` keeps every record, or `records_for` does (each read fails);
-    /// `filed` lists the subjects of one log only.
+    /// Mutants: `published_since` keeps every record (`old.1` is answered); `records_for` does
+    /// (`other.1` is); `filed` lists one log only (`far.1` is lost); `CLOCK_SLACK_S` is 0
+    /// (`back.1` is lost).
     #[test]
-    fn a_read_of_the_logs_reads_only_the_records_it_asks_for() {
+    fn a_read_of_the_logs_opens_only_the_records_it_asks_for() {
         let dir = tempfile::TempDir::new().unwrap();
         let git = Git::new(dir.path());
         git.run(&["init", "-q"]).unwrap();
-        let terminal = |op: &str, at: u64| {
-            json!({"schema": "bay.terminal/1", "op_id": op, "change": op.split('.').next(),
-                   "outcome": "published", "published_at": at})
+        let terminal = |op: &str, change: &str| {
+            json!({"schema": "bay.terminal/1", "op_id": op, "change": change,
+                   "outcome": "published", "published_at": 1_999_995})
         };
-        let at = |time: u64, record: &serde_json::Value, subject: &str| {
-            let commit = add(&git, record, subject);
-            // The same record on the same parent, made at `time`.
-            let tree = git
-                .run(&["rev-parse", &format!("{commit}^{{tree}}")])
-                .unwrap();
-            let parent = git.run(&["rev-parse", "-q", "--verify", &format!("{commit}^")]);
-            let mut args = vec!["commit-tree", tree.trim(), "--no-gpg-sign", "-m", subject];
-            if let Ok(parent) = &parent {
-                args.extend(["-p", parent.trim()]);
+        // One commit of log `log`, made at `time`.
+        let at = |log: &str, time: u64, record: &serde_json::Value, subject: &str| {
+            let made = add(&git, record, subject);
+            let name = format!("{LOG_PREFIX}{log}");
+            let parent = git.ref_target(&name).unwrap();
+            let tree = format!("{made}^{{tree}}");
+            let mut args = vec!["commit-tree", &tree, "--no-gpg-sign", "-m", subject];
+            if let Some(parent) = &parent {
+                args.extend(["-p", parent]);
             }
             let date = format!("@{time} +0000");
             let mut envs = RECORD_IDENTITY.to_vec();
             envs.push(("GIT_COMMITTER_DATE", &date));
-            let made = git.run_with(&args, &envs, None).unwrap();
-            git.run(&["update-ref", &format!("{LOG_PREFIX}a"), &made])
-                .unwrap();
-            made
+            let commit = git.run_with(&args, &envs, None).unwrap();
+            git.run(&["update-ref", &name, commit.trim()]).unwrap();
         };
-        let old = at(
+        at(
+            "x",
             1_000_000,
-            &terminal("old.1", 999_990),
+            &terminal("old.1", "old"),
             "terminal record old.1",
         );
         at(
+            "x",
             2_000_000,
-            &terminal("new.1", 1_999_990),
+            &terminal("new.1", "new"),
             "terminal record new.1",
+        );
+        at(
+            "x",
+            2_000_001,
+            &terminal("other.1", "new"),
+            "terminal record other.1",
         );
         // A clock set back between a landing and its record hides no landing.
         at(
+            "x",
             1_998_000,
-            &terminal("back.1", 1_999_995),
+            &terminal("back.1", "back"),
             "terminal record back.1",
         );
         at(
+            "x",
             2_000_010,
             &json!({"schema": "bay.event/1", "id": "evt_1", "change": "new"}),
             "event refused evt_1",
         );
-        git.run(&["update-ref", &format!("{LOG_PREFIX}b"), &old])
+        at(
+            "y",
+            2_000_002,
+            &terminal("far.1", "new"),
+            "terminal record far.1",
+        );
+        // The log `add` wrote its commits to is none of this case's.
+        git.run(&["update-ref", "-d", &format!("{LOG_PREFIX}a")])
             .unwrap();
-        let blob = git
-            .run(&["rev-parse", &format!("{old}:record.json")])
-            .unwrap();
-        let (fan, rest) = blob.trim().split_at(2);
-        std::fs::remove_file(dir.path().join(".git/objects").join(fan).join(rest)).unwrap();
 
         let ops = |read: Vec<serde_json::Value>| -> Vec<String> {
             read.iter()
@@ -1230,11 +1239,16 @@ mod tests {
         };
         assert_eq!(
             ops(super::published_since(&git, 1_999_990).unwrap()),
-            ["back.1", "new.1"]
+            ["back.1", "other.1", "new.1", "far.1"]
         );
-        assert_eq!(ops(super::records_for(&git, "new").unwrap()), ["new.1"]);
-        assert!(super::records_for(&git, "none").unwrap().is_empty());
-        super::records_for(&git, "old").expect_err("the record asked for is lost");
+        assert_eq!(
+            ops(super::records_for(&git, "new").unwrap()),
+            ["new.1", "far.1"]
+        );
+        assert_eq!(
+            ops(super::records_for(&git, "none").unwrap()),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
