@@ -102,6 +102,22 @@ enum Command {
         #[arg(long, requires_all = ["change", "why"])]
         adopt: bool,
     },
+    /// Say what a change that is not submitted waits for, so its age tells work from waiting:
+    /// `bay status` shows it. It ends at `bay start <CHANGE>`, at `bay merge`, or with --over
+    Pause {
+        /// The change (default: the change of the view bay runs in)
+        change: Option<String>,
+        /// What it waits for: a person's answer, another change, a machine, a release
+        #[arg(long = "for", value_name = "WHAT", value_parser = bay::pause::KINDS,
+            required_unless_present = "over")]
+        waits_for: Option<String>,
+        /// Whom or what exactly, in a few words
+        #[arg(long, requires = "waits_for")]
+        why: Option<String>,
+        /// The wait is over
+        #[arg(long, conflicts_with = "waits_for")]
+        over: bool,
+    },
     /// Merge the edits made in the main checkout as one change: start, merge --wait, then move
     /// the checkout to the new tip of main. With --paths, only the edits under those paths, from
     /// any checkout (a linked worktree too), and the checkout stays as it was. Never in a view
@@ -1339,6 +1355,22 @@ fn undo(dir: &std::path::Path, change: &str, message: Option<&str>, how: &WaitAr
     bay::undo::undo(dir, change, wait, observe, how.expedite.as_deref(), words)
 }
 
+/// `bay abandon` and `bay pause`: the change is given up, or waits with a reason.
+fn set_aside(dir: &std::path::Path, command: Command) -> BayResult {
+    match command {
+        Command::Abandon { change, why, adopt } => {
+            abandon(dir, change.as_deref(), why.as_deref(), adopt)
+        }
+        Command::Pause {
+            change,
+            waits_for,
+            why,
+            over: _,
+        } => bay::pause::pause(dir, change.as_deref(), waits_for.as_deref(), why.as_deref()),
+        _ => unreachable!("set_aside takes an abandon or a pause command"),
+    }
+}
+
 fn main() -> ExitCode {
     bay::git::resolve_routes_with(bay::repo::resolve_route);
     let cli = parse();
@@ -1379,9 +1411,7 @@ fn main() -> ExitCode {
             message.as_deref(),
             &how,
         ),
-        Command::Abandon { change, why, adopt } => {
-            abandon(&cli.dir, change.as_deref(), why.as_deref(), adopt)
-        }
+        command @ (Command::Abandon { .. } | Command::Pause { .. }) => set_aside(&cli.dir, command),
         Command::Host(args) => match host(&cli.dir, args) {
             Ok(result) => result,
             Err(code) => return code,

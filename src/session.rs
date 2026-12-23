@@ -467,6 +467,11 @@ pub fn last_activity(repo: &Repo, record: &ChangeRecord, now: u64) -> Option<Val
 
 /// The end of `session`'s work record, at most [`TAIL_BYTES`]; `None` when it left none here.
 fn record_tail(repo: &Repo, session: &SessionId) -> Option<String> {
+    record_end(repo, session, TAIL_BYTES)
+}
+
+/// The last `bytes` of `session`'s work record; `None` when it left none here.
+fn record_end(repo: &Repo, session: &SessionId, bytes: u64) -> Option<String> {
     use std::io::{Read as _, Seek as _, SeekFrom};
     let path = repo
         .common_dir
@@ -475,7 +480,7 @@ fn record_tail(repo: &Repo, session: &SessionId) -> Option<String> {
         .join(format!("{}.jsonl", session.as_str()));
     let mut file = std::fs::File::open(path).ok()?;
     let length = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(TAIL_BYTES)))
+    file.seek(SeekFrom::Start(length.saturating_sub(bytes)))
         .ok()?;
     let mut tail = Vec::new();
     file.read_to_end(&mut tail).ok()?;
@@ -489,22 +494,55 @@ fn record_tail(repo: &Repo, session: &SessionId) -> Option<String> {
 pub fn state_of(repo: &Repo, session: &str) -> Option<&'static str> {
     let session = SessionId::parse(session)?;
     let text = record_tail(repo, &session)?;
-    text.lines().rev().find_map(|line| {
-        let line: Value = serde_json::from_str(line).ok()?;
-        if line["activity"].is_string() {
-            return Some("working");
+    text.lines()
+        .rev()
+        .find_map(|line| state_in(&serde_json::from_str(line).ok()?))
+}
+
+/// The state one line of a work record says its session is in, if it says one ([`state_of`]).
+fn state_in(line: &Value) -> Option<&'static str> {
+    if line["activity"].is_string() {
+        return Some("working");
+    }
+    match (line["state"].as_str(), line["event"].as_str()) {
+        (Some(state), _) if state.starts_with("blocked") => Some("working"),
+        (Some("working"), _) | (None, Some("subagent_start" | "subagent_stop")) => Some("working"),
+        (Some("idle"), _) => Some("idle"),
+        (Some("waiting"), _) => Some("waiting"),
+        (Some("ended"), _) => Some("ended"),
+        _ => None,
+    }
+}
+
+/// How much of the end of a session's work record [`states_since`] reads: weeks of most sessions.
+const SPENT_BYTES: u64 = 8 * 1024 * 1024;
+
+/// G1300: each state `session` was in and since when (Unix seconds), oldest first, from the last
+/// one before `from` on. A prompt that says only that the agent is idle counts as idle, not as a
+/// wait on a person. `None` when the session left no record here.
+#[must_use]
+pub fn states_since(repo: &Repo, session: &str, from: u64) -> Option<Vec<(u64, &'static str)>> {
+    let text = record_end(repo, &SessionId::parse(session)?, SPENT_BYTES)?;
+    let mut states: Vec<(u64, &'static str)> = Vec::new();
+    for line in text.lines() {
+        // The first line may be cut: it is no document, and is left out.
+        let Ok(line) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let (Some(state), Some(at)) = (state_in(&line), crate::live::unix_at(&line)) else {
+            continue;
+        };
+        let state = if line["waiting_for"]["kind"] == "idle_prompt" {
+            "idle"
+        } else {
+            state
+        };
+        if at <= from {
+            states.clear();
         }
-        match (line["state"].as_str(), line["event"].as_str()) {
-            (Some(state), _) if state.starts_with("blocked") => Some("working"),
-            (Some("working"), _) | (None, Some("subagent_start" | "subagent_stop")) => {
-                Some("working")
-            }
-            (Some("idle"), _) => Some("idle"),
-            (Some("waiting"), _) => Some("waiting"),
-            (Some("ended"), _) => Some("ended"),
-            _ => None,
-        }
-    })
+        states.push((at, state));
+    }
+    Some(states)
 }
 
 /// The hook's own state of `session`: `<git-common-dir>/bay/session-state/<session>`.

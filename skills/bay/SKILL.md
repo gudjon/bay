@@ -37,6 +37,7 @@ Docs: https://getbay.io/docs (each page also reads as markdown: add `.md` to its
 | Pick a change up again: bring in newer main and see what moved | `bay start <change>`. When it remade an unfinished view, `detail.unsaved_kept` names where its unsaved files were kept: copy them back, then `bay merge`. A view of a change that ended a retention window ago is freed with its unsaved work kept: `git checkout refs/bay/view-kept/<change> -- <path>` brings a file back, and its loose ignored files such as `.env` are under `.git/bay/view-kept/<change>/` |
 | Fix a change that already merged | `bay start <intent> --fixes <change>` (the merge names it in a `Fixes:` trailer) |
 | Merge a change only after another change merged | `bay start <intent> --paths <paths> --after <change>` (repeatable; submit it now, it merges once each one merged) |
+| Say what holds a change you have not submitted, before you stop on it | `bay pause --for person\|change\|machine\|release\|other --why "<whom or what>"` (over at your next `bay start <change>` or `bay merge`, or with `--over`; say nothing when only your own work is left) |
 | Give the change up, so another agent may adopt it | `bay abandon [<change>] [--why "<reason>"]` (default: the view's change; say why, e.g. where the work merged) |
 | Give up a change another actor left, in one step | `bay abandon <change> --adopt --why "<reason>"` (takes it over as `bay start <change> --adopt` does, makes no view, then gives it up) |
 | Start over after abandoning, with a fresh change | `bay start <intent> --new` |

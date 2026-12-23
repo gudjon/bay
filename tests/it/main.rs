@@ -209,6 +209,7 @@ mod g1288_a_machines_agent_key_signs_for_the_agents_it_runs;
 mod g128_a_held_ref_lock_is_retried_and_never_unlinked;
 mod g1290_a_waits_read_ranks_what_changes_waited_for;
 mod g12_failures_record_themselves;
+mod g1300_a_change_says_what_it_waits_for;
 mod g138_a_box_serves_only_the_environments_it_declares;
 mod g13_a_submission_outlives_its_session;
 mod g140_a_reviewer_key_signs_only_review_records;

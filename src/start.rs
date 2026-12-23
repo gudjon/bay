@@ -2035,7 +2035,7 @@ fn create(
     taken_in: Option<&TakenIn>,
 ) -> Result<Option<BayResult>, String> {
     let id = new_change_id().map_err(|error| error.to_string())?;
-    let intent_ref = claim.intent_ref();
+    let mut intent_ref = claim.intent_ref();
     let declared_inputs = declared_inputs(request);
     let mut record = ChangeRecord {
         schema: RECORD_SCHEMA.to_owned(),
@@ -2071,6 +2071,8 @@ fn create(
         started_at: Some(crate::live::unix_now()),
         viewless: viewless(request),
         bay_version: Some(crate::version::BAY.to_owned()),
+        pauses: Vec::new(),
+        spent: None,
     };
     let draft = taken_in.map_or(base, |taken_in| taken_in.draft.as_str());
     // § 8: the view is of `base`, so what the actor reads there is what it observed.
@@ -2081,7 +2083,6 @@ fn create(
         .create(&record, draft, &format!("start {intent}"))
         .map_err(|error| error.message())?;
     let name = change_ref(&id);
-    let mut intent_ref = intent_ref;
     // BACKLOG 235: a start that ends here leaves a chain whose claim the remote never took.
     if std::env::var("BAY_TEST_KILL_AT").is_ok_and(|at| at == "start-before-claim-push") {
         std::process::exit(137);
@@ -2392,8 +2393,10 @@ fn adopt_or_refuse(
     // view as an ended change's): a start by its own actor reopens an abandoned change, as an
     // adoption does, so it is live again before its view is judged.
     let reopens = previous == *me && record.state == ChangeState::Abandoned;
-    if previous != *me || reopens {
-        if !reopens {
+    // G1300: its actor picks the change up, so what it waited for is over.
+    let resumes = record.end_pause(crate::live::unix_now());
+    if previous != *me || reopens || resumes {
+        if previous != *me {
             record.adopted_from.push(previous.clone());
         }
         record.actor = me.clone();
@@ -2415,7 +2418,7 @@ fn adopt_or_refuse(
                 &head,
                 &record,
                 &draft,
-                &if reopens {
+                &if previous == *me {
                     format!("reopen {change} by {}", me.name)
                 } else {
                     format!("adopt {change} by {}", me.name)
@@ -2882,9 +2885,14 @@ fn resume(
     if reopens {
         record.state = ChangeState::Open;
     }
-    if !paths_added.is_empty() || fix_added.is_some() || reopens {
+    // G1300: its actor picks the change up, so what it waited for is over. The idle wait's own
+    // refresh is nobody picking it up.
+    let resumes = busy.is_none() && record.end_pause(crate::live::unix_now());
+    if !paths_added.is_empty() || fix_added.is_some() || reopens || resumes {
         let message = if reopens {
             "reopen"
+        } else if resumes {
+            "pause over"
         } else if fix_added.is_some() {
             "declare fix"
         } else {
@@ -3255,7 +3263,7 @@ fn dedup(after: &[String]) -> Vec<String> {
 /// The agent's signer when the repository has a key registry (§ 10a): this machine's agent
 /// key under the actor's name. Without a registry, or under `[policy] signing = "approvals"`
 /// (N-21), bay runs unsigned.
-fn agent_signer(repo: &Repo, actor: &str) -> Result<Option<Signer>, String> {
+pub(crate) fn agent_signer(repo: &Repo, actor: &str) -> Result<Option<Signer>, String> {
     repo.fetch_registry();
     if Registry::current(&repo.git)?
         .as_ref()

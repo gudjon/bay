@@ -31,7 +31,9 @@
 //!   and what holds it. The row's `held` names the newest one while no `pass` came after it.
 //!
 //! `before_submit` stands outside the ranking: the time from a change's start to its first land
-//! request holds the work itself, and bay cannot tell work from waiting.
+//! request holds the work itself. G1300 splits it ([`crate::pause`]): `session` is what the
+//! sessions that submitted did in that time, for the changes whose session left a record, and
+//! `paused` what the actors said their changes waited for, by kind, the longest first.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -39,9 +41,10 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::change::HeldChain;
+use crate::change::{ChangeRecord, HeldChain};
 use crate::evidence::{self, EvidenceRecord, Verdict};
 use crate::git::Git;
+use crate::pause::Spent;
 use crate::registry::Registry;
 use crate::repo::Repo;
 use crate::result::BayResult;
@@ -396,7 +399,7 @@ fn around_requests(
     git: &Git,
     chains: &[HeldChain],
     published: &[Value],
-) -> Result<(Vec<u64>, Wait), String> {
+) -> Result<(Vec<Before>, Wait), String> {
     let last: HashMap<&str, u64> = published
         .iter()
         .filter_map(|record| Some((record["change"].as_str()?, record["submitted_at"].as_u64()?)))
@@ -425,7 +428,7 @@ fn around_requests(
             continue;
         };
         if let Some(start) = started.get(&held.id) {
-            before.push(first.saturating_sub(*start));
+            before.push(Before::of(first.saturating_sub(*start), &held.record));
         }
         let until = last[held.id.as_str()];
         refused.done.push(Time {
@@ -437,19 +440,64 @@ fn around_requests(
     Ok((before, refused))
 }
 
+/// One landing's time from its start to its first land request, and what is known of it.
+struct Before {
+    seconds: u64,
+    spent: Option<Spent>,
+    /// Each wait its actor named that is over: what for, and the seconds.
+    paused: Vec<(String, u64)>,
+}
+
+impl Before {
+    fn of(seconds: u64, record: &ChangeRecord) -> Self {
+        Self {
+            seconds,
+            spent: record.spent,
+            paused: record
+                .pauses
+                .iter()
+                .filter_map(|pause| {
+                    let seconds = pause.until?.saturating_sub(pause.since);
+                    Some((pause.waits_for.clone(), seconds))
+                })
+                .collect(),
+        }
+    }
+}
+
 /// `detail.before_submit`: the time from start to first land request, null when none is known.
-fn before_submit(times: &[u64]) -> Value {
-    if times.is_empty() {
+fn before_submit(before: &[Before]) -> Value {
+    if before.is_empty() {
         return Value::Null;
     }
-    let mut times = times.to_vec();
+    let mut times: Vec<u64> = before.iter().map(|one| one.seconds).collect();
     times.sort_unstable();
+    let mut paused: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+    for (kind, seconds) in before.iter().flat_map(|one| &one.paused) {
+        let sum = paused.entry(kind).or_default();
+        *sum = (sum.0 + seconds, sum.1 + 1);
+    }
+    let mut paused: Vec<Value> = paused
+        .into_iter()
+        .map(|(kind, (seconds, times))| json!({"for": kind, "total_s": seconds, "times": times}))
+        .collect();
+    paused.sort_by_key(|row| Reverse(row["total_s"].as_u64()));
+    let spent: Vec<Spent> = before.iter().filter_map(|one| one.spent).collect();
+    let sum = |part: fn(&Spent) -> u64| spent.iter().map(part).sum::<u64>();
     json!({
         "total_s": times.iter().sum::<u64>(),
         "merged": times.len(),
         "p50_s": crate::flow::percentile(&times, 50),
         "p90_s": crate::flow::percentile(&times, 90),
-        "means": "work and waiting together: bay cannot tell them apart",
+        "session": (!spent.is_empty()).then(|| json!({
+            "merged": spent.len(),
+            "working_s": sum(|one| one.working_s),
+            "idle_s": sum(|one| one.idle_s),
+            "person_s": sum(|one| one.person_s),
+            "unseen_s": sum(|one| one.unseen_s),
+        })),
+        "paused": paused,
+        "means": "work and waiting together; session splits it where the agent's session left a record, and may hold work on other changes",
     })
 }
 

@@ -3102,6 +3102,10 @@ fn ok_say(result: &BayResult) -> &'static str {
     // your edits"): a give-up says so, whatever view it names.
     match detail.and_then(|detail| detail["event"].as_str()) {
         Some("abandoned") => return "Given up; nothing more happens to this change.",
+        Some("paused") if detail.is_some_and(|detail| detail["paused"].is_null()) => {
+            return "This change waits for nothing; go on with it.";
+        }
+        Some("paused") => return "Noted; bay status says what this change waits for.",
         Some(crate::start::ALREADY_ENDED) => {
             return "This change had already ended; nothing was written.";
         }

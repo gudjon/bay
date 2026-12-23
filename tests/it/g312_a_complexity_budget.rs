@@ -129,8 +129,11 @@ use support::TestBox;
 ///   not say in main's commit who asked or why; now the undo takes the words, as a merge does.
 /// - 0.7.169, one flag (`status --waits`, G1290): a team that wanted to be faster timed each
 ///   step with scripts of its own; now one read ranks the waits from submit to running.
-const COMMANDS: usize = 39;
-const FLAGS: usize = 118;
+/// - 0.7.171, one command and three flags (`pause --for`, `--why`, `--over`, G1300): an open
+///   change showed only its age, so a team asked each agent what held it; now the agent says it
+///   once, and the time it waited is summed by what it waited for.
+const COMMANDS: usize = 40;
+const FLAGS: usize = 121;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,

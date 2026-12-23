@@ -3430,6 +3430,7 @@ fn live_fields(
     mut row: Value,
 ) -> Value {
     row["started_at"] = json!(record.started_at);
+    row["paused"] = crate::pause::row(record, crate::live::unix_now());
     let lands = landed.is_none() && !ended(record.state) && record.lane.is_none();
     let now = crate::live::unix_now();
     let activity = lands

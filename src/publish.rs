@@ -8475,6 +8475,7 @@ fn submit(ctx: &mut Ctx, revision: &str, expedite: Option<&str>) -> Result<Strin
     }))?;
     let op_id = format!("{}.{}", ctx.id, ctx.record.operations.len() + 1);
     ctx.record.state = ChangeState::Ready;
+    ctx.record.submitted(ctx.repo, crate::live::unix_now());
     // § 10a: a newer revision supersedes every unpublished operation of the change by itself;
     // their executors find it before they publish.
     for earlier in &mut ctx.record.operations {

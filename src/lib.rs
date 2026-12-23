@@ -82,6 +82,7 @@ pub mod otlp;
 pub mod outside;
 pub mod overlap;
 pub mod packs;
+pub mod pause;
 pub mod platform;
 pub mod policy;
 pub mod presence;

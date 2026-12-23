@@ -337,6 +337,13 @@ pub struct ChangeRecord {
     /// when it writes the record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bay_version: Option<String>,
+    /// G1300: what its actor said it waits for, oldest first (`bay pause`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pauses: Vec<crate::pause::Pause>,
+    /// G1300: how the time from its start to its first submit was spent, written at that submit;
+    /// absent when the session that submitted it left no record here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spent: Option<crate::pause::Spent>,
 }
 
 /// The branch made outside bay a change took in (`bay start --from`, G268): the ref as the

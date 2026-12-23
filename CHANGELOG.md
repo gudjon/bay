@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.171
+
+- `bay pause --for person` says what a change waits for before its submit; `bay status` shows it.
+- `bay status --waits` splits the time before a submit into work, idle time and waiting on a person.
+
 ## 0.7.170
 
 - A fetch of one new record no longer downloads that record's whole history again.

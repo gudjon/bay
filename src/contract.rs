@@ -186,6 +186,11 @@ pub const WRITES: &[(&str, &[&str], &[&str])] = &[
         &["your checkout's files"],
     ),
     (
+        "pause",
+        &["what the change waits for, on the change's record"],
+        &["the view's files", "main"],
+    ),
+    (
         "abandon",
         &[
             "an abandon request on the change's record",
