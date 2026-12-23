@@ -44,6 +44,9 @@ fn a_project_without_bay_is_told_where_the_setup_is() {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     test_box.seed_trunk(&repo, &[("src/a.rs", "fn a() {}\n")]);
+    test_box.git_ok(&repo, &["rm", "-r", "-q", ".bay"]);
+    test_box.git_ok(&repo, &["commit", "-q", "-m", "no bay files"]);
+    test_box.git_ok(&repo, &["push", "-q", "origin", "HEAD:main"]);
 
     // WHEN a change is started there
     let (_, refused) = result_json(test_box.bay(&repo).args(["start", "x", "--paths", "src"]));
