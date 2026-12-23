@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.170
+
+- A fetch of one new record no longer downloads that record's whole history again.
+
 ## 0.7.169
 
 - `bay status --waits` ranks what your changes waited for this week, the longest first.

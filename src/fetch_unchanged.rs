@@ -46,6 +46,12 @@ impl Spec {
         &self.source
     }
 
+    /// The destination side: a full ref name, or a pattern of them.
+    #[must_use]
+    pub fn destination(&self) -> &str {
+        &self.destination
+    }
+
     /// Where the remote ref `name` goes under this spec; `None` when the spec does not take it.
     #[must_use]
     pub fn map(&self, name: &str) -> Option<String> {

@@ -1855,6 +1855,7 @@ impl Git {
             }
             None => timeout,
         };
+        let tips = self.fetch_tips(args);
         let run = |routed: Option<&Route>, timeout: std::time::Duration| {
             let mut cmd = self.command();
             // G432: a fetch that brings blobs may fetch the delta bases its pack names, so it
@@ -1862,7 +1863,7 @@ impl Git {
             if fetches_blobs(args) && !self.lazy_fetch {
                 cmd.args(NO_GRAPH_WRITE).env("GIT_NO_LAZY_FETCH", "0");
             }
-            cmd.args(as_formatted(args));
+            cmd.args(as_formatted(args)).args(&tips);
             for (key, value) in envs {
                 cmd.env(key, value);
             }
@@ -1986,6 +1987,36 @@ impl Git {
                 Ok(output)
             }
         }
+    }
+
+    /// G1296: the options that name to Git the commits the fetch `args` tells its remote of
+    /// ([`crate::fetch_tips`]). None for a call that module does not read, and when the store's
+    /// refs cannot be listed: Git then picks them itself.
+    fn fetch_tips(&self, args: &[&str]) -> Vec<String> {
+        let Some(places) = crate::fetch_tips::places(args) else {
+            return Vec::new();
+        };
+        let mut reading = vec!["for-each-ref", "--format=%(refname)"];
+        reading.extend(
+            std::iter::once(&places.0)
+                .chain(&places.1)
+                .map(|place| {
+                    place
+                        .split_once('*')
+                        .map_or(place.as_str(), |(head, _)| head)
+                })
+                .map(|head| head.strip_suffix('/').unwrap_or(head)),
+        );
+        let mut cmd = self.command();
+        cmd.args(&reading);
+        let began = Instant::now();
+        let read = run_bounded_for(cmd, &reading.join(" "), None, GIT_CALL_TIMEOUT);
+        record_time(&reading, began.elapsed());
+        let Some(read) = read.ok().filter(|out| out.status.success()) else {
+            return Vec::new();
+        };
+        let held = String::from_utf8_lossy(&read.stdout);
+        crate::fetch_tips::options(&places, &held.lines().collect::<Vec<_>>())
     }
 
     /// G1097: the answer of the fetch `args` through `route` when it would change no ref, from one

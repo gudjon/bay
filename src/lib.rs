@@ -40,6 +40,7 @@ pub mod executor;
 pub mod expedite;
 pub mod facts;
 pub mod fetch_bound;
+pub mod fetch_tips;
 pub mod fetch_unchanged;
 pub mod fleet;
 pub mod flow;
