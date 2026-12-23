@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.169
+
+- `bay status --waits` ranks what your changes waited for this week, the longest first.
+- A deploy tool can say what a place runs, or what holds it: `bay evidence record --kind running`.
+- Such a record needs no key in a repository without a key registry.
+- Correction to 0.7.168: upgrade every host and runner before you name agents `<agent>@<machine>`.
+- Correction to 0.7.168: the issue forms are ready, but issues are not open on GitHub yet.
+
 ## 0.7.168
 
 - One agent key serves every agent of a machine: name them `<agent>@<machine>`. Upgrade your bay hosts first.
