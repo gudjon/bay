@@ -428,6 +428,16 @@ fn followed_by(routed: bool, output: &Result<Output, GitError>) -> Option<String
     }
 }
 
+/// G1291: whether `git <args>` is a fetch by object id (`--stdin`) that its remote refused, by the
+/// words `said`, for an object it does not hold or does not serve by its id.
+fn unheld_by_id(args: &[&str], said: &str) -> bool {
+    command_of(args) == Some("fetch")
+        && args.contains(&"--stdin")
+        && ["not our ref", "request for unadvertised object"]
+            .iter()
+            .any(|refusal| said.contains(refusal))
+}
+
 /// BACKLOG 290: the words of a call its origin (`routed`) never answered, `None` for any other
 /// answer. G1196: so are the words of a host that answered with no repository at the origin's
 /// path ([`repository_missing`]).
@@ -1878,6 +1888,9 @@ impl Git {
         let mut output = run(routed.as_ref(), timeout);
         let first = began.elapsed();
         record_time(args, first);
+        if let Some(served) = self.by_id_at_origin(args, (&routed, &output), asked, &run) {
+            return Ok(served);
+        }
         // BACKLOG 290: a call its origin never answered goes to the hosted remote while the
         // origin works through it, within what is left of the process's deadline. G1160: so does
         // a read the origin took and then did not finish within its bound.
@@ -1911,6 +1924,43 @@ impl Git {
         }
         self.note_push(args, &output);
         self.with_absent(args, output?, timeout, || run(routed.as_ref(), timeout))
+    }
+
+    /// G1291 (a fleet finding, 2026-12-23: two machines' compaction passes failed 19 times in nine
+    /// hours at "not our ref", each on a talk a few seconds old). A fetch by object id names no
+    /// ref, so it goes to the hosted remote ([`through_origin`]). An origin sends that remote its
+    /// records after it took them, and in `main` mode never, so an object a listing of the origin
+    /// just named may be on the origin alone. The answer of the store's origin, or of the peer
+    /// that holds main, to the fetch `args` that the hosted remote refused for an object it does
+    /// not hold; `None`, and the hosted remote's answer stands, for any other call, in a store
+    /// with no origin, while its calls go past the origin, and when the origin's fetch fails too.
+    fn by_id_at_origin(
+        &self,
+        args: &[&str],
+        (routed, output): (&Option<Route>, &Result<Output, GitError>),
+        asked: std::time::Duration,
+        run: &RunBy<'_>,
+    ) -> Option<Output> {
+        let refused = output.as_ref().ok().filter(|out| !out.status.success())?;
+        if routed.is_some() || !unheld_by_id(args, &String::from_utf8_lossy(&refused.stderr)) {
+            return None;
+        }
+        let common = self.store_dir()?;
+        // The read that finds the route may be this one (a blob-less clone reads its config by
+        // id): then there is no route to ask, and the hosted remote's answer stands.
+        let route = route_of(&common).ok()??;
+        let route = match origin_down(&common, &route.origin) {
+            None => route,
+            Some(Down::Peer) => peer_route(&common, &route)?,
+            Some(_) => return None,
+        };
+        let left = crate::deadline::bounded(asked)?;
+        let began = Instant::now();
+        let served = run(Some(&route), left);
+        record_time(args, began.elapsed());
+        let served = served.ok().filter(|out| out.status.success());
+        record_tier(args, true, served.is_some(), began.elapsed());
+        served
     }
 
     /// BACKLOG 290, G1073, G1166: the call again, past an origin that did not take it, as `down`
@@ -4341,8 +4391,8 @@ fn records_only(words: &[&str]) -> bool {
 /// own to the hosted remote, by compare-and-swap, before it takes the push ([`crate::origin`]). A
 /// fetch or ls-remote does when it names refs and every one is one of bay's or
 /// `refs/heads/<trunk>`. Any other call goes to the hosted remote, which holds every
-/// branch and object: a read that names no ref or another branch, one by object id (`--stdin`),
-/// a clone, a pull. With no `trunk` (one not yet read), any branch may be it.
+/// branch and object: a read that names no ref or another branch, one by object id (`--stdin`; G1291:
+/// the origin answers it when that remote does not hold the object), a clone, a pull. With no `trunk` (one not yet read), any branch may be it.
 fn through_origin(args: &[&str], trunk: Option<&str>) -> bool {
     let Some(at) = command_at(args) else {
         return false;
@@ -6005,6 +6055,101 @@ mod tests {
             .run(&["fetch", "-q", "origin", fetch_a.as_str()])
             .unwrap();
         assert_eq!(git(&client, &["rev-parse", "refs/remotes/origin/bay-a"]), b);
+    }
+
+    /// G1291: a fetch by object id takes from the origin an object the hosted remote does not hold
+    /// yet, and an object neither holds fails with the hosted remote's words. Mutate
+    /// `by_id_at_origin` to answer `None`: the first fetch fails.
+    #[test]
+    fn a_fetch_by_id_takes_from_the_origin_what_the_hosted_remote_lacks() {
+        use super::{Route, set_route};
+        use crate::names::CHANGES;
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        let git = |at: &std::path::Path, args: &[&str]| -> String {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(at)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let (hosted, origin) = (root.join("hosted.git"), root.join("origin.git"));
+        let (writer, reader) = (root.join("writer"), root.join("reader"));
+        for bare in [&hosted, &origin] {
+            git(
+                root,
+                &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()],
+            );
+            git(bare, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        }
+        for clone in [&writer, &reader] {
+            git(root, &["init", "-q", "-b", "main", clone.to_str().unwrap()]);
+        }
+        // GIVEN main on both, and a record the origin took and has not sent on
+        git(&writer, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        for bare in [&hosted, &origin] {
+            git(
+                &writer,
+                &["push", "-q", bare.to_str().unwrap(), "HEAD:refs/heads/main"],
+            );
+        }
+        git(&writer, &["commit", "-q", "--allow-empty", "-m", "b"]);
+        let record = git(&writer, &["rev-parse", "HEAD"]);
+        let to = format!("HEAD:{CHANGES}a");
+        git(&writer, &["push", "-q", origin.to_str().unwrap(), &to]);
+        git(
+            &reader,
+            &["remote", "add", "origin", hosted.to_str().unwrap()],
+        );
+        let store = Git::new(&reader);
+        let fetch = |id: &str| {
+            store.run_with(
+                &["fetch", "-q", "--no-tags", "--stdin", "origin"],
+                &[],
+                Some(format!("{id}\n").as_bytes()),
+            )
+        };
+        set_route(
+            &reader.join(".git"),
+            Some(Route {
+                origin: origin.to_str().unwrap().to_owned(),
+                hosted: vec![hosted.to_str().unwrap().to_owned()],
+                trunk: "main".to_owned(),
+            }),
+        );
+        // WHEN the record is fetched by its id
+        fetch(&record).unwrap();
+        // THEN the store holds it
+        assert_eq!(git(&reader, &["cat-file", "-t", &record]), "commit");
+        // AND an object neither holds is refused, naming it
+        git(&writer, &["commit", "-q", "--allow-empty", "-m", "c"]);
+        let nowhere = git(&writer, &["rev-parse", "HEAD"]);
+        let refused = fetch(&nowhere).unwrap_err().message();
+        assert!(refused.contains(&nowhere), "{refused}");
+        // AND a store with no origin has the hosted remote's answer alone
+        let alone = root.join("alone");
+        git(root, &["init", "-q", "-b", "main", alone.to_str().unwrap()]);
+        git(
+            &alone,
+            &["remote", "add", "origin", hosted.to_str().unwrap()],
+        );
+        set_route(&alone.join(".git"), None);
+        let refused = Git::new(&alone)
+            .run_with(
+                &["fetch", "-q", "--no-tags", "--stdin", "origin"],
+                &[],
+                Some(format!("{record}\n").as_bytes()),
+            )
+            .unwrap_err()
+            .message();
+        assert!(refused.contains(&record), "{refused}");
     }
 
     /// G1097: in a partial clone routed to its origin, a fetch whose refs already hold the
