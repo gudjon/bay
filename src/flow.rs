@@ -699,7 +699,8 @@ fn check_time(published: &[Value]) -> Value {
 /// older bay) is left out rather than read low. A post check runs after its landing, so it is not
 /// counted. Null when no landing qualifies. G1242: a batch's checks served each of its members,
 /// so each member's share is its batch's CPU over its size; a member whose record names no run
-/// (written before 0.7.143) is left out, never read as a landing that used no CPU.
+/// (written before 0.7.143) is left out, never read as a landing that used no CPU. G1294: what
+/// a check says it used on other machines (`remote_cpu_s`) counts with what bay measured here.
 fn cpu_per_landing(published: &[Value]) -> Value {
     let mut landings: Vec<u64> = published
         .iter()
@@ -711,7 +712,9 @@ fn cpu_per_landing(published: &[Value]) -> Value {
             }
             let cpu = runs
                 .iter()
-                .map(|run| run["cpu_s"].as_f64())
+                .map(|run| {
+                    Some(run["cpu_s"].as_f64()? + run["remote_cpu_s"].as_f64().unwrap_or(0.0))
+                })
                 .sum::<Option<f64>>()?;
             let members = u32::try_from(size.unwrap_or(1).max(1)).unwrap_or(u32::MAX);
             Some(cpu / f64::from(members))
@@ -964,12 +967,13 @@ mod tests {
             json!({"batch": {"id": id, "size": size},
                 "checks": [{"seconds": 30, "batch": id, "runs": runs}]})
         };
-        // GIVEN a batch of two whose checks used 10 s of CPU, a landing alone that used 4 s,
+        // GIVEN a batch of two whose checks used 10 s of CPU, a landing alone that used 4 s, 3 of
+        // them on another machine,
         // and a member of an older batch whose record names no run
         let published = [
             member("x", 2, &[6.0, 4.0]),
             member("x", 2, &[6.0, 4.0]),
-            json!({"checks": [{"seconds": 20, "runs": [{"cpu_s": 4.0}]}]}),
+            json!({"checks": [{"seconds": 20, "runs": [{"cpu_s": 1.0, "remote_cpu_s": 3.0}]}]}),
             member("old", 3, &[]),
         ];
         // WHEN the CPU of each landing is read

@@ -326,6 +326,8 @@ fn checks(
                         "seconds": record.seconds,
                         // S5: the CPU its processes used, and whether it was carried, not run.
                         "cpu_s": record.cpu_s,
+                        // G1294: and what the check says it used on other machines.
+                        "remote_cpu_s": record.unknown.get(crate::evidence::REMOTE_CPU),
                         "carried": crate::throughput::carried(&record),
                         // S5: how many units it holds, and how many it reused, not ran.
                         "units": record.unit_count(),

@@ -272,6 +272,9 @@ fn run_span(run: &Value, (trace, id, parent): (&str, &str, &str), times: (u64, u
     if let Some(cpu_s) = run["cpu_s"].as_f64() {
         attributes.push(json!({"key": "bay.cpu_s", "value": {"doubleValue": cpu_s}}));
     }
+    if let Some(cpu_s) = run["remote_cpu_s"].as_f64() {
+        attributes.push(json!({"key": "bay.remote_cpu_s", "value": {"doubleValue": cpu_s}}));
+    }
     let name = run["check"]
         .as_str()
         .map_or_else(|| "check".to_owned(), |check| format!("check {check}"));

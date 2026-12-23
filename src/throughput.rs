@@ -998,6 +998,7 @@ pub fn carry(
     carried.at = crate::clock::now_rfc3339();
     carried.seconds = Some(0.0);
     carried.cpu_s = Some(0.0);
+    carried.unknown.remove(crate::evidence::REMOTE_CPU);
     carried.signature = None;
     let mut held = stamp.clone();
     held["from"] = json!({

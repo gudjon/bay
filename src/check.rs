@@ -1368,6 +1368,9 @@ struct CheckResult {
     /// S5: the offered groups the adapter did not run, because their key is the offered one.
     #[serde(default)]
     reused: Vec<String>,
+    /// G1294: the CPU seconds the check used on other machines ([`crate::evidence::REMOTE_CPU`]).
+    #[serde(default)]
+    remote_cpu_s: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1419,7 +1422,7 @@ struct Judged {
     /// G540: the units of the request's `rerun` the result names in `plan.gone`.
     gone: Vec<String>,
     /// S5: the record's fields of a check with `reuse = "units"`: the result's keys and what it
-    /// reused ([`reuse::judged`]).
+    /// reused ([`reuse::judged`]). G1294: of any check, the CPU it used on other machines.
     reuse: Vec<(String, serde_json::Value)>,
 }
 
@@ -3612,6 +3615,15 @@ fn judge(
         (&required, candidate.retry > 0, candidate.only),
     );
     judged.reuse = reused.fields.into_iter().collect();
+    // G1294: a number for the reader, which decides nothing: one that is no time is left out.
+    judged.reuse.extend(
+        result
+            .remote_cpu_s
+            .as_ref()
+            .and_then(serde_json::Value::as_f64)
+            .filter(|cpu| *cpu >= 0.0)
+            .map(|cpu| (crate::evidence::REMOTE_CPU.to_owned(), json!(cpu))),
+    );
     // G1026: a unit of `may_lack` the result leaves out is gone from this tree as well, so the
     // record answers it for the next candidate that fails it.
     judged.gone = candidate

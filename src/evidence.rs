@@ -161,6 +161,12 @@ pub const UNIT_KEYS: &str = "unit_keys";
 /// the run reused nothing.
 pub const REUSED: &str = "reused";
 
+/// G1294: the record field that holds the CPU seconds a check used on other machines, as its
+/// result said. bay measures `cpu_s` on its own machine only, so a check that sends its work
+/// elsewhere looked nearly free. Kept apart from `cpu_s`, which bay measured, in
+/// [`EvidenceRecord::unknown`]; absent when the result named none.
+pub const REMOTE_CPU: &str = "remote_cpu_s";
+
 /// The longest unit `reason` an adapter may send, in bytes of UTF-8 (G240). A longer one makes
 /// the run `infra_failure`; bay never cuts it.
 pub const REASON_MAX_BYTES: usize = 2048;
@@ -1751,6 +1757,24 @@ mod tests {
     }
 
     /// BACKLOG 340: `record` with `units`, each an id and its verdict.
+    /// G1294: a record carried onto another candidate ran nothing there, so it keeps no CPU of
+    /// another machine either.
+    #[test]
+    fn a_carried_record_names_no_cpu_of_another_machine() {
+        let mut ran = record("one", "local", "c1", Verdict::Pass);
+        ran.unknown
+            .insert(super::REMOTE_CPU.to_owned(), serde_json::json!(9.0));
+        let onto = crate::throughput::Onto {
+            tree: "t2",
+            commit: "c2",
+            base_tree: "b2",
+        };
+        let carried =
+            crate::throughput::carry(&ran, "p", "two".to_owned(), &onto, &serde_json::json!({}));
+        assert_eq!(carried.unknown.get(super::REMOTE_CPU), None);
+        assert_eq!(carried.cpu_s, Some(0.0));
+    }
+
     fn with_units(mut record: EvidenceRecord, units: &[(&str, Verdict)]) -> EvidenceRecord {
         record.units = units
             .iter()
