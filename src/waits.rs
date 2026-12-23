@@ -50,6 +50,8 @@ use crate::result::BayResult;
 pub const DAYS: u64 = 7;
 /// How far back a place's records are read: a place nothing ran at for longer has no row.
 pub const PLACE_DAYS: u64 = 30;
+/// How many changes a row names: a few landings often hold most of a wait.
+const LONGEST: usize = 3;
 /// One day, in seconds.
 const DAY_S: u64 = 86_400;
 
@@ -75,23 +77,30 @@ struct Ran {
 /// One wait: the time of each landing it is over for, and the time so far of each it is not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Wait {
-    done: Vec<u64>,
+    done: Vec<(u64, String)>,
     open: Vec<(u64, String)>,
 }
 
 impl Wait {
     fn total(&self) -> u64 {
-        self.done.iter().sum::<u64>() + self.open.iter().map(|(age, _)| age).sum::<u64>()
+        self.each().map(|(time, _)| time).sum()
+    }
+
+    /// The time of every landing, over or not, with its change.
+    fn each(&self) -> impl Iterator<Item = &(u64, String)> {
+        self.done.iter().chain(&self.open)
     }
 
     /// Its row, with `all` the total of every ranked wait.
     fn row(&self, name: &str, all: u64) -> Value {
-        let mut times: Vec<u64> = self
-            .done
+        let mut each: Vec<&(u64, String)> = self.each().filter(|(time, _)| *time > 0).collect();
+        each.sort_unstable_by(|a, b| b.cmp(a));
+        let longest: Vec<Value> = each
             .iter()
-            .copied()
-            .chain(self.open.iter().map(|(age, _)| *age))
+            .take(LONGEST)
+            .map(|(time, change)| json!({"change": change, "waited_s": time}))
             .collect();
+        let mut times: Vec<u64> = self.each().map(|(time, _)| *time).collect();
         times.sort_unstable();
         let total = self.total();
         let oldest = self.open.iter().max();
@@ -102,6 +111,7 @@ impl Wait {
             "merged": times.len(),
             "p50_s": (!times.is_empty()).then(|| crate::flow::percentile(&times, 50)),
             "p90_s": (!times.is_empty()).then(|| crate::flow::percentile(&times, 90)),
+            "longest": longest,
             "waiting": self.open.len(),
             "oldest": oldest.map(|(age, change)| json!({"change": change, "age_s": age})),
         })
@@ -220,8 +230,10 @@ fn before_main(published: &[Value]) -> Vec<(String, Option<String>, Wait)> {
         Wait::default(),
     );
     for record in published {
-        line.done.extend(record["queue_wait_s"].as_u64());
-        redone.done.extend(record["rework_s"].as_u64());
+        let change = record["change"].as_str().unwrap_or_default();
+        let of = |time: u64| (time, change.to_owned());
+        line.done.extend(record["queue_wait_s"].as_u64().map(of));
+        redone.done.extend(record["rework_s"].as_u64().map(of));
         let Some(last) = record["final_s"].as_u64() else {
             continue;
         };
@@ -230,8 +242,8 @@ fn before_main(published: &[Value]) -> Vec<(String, Option<String>, Wait)> {
             .and_then(|rows| rows.last()?["seconds"].as_u64())
             .unwrap_or(0)
             .min(last);
-        check.done.push(checked);
-        to_main.done.push(last - checked);
+        check.done.push(of(checked));
+        to_main.done.push(of(last - checked));
     }
     vec![
         ("in_line".to_owned(), None, line),
@@ -292,7 +304,9 @@ fn to_running(
                     .rev()
                     .take_while(|(_, covers)| *covers >= spot);
                 match covering.last() {
-                    Some((at, _)) => wait.done.push(at.saturating_sub(landing.at)),
+                    Some((at, _)) => wait
+                        .done
+                        .push((at.saturating_sub(landing.at), landing.change.clone())),
                     None => wait
                         .open
                         .push((now.saturating_sub(landing.at), landing.change.clone())),
@@ -389,9 +403,10 @@ fn around_requests(
         if let Some(start) = started.get(&held.id) {
             before.push(first.saturating_sub(*start));
         }
-        refused
-            .done
-            .push(last[held.id.as_str()].saturating_sub(first));
+        refused.done.push((
+            last[held.id.as_str()].saturating_sub(first),
+            held.id.clone(),
+        ));
     }
     Ok((before, refused))
 }
@@ -463,7 +478,7 @@ mod tests {
         assert_eq!(
             places["east"],
             Wait {
-                done: vec![150, 50],
+                done: vec![(150, "change-b".to_owned()), (50, "change-c".to_owned())],
                 open: vec![(600, "change-d".to_owned())],
             }
         );
@@ -488,7 +503,7 @@ mod tests {
         assert!(!places.contains_key("west"));
         records.push(ran("east", "c", 500));
         let places = to_running(&landings, &records, &order(), 1_000);
-        assert_eq!(places["east"].done, [300]);
+        assert_eq!(places["east"].done, [(300, "change-b".to_owned())]);
         assert_eq!(places["east"].open.len(), 0);
     }
 
@@ -526,7 +541,7 @@ mod tests {
     #[test]
     fn the_longest_wait_is_first_and_no_second_is_counted_twice() {
         let mut rows = before_main(&[json!({
-            "queue_wait_s": 10, "rework_s": 0, "final_s": 50,
+            "change": "y", "queue_wait_s": 10, "rework_s": 0, "final_s": 50,
             "checks": [{"seconds": 9}, {"seconds": 40}],
         })]);
         let place = Wait {
@@ -556,6 +571,7 @@ mod tests {
         assert_eq!(rows[0]["share_pct"], 63);
         assert_eq!(rows[0]["waiting"], 1);
         assert_eq!(rows[0]["oldest"]["change"], "x");
+        assert_eq!(rows[1]["longest"], json!([{"change": "y", "waited_s": 40}]));
         assert_eq!(
             rows[0]["reasons"],
             json!([{"why": "in use", "total_s": 10, "times": 2}])
