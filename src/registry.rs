@@ -516,11 +516,31 @@ impl Registry {
         Ok(path)
     }
 
+    /// The name the agent key of `actor` is enrolled under. An actor `<agent>@<machine>` that no
+    /// class enrols signs with the agent key of `<machine>`, so one key serves every agent of a
+    /// machine; such a signature proves the machine, not which of its agents wrote. An actor with
+    /// a key of its own signs with that key alone, and a name another class enrols never signs
+    /// through a machine: a machine's agent key is no reviewer's, approver's or runner's key.
+    #[must_use]
+    pub fn agent_of<'a>(&self, actor: &'a str) -> &'a str {
+        if KeyClass::ALL.iter().any(|class| self.enrols(*class, actor)) {
+            return actor;
+        }
+        agent_in(&self.files[&KeyClass::Agent], actor)
+    }
+
+    /// Whether an enrolled agent key signs for `actor` ([`Self::agent_of`]).
+    #[must_use]
+    pub fn has_agent(&self, actor: &str) -> bool {
+        self.enrols(KeyClass::Agent, self.agent_of(actor))
+    }
+
     /// The lines of class file `class` whose principal is `principal` itself, written next to
     /// [`Self::class_file`]: what `ssh-keygen -Y verify -I <principal>` checks a signature
     /// against when only a key enrolled under that very name may have made it. A principal is
     /// matched as a pattern by ssh-keygen, so the whole class file would let a line under another
-    /// name whose pattern matches this one verify too.
+    /// name whose pattern matches this one verify too. For an agent that signs with its
+    /// machine's key ([`Self::agent_of`]) they are the machine's lines, under the agent's name.
     ///
     /// # Errors
     ///
@@ -532,17 +552,31 @@ impl Registry {
         principal: &str,
     ) -> Result<PathBuf, String> {
         let class_path = self.class_file(git, class)?;
+        let enrolled = if class == KeyClass::Agent {
+            self.agent_of(principal)
+        } else {
+            principal
+        };
         let mut lines = String::new();
-        for line in self.files[&class]
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.split_whitespace().next() == Some(principal))
-        {
-            lines.push_str(line);
-            lines.push('\n');
+        for line in self.files[&class].lines().map(str::trim) {
+            if let Some((name, key)) = line.split_once(char::is_whitespace)
+                && name == enrolled
+            {
+                lines.push_str(principal);
+                lines.push(' ');
+                lines.push_str(key);
+                lines.push('\n');
+            }
         }
+        // A file by the shorter name may be an earlier bay's, which holds no line for an agent
+        // that signs with its machine's key.
+        let by_machine = if enrolled == principal {
+            ""
+        } else {
+            ".machine"
+        };
         let name = format!(
-            "{}.{}",
+            "{}.{}{by_machine}",
             class.file(),
             crate::agent_settings::hex(principal.as_bytes())
         );
@@ -800,6 +834,37 @@ pub fn landings_signed(git: &Git, commits: &[&str]) -> Vec<bool> {
         .collect()
 }
 
+/// [`Registry::agent_of`] by the lines of an agent class file alone.
+#[must_use]
+pub fn agent_in<'a>(agents: &str, actor: &'a str) -> &'a str {
+    let enrols = |name: &str| {
+        agents
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some(name))
+    };
+    match actor.rsplit_once('@') {
+        Some((agent, machine))
+            if is_agent_word(agent)
+                && !machine.is_empty()
+                && !machine.starts_with('#')
+                && !enrols(actor)
+                && enrols(machine) =>
+        {
+            machine
+        }
+        _ => actor,
+    }
+}
+
+/// Whether `agent` may stand before the `@` of `<agent>@<machine>`: letters, digits, `-`, `_`
+/// and `.` alone, so the name is one word of a class file line and no pattern of ssh-keygen's.
+fn is_agent_word(agent: &str) -> bool {
+    !agent.is_empty()
+        && agent
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
 /// Writes `text` at `path` unless a file is there: a file of a registry version never changes,
 /// so the first writer's is every writer's. Each writer writes its own temporary file and renames
 /// it into place, so two hook processes that judge pushes at once never take each other's
@@ -827,7 +892,49 @@ fn write_once(path: &Path, text: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::write_once;
+    use super::{KeyClass, Registry, agent_in, write_once};
+
+    #[test]
+    fn a_machines_agent_key_serves_its_agents_and_no_one_else() {
+        let agents =
+            "box-a ssh-ed25519 AAAA1\nbox-b ssh-ed25519 AAAA2\nown@box-a ssh-ed25519 AAAA3\n";
+        for (actor, enrolled) in [
+            ("worker@box-a", "box-a"),
+            ("worker@box-b", "box-b"),
+            ("box-a", "box-a"),
+            // A key of its own, a machine with none, and names that are no agent of a machine.
+            ("own@box-a", "own@box-a"),
+            ("worker@box-c", "worker@box-c"),
+            ("sub@worker@box-a", "sub@worker@box-a"),
+            ("@box-a", "@box-a"),
+            ("worker@", "worker@"),
+            ("*@box-a", "*@box-a"),
+            ("a b@box-a", "a b@box-a"),
+            ("a\nb@box-a", "a\nb@box-a"),
+        ] {
+            assert_eq!(agent_in(agents, actor), enrolled, "{actor:?}");
+        }
+        // A name another class enrols is a person's or a reviewer's, never a machine's agent.
+        let registry = Registry {
+            commit: String::new(),
+            files: KeyClass::ALL
+                .into_iter()
+                .map(|class| {
+                    let text = match class {
+                        KeyClass::Agent => agents,
+                        KeyClass::Approver => "owner@box-a ssh-ed25519 AAAA4\n",
+                        _ => "",
+                    };
+                    (class, text.to_owned())
+                })
+                .collect(),
+            removed: Vec::new(),
+            mode: super::Signing::All,
+        };
+        assert_eq!(registry.agent_of("owner@box-a"), "owner@box-a");
+        assert!(!registry.has_agent("owner@box-a"));
+        assert!(registry.has_agent("worker@box-a"));
+    }
 
     /// Many writers of one registry file at once: each succeeds, and the file holds the text.
     /// With one shared temporary name, a writer's rename finds its file taken by another's.

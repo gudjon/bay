@@ -509,7 +509,8 @@ fn write_with(
     }
     let lines = lines.unwrap_or_default();
     let git = &repo.git;
-    let key = if Registry::current(git)?.is_some_and(|registry| registry.signs_all()) {
+    let registry = Registry::current(git)?.filter(Registry::signs_all);
+    let key = if registry.is_some() {
         Some(Keys::load(git).agent.ok_or(
             "the repository has a key registry and this machine has no agent key (git config bay.agentKey)",
         )?)
@@ -525,7 +526,10 @@ fn write_with(
     if let Some(key) = &key {
         // The host checks both against the signature and binds the ref to them (§ 10a).
         summary["key"] = json!(signing::fingerprint(key)?);
-        summary["signer"] = json!(actor);
+        let signer = registry
+            .as_ref()
+            .map_or(actor.as_str(), |registry| registry.agent_of(&actor));
+        summary["signer"] = json!(signer);
     }
     let (now, window) = (unix_now(), repo.config.takeover().as_secs());
     let own = tagged(rows_of(lines, now, window), &store);
@@ -1017,7 +1021,20 @@ pub fn heartbeat_of(
     {
         return Ok(false);
     }
-    Ok(signer_of(git, commit, agents)?.as_deref() == Some(actor))
+    signed_for(git, commit, actor, agents)
+}
+
+/// Whether `actor` signed live commit `commit`, with its own key in `agents` or, as
+/// `<agent>@<machine>`, its machine's ([`crate::registry::agent_in`]).
+fn signed_for(git: &Git, commit: &str, actor: &str, agents: Option<&Path>) -> Result<bool, String> {
+    let Some(signer) = signer_of(git, commit, agents)? else {
+        return Ok(false);
+    };
+    let Some(agents) = agents.filter(|_| signer != actor) else {
+        return Ok(signer == actor);
+    };
+    let lines = std::fs::read_to_string(agents).map_err(|error| error.to_string())?;
+    Ok(crate::registry::agent_in(&lines, actor) == signer)
 }
 
 /// Whether a live tip of `tips` written within `window` seconds is a heartbeat of `change` by
@@ -1123,7 +1140,7 @@ pub fn other_session_of(
     let Some(holder) = holder else {
         return Ok(None);
     };
-    Ok((signer_of(git, commit, agents)?.as_deref() == Some(me.name.as_str())).then_some(holder))
+    Ok(signed_for(git, commit, &me.name, agents)?.then_some(holder))
 }
 
 /// The `live.json` a live commit carries; `None` where its tree holds none or one that is not

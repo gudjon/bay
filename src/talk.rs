@@ -803,9 +803,8 @@ fn check_question(map: &Map<String, Value>) -> Result<(), Refusal> {
 pub fn check_actors(registry: &Registry, body: &Value) -> Result<(), Refusal> {
     for field in ["who", "decides"] {
         if let Some(name) = body[field].as_str()
-            && ![KeyClass::Agent, KeyClass::Approver]
-                .iter()
-                .any(|class| registry.enrols(*class, name))
+            && !registry.has_agent(name)
+            && !registry.enrols(KeyClass::Approver, name)
         {
             return Err(Refusal::invalid(format!(
                 "`{field}` {name:?} is not a registry actor: {REGISTRY_REF} enrols no agent and no approver of that name"
@@ -833,7 +832,7 @@ pub fn check_actors(registry: &Registry, body: &Value) -> Result<(), Refusal> {
 #[must_use]
 pub fn sender_class(registry: &Registry, body: &Value) -> Option<KeyClass> {
     let from = body["from"]["name"].as_str().unwrap_or_default();
-    if registry.enrols(KeyClass::Agent, from) {
+    if registry.has_agent(from) {
         Some(KeyClass::Agent)
     } else if registry.enrols(KeyClass::Reviewer, from)
         && body["kind"] == "delivery"

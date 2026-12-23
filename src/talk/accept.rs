@@ -411,10 +411,15 @@ fn signed_by_sender(
     // record of the change's landing; every other talk by the sender's agent key.
     let class = super::sender_class(registry, &talk.body).unwrap_or(KeyClass::Agent);
     let signers = registry.class_file(git, class)?;
+    let enrolled = if class == KeyClass::Agent {
+        registry.agent_of(from)
+    } else {
+        from
+    };
     if signing::verify_commit(git, root, &signers)
         .map_err(|error| error.message())?
         .as_deref()
-        != Some(from)
+        != Some(enrolled)
     {
         return Err(format!(
             "{root} is not signed by its sender {from}'s {} key",

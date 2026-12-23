@@ -263,6 +263,8 @@ would meet before opening it: `bay start <intent> --paths <paths> --dry-run`.
    `detail.cases` names each failing case and why.
 4. With full signing, each agent's machine sets `bay.agentKey`, and the agent runs with `BAY_ACTOR=<its enrolled
    name>`: the host refuses a change signed by one agent for another actor (the default actor is Git's user name).
+   One key serves every agent of a machine: name them `<agent>@<the key's enrolled name>`. Such a signature
+   proves the machine, not which agent; an agent with its own enrolled key must sign with it.
 5. In one clone: `bay install`, then merge the agent settings file it writes; other clones need no
    step. It puts this skill in every Claude
    config directory it finds on the machine. Name any other one with

@@ -180,7 +180,7 @@ pub(crate) fn agent_key(git: &Git, registry: &Registry, name: &str) -> Result<Pa
         )
     })?;
     let (key_type, blob) = signing::public_key(&key).map_err(not_actor)?;
-    if registry.holds(KeyClass::Agent, name, &key_type, &blob) {
+    if registry.holds(KeyClass::Agent, registry.agent_of(name), &key_type, &blob) {
         Ok(key)
     } else {
         Err(not_actor(format!(

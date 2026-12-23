@@ -597,7 +597,7 @@ fn not_ahead(field: &str, at: u64) -> Result<(), String> {
 /// The sender's key: the agent key of the actor the body names as its sender.
 fn sender_key(push: &Push, new: &str, from: &str) -> Result<(), String> {
     match agent_signer(push, new)? {
-        Some(signer) if signer == from => Ok(()),
+        Some(signer) if signer == push.registry.agent_of(from) => Ok(()),
         Some(signer) => Err(format!(
             "TALK_REFUSED: {new} is signed by agent {signer}'s key and names {from} as its sender"
         )),
@@ -784,7 +784,7 @@ fn backbrief(
     }
     if let Some(owes) = entry.get("owes") {
         let name = owes.as_str().unwrap_or_default();
-        if !push.registry.enrols(KeyClass::Agent, name) {
+        if !push.registry.has_agent(name) {
             return Err(format!(
                 "a backbrief's `owes` {name:?} is not a registry actor"
             ));

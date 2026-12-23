@@ -8307,7 +8307,7 @@ fn verify_request(ctx: &mut Ctx, op_id: &str) -> Result<Option<BayResult>, Strin
     let agents = registry.class_file(&ctx.repo.git, KeyClass::Agent)?;
     let principal = signing::verify_commit(&ctx.repo.git, &request, &agents)
         .map_err(|error| error.message())?;
-    if principal.as_deref() == Some(ctx.record.actor.name.as_str()) {
+    if principal.as_deref() == Some(registry.agent_of(&ctx.record.actor.name)) {
         return Ok(None);
     }
     // The last resort (§ 7): a request signed by a registry key is a policy repair.

@@ -1444,7 +1444,7 @@ impl Judge<'_> {
         if signing::verify_commit(self.git, request_id, &agents)
             .map_err(|error| message(&error))?
             .as_deref()
-            == Some(actor)
+            == Some(registry.agent_of(actor))
         {
             return Ok(Request {
                 revision: request["revision"].as_str().unwrap_or_default().to_owned(),
@@ -1584,7 +1584,9 @@ impl Judge<'_> {
                 &commit,
                 &[KeyClass::Agent, KeyClass::Runner, KeyClass::Registry],
             )? {
-                Some((KeyClass::Agent, principal)) if principal != record.actor.name => {
+                Some((KeyClass::Agent, principal))
+                    if principal != self.registry.agent_of(&record.actor.name) =>
+                {
                     let code = if record.state == crate::change::ChangeState::Abandoned {
                         "ABANDON_REFUSED: "
                     } else {
@@ -1668,7 +1670,7 @@ impl Judge<'_> {
             .filter(|(_, summary)| {
                 summary
                     .as_ref()
-                    .is_some_and(|summary| summary["signer"] == actor)
+                    .is_some_and(|summary| summary["signer"] == self.registry.agent_of(actor))
             })
             .map(|(name, _)| name)
             .collect();
@@ -2075,7 +2077,9 @@ impl Judge<'_> {
         // refused at its push.
         let actor = request["actor"]["name"].as_str().unwrap_or_default();
         match self.signer(&update.new, &[KeyClass::Agent, KeyClass::Registry])? {
-            Some((KeyClass::Agent, principal)) if principal == actor => Ok(()),
+            Some((KeyClass::Agent, principal)) if principal == self.registry.agent_of(actor) => {
+                Ok(())
+            }
             Some((KeyClass::Registry, _)) => Ok(()),
             _ => Err(format!(
                 "{} is not signed by its actor {actor}'s agent key",
