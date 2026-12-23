@@ -758,7 +758,22 @@ pub fn records_for(git: &Git, tree: &str) -> Result<Vec<EvidenceRecord>, String>
 ///
 /// A git fault, or an unreadable note.
 pub fn records_for_many(git: &Git, trees: &[&str]) -> Result<Vec<Vec<EvidenceRecord>>, String> {
-    records_on(git, &listed(git)?, trees)
+    records_on(git, &listed(git)?, trees, None)
+}
+
+/// [`records_for_many`] for a reader that asks only which checks failed: a tree on which no
+/// producer's note names a `product_failure` has no records here, and its notes are not parsed.
+///
+/// G1286 (a measurement, 2026-12-23: a status took 3 s on a store whose checks observe what they
+/// read. The notes of its flake window held 142 MiB, nearly all of it the paths those checks
+/// read, and 4 of the window's 50 landings named a failure).
+///
+/// # Errors
+///
+/// A git fault, or an unreadable note on a tree that names a failure.
+pub fn records_where_failed(git: &Git, trees: &[&str]) -> Result<Vec<Vec<EvidenceRecord>>, String> {
+    // Bay writes a verdict's name as it is, with no escape (`Verdict`).
+    records_on(git, &listed(git)?, trees, Some(b"product_failure"))
 }
 
 /// Every producer ref this store holds: its producer, and its notes tree.
@@ -811,10 +826,13 @@ pub fn records_after(
             refs.push((producer.to_owned(), notes_tree));
         }
     }
-    Ok(records_on(git, &refs, &[tree])?.pop().unwrap_or_default())
+    Ok(records_on(git, &refs, &[tree], None)?
+        .pop()
+        .unwrap_or_default())
 }
 
-/// [`records_for_many`] over `refs`, each producer and its notes tree.
+/// [`records_for_many`] over `refs`, each producer and its notes tree; with `naming`, only of the
+/// trees a note of which holds those bytes ([`records_where_failed`]).
 ///
 /// # Errors
 ///
@@ -823,12 +841,13 @@ fn records_on(
     git: &Git,
     refs: &[(String, String)],
     trees: &[&str],
+    naming: Option<&[u8]>,
 ) -> Result<Vec<Vec<EvidenceRecord>>, String> {
     let (producers, notes_trees): (Vec<&str>, Vec<&str>) = refs
         .iter()
         .map(|(producer, tree)| (producer.as_str(), tree.as_str()))
         .unzip();
-    let notes = notes_on(git, &producers, &notes_trees, trees)?;
+    let notes = notes_on(git, &producers, &notes_trees, trees, naming)?;
     Ok(trees
         .iter()
         .zip(notes)
@@ -860,7 +879,8 @@ fn records_on(
 /// asked at every fanout its notes tree has the directories for ([`fanouts`]) and found at the
 /// one its tree holds. A tree that is not a full object id is read producer by producer as
 /// before, and every tree is when `cat-file` cannot read the store. `notes_trees` holds each
-/// producer's notes tree, in their order, for [`lost_note`].
+/// producer's notes tree, in their order, for [`lost_note`]. With `naming`, a tree whose notes
+/// all lack those bytes answers no records, and its notes are not parsed.
 ///
 /// # Errors
 ///
@@ -870,6 +890,7 @@ fn notes_on(
     producers: &[&str],
     notes_trees: &[&str],
     trees: &[&str],
+    naming: Option<&[u8]>,
 ) -> Result<Vec<Vec<Vec<EvidenceRecord>>>, String> {
     let one_by_one = |tree: &str| -> Result<Vec<Vec<EvidenceRecord>>, String> {
         producers
@@ -953,6 +974,9 @@ fn notes_on(
             let Some(row) = row else {
                 return one_by_one(tree);
             };
+            if naming.is_some_and(|bytes| !row.iter().flatten().any(|blob| holds(blob, bytes))) {
+                return Ok(vec![Vec::new(); producers.len()]);
+            }
             producers
                 .iter()
                 .zip(row)
@@ -969,6 +993,16 @@ fn notes_on(
                 .collect()
         })
         .collect()
+}
+
+/// Whether `text` holds `bytes`.
+fn holds(text: &[u8], bytes: &[u8]) -> bool {
+    // A string search is many times as fast as comparing at each place, on notes of megabytes.
+    match (std::str::from_utf8(text), std::str::from_utf8(bytes)) {
+        (Ok(text), Ok(bytes)) => text.contains(bytes),
+        // Its reader then says the note is not UTF-8.
+        _ => true,
+    }
 }
 
 /// G623 (BACKLOG 174): `cat-file --batch` answers `missing` both where a notes tree holds no
@@ -2130,6 +2164,56 @@ mod tests {
         assert_eq!(super::producer_records(&git, "ci", two).unwrap().len(), 1);
         assert_eq!(super::records_for(&git, one).unwrap(), vec![passed]);
         assert_eq!(super::records_for(&git, two).unwrap(), Vec::new());
+    }
+
+    /// G1286: a reader that asks which checks failed parses the notes of a tree only when one of
+    /// them names a failure, and then reads every record on it.
+    ///
+    /// Mutants: `notes_on` ignores `naming` (the damaged note is parsed); it asks whether the
+    /// first producer's note alone names it (the failure is lost).
+    #[test]
+    fn a_read_of_failures_parses_no_note_of_a_tree_where_all_passed() {
+        use crate::change::RECORD_IDENTITY;
+        let dir = tempfile::TempDir::new().unwrap();
+        let git = crate::git::Git::new(dir.path());
+        git.run(&["init", "-q"]).unwrap();
+        let blob = git
+            .run_with(&["hash-object", "-w", "--stdin"], &[], Some(b"x\n"))
+            .unwrap();
+        let entry = format!("100644 blob {}\tx\n", blob.trim());
+        let one = git.run_with(&["mktree"], &[], Some(b"")).unwrap();
+        let two = git
+            .run_with(&["mktree"], &[], Some(entry.as_bytes()))
+            .unwrap();
+        let (one, two) = (one.trim(), two.trim());
+        let on = |id: &str, tree: &str, verdict: Verdict| {
+            let mut made = record(id, "x", "c", verdict);
+            made.subject.tree = tree.to_owned();
+            made.producer.name = id.split('/').next().unwrap().to_owned();
+            made
+        };
+        let passed = on("a/1", two, Verdict::Pass);
+        let failed = on("b/1", two, Verdict::ProductFailure);
+        super::append(&git, "a", &passed).unwrap();
+        super::append(&git, "b", &failed).unwrap();
+        git.run_with(
+            &[
+                "notes",
+                "--ref=refs/notes/bay/evidence/a",
+                "add",
+                "-m",
+                "damaged",
+                one,
+            ],
+            RECORD_IDENTITY,
+            None,
+        )
+        .unwrap();
+        super::records_for(&git, one).expect_err("the damaged note is no list of records");
+
+        let read = super::records_where_failed(&git, &[one, two]).unwrap();
+
+        assert_eq!(read, [Vec::new(), vec![passed, failed]]);
     }
 
     /// BACKLOG 409: a note is one line of compact JSON, and a note an older bay wrote pretty

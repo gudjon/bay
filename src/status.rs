@@ -1947,7 +1947,9 @@ fn flakes(
     // G608: one read of the window's records, never one a landing (a fleet finding, 2026-10-31:
     // the window of 60 landings cost a status about 60 reads of the evidence refs).
     let trees: Vec<&str> = landings.iter().map(|&(_, tree, _)| tree).collect();
-    let records_of = evidence::records_for_many(git, &trees)?;
+    // G1286: only a check that failed there is flaky, so a landing no note of which names a
+    // failure is counted without parsing its notes.
+    let records_of = evidence::records_where_failed(git, &trees)?;
     let mut counts = vec![0_u64; required.len()];
     let mut read = 0_u64;
     for ((&(commit, _, _), base_tree), records) in landings.iter().zip(&base_trees).zip(records_of)

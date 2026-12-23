@@ -969,49 +969,81 @@ fn one_per_id(events: impl Iterator<Item = Value>) -> Vec<Value> {
 }
 
 /// G786: the published terminal records of every change, from every executor log this
-/// repository holds, published at or after `since` (Unix seconds). It reads the logs as
-/// [`records_for`] does, once per state of the logs, so a status that described a change has
-/// already paid for it.
+/// repository holds, published at or after `since` (Unix seconds).
+///
+/// G1286 (a measurement, 2026-12-23: a store of 9,018 log entries, where a status read all of
+/// them for the landings of its last 16 hours): only the records whose log commit is no older
+/// than `since`, less [`CLOCK_SLACK_S`], are read. A record's commit is made once its landing's
+/// time is known, so an older commit holds no later landing.
 ///
 /// # Errors
 ///
 /// A git fault.
 pub fn published_since(git: &Git, since: u64) -> Result<Vec<Value>, String> {
-    every_record(git, &|record| {
-        record["schema"] != EVENT_SCHEMA
-            && record["outcome"] == "published"
-            && record["published_at"]
-                .as_u64()
-                .is_some_and(|at| at >= since)
-    })
+    let from = since.saturating_sub(CLOCK_SLACK_S);
+    let read = terminals(git, &|filed| filed.at >= from)?;
+    Ok(read
+        .into_iter()
+        .filter(|record| {
+            record["outcome"] == "published"
+                && record["published_at"]
+                    .as_u64()
+                    .is_some_and(|at| at >= since)
+        })
+        .collect())
 }
 
-/// Every terminal record for change `id`, from every executor log this repository holds.
+/// How far a log commit's time may be behind the landing time its record holds: the clock of a
+/// machine may be set back between the two.
+const CLOCK_SLACK_S: u64 = 3600;
+
+/// Every terminal record for change `id`, from every executor log this repository holds: only
+/// the records whose subject names an operation of `id` are read (G1286).
 ///
 /// # Errors
 ///
 /// A git fault.
 pub fn records_for(git: &Git, id: &str) -> Result<Vec<Value>, String> {
-    every_record(git, &|record| {
-        record["change"] == id && record["schema"] != EVENT_SCHEMA
-    })
-}
-
-fn every_record(git: &Git, keep: &dyn Fn(&Value) -> bool) -> Result<Vec<Value>, String> {
-    Ok(all_records(git)?
-        .iter()
-        .filter(|record| keep(record))
-        .cloned()
+    let read = terminals(git, &|filed| filed.change == id)?;
+    Ok(read
+        .into_iter()
+        .filter(|record| record["change"] == id)
         .collect())
 }
 
-/// Every record of every executor log, read once per state of the logs: one `cat-file --batch`
-/// over all their commits, kept while the logs' tips stay where they were. `bay status` asks
+/// One terminal record of a log, as its commit names it: nothing of the record is read.
+struct Filed {
+    commit: String,
+    /// The commit's time, in Unix seconds.
+    at: u64,
+    /// The change its subject names.
+    change: String,
+}
+
+/// The terminal records whose log commit `keep` takes, log by log, the newest of each first.
+fn terminals(git: &Git, keep: &dyn Fn(&Filed) -> bool) -> Result<Vec<Value>, String> {
+    let filed = filed(git)?;
+    let commits: Vec<&str> = filed
+        .iter()
+        .filter(|filed| keep(filed))
+        .map(|filed| filed.commit.as_str())
+        .collect();
+    // G104b: a record the commit holds and bay cannot read is an error, never skipped.
+    Ok(records(git, &commits)?
+        .into_iter()
+        .flatten()
+        .filter_map(|text| serde_json::from_str::<Value>(&text).ok())
+        .filter(|record| record["schema"] != EVENT_SCHEMA)
+        .collect())
+}
+
+/// What every executor log's commits say of their terminal records, listed once per state of the
+/// logs: one `git log` a log, kept while the logs' tips stay where they were. `bay status` asks
 /// for each change's records in turn, and before it read every log once per change, one
 /// process per commit (W5: 22,533 reads on a queue of 87 changes).
-fn all_records(git: &Git) -> Result<std::sync::Arc<Vec<Value>>, String> {
+fn filed(git: &Git) -> Result<std::sync::Arc<Vec<Filed>>, String> {
     use std::sync::{Arc, Mutex};
-    static READ: Mutex<Option<(String, Arc<Vec<Value>>)>> = Mutex::new(None);
+    static READ: Mutex<Option<(String, Arc<Vec<Filed>>)>> = Mutex::new(None);
     // G773 (a measurement, 2026-11-17: a listing's threads each listed the logs' tips before the
     // first read was kept, 20 listings in one read): one thread reads, the others wait for it.
     static ONE: Mutex<()> = Mutex::new(());
@@ -1026,32 +1058,35 @@ fn all_records(git: &Git) -> Result<std::sync::Arc<Vec<Value>>, String> {
         ])
         .map_err(|error| error.message())?;
     let key = format!("{}\n{tips}", git.dir().display());
-    if let Some((read, records)) = READ.lock().ok().as_deref().and_then(Option::as_ref)
+    if let Some((read, filed)) = READ.lock().ok().as_deref().and_then(Option::as_ref)
         && *read == key
     {
-        return Ok(Arc::clone(records));
+        return Ok(Arc::clone(filed));
     }
     let mut out = Vec::new();
     for name in tips
         .lines()
         .filter_map(|line| line.split_once(' ').map(|(_, name)| name))
     {
-        let commits = git
-            .run(&["rev-list", name])
+        let listed = git
+            .run(&["log", "--format=%H %ct %s", name])
             .map_err(|error| error.message())?;
-        let commits: Vec<&str> = commits.lines().collect();
-        // G104b: a record the commit holds and bay cannot read is an error, never skipped.
-        for text in records(git, &commits)?.into_iter().flatten() {
-            if let Ok(record) = serde_json::from_str::<Value>(&text) {
-                out.push(record);
-            }
-        }
+        out.extend(listed.lines().filter_map(|line| {
+            let mut fields = line.splitn(3, ' ');
+            let (commit, at, subject) = (fields.next()?, fields.next()?, fields.next()?);
+            let (change, _) = subject.strip_prefix("terminal record ")?.rsplit_once('.')?;
+            Some(Filed {
+                commit: commit.to_owned(),
+                at: at.parse().ok()?,
+                change: change.to_owned(),
+            })
+        }));
     }
-    let records = Arc::new(out);
+    let filed = Arc::new(out);
     if let Ok(mut read) = READ.lock() {
-        *read = Some((key, Arc::clone(&records)));
+        *read = Some((key, Arc::clone(&filed)));
     }
-    Ok(records)
+    Ok(filed)
 }
 
 #[cfg(test)]
@@ -1124,6 +1159,82 @@ mod tests {
         let held: Vec<String> = held_events(&git).unwrap().into_iter().collect();
         assert_eq!(held, ["evt_1", "evt_2", "evt_3"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// G1286. The blob of a record that a read has no need of is lost: a read that asked for it
+    /// would say so (G104b).
+    ///
+    /// Mutants: `published_since` keeps every record, or `records_for` does (each read fails);
+    /// `filed` lists the subjects of one log only.
+    #[test]
+    fn a_read_of_the_logs_reads_only_the_records_it_asks_for() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let git = Git::new(dir.path());
+        git.run(&["init", "-q"]).unwrap();
+        let terminal = |op: &str, at: u64| {
+            json!({"schema": "bay.terminal/1", "op_id": op, "change": op.split('.').next(),
+                   "outcome": "published", "published_at": at})
+        };
+        let at = |time: u64, record: &serde_json::Value, subject: &str| {
+            let commit = add(&git, record, subject);
+            // The same record on the same parent, made at `time`.
+            let tree = git
+                .run(&["rev-parse", &format!("{commit}^{{tree}}")])
+                .unwrap();
+            let parent = git.run(&["rev-parse", "-q", "--verify", &format!("{commit}^")]);
+            let mut args = vec!["commit-tree", tree.trim(), "--no-gpg-sign", "-m", subject];
+            if let Ok(parent) = &parent {
+                args.extend(["-p", parent.trim()]);
+            }
+            let date = format!("{time} +0000");
+            let mut envs = RECORD_IDENTITY.to_vec();
+            envs.push(("GIT_COMMITTER_DATE", &date));
+            let made = git.run_with(&args, &envs, None).unwrap();
+            git.run(&["update-ref", &format!("{LOG_PREFIX}a"), &made])
+                .unwrap();
+            made
+        };
+        let old = at(
+            1_000_000,
+            &terminal("old.1", 999_990),
+            "terminal record old.1",
+        );
+        at(
+            2_000_000,
+            &terminal("new.1", 1_999_990),
+            "terminal record new.1",
+        );
+        // A clock set back between a landing and its record hides no landing.
+        at(
+            1_998_000,
+            &terminal("back.1", 1_999_995),
+            "terminal record back.1",
+        );
+        at(
+            2_000_010,
+            &json!({"schema": "bay.event/1", "id": "evt_1", "change": "new"}),
+            "event refused evt_1",
+        );
+        git.run(&["update-ref", &format!("{LOG_PREFIX}b"), &old])
+            .unwrap();
+        let blob = git
+            .run(&["rev-parse", &format!("{old}:record.json")])
+            .unwrap();
+        let (fan, rest) = blob.trim().split_at(2);
+        std::fs::remove_file(dir.path().join(".git/objects").join(fan).join(rest)).unwrap();
+
+        let ops = |read: Vec<serde_json::Value>| -> Vec<String> {
+            read.iter()
+                .map(|record| record["op_id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(
+            ops(super::published_since(&git, 1_999_990).unwrap()),
+            ["back.1", "new.1"]
+        );
+        assert_eq!(ops(super::records_for(&git, "new").unwrap()), ["new.1"]);
+        assert!(super::records_for(&git, "none").unwrap().is_empty());
+        super::records_for(&git, "old").expect_err("the record asked for is lost");
     }
 
     #[test]
