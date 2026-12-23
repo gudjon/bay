@@ -2,6 +2,7 @@
 
 ## 0.7.171
 
+- A change passes a slow head whose checks all have `footprint = true` and read none of its files.
 - `bay pause --for person` says what a change waits for before its submit; `bay status` shows it.
 - `bay status --waits` splits the time before a submit into work, idle time and waiting on a person.
 

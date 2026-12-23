@@ -35,18 +35,19 @@ use support::queued::{Check, Held, OTHER_PRODUCER, Trust, finished, host_under, 
 
 const CONFIG: &str = "[runner]\nlease_s = 30\nheartbeat_s = 1\nfootprint_lanes = true\n";
 
-/// The policy: check `ui` on `ui/`, and check `api` on `api/`, both `footprint = true`, with
-/// `table` as its `[policy]` table.
+/// The policy: check `ui` on `ui/`, and check `api` on `api/` with `footprint = true`, with
+/// `table` as its `[policy]` table. `ui` may read anything, so no change passes a head it checks
+/// (G1292), and the one behind is checked ahead.
 fn policy(table: &str) -> String {
-    let check = |id: &str| {
+    let check = |id: &str, more: &str| {
         format!(
-            "\n[[check]]\nid = \"{id}\"\nenvironment = \"local\"\ncommand = \"scripts/bay-check\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\ntimeout_s = 120\nwhen_paths = [\"{id}/\"]\nfootprint = true\n"
+            "\n[[check]]\nid = \"{id}\"\nenvironment = \"local\"\ncommand = \"scripts/bay-check\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\ntimeout_s = 120\nwhen_paths = [\"{id}/\"]\n{more}"
         )
     };
     format!(
         "revision = 1\n{}{}\n[policy]\n{table}",
-        check("ui"),
-        check("api")
+        check("ui", ""),
+        check("api", "footprint = true\n")
     )
 }
 

@@ -14,7 +14,7 @@ use crate::support;
 
 use std::path::{Path, PathBuf};
 
-use support::queued::{Check, Held, OTHER_PRODUCER, finished, host, ran_for};
+use support::queued::{Check, Held, OTHER_PRODUCER, Trust, finished, host_under, ran_for};
 use support::{PRODUCER, wait_lease_names};
 
 /// Evidence reuse on, so a runner may pass a head (as `batch` turns it on in G846).
@@ -43,13 +43,15 @@ fn policy() -> String {
 fn red_main() -> (Held, PathBuf, PathBuf, String) {
     let policy = policy();
     let seed = [("src/a.rs", "fn a() {}\n"), ("notes/a.rs", "fn a() {}\n")];
-    let held = host(&Check {
+    let check = Check {
         config: CONFIG,
         policy: Some(&policy),
         seed: &seed,
         hold_first: false,
         fails: FAILS,
-    });
+    };
+    // A host that signs everything lets no checked change pass the head (`crate::hook`).
+    let held = host_under(&check, Trust::Unsigned);
     let a = held.executor("exec-a", PRODUCER);
     let b = held.executor("exec-b", OTHER_PRODUCER);
     let bad = held.queue("bad", "src");
@@ -130,9 +132,8 @@ fn a_red_check_on_other_paths_stops_no_pass() {
     let during = held.pass(&b);
 
     // THEN the code change runs from its own place past the head: no check of the head's paths
-    // reads it, and `suite`, red on its own paths, adds no failure there. G1008: a bay host's
-    // § 6 hook refuses its publishing push while the head holds the line, so the runner's
-    // choice is asserted here, not the landing.
+    // reads it, and `suite`, red on its own paths, adds no failure there. The runner's choice is
+    // asserted here, not the landing: its own paths run the red `suite` first.
     assert_ne!(ran_for(&during, &passer)["decision"], "queued", "{during}");
     held.go_run(run);
     let _ = finished(runner_a);

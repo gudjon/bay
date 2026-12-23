@@ -3963,6 +3963,7 @@ fn batch_plan(
     };
     let main = Main {
         policy: &policy,
+        carries: ctx.reuse_trusted(trunk),
         reds: &reds,
     };
     let elsewhere = pass_over_held(ctx, main, trunk, &head, &mut behind)?;
@@ -5877,6 +5878,8 @@ fn queue_gate(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Gate, String> {
     // BACKLOG 139: neither it nor a change past the red's places runs from its own place while
     // main moved under a running repair: it keeps its place until that repair leaves the line.
     // A repair with no place yet takes one and runs from it in this visit, never a pass later.
+    // G1292: past a head under a long check, or one main moved under, only a change whose merge
+    // costs that head no check runs from its own place.
     let repairs = repairs_red(ctx, trunk)?;
     ctx.batch_unnamed.set(false);
     if repairs && queue.of(op_id).is_none() {
@@ -5887,12 +5890,13 @@ fn queue_gate(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Gate, String> {
         && (repairs
             || (needs_no_check(&ctx.repo.git, trunk, &ctx.op(op_id).revision)?
                 && !queue.expedite_ahead(entry.seq)
-                && !main_moved_under(ctx.repo, &head)
-                && !head_check_long(ctx.repo, &head)
+                && ((!main_moved_under(ctx.repo, &head) && !head_check_long(ctx.repo, &head))
+                    || costs_nothing(ctx, &queue, &head, (trunk, &ctx.op(op_id).revision))?)
                 && !repair_moved_under(ctx, &queue, trunk, op_id)?)
             || (!queue.expedite_ahead(entry.seq)
                 && passes_fresh(ctx, &queue, entry.seq, trunk, &ctx.op(op_id).revision)?
-                && !head_check_long(ctx.repo, &head)
+                && (!head_check_long(ctx.repo, &head)
+                    || costs_nothing(ctx, &queue, &head, (trunk, &ctx.op(op_id).revision))?)
                 && !repair_moved_under(ctx, &queue, trunk, op_id)?))
     {
         return unless_red(ctx, op_id, trunk, Gate::Head(entry.seq));
@@ -6059,7 +6063,71 @@ fn passes_fresh(
     passes_unread(ctx, queue, (place, trunk, revision), &AheadReads::default())
 }
 
-/// How often main may move under one queue entry before no change passes it any more (G703):
+/// G1292 (owner ruling 2026-12-23, "a ready change passes a slow head"; a fleet measurement the
+/// same week: on days a half-hour check headed the line, changes of other files waited behind it
+/// for its whole length): whether the change at `revision` can land past queue place `entry` at
+/// the cost of no check. It can when each check `entry` and its batch run before their merge
+/// declares what it reads (`footprint = true`), so that it goes on while main moves by this
+/// change, and its record carries onto the new main ([`carried_across`], G1224); no red of main runs before that merge; and main refused
+/// `entry`'s own push fewer than [`PASSES_PER_ENTRY`] times. That last count bounds the wait of
+/// `entry`: past it, no change passes. How many changes landed past it, and how long its check
+/// has run (G753, G791), then cost it one rebuild of its candidate at the end, whatever their
+/// number.
+fn costs_nothing(
+    ctx: &Ctx,
+    queue: &crate::queue::Queue,
+    entry: &crate::queue::Entry,
+    (trunk, revision): (&str, &str),
+) -> Result<bool, String> {
+    let git = &ctx.repo.git;
+    if !ctx.repo.config.evidence_reuse() || !ctx.reuse_trusted(trunk) {
+        return Ok(false);
+    }
+    let Ok(Some(policy)) = policy::load_at(git, trunk) else {
+        return Ok(false);
+    };
+    let (Some(ours), Some(queued)) = (
+        own_paths(git, trunk, revision)?,
+        throughput::Queued::read(git, entry),
+    ) else {
+        return Ok(false);
+    };
+    let me = ctx.executor_name();
+    let Some(batch) = batch_behind(ctx.repo, queue, entry, (queued.holder.as_deref(), &me)) else {
+        return Ok(false);
+    };
+    // A member of the entry's own batch lands with it; alone, it would cut that batch.
+    if batch.iter().any(|member| member.revision == revision)
+        || refused_pushes(ctx.repo, entry) >= PASSES_PER_ENTRY
+    {
+        return Ok(false);
+    }
+    let mut theirs = Vec::new();
+    for member in std::iter::once(&queued).chain(&batch) {
+        let Some(paths) = own_paths(git, trunk, &member.revision)? else {
+            return Ok(false);
+        };
+        theirs.extend(paths);
+    }
+    let Ok(reds) = crate::red::holding(git, trunk, ctx.registry.as_ref()) else {
+        return Ok(false);
+    };
+    if !crate::red::blocking(&reds, &theirs, &crate::red::RepairNames::default()).is_empty() {
+        return Ok(false);
+    }
+    let carried = carried_across(&policy, &ours);
+    Ok(policy.required(&theirs).0.iter().all(|required| {
+        let id = crate::evidence::CheckId::new(&required.id, &required.environment);
+        policy.check(&id).is_some_and(|check| {
+            // What an observed check reads is known only once it ended: a pass may cost it.
+            check.stage == policy::Stage::Post
+                || (check.read_set().is_some() && !check.reads_history() && carried.contains(&id))
+        })
+    }))
+}
+
+/// How often main may move under one queue entry before no change passes it any more (G703),
+/// unless the pass costs that entry nothing ([`costs_nothing`]):
 /// each move costs that entry a rebuild of its candidate, and a check only where its record is
 /// not carried.
 const PASSES_PER_ENTRY: u32 = 3;
@@ -6074,8 +6142,8 @@ const PASSES_PER_ENTRY: u32 = 3;
 /// A check's reads are its changed files and `paths` for `materialize = "changed"`, else for
 /// `footprint = "observed"`, whose record is carried across an unrelated merge byte for byte,
 /// what its records on main near `trunk` read and listed (G907), or with none its `paths` (or
-/// `when_paths`). Any other check, or one that reads history, is read as reading everything:
-/// footprint lanes (`footprint = true`) keep their own order, a pre-check and queue order (G257).
+/// `when_paths`); G1292: for `footprint = true`, its read set. Any other check, or one that reads
+/// history, is read as reading everything.
 ///
 /// It is a prediction of cost, never of correctness: the entry passed rebuilds its candidate
 /// on the new main and lands only on records of that candidate, carried byte for byte or run
@@ -6087,7 +6155,11 @@ fn passes_unread(
     kept: &AheadReads,
 ) -> Result<bool, String> {
     let git = &ctx.repo.git;
-    if !ctx.repo.config.evidence_reuse() {
+    // A host that signs everything publishes only the head, a repair and a change that needs no
+    // check (`crate::hook`): it refuses the push of any other pass, which would fail the change.
+    if !ctx.repo.config.evidence_reuse()
+        || crate::registry::Registry::signing(ctx.registry.as_ref()).is_some()
+    {
         return Ok(false);
     }
     let Ok(Some(policy)) = policy::load_at(git, trunk) else {
@@ -6113,6 +6185,7 @@ fn passes_unread(
         if !known {
             let main = Main {
                 policy: &policy,
+                carries: ctx.reuse_trusted(trunk),
                 reds: &holding,
             };
             let read = read_entry_ahead(ctx, queue, entry, (main, trunk), &me)?;
@@ -6126,8 +6199,10 @@ fn passes_unread(
                 }
                 return Ok(false);
             }
-            AheadRead::Reads(reads) => {
-                if reads.meets(&ours) {
+            AheadRead::Reads { reads, often } => {
+                if reads.meets(&ours)
+                    || (*often && !costs_nothing(ctx, queue, entry, (trunk, revision))?)
+                {
                     return Ok(false);
                 }
             }
@@ -6151,8 +6226,12 @@ enum AheadRead {
     /// No change passes it. `unnamed`: its holder's lease named no batch yet, as
     /// `batch_unnamed` says.
     Stops { unnamed: Option<bool> },
-    /// A change passes it when it changes none of what these read.
-    Reads(throughput::Reads),
+    /// A change passes it when it changes none of what these read, and, once main moved `often`
+    /// under it ([`PASSES_PER_ENTRY`]), only when that costs it nothing ([`costs_nothing`]).
+    Reads {
+        reads: throughput::Reads,
+        often: bool,
+    },
 }
 
 /// [`AheadRead`] of queue place `entry`, read from its chain, its lease and its batch.
@@ -6170,9 +6249,6 @@ fn read_entry_ahead(
     if !queued.live {
         return Ok(AheadRead::Gone);
     }
-    if moves_under(ctx.repo, queue, entry) >= PASSES_PER_ENTRY {
-        return Ok(AheadRead::Stops { unnamed: None });
-    }
     // G846: an entry its holder checks in a batch reads what the whole batch changes.
     let holder = (queued.holder.as_deref(), me);
     let Some(batch) = batch_behind(ctx.repo, queue, entry, holder) else {
@@ -6183,8 +6259,15 @@ fn read_entry_ahead(
     };
     let revisions = std::iter::once(queued.revision.as_str())
         .chain(batch.iter().map(|member| member.revision.as_str()));
-    Ok(reads_of(git, main, trunk, revisions)?
-        .map_or(AheadRead::Stops { unnamed: None }, AheadRead::Reads))
+    Ok(
+        reads_of(git, main, trunk, revisions)?.map_or(
+            AheadRead::Stops { unnamed: None },
+            |reads| AheadRead::Reads {
+                reads,
+                often: moves_under(ctx.repo, queue, entry) >= PASSES_PER_ENTRY,
+            },
+        ),
+    )
 }
 
 /// Whether the pre-merge checks of the changes at `revisions` on `trunk` read none of what
@@ -6251,6 +6334,8 @@ fn own_change(git: &Git, trunk: &str, revision: &str) -> Result<Option<throughpu
 #[derive(Clone, Copy)]
 struct Main<'p> {
     policy: &'p policy::Policy,
+    /// Whether a record made on another main may stand on this one ([`Ctx::reuse_trusted`]).
+    carries: bool,
     reds: &'p [crate::red::Red],
 }
 
@@ -6293,6 +6378,12 @@ fn predicted_reads(
             reads.lists.extend(check.paths.iter().cloned());
             continue;
         }
+        // G1292: a declared read set is all its verdict depends on, so its record carries across
+        // every other move of main (G1224), where a record may stand for a run at all.
+        if let Some(read_set) = check.read_set().filter(|_| main.carries) {
+            reads.lists.push(read_set.to_vec());
+            continue;
+        }
         if check.footprint != policy::FootprintMode::Observed {
             return None;
         }
@@ -6311,7 +6402,13 @@ fn predicted_reads(
 /// How often a publishing push of queue place `entry`'s operation was refused because main
 /// moved, as this box last fetched its chain.
 fn moves_under(repo: &Repo, queue: &crate::queue::Queue, entry: &crate::queue::Entry) -> u32 {
-    let yielded = Chain::new(&repo.git)
+    refused_pushes(repo, entry).max(passed(queue, entry))
+}
+
+/// How often main's move refused the merge of queue place `entry`'s operation, as this box last
+/// fetched its chain.
+fn refused_pushes(repo: &Repo, entry: &crate::queue::Entry) -> u32 {
+    Chain::new(&repo.git)
         .read(&entry.change)
         .ok()
         .and_then(|(_, record)| {
@@ -6321,8 +6418,7 @@ fn moves_under(repo: &Repo, queue: &crate::queue::Queue, entry: &crate::queue::E
                 .find(|op| op.op_id == entry.op_id)
                 .map(|op| op.trunk_moved)
         })
-        .unwrap_or(0);
-    yielded.max(passed(queue, entry))
+        .unwrap_or(0)
 }
 
 /// G753 (a fleet finding, 2026-11-16: four changes merged past one head in 23 minutes while it
@@ -6361,7 +6457,8 @@ pub const PASSER_HOLD_S: u64 = 120;
 /// and has run for [`PASSER_HOLD_S`] or longer since its claim (the chain's newest commit:
 /// beats keep their own ref, G787), or main already moved under it once. A change that could
 /// pass the head (G552, G703) then waits its turn and lands right after it, so the head's
-/// checked result stays the one it merges. A repair of a red main still runs from its place.
+/// checked result stays the one it merges, unless its merge costs the head no check
+/// ([`costs_nothing`]). A repair of a red main still runs from its place.
 fn head_check_long(repo: &Repo, head: &crate::queue::Entry) -> bool {
     let chain = Chain::new(&repo.git);
     let Ok((tip, record)) = chain.read(&head.change) else {

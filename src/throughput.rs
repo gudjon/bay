@@ -96,14 +96,12 @@
 //!
 //! # Queue order
 //!
-//! Publication stays one fast-forward at a time in queue order, even for a disjoint entry
-//! behind a blocked head. Queue order is a contract: the hook refuses every trunk push but the
-//! head's, an agent reads its position, and the livelock and deadline arguments of § 6 count
-//! places in order. Letting a disjoint entry pass would need the hook to admit a non-head
-//! publisher and would reopen them. Little is lost by keeping it: a blocked head releases at
-//! once (the head always releases), a stuck one within its progress deadline, and the entry
-//! behind it was pre-checked meanwhile, so when it becomes head its evidence carries over and it
-//! lands with one merge and one push and no check.
+//! Publication stays one fast-forward at a time, in queue order but for two kinds of change that
+//! run as a head from their own place: a repair of a red main, and a change that the checks of
+//! every entry ahead do not read (G552, G703). A place that conflicts with an entry ahead always
+//! waits for it. What a pass may cost the head bounds it: a head under a long check, or one main
+//! moved under before, is passed only by a change that costs it no check (G791, G1292), and
+//! three refused pushes end every pass, so the livelock and deadline arguments of § 6 hold.
 //!
 //! # Batching with bisection (`[runner] batch = { min, max, max_failure_rate }`)
 //!
