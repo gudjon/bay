@@ -920,6 +920,10 @@ struct Kept {
     trees: std::collections::HashMap<String, std::sync::Arc<Noted>>,
 }
 
+/// How many trees' notes [`noted_on`] holds whole at once: all 64 of a line took 1 GB on a store
+/// whose checks observe what they read, and most of it stayed with the process.
+const READ_AT_ONCE: usize = 4;
+
 /// The check records on each of `trees`, in their order.
 ///
 /// G1287 (a fleet measurement, 2026-12-23: idle runners used a quarter of a core each, all day.
@@ -959,10 +963,11 @@ fn noted_on(
         .collect();
     if !unread.is_empty() {
         let unread: Vec<&str> = unread.into_iter().collect();
-        let read = evidence::records_for_many(git, &unread)?;
-        for (tree, records) in unread.into_iter().zip(read) {
-            let noted = Noted::of(git, registry, records)?;
-            held.insert(tree.to_owned(), std::sync::Arc::new(noted));
+        for some in unread.chunks(READ_AT_ONCE) {
+            for (tree, records) in some.iter().zip(evidence::records_for_many(git, some)?) {
+                let noted = Noted::of(git, registry, records)?;
+                held.insert((*tree).to_owned(), std::sync::Arc::new(noted));
+            }
         }
     }
     let noted = trees
