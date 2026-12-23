@@ -982,9 +982,17 @@ fn parse() -> Cli {
     BEGAN.get_or_init(std::time::Instant::now);
     // R6 (ruling 2026-10-22): `bay --help` is the page `bay help` prints (G303), grouped for
     // people, agents and admins; `bay <command> --help` stays clap's help of that command.
-    if asks_for_the_page() {
-        print!("{}", bay::guide::guide(Cli::command()));
-        std::process::exit(0);
+    match page_asked(std::env::args_os().skip(1)) {
+        Some(Page::Whole) => {
+            print!("{}", bay::guide::guide(Cli::command()));
+            std::process::exit(0);
+        }
+        // Still a usage error, on stderr: a script that lost its command must not read success.
+        Some(Page::First) => {
+            eprint!("{}", bay::guide::first_page());
+            std::process::exit(2);
+        }
+        None => {}
     }
     let cli = Cli::parse();
     if !matches!(cli.command, Command::Runner { .. }) {
@@ -993,21 +1001,35 @@ fn parse() -> Cli {
     cli
 }
 
-/// Whether the command line is `bay --help` (or `-h`) with no command: only bay's global
-/// options (`-C <PATH>`, `--json`) beside it.
-fn asks_for_the_page() -> bool {
-    let mut words = std::env::args_os().skip(1);
-    let mut help = false;
+/// A page bay prints for a command line that names no command.
+enum Page {
+    /// `bay --help` (or `-h`): every command.
+    Whole,
+    /// `bay` alone: the few commands to begin with.
+    First,
+}
+
+/// The page `words`, a command line with no command, asks for: only bay's global options
+/// (`-C <PATH>`, `--json`) may be beside it. `bay --json` alone is a program's mistake, which
+/// clap answers.
+fn page_asked(mut words: impl Iterator<Item = std::ffi::OsString>) -> Option<Page> {
+    let (mut help, mut json) = (false, false);
     while let Some(word) = words.next() {
         if word == "--help" || word == "-h" {
             help = true;
+        } else if word == "--json" {
+            json = true;
         } else if word == "-C" {
             let _ = words.next();
-        } else if word != "--json" && !word.to_string_lossy().starts_with("-C") {
-            return false;
+        } else if !word.to_string_lossy().starts_with("-C") {
+            return None;
         }
     }
-    help
+    match (help, json) {
+        (true, _) => Some(Page::Whole),
+        (false, false) => Some(Page::First),
+        (false, true) => None,
+    }
 }
 
 /// Whether stdout is a terminal a person reads. A debug build's tests say so with

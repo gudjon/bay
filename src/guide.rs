@@ -105,6 +105,30 @@ pub fn guide(cli: clap::Command) -> String {
     out
 }
 
+/// What `bay` alone prints: the few commands a person new to bay begins with, and where the
+/// rest is. The whole list is thirty commands long, and says nothing of where to begin.
+#[must_use]
+pub fn first_page() -> String {
+    format!(
+        "bay {}: agents submit once, and bay merges exactly what was checked.
+
+Each change
+  bay start \"<what>\" --paths <path>   Open a change, in a folder of its own
+  bay merge                            Check the change and add it to main
+  bay status                           See each open change, and whether main is good
+
+Set a project up
+  bay install                          Prepare this computer and this project
+  bay doctor                           Find what is still missing
+  https://getbay.io/docs/quickstart    The whole setup, step by step
+
+Every command: bay help
+One command:   bay <command> --help
+",
+        crate::version::BAY
+    )
+}
+
 /// One command's lines: its usage, what it does, and each flag with what it does.
 fn section(out: &mut String, command: &Value) {
     let path = command["command"].as_str().unwrap_or_default();

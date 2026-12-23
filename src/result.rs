@@ -2263,18 +2263,40 @@ fn preview_say(result: &BayResult) -> Option<String> {
 }
 
 /// A fleet finding (2026-11-05: `bay status --all` read "Done; nothing else is needed." with four
-/// machines red): the sentence of the machines the map counts, which never says all is well.
+/// machines red): the sentence of the machines the map counts, which never says all is well
+/// while one of them has a problem, or has not been looked at.
 fn fleet_say(result: &BayResult) -> Option<String> {
     let ready = result.detail.as_ref()?.get("ready")?;
     let count = |key: &str| ready[key].as_u64().unwrap_or(0);
-    let total = count("machines");
-    let plural = if total == 1 { "" } else { "s" };
-    Some(format!(
-        "Of {total} machine{plural}, {} read green, {} red, and {} never ran the health check; `detail.machines` lists each.",
-        count("green"),
-        count("red"),
-        count("never_ran_doctor")
-    ))
+    let (total, good) = (count("machines"), count("green"));
+    if total == 0 {
+        return Some("No computer has reported to this project yet.".to_owned());
+    }
+    let whole = if total == 1 {
+        "1 computer uses this project".to_owned()
+    } else {
+        format!("{total} computers use this project")
+    };
+    if good == total {
+        return Some(format!(
+            "{whole}; no problem was found at the last bay doctor."
+        ));
+    }
+    // Only what is there is named: a zero tells the reader nothing.
+    let parts: Vec<String> = [
+        (good, "had no problem at the last bay doctor"),
+        (count("red"), "had a problem at the last bay doctor"),
+        (count("never_ran_doctor"), "never ran bay doctor"),
+        (count("unreadable"), "sent a report this bay cannot read"),
+    ]
+    .iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, what)| match total {
+        1 => format!("it {what}"),
+        _ => format!("{count} {what}"),
+    })
+    .collect();
+    Some(format!("{whole}: {}.", parts.join(", ")))
 }
 
 /// G650 (a fleet finding, 2026-11-04: a new session found five overdue talks only by reading raw
@@ -3449,11 +3471,26 @@ mod tests {
     /// nothing of main.
     #[test]
     fn a_fleet_read_counts_the_machines_and_never_says_done() {
-        let ready = json!({"machines": 15, "green": 7, "red": 4, "never_ran_doctor": 4});
-        let say = BayResult::ok(json!({"ready": ready, "red": [], "red_pending": []})).say();
+        let say = |ready: serde_json::Value| {
+            BayResult::ok(json!({"ready": ready, "red": [], "red_pending": []})).say()
+        };
         assert_eq!(
-            say,
-            "Of 15 machines, 7 read green, 4 red, and 4 never ran the health check; `detail.machines` lists each."
+            say(json!({"machines": 15, "green": 7, "red": 4, "never_ran_doctor": 4})),
+            "15 computers use this project: 7 had no problem at the last bay doctor, 4 had a problem at the last bay doctor, 4 never ran bay doctor."
+        );
+        assert_eq!(
+            say(json!({"machines": 1, "green": 0, "red": 0, "never_ran_doctor": 1})),
+            "1 computer uses this project: it never ran bay doctor."
+        );
+        assert_eq!(
+            say(
+                json!({"machines": 2, "green": 1, "red": 0, "never_ran_doctor": 0, "unreadable": 1})
+            ),
+            "2 computers use this project: 1 had no problem at the last bay doctor, 1 sent a report this bay cannot read."
+        );
+        assert_eq!(
+            say(json!({"machines": 3, "green": 3, "red": 0, "never_ran_doctor": 0})),
+            "3 computers use this project; no problem was found at the last bay doctor."
         );
     }
 
