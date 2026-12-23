@@ -214,10 +214,15 @@ enum Command {
         /// days, its flaky refusals apart, and its newest refusal; reads every runner's log
         #[arg(long, conflicts_with_all = ["change", "all", "lineage", "branches", "since", "deadline", "green_tip"])]
         checks: bool,
+        /// What the changes merged in the last 7 days waited for, the longest total first: in
+        /// line, checks, work done again, refusals, and until each place ran them, as the
+        /// `running` records of a deploy tool say (`bay evidence record --kind running`)
+        #[arg(long, conflicts_with_all = ["change", "all", "lineage", "branches", "since", "deadline", "green_tip", "checks"])]
+        waits: bool,
         /// The flow of work (`detail.flow`) as one OTLP/JSON metrics document on stdout, in place
         /// of the result, for an OpenTelemetry collector; nothing read beyond the listing. With a
         /// change, its trace instead: one OTLP/JSON traces document of its last operation
-        #[arg(long, conflicts_with_all = ["all", "lineage", "branches", "since", "green_tip", "checks"])]
+        #[arg(long, conflicts_with_all = ["all", "lineage", "branches", "since", "green_tip", "checks", "waits"])]
         otlp: bool,
     },
     /// The live line, head first: each place's change, intent, actor, paths, wait, operation
@@ -889,6 +894,7 @@ fn saved_listing(cli: &Cli) -> Option<BayResult> {
         deadline,
         green_tip: false,
         checks: false,
+        waits: false,
         ..
     } = &cli.command
     else {
@@ -1623,6 +1629,7 @@ fn status(dir: &std::path::Path, command: Command) -> BayResult {
         deadline,
         green_tip,
         checks,
+        waits,
         otlp: _,
     } = command
     else {
@@ -1633,6 +1640,9 @@ fn status(dir: &std::path::Path, command: Command) -> BayResult {
     }
     if checks {
         return bay::check_refusals::checks(dir);
+    }
+    if waits {
+        return bay::waits::waits(dir);
     }
     if every_branch {
         return heads(dir, false, stale_days);

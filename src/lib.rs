@@ -124,6 +124,7 @@ pub mod undo;
 pub mod update;
 pub mod version;
 pub mod view;
+pub mod waits;
 pub mod watch;
 pub mod working;
 pub mod writes;

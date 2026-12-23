@@ -823,7 +823,7 @@ pub(crate) fn committer_time(text: &str) -> Option<u64> {
 /// every head at once, the bases excluded. A change whose line cannot be read is left out, and
 /// a walk git refuses (an object missing here) leaves every one out: [`flow`] then times them
 /// from their chain head.
-fn started(git: &Git, chains: &[&HeldChain]) -> HashMap<String, u64> {
+pub(crate) fn started(git: &Git, chains: &[&HeldChain]) -> HashMap<String, u64> {
     if chains.is_empty() {
         return HashMap::new();
     }

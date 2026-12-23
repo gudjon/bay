@@ -1932,6 +1932,7 @@ impl BayResult {
             Decision::Ok => match (
                 preview_say(self)
                     .or_else(|| checks_say(self))
+                    .or_else(|| waits_say(self))
                     .or_else(|| queue_say(self))
                     .or_else(|| change_say(self))
                     .or_else(|| status_say(self))
@@ -2197,6 +2198,59 @@ fn checks_say(result: &BayResult) -> Option<String> {
         n => format!(" {n} refusals name no check."),
     };
     Some(format!("{said}{tail}"))
+}
+
+/// G1290: the sentence of `bay status --waits`: the three longest waits, and the reason a place
+/// gives for what it does not run yet.
+fn waits_say(result: &BayResult) -> Option<String> {
+    let detail = result.detail.as_ref()?;
+    let days = detail.get("days")?.as_u64()?;
+    let waits = detail.get("waits")?.as_array()?;
+    let named = |row: &serde_json::Value| {
+        let place = row["place"].as_str().unwrap_or_default();
+        match row["wait"].as_str().unwrap_or_default() {
+            "refused" => "answering refusals".to_owned(),
+            "in_line" => "waiting in line".to_owned(),
+            "redone" => "work done again".to_owned(),
+            "check" => "checks".to_owned(),
+            "to_main" => "the last step to main".to_owned(),
+            _ => format!("reaching {place}"),
+        }
+    };
+    let longest: Vec<String> = waits
+        .iter()
+        .take(3)
+        .map(|row| {
+            let total = row["total_s"].as_u64().unwrap_or_default();
+            let share = row["share_pct"].as_u64().unwrap_or_default();
+            format!("{} {} ({share}%)", named(row), long(total))
+        })
+        .collect();
+    let said = if longest.is_empty() {
+        format!("No change waited for anything in the last {days} days.")
+    } else {
+        format!(
+            "The longest waits of the last {days} days, all changes together: {}.",
+            longest.join(", ")
+        )
+    };
+    let held = waits.iter().find_map(|row| {
+        let why = row["held"]["why"].as_str()?;
+        Some(format!(
+            " {} is held: {}.",
+            row["place"].as_str()?,
+            why.trim_end_matches('.')
+        ))
+    });
+    Some(format!("{said}{}", held.unwrap_or_default()))
+}
+
+/// A sum of waits: in whole hours from two hours on, else as [`waited`] says it.
+fn long(seconds: u64) -> String {
+    match seconds {
+        0..7200 => waited(seconds),
+        _ => format!("{} hours", seconds / 3600),
+    }
 }
 
 /// G667 (2026-11-06: a box behind by days read "Done; nothing else is needed." from a store with no
@@ -4094,6 +4148,26 @@ mod tests {
         assert_eq!(
             said([1, 4, 1], 2),
             "Of 3 checks, 3 refused a change in the last 30 days. 2 refusals name no check."
+        );
+    }
+
+    /// G1290: `bay status --waits` says the three longest waits, and what holds a place.
+    #[test]
+    fn a_waits_read_says_the_longest_waits_and_what_holds_a_place() {
+        let said =
+            |waits: serde_json::Value| BayResult::ok(json!({"days": 7, "waits": waits})).say();
+        assert_eq!(
+            said(json!([])),
+            "No change waited for anything in the last 7 days."
+        );
+        assert_eq!(
+            said(json!([
+                {"wait": "to_running", "place": "east", "total_s": 7300, "share_pct": 80, "held": {"why": "a match is on."}},
+                {"wait": "check", "total_s": 600, "share_pct": 10},
+                {"wait": "in_line", "total_s": 59, "share_pct": 6},
+                {"wait": "redone", "total_s": 40, "share_pct": 4},
+            ])),
+            "The longest waits of the last 7 days, all changes together: reaching east 2 hours (80%), checks 10 minutes (10%), waiting in line 59 s (6%). east is held: a match is on."
         );
     }
 }

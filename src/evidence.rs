@@ -720,6 +720,10 @@ pub fn append(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<(), 
     // text, so a note an older bay wrote pretty reads the same.
     let mut text = serde_json::to_string(&records).map_err(|error| error.to_string())?;
     text.push('\n');
+    let mut identity = RECORD_IDENTITY.to_vec();
+    if record.kind == crate::runtime::KIND_RUNNING {
+        identity.push(("GIT_AUTHOR_NAME", RUNNING_AUTHOR));
+    }
     git.run_with(
         &[
             "notes",
@@ -730,11 +734,58 @@ pub fn append(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<(), 
             "-",
             tree,
         ],
-        RECORD_IDENTITY,
+        &identity,
         Some(text.as_bytes()),
     )
     .map(|_| ())
     .map_err(|error| error.message())
+}
+
+/// G1290: the author of a notes commit that adds a `running` record. `git notes` takes no
+/// message, and a week's notes hold gigabytes of check records, so [`running_since`] finds the
+/// few it wants by their author and opens no other.
+const RUNNING_AUTHOR: &str = "bay running";
+
+/// G1290: the `running` records written at or after `since` (Unix seconds), each once, from every
+/// producer ref this store holds. One written by a bay before G1290 is not found.
+///
+/// # Errors
+///
+/// A git fault, or an unreadable note.
+pub fn running_since(git: &Git, since: u64) -> Result<Vec<EvidenceRecord>, String> {
+    let refs = listed(git)?;
+    if refs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec![
+        "log".to_owned(),
+        "--format=".to_owned(),
+        "--raw".to_owned(),
+        "--no-abbrev".to_owned(),
+        "--no-renames".to_owned(),
+        "--root".to_owned(),
+        format!("--author=^{RUNNING_AUTHOR} "),
+        format!("--since={}", crate::clock::rfc3339_of(since)),
+    ];
+    args.extend(refs.iter().map(|(producer, _)| notes_ref(producer)));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let log = git.run(&args).map_err(|error| error.message())?;
+    // `:<modes> <blobs> <status>\t<path>`: a note's path is its tree's id, under fanout.
+    let noted: std::collections::BTreeSet<String> = log
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(_, path)| path.replace('/', ""))
+        .filter(|tree| crate::compact::is_object_id(tree))
+        .collect();
+    let trees: Vec<&str> = noted.iter().map(String::as_str).collect();
+    Ok(records_on(git, &refs, &trees, Some(b"\"running\""))?
+        .into_iter()
+        .flatten()
+        .filter(|record| {
+            record.kind == crate::runtime::KIND_RUNNING
+                && crate::clock::unix_of(&record.at).is_some_and(|at| at >= since)
+        })
+        .collect())
 }
 
 /// Every record on `tree`, from every producer ref, of the schema this bay reads.

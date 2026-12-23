@@ -123,6 +123,15 @@ fn run(dir: &Path, request: &Record) -> Result<BayResult, String> {
     let mut built = Vec::new();
     for commit in &request.commits {
         for mut record in build(git, request, &common, commit)? {
+            if record.kind == crate::runtime::KIND_RUNNING {
+                match said_last(git, &record)? {
+                    Some(held) => {
+                        built.push((held, false));
+                        continue;
+                    }
+                    None => record.id = evidence::unused_id(git, &name, &record)?,
+                }
+            }
             record.sign(&key)?;
             let size = serde_json::to_vec(&record)
                 .map_err(|error| error.to_string())?
@@ -390,6 +399,10 @@ fn build(
             named["check"] = json!(check);
             named["environment"] = json!(environment);
         }
+        // G1290: one commit runs at many places, and each says so in a record of its own.
+        if request.kind == crate::runtime::KIND_RUNNING {
+            named["environment"] = json!(environment);
+        }
         let digest = crate::canonical::digest(&named)?;
         let short = digest
             .trim_start_matches("sha256:")
@@ -518,6 +531,25 @@ fn approval_policies(
         ));
     }
     Ok(judged)
+}
+
+/// G1290: a `running` record says what a place runs from then on, so the same commit is said
+/// again when the place goes back to it. The newest record of `record`'s producer and place, when
+/// it says the same: then there is nothing to write.
+fn said_last(git: &Git, record: &EvidenceRecord) -> Result<Option<EvidenceRecord>, String> {
+    let since = crate::live::unix_now().saturating_sub(crate::waits::PLACE_DAYS * 86_400);
+    let last = evidence::running_since(git, since)?
+        .into_iter()
+        .filter(|held| {
+            held.producer.name == record.producer.name
+                && held.check.environment == record.check.environment
+        })
+        .max_by_key(|held| crate::clock::unix_of(&held.at));
+    Ok(last.filter(|held| {
+        let mut held = held.clone();
+        held.id.clone_from(&record.id);
+        same_content(&held, record)
+    }))
 }
 
 /// Whether two records under one id say the same thing: every field but the time and the
