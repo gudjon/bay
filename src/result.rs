@@ -955,7 +955,11 @@ fn failed_unit(detail: Option<&Value>) -> Option<String> {
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .collect();
-    let line = failing_line(&lines)?;
+    // A command that failed and printed nothing of its own leaves only the lines its runner
+    // echoed (`> app@1.0.0 test`): the unit's name says more than they do.
+    let Some(line) = failing_line(&lines).filter(|line| !line.starts_with("> ")) else {
+        return Some(format!(": {unit}"));
+    };
     let mut line: String = line.trim_end_matches('.').chars().take(160).collect();
     if line.chars().count() == 160 {
         line.push('…');
@@ -968,22 +972,41 @@ fn failed_unit(detail: Option<&Value>) -> Option<String> {
 /// of a failing unit's reason the sentence quotes: the first that reads as the failure (it says it
 /// failed, panicked, or names an error or an assertion), else the first that is no passing line
 /// (`… ok`) and no `...` filler, else the first.
+///
+/// A line that only surrounds the failure is never read as it: the source a runtime prints above
+/// an error (`node:assert:152`, `throw new AssertionError(obj);`), a count (`ℹ fail 1`), a ruled
+/// heading (`=== FAILURES ===`), or a command a runner echoes (`> app@1.0.0 test`).
 fn failing_line<'a>(lines: &[&'a str]) -> Option<&'a str> {
-    const FAILURE: [&str; 6] = ["fail", "error", "panic", "assert", "expected", "refused"];
+    const FAILURE: [&str; 8] = [
+        "fail", "error", "panic", "assert", "expected", "refused", "✖", "✕",
+    ];
     let passing = |line: &str| {
         let lower = line.to_ascii_lowercase();
         lower.ends_with(" ok") || lower.ends_with("... ok") || lower == "ok"
+    };
+    let around = |line: &str| {
+        [
+            "node:",
+            "throw ",
+            "ℹ",
+            "===",
+            "---------",
+            "> ",
+            "✖ failing tests",
+        ]
+        .iter()
+        .any(|start| line.starts_with(start))
     };
     lines
         .iter()
         .find(|line| {
             let lower = line.to_ascii_lowercase();
-            !passing(line) && FAILURE.iter().any(|word| lower.contains(word))
+            !passing(line) && !around(line) && FAILURE.iter().any(|word| lower.contains(word))
         })
         .or_else(|| {
             lines
                 .iter()
-                .find(|line| !line.starts_with("...") && !passing(line))
+                .find(|line| !line.starts_with("...") && !passing(line) && !around(line))
         })
         .or_else(|| lines.first())
         .copied()
@@ -1049,6 +1072,21 @@ fn named(what: Option<String>) -> String {
     match what {
         Some(what) => format!(" ({what})"),
         None => String::new(),
+    }
+}
+
+/// How the two sides of a conflict are combined, from what its `detail` holds: the folder whose
+/// files are marked already, or the command that marks them.
+fn combine(detail: Option<&Value>) -> String {
+    let text = |key: &str| detail.and_then(|detail| detail[key].as_str());
+    if let Some(folder) = text("view") {
+        format!(
+            "Both versions are marked in the files in {folder}: combine them, then run bay merge."
+        )
+    } else if let Some(refresh) = text("refresh") {
+        format!("Run {refresh}, combine the marked lines, then run bay merge.")
+    } else {
+        "The changes must be combined first.".to_owned()
     }
 }
 
@@ -1637,6 +1675,11 @@ impl Reason {
                 "Not added: main does not hold this change. Run bay merge on it again in {seconds} s; bay then adds it again."
             );
         }
+        // The project may be set up; only this copy of it does not know its main.
+        if self == Self::ConfigMissing && detail.is_some_and(|detail| detail["missing"].is_array())
+        {
+            return "Nothing was done: bay does not know this project's main yet. Run bay install in the project, then try again.".to_owned();
+        }
         if let Some(fixed) = self.fixed_say() {
             return fixed.to_owned();
         }
@@ -1658,8 +1701,9 @@ impl Reason {
                 input()
             ),
             Self::MergeConflict => format!(
-                "Nothing was added: someone changed the same lines{}. The changes must be combined first.",
-                paths()
+                "Nothing was added: someone changed the same lines{}. {}",
+                paths(),
+                combine(detail)
             ),
             Self::CheckFlaky => format!(
                 "Nothing was added: a check{} gave two answers for the same change. Ask a developer to fix that check.",
@@ -1759,11 +1803,6 @@ impl Reason {
             }
             Self::HookInputInvalid => {
                 "Stopped: bay could not read what the assistant asked to do.".to_owned()
-            }
-            // The project may be set up; only this copy of it does not know its main.
-            Self::ConfigMissing if detail.is_some_and(|detail| detail.get("missing").is_some()) => {
-                "Nothing was done: bay does not know this project's main yet. Run bay install in the project, then try again."
-                    .to_owned()
             }
             Self::ToolBelowFloor => match text_at(detail, &["/tool"]) {
                 Some("git") => "Nothing was done: the Git program on this computer is too old. Update it, then try again.",
@@ -3928,6 +3967,21 @@ mod tests {
             Some(": test: the report is missing"),
             "{plain:?}"
         );
+        // What `npm test` prints for a failed assertion, by hand and under Node's own runner.
+        for (reason, quoted) in [
+            (
+                "> app@1.0.0 test\n> node a.js\n\nnode:assert:152\n  throw new AssertionError(obj);\n  ^\n\nAssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\n2 !== 3",
+                ": test: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+            ),
+            (
+                "✔ fine (1ms)\nℹ tests 2\nℹ fail 1\n\n✖ failing tests:\n✖ adds two numbers (2ms)\n  AssertionError: 2 !== 3",
+                ": test: ✖ adds two numbers (2ms)",
+            ),
+            ("\n> app@1.0.0 test\n> node a.js\n\n", ": test"),
+        ] {
+            let said = super::failed_unit(Some(&detail(reason)));
+            assert_eq!(said.as_deref(), Some(quoted), "{said:?}");
+        }
         let only_passing = super::failed_unit(Some(&detail("test a ... ok\nsummary: 3 of 4")));
         assert_eq!(
             only_passing.as_deref(),

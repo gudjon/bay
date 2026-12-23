@@ -7843,6 +7843,36 @@ fn condition(
     digest(&condition)
 }
 
+/// The checks that failed on `tree`, each once with its newest record's reasons, as the refusal
+/// of the run that failed them names them.
+fn failed_checks(git: &Git, tree: &str) -> Result<Vec<serde_json::Value>, String> {
+    let mut failed: Vec<evidence::EvidenceRecord> = Vec::new();
+    for record in evidence::records_for(git, tree)? {
+        if record.verdict != evidence::Verdict::ProductFailure {
+            continue;
+        }
+        match failed
+            .iter_mut()
+            .find(|seen| seen.check.id == record.check.id)
+        {
+            Some(seen) if seen.at < record.at => *seen = record,
+            Some(_) => {}
+            None => failed.push(record),
+        }
+    }
+    Ok(failed
+        .iter()
+        .map(|record| {
+            json!({
+                "check": record.check.id,
+                "verdict": record.verdict,
+                "why": record.why,
+                "reasons": evidence::reasons(&record.units),
+            })
+        })
+        .collect())
+}
+
 /// A blocked operation retried (§ 2 of the interfaces): an unchanged condition is refused with
 /// the same code and no work, unless the code is transient; a changed one re-arms the operation.
 fn retry_blocked(
@@ -7913,6 +7943,14 @@ fn retry_blocked(
             && let Some(machine) = checked_on
         {
             detail["checked_on"] = json!(machine);
+        }
+        // The same goes for the checks that failed: `merge --wait=<seconds>` runs in a process of
+        // its own and answers with this read, so an answer without them told an author that some
+        // check failed, and never which or why.
+        if reason == Reason::CheckFailed
+            && let Some(tree) = tree.as_deref()
+        {
+            detail["checks"] = json!(failed_checks(&ctx.repo.git, tree)?);
         }
         // G956 (BACKLOG 375): an unchanged retry runs nothing, so it repeats the block's why.
         if let Some(why) = blocked_why {
@@ -9247,7 +9285,11 @@ fn merged(
             Ok(Err(BayResult::blocked(Reason::MergeConflict)
                 .with_change(ctx.id.clone())
                 .with_op(op_id)
-                .with_detail(json!({"conflicts": paths, "trunk": trunk}))))
+                .with_detail(json!({
+                    "conflicts": paths,
+                    "trunk": trunk,
+                    "refresh": format!("bay start {}", ctx.id),
+                }))))
         }
     }
 }
