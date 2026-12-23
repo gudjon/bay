@@ -157,6 +157,8 @@ fn deploy_tools_that_record_at_once_in_one_clone_lose_no_record() {
     }
     let remote = test_box.path().join("repo-remote.git");
     let reader = test_box.clone_of(&remote, "reader");
+    // A clone never fetches the notes of its own producer name, so the reader has another.
+    test_box.git(&reader, &["config", "bay.producerName", "reader"]);
     for place in &places {
         assert_eq!(
             row(&test_box, &reader, place)["running"]["commit"],
