@@ -2242,7 +2242,21 @@ fn waits_say(result: &BayResult) -> Option<String> {
             why.trim_end_matches('.')
         ))
     });
-    Some(format!("{said}{}", held.unwrap_or_default()))
+    // A week's first row may be a trouble that is over: the last day says what is slow now.
+    let day = waits
+        .iter()
+        .filter(|row| row["last_day_s"].as_u64().unwrap_or_default() > 0)
+        .max_by_key(|row| row["last_day_s"].as_u64())
+        .filter(|row| **row != waits[0])
+        .map(|row| {
+            let total = row["last_day_s"].as_u64().unwrap_or_default();
+            format!(" In the last day it was {}: {}.", named(row), long(total))
+        });
+    Some(format!(
+        "{said}{}{}",
+        day.unwrap_or_default(),
+        held.unwrap_or_default()
+    ))
 }
 
 /// A sum of waits: in whole hours from two hours on, else as [`waited`] says it.
@@ -4151,7 +4165,8 @@ mod tests {
         );
     }
 
-    /// G1290: `bay status --waits` says the three longest waits, and what holds a place.
+    /// G1290: `bay status --waits` says the three longest waits, the last day's longest when that
+    /// is another one, and what holds a place.
     #[test]
     fn a_waits_read_says_the_longest_waits_and_what_holds_a_place() {
         let said =
@@ -4163,11 +4178,11 @@ mod tests {
         assert_eq!(
             said(json!([
                 {"wait": "to_running", "place": "east", "total_s": 7300, "share_pct": 80, "held": {"why": "a match is on."}},
-                {"wait": "check", "total_s": 600, "share_pct": 10},
+                {"wait": "check", "total_s": 600, "last_day_s": 300, "share_pct": 10},
                 {"wait": "in_line", "total_s": 59, "share_pct": 6},
                 {"wait": "redone", "total_s": 40, "share_pct": 4},
             ])),
-            "The longest waits of the last 7 days, all changes together: reaching east 2 hours (80%), checks 10 minutes (10%), waiting in line 59 s (6%). east is held: a match is on."
+            "The longest waits of the last 7 days, all changes together: reaching east 2 hours (80%), checks 10 minutes (10%), waiting in line 59 s (6%). In the last day it was checks: 5 minutes. east is held: a match is on."
         );
     }
 }
