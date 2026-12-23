@@ -1186,7 +1186,7 @@ mod tests {
             if let Ok(parent) = &parent {
                 args.extend(["-p", parent.trim()]);
             }
-            let date = format!("{time} +0000");
+            let date = format!("@{time} +0000");
             let mut envs = RECORD_IDENTITY.to_vec();
             envs.push(("GIT_COMMITTER_DATE", &date));
             let made = git.run_with(&args, &envs, None).unwrap();
