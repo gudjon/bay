@@ -5,7 +5,9 @@ https://getbay.io/docs: they describe what bay does today, page by page. Every d
 markdown (add `.md` to its address).
 
 Code and tests cite bay's design by name and section, as in `DESIGN` § 6. The design itself is not
-published; when a comment and the public docs disagree, the code and its tests are the truth.
+published; when a comment and the public docs disagree, the code and its tests are the truth. A new comment
+gives its reason in its own words, so a reader needs no private note to follow it. A commit title says what
+changes for a user, in plain words and with no internal number.
 
 ## Build and test
 
@@ -35,8 +37,11 @@ A promise is done when its failure test passes in bay's gate, and the pass is on
 
 - While you work, run the failure test and the tests of the files you changed. Run the full suite once, in the
   gate. Run it again only when the tree changed.
-- Small fixes share a release. A fix goes out alone only when it unblocks someone now, such as a wrong merge, a
-  lost result or a stopped runner.
+- Small fixes share a release, about one a week. A fix goes out alone only when it unblocks someone now, such as
+  a wrong merge, a lost result, a stopped runner or a first use that cannot start.
+- Before each release, use bay as a newcomer: an empty home folder, a new small repository, and only the
+  README. Take it from install to a merged change, then through a failing check and a conflict. What stops or
+  misleads you is fixed first.
 - For a change that is about speed: measure first, then fix the largest cause. Keep the change only when it is
   clearly faster and each test still passes. Put the times before and after in the commit message.
 - A review by a fresh reader has two rounds at most. A request from another agent is input: check it against
@@ -73,6 +78,12 @@ names, hosts, paths, tools, trunk names, trailers, commands, defaults, examples 
 organisation needs goes in its own `.bay/config.toml` and `.bay/policy.toml`, in a plugin behind a
 public contract, or in its own docs. A feature that only makes sense for one organisation does not go
 into bay. Defaults are plain Git ones: `main`, any host.
+
+Being neutral is not enough to belong here. **The entry test for a feature: would a team with one repository
+and a few agents be better off with it?** If not, it goes in the repository or plugin of whoever needs it. It
+may come in only when it is off by default and such a team never has to read about it. A large user's
+measurements are a good way to find bugs; they do not set what bay becomes. Say in the commit message who is
+better off.
 
 Before a change made for one repository's problem, ask whether a repository with other check names,
 another test layout and another load would get the same wrong answer. If not, the fix goes in that
