@@ -2143,9 +2143,14 @@ impl Git {
                     .flat_map(|moved| &moved.specs)
                     .map(String::as_str),
             );
+            let blobs = fetches_blobs(&fetch);
+            if blobs {
+                fetch.retain(|word| *word != "--no-filter");
+                fetch.insert(1, EVERY_BLOB);
+            }
             let tips = self.fetch_tips(&fetch);
             let mut cmd = self.command();
-            if fetches_blobs(&fetch) && !self.lazy_fetch {
+            if blobs && !self.lazy_fetch {
                 cmd.args(NO_GRAPH_WRITE).env("GIT_NO_LAZY_FETCH", "0");
             }
             cmd.args(as_formatted(&fetch)).args(&tips);
@@ -4399,6 +4404,14 @@ fn fetches_blobs(args: &[&str]) -> bool {
     args.first() == Some(&"fetch") && as_formatted(args).any(|word| word == "--no-filter")
 }
 
+/// G1309: the filter that leaves out no blob, for a fetch into a partial clone that wants them all
+/// (a measurement, 2026-12-24, in a store of 6 million objects: a fetch of one new record took
+/// 2.7 s of CPU with `--no-filter` and 0.1 s with this). Git marks what a fetch brought as
+/// promised only when the fetch names a filter. Of an unmarked object it asks whether the store
+/// holds all it reaches, and lists every promised object for that. Each such fetch leaves a pack,
+/// which [`crate::packs`] joins.
+const EVERY_BLOB: &str = "--filter=blob:limit=1000g";
+
 /// W10, G847: the waits before a push of bay's records the host refused, or a call that reached
 /// no host, is tried again.
 const HOST_RETRY_WAITS: [std::time::Duration; 2] = [
@@ -6301,6 +6314,40 @@ mod tests {
         assert!(refused.contains(&record), "{refused}");
     }
 
+    /// The output of `git <args>` in `at`, which has to succeed.
+    fn git_at(at: &std::path::Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(at)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    /// G1309: a pack of the clone at `client` that is marked as promised holds each of `ids`, so
+    /// Git lists no promised object to check them.
+    fn assert_promised(client: &std::path::Path, ids: &[&str]) {
+        let packs = client.join(".git").join("objects").join("pack");
+        let promised: String = std::fs::read_dir(&packs)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "promisor"))
+            .map(|mark| {
+                let index = mark.with_extension("idx");
+                git_at(client, &["verify-pack", "-v", index.to_str().unwrap()])
+            })
+            .collect();
+        for id in ids {
+            assert!(promised.contains(id), "{id} is not promised");
+        }
+    }
+
     /// G1097: in a partial clone routed to its origin, a fetch whose refs already hold the
     /// origin's ids is answered without Git's fetch, and one that moves or prunes a ref runs.
     /// G1149: and none of them writes `FETCH_HEAD`.
@@ -6310,20 +6357,7 @@ mod tests {
         use crate::names::CHANGES;
         let dir = tempfile::TempDir::new().unwrap();
         let root = dir.path();
-        let git = |at: &std::path::Path, args: &[&str]| -> String {
-            let out = Command::new("git")
-                .arg("-C")
-                .arg(at)
-                .args(args)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "git {args:?}: {out:?}");
-            String::from_utf8_lossy(&out.stdout).trim().to_owned()
-        };
+        let git = git_at;
         let hosted = root.join("hosted.git");
         let origin = root.join("origin.git");
         let client = root.join("client");
@@ -6392,6 +6426,18 @@ mod tests {
         assert_eq!(git(&client, &["rev-parse", change("far").as_str()]), far);
         assert!(ran(), "a record the store lacks was not fetched");
         assert_eq!(git(&client, &["rev-parse", change("a").as_str()]), b);
+        let record = change("far");
+        git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+        std::fs::write(origin.join("record"), "a new record").unwrap();
+        let blob = git(&origin, &["hash-object", "-w", "record"]);
+        let entry = format!("100644,{blob},record");
+        git(&origin, &["update-index", "--add", "--cacheinfo", &entry]);
+        let tree = git(&origin, &["write-tree"]);
+        let new = git(&origin, &["commit-tree", "-m", "new", "-p", &far, &tree]);
+        git(&origin, &["update-ref", &record, &new]);
+        store.run(&fetch).unwrap();
+        assert_eq!(git(&client, &["rev-parse", &record]), new);
+        assert_promised(&client, &[&new, &tree, &blob]);
         git(&origin, &["update-ref", "-d", change("a").as_str()]);
         store.run(&fetch).unwrap();
         assert!(
