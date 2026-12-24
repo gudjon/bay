@@ -10,6 +10,8 @@
 - The check time of a change merged in a batch is its batch's, no longer nearly zero.
 - A runner's partial clone stores far fewer objects twice at a fetch; `bay doctor` names a store at risk.
 - Two runners that tidy the same records at once print one short line, not a block of Git errors.
+- A failed check quotes the error of a Python traceback, no longer the source line above it.
+- `bay plugin test check` says that it ran on a small sample, not on your project.
 
 ## 0.7.171
 

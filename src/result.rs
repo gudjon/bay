@@ -976,9 +976,9 @@ fn failed_unit(detail: Option<&Value>) -> Option<String> {
 /// (`… ok`) and no `...` filler, else the first.
 ///
 /// A line that only surrounds the failure is never read as it: the source a runtime prints above
-/// an error (`node:assert:152`, `throw new AssertionError(obj);`), a count (`ℹ fail 1`), a ruled
-/// heading (`=== FAILURES ===`), a comment or a bare field of TAP (`# fail 1`, `failureType:`),
-/// or a command a runner echoes (`> app@1.0.0 test`).
+/// an error (`node:assert:152`, `throw new AssertionError(obj);`, Python's `File "…"` and
+/// `raise …`), a count (`ℹ fail 1`), a ruled heading (`=== FAILURES ===`), a comment or a bare
+/// field of TAP (`# fail 1`, `failureType:`), or a command a runner echoes (`> app@1.0.0 test`).
 fn failing_line<'a>(lines: &[&'a str]) -> Option<&'a str> {
     const FAILURE: [&str; 9] = [
         "not ok ", "fail", "error", "panic", "assert", "expected", "refused", "✖", "✕",
@@ -994,6 +994,9 @@ fn failing_line<'a>(lines: &[&'a str]) -> Option<&'a str> {
         [
             "node:",
             "throw ",
+            "raise ",
+            "File \"",
+            "Traceback (",
             "ℹ",
             "===",
             "---------",
@@ -3087,6 +3090,12 @@ fn ok_say(result: &BayResult) -> &'static str {
         }
         _ => {}
     }
+    // The contract cases of a check pass on a sample tree of bay's own, also where the check would
+    // fail on the project's files: say what was not tried.
+    if detail.is_some_and(|detail| detail.get("bay_records").is_some() && detail["kind"] == "check")
+    {
+        return "The check answers the way bay needs. It ran on a small sample, not on your project: your first change does that.";
+    }
     // G305: doctor (whose detail names the box's `role`) is ready, but bay does not guard this
     // repository's Git here.
     if detail.is_some_and(|detail| {
@@ -4160,6 +4169,15 @@ mod tests {
                 ": test: Expected values to be strictly equal:",
             ),
             ("\n> app@1.0.0 test\n> node a.js\n\n", ": test"),
+            // A Python traceback: the source and the file names above the error are not the error.
+            (
+                "Traceback (most recent call last):\n  File \"/usr/lib/python3/unittest/loader.py\", line 321, in discover\n    raise ImportError('Start directory is not importable: %r' % start_dir)\nImportError: Start directory is not importable: 'tests'",
+                ": test: ImportError: Start directory is not importable: 'tests'",
+            ),
+            (
+                "Traceback (most recent call last):\n  File \"/w/test_errors.py\", line 3, in <module>\n    import shop\nModuleNotFoundError: No module named 'shop'",
+                ": test: ModuleNotFoundError: No module named 'shop'",
+            ),
         ] {
             let said = super::failed_unit(Some(&detail(reason)));
             assert_eq!(said.as_deref(), Some(quoted), "{said:?}");

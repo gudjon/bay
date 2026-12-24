@@ -262,6 +262,9 @@ fn a_conforming_check_adapter_passes_every_case() {
         "{result}"
     );
     assert_eq!(result["detail"]["limit_s"], 60, "{result}");
+    // The kit runs the check on a sample of its own, so it never says the project passes.
+    let said = result["say"].as_str().unwrap_or_default();
+    assert!(said.contains("not on your project"), "{said}");
     let sent = &result["detail"]["cases"][0]["sent"];
     assert_eq!(sent["schema"], "bay.check.request/1", "{result}");
     assert_eq!(
