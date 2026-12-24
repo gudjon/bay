@@ -81,7 +81,6 @@ fn doctor_names_the_task_that_drops_a_partial_clones_marks() {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "promisor"))
         .collect();
-    assert!(!marks.is_empty());
     std::fs::remove_file(&marks[0]).unwrap();
 
     // THEN doctor names the mark it lacks; a full clone needs none
