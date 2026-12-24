@@ -11,9 +11,9 @@
 //! saved files still hold what was saved, so no edit is lost. Any refusal leaves the checkout
 //! exactly as it was, and names the change when one was opened, for `bay start <change>`.
 //!
-//! `--message` is the first draft's commit message, kept in the change's chain. It is never the
-//! intent's revision, which would name another intent, and the trunk commit keeps bay's own
-//! message and trailers.
+//! `--message` is the first draft's commit message, and its words are the trunk commit's
+//! ([`crate::change::agent_message`]). It is never the intent's revision, which would name another
+//! intent.
 //!
 //! `--paths <path>...` (B3, G510) saves only the edits under those paths, named from the
 //! repository's root as `bay start --paths` names them (`.` is the whole tree), from the checkout

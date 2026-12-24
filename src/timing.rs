@@ -14,7 +14,8 @@
 //!   holds `runs[]`, the evidence records on its candidate, each with the worker wall time bay
 //!   measured around the check (`seconds`), the CPU seconds of its processes (`cpu_s`, S5) and
 //!   whether it was carried from another candidate rather than run (`carried`). G1242: the row of
-//!   a batch member names its `batch`, and its runs are its batch's ([`answering`]). G1223: each
+//!   a batch member names its `batch`, and its runs are its batch's ([`answering`]). Its
+//!   candidate is built only after they ended, so its two times are theirs ([`ran_in`]). G1223: each
 //!   run names its record's `id`, the span its `TRACEPARENT` named, and `at`, when its record
 //!   was written (Unix seconds), so its span ends there ([`crate::trace`]).
 //! - `published_at` (outcome `published`): the chain state `landed <op>`, written right after
@@ -34,9 +35,9 @@
 //!
 //! The cost is a constant number of `git` spawns, however many heartbeats the chain holds: one
 //! `git log` over the chain's first parents (commit ids, times and subjects), one `git log` of
-//! the request and candidate commits' times, the last candidate's evidence (two, and one more for
-//! a batch member: its batch's base tree), and, for an outcome other than `published` only, one
-//! `cat-file --batch` of the few records that may hold the terminal state.
+//! the request and candidate commits' times, the evidence of the last candidate (two) and of each
+//! batch it was in (three: its batch's base tree too), and, for an outcome other than
+//! `published` only, one `cat-file --batch` of the few records that may hold the terminal state.
 
 use std::collections::HashMap;
 
@@ -264,6 +265,20 @@ fn answering(git: &Git, attempt: &Attempt) -> Vec<EvidenceRecord> {
         .collect()
 }
 
+/// When the checks in `records` started and ended, in Unix seconds: the earliest start and the
+/// latest end of those that ran, not carried. `None` when none did, or none says how long it took.
+fn ran_in(records: &[EvidenceRecord]) -> Option<(u64, u64)> {
+    records
+        .iter()
+        .filter(|record| !crate::throughput::carried(record))
+        .filter_map(|record| {
+            let ended = crate::clock::unix_of(&record.at)?;
+            let took = std::time::Duration::try_from_secs_f64(record.seconds?).ok()?;
+            Some((ended.saturating_sub(took.as_secs()), ended))
+        })
+        .reduce(|(first, last), (started, ended)| (first.min(started), last.max(ended)))
+}
+
 /// One row per attempt of `op`, the sum of their check seconds (`None` when one cannot be
 /// read), and the policy that judged the last candidate: the revision and manifest digest its
 /// evidence names (`None` when it holds none).
@@ -277,7 +292,7 @@ fn checks(
     let mut judged_by = None;
     let mut rows = Vec::with_capacity(op.attempts.len());
     for (index, attempt) in op.attempts.iter().enumerate() {
-        let started_at = times.get(&attempt.commit).copied();
+        let mut started_at = times.get(&attempt.commit).copied();
         let mut done = vec![
             format!("checked {}", attempt.candidate_id),
             format!("blocked {}", attempt.candidate_id),
@@ -289,10 +304,25 @@ fn checks(
                 attempt.candidate_id, batch.id
             ));
         }
-        let finished_at = states
+        let mut finished_at = states
             .iter()
             .find(|state| done.contains(&state.subject))
             .map(|state| state.at);
+        // Only the evidence of the last candidate and of a batch is read: a few spawns, however
+        // many attempts.
+        let last = index + 1 == op.attempts.len();
+        let records = if last || attempt.batch.is_some() {
+            answering(git, attempt)
+        } else {
+            Vec::new()
+        };
+        // The commit of a batch member's candidate is newer than its checks, so from it on only
+        // the recording is timed, and the check itself read as time on the way to main.
+        if attempt.batch.is_some()
+            && let Some((started, ended)) = ran_in(&records)
+        {
+            (started_at, finished_at) = (Some(started), Some(ended));
+        }
         let seconds = started_at
             .zip(finished_at)
             .map(|(started, finished)| finished.saturating_sub(started));
@@ -307,9 +337,7 @@ fn checks(
         if let Some(batch) = &attempt.batch {
             row["batch"] = json!(batch.id);
         }
-        // Only the last candidate's evidence is read: two spawns, however many attempts.
-        if index + 1 == op.attempts.len() {
-            let records = answering(git, attempt);
+        if last {
             judged_by = records
                 .first()
                 .map(|record| (record.policy_revision, record.manifest_digest.clone()));

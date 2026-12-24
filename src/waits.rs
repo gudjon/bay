@@ -9,7 +9,8 @@
 //! - `refused`: from the first land request to the last one, when a refusal was answered;
 //! - `in_line`: until a runner first took it (`queue_wait_s`);
 //! - `redone`: work done again, from the first claim to the last (`rework_s`);
-//! - `check`: the last attempt's checks, or, in a batch, all the time since its last claim;
+//! - `check`: the last attempt's checks, or, in a batch, its batch's, as far as they ran since
+//!   its last claim;
 //! - `to_main`: the rest of the time from the last claim to main (`final_s` less `check`).
 //!
 //! `to_running` is one row for each place that says what it runs. Deployment stays outside bay
@@ -282,8 +283,8 @@ fn before_main(published: &[Value]) -> Vec<(String, Option<String>, Wait)> {
         let checked = record["checks"]
             .as_array()
             .and_then(|rows| rows.last()?["seconds"].as_u64())
-            // A batch checks its members in one run, whose time no member's record holds: the
-            // member that led the batch waited for that run from its claim on.
+            // A batch whose record says no time: the member that led it waited for its run from
+            // its claim on.
             .unwrap_or(if record["batch"].is_object() { last } else { 0 })
             .min(last);
         check.done.push(of(checked));
@@ -756,7 +757,7 @@ mod tests {
             open: vec![time(100, "x", DAY_S * 2)],
             elsewhere: 0,
         };
-        // A batch's one check run is in no member's record, so its time counts as the check's.
+        // A batch whose record holds no time: all since the claim counts as the check's.
         let batched = before_main(&[json!({
             "change": "z", "final_s": 70, "batch": {"position": 1}, "checks": [{"seconds": null}],
         })]);

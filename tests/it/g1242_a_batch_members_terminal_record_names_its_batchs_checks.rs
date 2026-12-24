@@ -8,7 +8,8 @@
 //! Guards to mutate (each makes the case fail):
 //! - `src/timing.rs` `answering`: `None => record.subject.commit == attempt.commit,` for the
 //!   batch arm too (the member's own commit names no record: no runs);
-//! - `src/timing.rs` `checks`: `done.push(format!(` (drop it: no `finished_at`, no seconds);
+//! - `src/timing.rs` `checks`: `(started_at, finished_at) = (Some(started), Some(ended));` (drop
+//!   it: only the time to record the candidate, under a second);
 //! - `src/timing.rs` `last_runs`: `.is_none_or(|batch| batches.insert(batch))` (make it
 //!   `true`: each run counts three times);
 //! - `src/flow.rs` `check_time`: `.filter(|(batch, _)| batch.is_none_or(...))` (drop it:
@@ -45,7 +46,7 @@ fn a_batch_members_terminal_record_names_its_batchs_checks_and_the_flow_counts_t
         policy: None,
         seed: &[("src/a.rs", "fn a() {}\n")],
         hold_first: false,
-        fails: "false",
+        fails: "sleep 3; false",
     });
     let exec = held.executor("exec", PRODUCER);
     let ids: Vec<String> = ["b1", "b2", "b3"]
@@ -79,7 +80,9 @@ fn a_batch_members_terminal_record_names_its_batchs_checks_and_the_flow_counts_t
             .unwrap_or_else(|| panic!("no check rows: {record}"));
         assert_eq!(last["batch"], batch, "{record}");
         assert!(last["finished_at"].is_u64(), "{record}");
-        assert!(last["seconds"].is_u64(), "{record}");
+        // The batch's candidate is built after its checks: the time is the checks' own.
+        assert!(last["seconds"].as_u64() >= Some(3), "{record}");
+        assert!(record["check_s"].as_u64() >= Some(3), "{record}");
         let named: Vec<Value> = last["runs"].as_array().cloned().unwrap_or_default();
         assert!(!named.is_empty(), "no runs: {record}");
         runs.push(named);
