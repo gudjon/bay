@@ -1,12 +1,12 @@
-//! Publication: freeze → merge-tree → commit-tree → check → persist → push → derive
-//! (`DESIGN` § 6).
+//! Publication: freeze → merge-tree → commit-tree → check → persist → push → derive.
+//!
 //!
 //! Only the trunk push makes a change landed. Before it, everything is retained in the
 //! change chain and the evidence notes; after it, "landed" is derived from trunk. Every
 //! attempt first scans `base_first..B` for an earlier publication of the change.
 //!
 //! `bay merge` does the agent's part and returns at once; `bay runner run` (or `land --wait`)
-//! does the rest. After two moves of trunk the operation joins the publication queue (§ 6).
+//! does the rest. After two moves of trunk the operation joins the publication queue.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -35,7 +35,7 @@ use crate::throughput;
 use crate::view;
 
 /// The step a publication is at, and when it entered each one: what a runner's journal line
-/// says an operation's time went to (a fleet finding, 2026-10-27: merges took five to eight
+/// says an operation's time went to (seen 2026-10-27: merges took five to eight
 /// minutes on a loaded box and no record said in which step).
 pub struct Step {
     now: Cell<&'static str>,
@@ -389,7 +389,7 @@ pub fn land_with(
     expedite: Option<&str>,
     draft: Draft<'_>,
 ) -> BayResult {
-    // G776 (a fleet finding, 2026-11-17: `bay merge --wait=90` returned after 151 s, its watch
+    // G776 (seen 2026-11-17: `bay merge --wait=90` returned after 151 s, its watch
     // timed from after the fetch, the submit and the start of the run): `--wait=<s>` bounds the
     // whole command, from here.
     let until = observe.map(|timeout| Instant::now() + timeout);
@@ -411,7 +411,7 @@ pub fn land_with(
     let Some(id) = id else {
         return BayResult::failed("run bay merge in a change's view, or name the change");
     };
-    // G56 (ruling T9): the talks on this change, fetched before the landing and named in its
+    // G56: the talks on this change, fetched before the landing and named in its
     // result. A talk never blocks a landing.
     let open_talks = crate::talk::open_on(&repo, &id);
     let step = Step::new("read");
@@ -460,7 +460,7 @@ pub fn land_with(
     result
 }
 
-/// `land --wait` (`INTERFACES` § 1: run the publication here and return its outcome). A claim
+/// `land --wait` (run the publication here and return its outcome). A claim
 /// another process holds, or one a race moved on, is no outcome of the operation: the lander
 /// reads the chain again and goes on until the operation has one. It runs it, waits out the
 /// holder's lease and takes it over, or reports the holder's landing or refusal. It never
@@ -522,7 +522,7 @@ fn wait_land(
 /// reports the outcome, so the run never watches the chain itself.
 const OBSERVED_RUN: &str = "BAY_OBSERVED_RUN";
 
-/// Whether `result` is a claim this process did not take (§ 9a): another process holds the
+/// Whether `result` is a claim this process did not take: another process holds the
 /// operation (`lease: held`), or a race moved it on (`superseded`). Neither is the
 /// operation's outcome.
 fn not_taken(result: &BayResult) -> bool {
@@ -534,7 +534,7 @@ fn not_taken(result: &BayResult) -> bool {
 }
 
 /// The answer of a `land --wait` whose operation another process ended without a landing:
-/// `ok` only for `no_effect` (`INTERFACES` § 1), else the refusal or fault it ended in.
+/// `ok` only for `no_effect`, else the refusal or fault it ended in.
 fn ended_elsewhere(
     repo: &Repo,
     id: &str,
@@ -585,7 +585,7 @@ fn blocked_elsewhere(id: &str, op: &Operation) -> BayResult {
     };
     result.state = Some("blocked".to_owned());
     let mut detail = json!({"unchanged": true, "condition": op.blocked_on, "owner": op.owner});
-    // G956 (BACKLOG 375): the block's why, as the visit that blocked it named it.
+    // G956: the block's why, as the visit that blocked it named it.
     if let Some(why) = &op.blocked_why {
         detail["why"] = json!(why);
     }
@@ -595,7 +595,7 @@ fn blocked_elsewhere(id: &str, op: &Operation) -> BayResult {
         .with_detail(detail)
 }
 
-/// `land --wait` with an observation timeout (§ 9a): the run happens in a detached process,
+/// `land --wait` with an observation timeout: the run happens in a detached process,
 /// and the caller watches the change chain for at most `timeout`. When the timeout expires the
 /// caller returns `queued`/`running` and the run continues on its own.
 fn observe_land(
@@ -645,7 +645,7 @@ fn observe_land(
 }
 
 /// The answer of a wait that ended, after watching since `watch` for at most `timeout`, before
-/// operation `op_id` of change `id` had its outcome (§ 9a): `queued`/`running`, and the run
+/// operation `op_id` of change `id` had its outcome: `queued`/`running`, and the run
 /// continues on its own. G817: an operation that waits for a worker no live runner serves whole
 /// is answered `CHECK_UNAVAILABLE`, saying so, never "nothing for you to do".
 fn still_running(
@@ -703,7 +703,7 @@ fn unserved_whole(repo: &Repo, id: &str, op_id: &str) -> Option<Needed> {
 }
 
 /// Watches change `id`'s chain until operation `op_id` reached its outcome (or was blocked), at
-/// most `until`: whether it did. G752 (a fleet finding, 2026-11-16: a `merge --wait=7200` ran
+/// most `until`: whether it did. G752 (seen 2026-11-16: a `merge --wait=7200` ran
 /// 61,303 Git commands, a `rev-parse` and a `cat-file` five times a second, and nineteen such
 /// waits ended in fifteen minutes on one box at load 70): the chain's head is read once a second,
 /// and its record only when the head moved.
@@ -713,7 +713,7 @@ fn unserved_whole(repo: &Repo, id: &str, op_id: &str) -> Option<Needed> {
 ///
 /// G816: a repository deleted under the watch can show no outcome: the watch ends at once.
 ///
-/// G883 (a fleet finding, 2026-11-24: a `merge --wait=3600` still watched six minutes after a
+/// G883 (seen 2026-11-24: a `merge --wait=3600` still watched six minutes after a
 /// runner on another machine merged its change, because nothing here fetched its chain): an
 /// operation this clone's own run does not hold, one that waits in the line or one a runner
 /// claimed, is also read from the remote once a heartbeat. A runner writes the chain in its own
@@ -790,7 +790,7 @@ fn checked_elsewhere(repo: &Repo, id: &str, op_id: &str, mut result: BayResult) 
     result
 }
 
-/// Writes the receipt for a failed or blocked result before it is returned (§ 9): outside
+/// Writes the receipt for a failed or blocked result before it is returned: outside
 /// the view, then synchronized when the remote takes it.
 #[must_use]
 pub fn with_receipt(repo: &Repo, id: &str, step: &str, mut result: BayResult) -> BayResult {
@@ -827,11 +827,11 @@ pub struct Found {
 pub struct Scan {
     pub publications: Vec<Found>,
     /// Unsigned, unverifiable or wrongly signed commits that quote the `Change-Id`: reported,
-    /// never counted as a landing (§ 6).
+    /// never counted as a landing.
     pub anomalies: Vec<Found>,
 }
 
-/// Scans `base_first..trunk` for publication commits of `id` (§ 6). With a registry, a
+/// Scans `base_first..trunk` for publication commits of `id`. With a registry, a
 /// commit counts only when its signature verifies against the executor file of the registry
 /// version its `Registry-Id` names, under the executor that committed it; without one, bay
 /// runs unsigned and trailers decide.
@@ -851,7 +851,7 @@ pub fn scan(git: &Git, base_first: &str, trunk: &str, id: &str) -> Result<Scan, 
 
 /// [`scan`] of many changes, `(base_first, id)` each, from one `git log` of trunk since the
 /// oldest of their bases: a change's publication names it in its trailer, so one pass over the
-/// union of their ranges answers every one (a fleet finding, 2026-10-26: `bay status` ran one
+/// union of their ranges answers every one (seen 2026-10-26: `bay status` ran one
 /// log per live change, about 140 on a fleet's queue).
 ///
 /// # Errors
@@ -938,7 +938,7 @@ pub fn verify_publication(git: &Git, commit: &str, registry_id: &str, committer:
     if names_no_version(registry_id) {
         return !crate::registry::landing_signed(git, commit);
     }
-    // A key revoked since (owner ruling 2026-10-22) verifies under no version, also the one the
+    // A key revoked since verifies under no version, also the one the
     // merge was signed under.
     let current = Registry::current(git).ok().flatten();
     Registry::load_at(git, registry_id).is_ok_and(|registry| {
@@ -1006,7 +1006,7 @@ struct Ctx<'a> {
     /// G677: the red post checks this change's paths meet, run on its candidate before the merge,
     /// each with the units it failed on main, which that run asks again (G815).
     red_checks: Vec<(evidence::CheckId, Vec<String>)>,
-    /// G551, BACKLOG 92: the claim watched another holder's lease before it won, so main may
+    /// G551: the claim watched another holder's lease before it won, so main may
     /// have moved since this visit read it.
     claim_waited: bool,
     /// G754: this context holds a member of a batch in its check (the head too): an operation
@@ -1015,7 +1015,7 @@ struct Ctx<'a> {
     /// G761: whether this context's chain pushes wait to go in one atomic push with the
     /// batch's other members ([`push_owed`]).
     push_mode: PushMode,
-    /// BACKLOG 92: the producer whose evidence notes go in the chain's next push, atomically, so
+    /// The producer whose evidence notes go in the chain's next push, atomically, so
     /// the remote holds them by the time the chain names the candidate checked.
     evidence_rides: Option<String>,
     /// G860: the executor whose log holds a terminal record that waits for the batch's one push
@@ -1034,7 +1034,7 @@ struct Ctx<'a> {
     unpushed_from: Option<String>,
     /// The epoch this process claimed, when it acts as the executor.
     my_epoch: u64,
-    /// The registry principal that signed the request, when it is a policy repair (§ 7).
+    /// The registry principal that signed the request, when it is a policy repair.
     repair: Option<String>,
     /// Whether the remote answered this run's fetch.
     online: bool,
@@ -1054,7 +1054,7 @@ struct Ctx<'a> {
     /// A check of this operation runs ahead of its turn (`crate::throughput`): this process
     /// does not hold it, so no heartbeat renews a lease on its chain.
     ahead_of_turn: bool,
-    /// BACKLOG 99: the commit this process's own publishing push just landed, releasing the
+    /// The commit this process's own publishing push just landed, releasing the
     /// operation's place in that push, so its landing reads nothing a later visit's would need:
     /// no other runner can hold a terminal record of it, and its place is already released.
     pushed_landing: Option<String>,
@@ -1172,7 +1172,7 @@ impl<'a> Ctx<'a> {
         })
     }
 
-    /// Tells the notify adapter, once each, of the events this run deferred (ruling R6).
+    /// Tells the notify adapter, once each, of the events this run deferred.
     fn tell_deferred(&self) {
         for event in self.deferred.take() {
             let _ = crate::notify::notify(self.repo, &event);
@@ -1185,7 +1185,7 @@ impl<'a> Ctx<'a> {
         Registry::signing(self.registry.as_ref())
     }
 
-    /// Whether a record may stand for a run on base `base` (`DESIGN` § 7): every record is
+    /// Whether a record may stand for a run on base `base`: every record is
     /// producer-signed (a registry that signs everything), or evidence counts unsigned (no
     /// registry, or `signing = "approvals"`) and the policy at `base` says `[policy]
     /// reuse_unsigned = true` (G318). There the team already takes an unsigned record as the
@@ -1329,7 +1329,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// G875 (a fleet finding, 2026-11-23: a landing's record, on this box's chain ref before its
+    /// G875 (seen 2026-11-23: a landing's record, on this box's chain ref before its
     /// push, was pushed by another bay process's sync of offline work; the landing's own push was
     /// then refused on a main that moved, and the remote kept a landing main never held):
     /// [`Ctx::save_cas`] for a record that stands only with the push that carries it. The state
@@ -1460,7 +1460,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// [`Ctx::push_chain`], carrying the evidence notes of [`Ctx::evidence_rides`] in the same
-    /// atomic push (BACKLOG 92: one round trip, not two). A refused push falls back to the
+    /// atomic push (one round trip, not two). A refused push falls back to the
     /// order it stands for: the notes alone ([`push_evidence`], whose refusal is this
     /// method's error), then the chain.
     ///
@@ -1569,8 +1569,8 @@ impl<'a> Ctx<'a> {
         .map(|_| ())
     }
 
-    /// Pushes the chain and moves `refs/bay/requests/<id>` to `request` in one atomic push
-    /// (§ 10a). The requests ref always names the latest land request. Like
+    /// Pushes the chain and moves `refs/bay/requests/<id>` to `request` in one atomic push.
+    /// The requests ref always names the latest land request. Like
     /// [`Ctx::push_chain`] it pushes this process's own objects, never the local refs.
     fn push_chain_and_request(&mut self, request: &str) -> Result<(), Option<String>> {
         let name = change_ref(&self.id);
@@ -1735,7 +1735,7 @@ impl Drop for Ctx<'_> {
     }
 }
 
-/// The agent's part of `land` (§ 9a): freeze, scan, and append the request. Returns at once
+/// The agent's part of `land`: freeze, scan, and append the request. Returns at once
 /// with the operation id; with `wait` it also runs the executor's part inline. A draft given
 /// (G1070) is the revision in place of the view's freeze ([`drafted`]).
 #[allow(clippy::too_many_lines)]
@@ -1748,11 +1748,11 @@ fn submit_land(
 ) -> Result<BayResult, String> {
     let mut ctx = Ctx::load(repo, step, id)?;
     // G688: a change that ended with nothing to add (or behind a newer one) is refused in plain
-    // words before its view is read: bay removes an ended change's view. G1238 (a fleet finding,
-    // 2026-12-17: a `merge --wait=3600` watched its operation, the change's own abandon ended
-    // it, and the watch read the outcome again through this submit, which put the change back in
-    // line as a new operation): an abandoned change is refused too. `bay start <change>` takes it
-    // up again (G745).
+    // words before its view is read: bay removes an ended change's view. G1238 (seen 2026-12-17: a
+    // `merge --wait=3600` watched its operation, the change's own abandon ended it, and the watch
+    // read the outcome again through this submit, which put the change back in line as a new
+    // operation): an abandoned change is refused too. `bay start <change>` takes it up again
+    // (G745).
     let ended = match ctx.record.state {
         ChangeState::NoEffect => Some(Reason::ChangeAlreadyLanded),
         ChangeState::Superseded => Some(Reason::ChangeSuperseded),
@@ -1764,7 +1764,7 @@ fn submit_land(
             .with_change(id)
             .with_detail(json!({"state": ctx.record.state})));
     }
-    // § 10a offline work: with the remote unreachable, the request is committed locally and
+    // With the remote unreachable, the request is committed locally and
     // pushed by a later bay command when the remote returns.
     let (trunk, online) = match ctx.fetch_trunk() {
         Ok(Ok(trunk)) => (trunk, true),
@@ -1778,7 +1778,7 @@ fn submit_land(
             _ => return Err(why),
         },
     };
-    // An actor whose change was adopted away learns it here (§ 4, the `adopted` event).
+    // An actor whose change was adopted away learns it here (the `adopted` event).
     let me = crate::change::current_actor(&repo.common_dir)?;
     if me.name != ctx.record.actor.name
         && ctx
@@ -1803,7 +1803,7 @@ fn submit_land(
     // G824: a release of the view under way in another process ends before the view is read, and
     // none starts until this merge has read it.
     let held = view::hold(repo, id);
-    // G820 (a fleet finding, 2026-11-20): bay removes a merged change's view once it ends, and a
+    // G820 (seen 2026-11-20): bay removes a merged change's view once it ends, and a
     // wait asked again after that read the gone view as a step left half done. With no view to
     // read, the record answers: the change's landing, as for G727.
     if ctx.record.state == ChangeState::Landed
@@ -1847,9 +1847,9 @@ fn submit_land(
         }
         return Ok(result);
     }
-    // G682 (a fleet finding, 2026-11-09): main read before a landing and the chain read after it
+    // G682 (seen 2026-11-09): main read before a landing and the chain read after it
     // let a new revision of a merged change in as an operation no runner answers. The record
-    // decides too: a merged operation of another revision ends the change. BACKLOG 238 (a fleet
+    // decides too: a merged operation of another revision ends the change. (A fleet
     // finding, 2026-11-14): one of this revision is the change's landing, whatever main this
     // process read; a main read before the landing reached it held no publication, and the
     // same revision was submitted again (3xq4d7ow.2, 2026-11-12, the change set back to ready).
@@ -1890,7 +1890,7 @@ fn submit_land(
     if let Some(refusal) = markers_left_at_submit(&ctx, &trunk, &revision)? {
         return Ok(refusal);
     }
-    // Owner ruling 2026-10-21: a change over the size limits of the policy at the base is
+    // Decided 2026-10-21: a change over the size limits of the policy at the base is
     // refused here, before anything is submitted and before any check.
     if let Some(refusal) = too_large_at_submit(&ctx, &trunk, &revision)? {
         return Ok(refusal);
@@ -1902,7 +1902,7 @@ fn submit_land(
     }
     kill_point("before-submit");
 
-    // BACKLOG 326: an expedite the line can grant now rides in the request; one it cannot is said
+    // An expedite the line can grant now rides in the request; one it cannot is said
     // in the result, and the change goes in line as a plain arrival.
     let (ask, asked) = expedite_ask(&ctx, expedite)?;
     let op_id = match ctx
@@ -1944,7 +1944,7 @@ fn submit_land(
         }
         step.set("freeze");
     }
-    // § 8 at admit: a change that has not observed what trunk requires is refused now, with
+    // A change that has not observed what trunk requires is refused now, with
     // the outcome on its operation, never queued for a refusal no one is there to read. An
     // operation an executor already took is the executor's to judge.
     if ctx.op(&op_id).state == OpState::Submitted
@@ -1962,7 +1962,7 @@ fn submit_land(
     {
         return Ok(waiting);
     }
-    // BACKLOG 67 item 9: said before any check runs, so the agent reads main's change first.
+    // Said before any check runs, so the agent reads main's change first.
     let moved = main_changed(&repo.git, &trunk, &revision);
     if wait && online {
         let result = execute_op(&mut ctx, &op_id, trunk.clone());
@@ -1972,7 +1972,7 @@ fn submit_land(
         }
         return result.map(|result| with_main_changed(result, moved));
     }
-    // G657 (a fleet finding, 2026-11-05: a document reached main 45 s after its request, 40 s of
+    // G657 (seen 2026-11-05: a document reached main 45 s after its request, 40 s of
     // them waiting for a runner): a change no pre-merge check covers leaves a runner nothing to
     // check, so this command pushes it. A machine that may not write as a runner, or any fault,
     // leaves it submitted, for a runner.
@@ -2002,7 +2002,7 @@ fn submit_land(
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned));
     result.waiting_for = Some(if online { "executor" } else { "remote" }.to_owned());
-    // A fleet finding (2026-10-26): a change 34th in line read "adds it to main next", and its
+    // Seen (2026-10-26): a change 34th in line read "adds it to main next", and its
     // seat took the wait for a refusal. Its place is said, read from the queue it holds.
     if let Some(place) = place_in_line(ctx.repo, &op_id) {
         result.detail = Some(place);
@@ -2017,7 +2017,7 @@ fn submit_land(
     ))
 }
 
-/// BACKLOG 326: what `bay merge --expedite <why>` writes and says. The first is the reason a new
+/// What `bay merge --expedite <why>` writes and says. The first is the reason a new
 /// request carries: `Some` when the line can grant an expedite now and this change does not
 /// head it. The second is `detail.expedite` of a queued result, its `refused` set when the
 /// line cannot grant one.
@@ -2047,7 +2047,7 @@ fn place_in_line(repo: &Repo, op_id: &str) -> Option<serde_json::Value> {
     Some(json!({"place": queue.position(mine), "in_line": queue.line().len()}))
 }
 
-/// BACKLOG 67 item 9 (owner ruling 2026-10-24): the files this change edits that main changed
+/// Decided 2026-10-24: the files this change edits that main changed
 /// since the change's base (where `revision` meets `trunk`), and main's newest commit that
 /// changed them, as `{"paths", "commit"}`; `None` when main changed none of them. The check
 /// still runs on the merged result: this only says it first.
@@ -2097,7 +2097,7 @@ fn with_main_changed(mut result: BayResult, moved: Option<serde_json::Value>) ->
     result
 }
 
-/// BACKLOG 90: `MERGE_CONFLICT` at submit when the change's own edits, from where `revision`
+/// `MERGE_CONFLICT` at submit when the change's own edits, from where `revision`
 /// meets `trunk`, still add a conflict marker a refresh wrote in its view: `<<<<<<< <commit>` or
 /// `>>>>>>> <commit>`, the labels `git merge-tree` gives the two sides. A line of any other shape
 /// is the change's own text. Nothing is written.
@@ -2126,7 +2126,7 @@ fn markers_left_at_submit(
     ))
 }
 
-/// BACKLOG 90, G990: the paths to which `revision`, from `from`, adds a conflict marker a refresh
+/// The paths to which `revision`, from `from`, adds a conflict marker a refresh
 /// wrote ([`marked_paths`]).
 ///
 /// # Errors
@@ -2179,7 +2179,7 @@ fn marked_paths(diff: &str) -> Vec<String> {
     paths
 }
 
-/// `CHANGE_TOO_LARGE` at submit (owner ruling 2026-10-21): the change's own edits, from where
+/// `CHANGE_TOO_LARGE` at submit: the change's own edits, from where
 /// `revision` meets `trunk` to `revision`, over a `[limits]` limit of the policy at `trunk`.
 /// Nothing is written: no operation, no request.
 fn too_large_at_submit(
@@ -2283,7 +2283,7 @@ fn actor_unproven(repo: &Repo, id: &str, trunk: &str) -> Result<Option<BayResult
     ))
 }
 
-/// How far operation `op` has come (G80, `INTERFACES` § 1): seconds since its request was
+/// How far operation `op` has come (G80): seconds since its request was
 /// committed, the evidence records on its candidates so far, and the state it moves to next.
 /// The time is the request commit's own; `None` when that commit cannot be read.
 #[must_use]
@@ -2391,7 +2391,7 @@ fn execute_once(
     ctx.approved = approved.take();
     if !ctx.record.operations.iter().any(|op| op.op_id == op_id) {
         if ctx.record.retention_cut {
-            // § 9a: a retry of an op id whose record expired is ambiguous, never new work.
+            // A retry of an op id whose record expired is ambiguous, never new work.
             return Ok(BayResult::failed(format!(
                 "operation {op_id} expired with change {id}'s retention; a retry of it is refused as ambiguous"
             ))
@@ -2413,7 +2413,7 @@ fn execute_once(
     if let Some(result) = scanned(&mut ctx, &trunk, &revision)? {
         return Ok(existing(result));
     }
-    // G567 (a fleet finding, 2026-10-29: grjioybr.1 landed over grjioybr.2): a pass lists its
+    // G567 (seen 2026-10-29: grjioybr.1 landed over grjioybr.2): a pass lists its
     // operations when it begins and visits each one later, so it visits one that ended
     // meanwhile. An operation that ended is no one's to place or run: a place in line would
     // make it live again.
@@ -2618,7 +2618,7 @@ fn landed_elsewhere(ctx: &mut Ctx, op_id: &str) -> Result<Option<BayResult>, Str
     if ctx.refetch().is_err() {
         return Ok(None);
     }
-    // G863 (a fleet finding, 2026-11-22: a batch member's chain still said checked 3.7 h after its
+    // G863 (seen 2026-11-22: a batch member's chain still said checked 3.7 h after its
     // landing, and two runners visited it about once a minute each, about 320 visits, each
     // answered from the chain with nothing written): a chain its landing runner left checked is
     // recorded from main, the long way, as a visit under a registry that signs landings records it.
@@ -2766,7 +2766,7 @@ fn landed_wake(ctx: &Ctx, op_id: &str, decision: Decision) -> Result<(), String>
     crate::log::append(ctx.repo, &executor, signer.as_ref(), &event).map(|_| ())
 }
 
-/// G1165 (a fleet finding, 2026-12-12: 84 of a month's refusals on one box named no check): a
+/// G1165 (seen 2026-12-12: 84 of a month's refusals on one box named no check): a
 /// refusal its author's own `bay merge` reached in its session is written to the log at once,
 /// with the checks that refused it, as a runner's pass writes its own, and the notify adapter is
 /// told. It wakes no one: the result returns to that session. Without it the next runner pass
@@ -2778,7 +2778,7 @@ fn logged_in_session(ctx: &Ctx, op_id: &str, result: &BayResult) {
     }
 }
 
-/// `INTERFACES` § 2, outcomes that arrive after the agent left: a blocked outcome the executor
+/// Outcomes that arrive after the agent left: a blocked outcome the executor
 /// reached, which waits for the actor, is an event for the change's actor on this executor's
 /// log. Returns the event when it was new, for the caller to tell the notify adapter. With
 /// `wake`, a new event carries the author's wake (G307, [`wake_author`]).
@@ -2882,7 +2882,7 @@ fn blocked_event(
     }))
 }
 
-/// The executor's repair of a lost event (`INTERFACES` § 2): the chain's move to blocked and
+/// The executor's repair of a lost event: the chain's move to blocked and
 /// the log append are two writes, so an executor that dies or loses its log between them
 /// leaves a blocked operation with no event. For every blocked operation of `records` whose
 /// event no log holds, the event is written now from the chain (its `detail` is then null),
@@ -2949,11 +2949,11 @@ pub fn recover_events(repo: &Repo, records: &[ChangeRecord]) -> Result<usize, St
     Ok(written)
 }
 
-/// G551 (a fleet finding, 2026-10-29: a head took over a silent holder's claim after a full
+/// G551 (seen 2026-10-29: a head took over a silent holder's claim after a full
 /// lease, planned its batch on the main it read before the wait, and its push was refused for a
 /// landing made during the wait): the claim can wait out a lease, so main is read again once it
 /// is won. A main that is no descendant of `trunk` keeps `trunk`; its push is refused, and the
-/// next pass reads main again. BACKLOG 92: a claim that waited for no one keeps the main this
+/// next pass reads main again. A claim that waited for no one keeps the main this
 /// visit read moments before, one fetch fewer a merge; a main that moved since refuses the
 /// publishing push, and the operation builds again on the main it reads then.
 fn trunk_after_claim(ctx: &mut Ctx, trunk: String) -> String {
@@ -2981,7 +2981,7 @@ fn execute_op(ctx: &mut Ctx, op_id: &str, trunk: String) -> Result<BayResult, St
         return Ok(waiting);
     }
     // B3: a change whose own config does not load never waits in line for a merge that would
-    // stop every bay command (a fleet finding, 2026-10-26).
+    // stop every bay command (seen 2026-10-26).
     if let Some(refused) = config_gate(ctx, op_id, &revision, &trunk)? {
         return Ok(refused);
     }
@@ -2999,7 +2999,7 @@ fn execute_op(ctx: &mut Ctx, op_id: &str, trunk: String) -> Result<BayResult, St
     {
         return Ok(waiting);
     }
-    // § 6: while a queue is live only its head runs; anyone else holds a place and publishes
+    // While a queue is live only its head runs; anyone else holds a place and publishes
     // nothing. With a throughput lever on, it is checked ahead of its turn (`crate::throughput`).
     // NEW-4: a lane change only checks, so it never reserves a place, and never waits for one.
     let gate = if ctx.record.lane.is_some() {
@@ -3059,7 +3059,7 @@ fn execute_op(ctx: &mut Ctx, op_id: &str, trunk: String) -> Result<BayResult, St
     // The head always releases: an outcome other than its own publication (which released in
     // the publishing push) passes the head on. Not an operation given up on `REGISTRY_CHANGED`:
     // its key can sign no release, and the place stays with the operation, which the executor
-    // that takes it over publishes as the head (§ 10a).
+    // that takes it over publishes as the head.
     // F11: nor a head that gave its pass back: it keeps its place for a later pass.
     // G797: nor one that keeps its place for another runner ([`keeps_place`]).
     let given_up = outcome.as_ref().is_ok_and(|result| {
@@ -3069,7 +3069,7 @@ fn execute_op(ctx: &mut Ctx, op_id: &str, trunk: String) -> Result<BayResult, St
                 .as_ref()
                 .is_some_and(|detail| detail["yielded"] == true || detail["kept"].is_u64())
     });
-    // BACKLOG 99: a landing of this process's own push released the place in that push.
+    // A landing of this process's own push released the place in that push.
     if let Some(at) = seq
         && !given_up
         && ctx.pushed_landing.is_none()
@@ -3121,7 +3121,7 @@ fn release_reason(outcome: &Result<BayResult, String>) -> String {
                 }
             },
             |reason| {
-                // § 6: a head that could not start its check is released as `unavailable`,
+                // A head that could not start its check is released as `unavailable`,
                 // which counts toward no limit.
                 if reason == Reason::CheckUnavailable {
                     crate::queue::UNAVAILABLE.to_owned()
@@ -3151,11 +3151,11 @@ fn holds_place(ctx: &mut Ctx, op_id: &str) -> bool {
     })
 }
 
-/// A fault ended this executor's run of `op_id` after its claim (§ 9a): the claim is given
+/// A fault ended this executor's run of `op_id` after its claim: the claim is given
 /// back on the remote chain, so the operation never stays `running` under an owner that has
 /// stopped. The next executor takes it at once, with no lease to wait out. Best effort: when
 /// the chain moved to another epoch, or the remote cannot be reached, that state stands.
-/// G553 (a fleet finding, 2026-10-29: twelve changes were released "after a fault" two to
+/// G553 (seen 2026-10-29: twelve changes were released "after a fault" two to
 /// seven times each in 90 minutes, and their records did not say why): the release names its
 /// `cause`.
 fn release_after_fault(ctx: &mut Ctx, op_id: &str, revision: &str, cause: &str) {
@@ -3305,7 +3305,7 @@ fn publish_checked(
         Err(refused) => refused,
     };
     ctx.step.set("publish");
-    // BACKLOG 294 (a fleet measurement, 2026-11-25: solo landings made four publishing pushes, not
+    // (A fleet measurement, 2026-11-25: solo landings made four publishing pushes, not
     // one, and no record said why the first was refused): the runner's journal names the refusal.
     if !records_apart() {
         crate::stderr_line!(
@@ -3485,7 +3485,9 @@ fn batch(
     }
     if let Some(culprit) = search.culprit().filter(|culprit| *culprit >= 2) {
         let member = &members[culprit - 1];
-        let _ = note_culprit(repo, &member.change, &member.op_id, &id);
+        let of = &member.op_id;
+        let note = format!("{of} is the first member of batch {id} that fails");
+        let _ = note_culprit(repo, &member.change, of, &id, &note);
     }
     if search.passed() < 2 {
         return Ok(None);
@@ -3522,16 +3524,13 @@ fn batch(
             // with its place kept, and the next pass forms the batch again on the moved trunk.
             // B4: so is a batch the host refused while trunk stood still (a transient refusal
             // such as GitHub's GH009); it counts one uncounted publish retry, then yields.
-            let now = if ctx.visit == Visit::Own {
-                None
-            } else {
-                ctx.repo.fetch_trunk().ok()
-            };
-            let fault = match &now {
-                Some(now) if now.as_str() != trunk => "main moved under the batch".to_owned(),
-                _ => format!("the batch did not land ({})", host_said(&why)),
-            };
-            give_back(&mut others, landing, &fault);
+            let now = (ctx.visit != Visit::Own)
+                .then(|| ctx.repo.fetch_trunk().ok())
+                .flatten();
+            let moved = now.as_ref().is_some_and(|now| now != trunk);
+            if let Some(ended) = take_apart(ctx, &mut others, landing, &id, moved, &why)? {
+                return Ok(Some(ended));
+            }
             if let Some(now) = now {
                 if now.as_str() == trunk
                     && !judged_by_bay(&why)
@@ -3601,7 +3600,7 @@ fn batch_reds(ctx: &mut Ctx, members: &[throughput::Member], trunk: &str) -> Res
 /// Whether a refused push was refused by bay's own host hook, which judged it (its lines read
 /// `remote: bay: ...`): a judgement, never a fault to retry.
 ///
-/// G1023 (a fleet finding, 2026-12-03: a head checked on an unmoved main was refused by GitHub's
+/// G1023 (seen 2026-12-03: a head checked on an unmoved main was refused by GitHub's
 /// GH006, which bay's origin relayed, and the head failed and went to the back of the line, where
 /// the same refusal pushed straight to GitHub is pushed again and lands): a line the origin wrote
 /// as it forwarded the push ([`crate::origin::SAYS`]) is the hosted remote's answer or a fault of
@@ -3629,7 +3628,7 @@ fn refused_for_permission(error: &str) -> bool {
     .any(|sign| said.contains(sign))
 }
 
-/// BACKLOG 81: what the host said when it refused a push, for a one-line record: git's own
+/// What the host said when it refused a push, for a one-line record: git's own
 /// refusal lines (`remote: ...`, ` ! [remote rejected] ...`, `error: ...`, `fatal: ...`), each
 /// once, at most 300 characters. A batch's push names thirty refs or more, so the command line
 /// filled the record and the host's reason was lost (2026-10-27/28). The lines are read from
@@ -3695,7 +3694,7 @@ fn say_commit_keyed(
     Ok(())
 }
 
-/// G788 (a fleet finding, 2026-11-18: 20 of 55 batch plans in 12 hours passed over one to three
+/// G788 (seen 2026-11-18: 20 of 55 batch plans in 12 hours passed over one to three
 /// places "not read here"): [`throughput::read_line`] of `entries`, after one fetch of the
 /// chains of those this store cannot read yet, such as a place another runner took after this
 /// pass fetched the chains. A batch, and a check of the next one ahead, passes over only what
@@ -3723,7 +3722,7 @@ fn pass_over_unable(repo: &Repo, line: &mut [throughput::Queued]) {
     }
 }
 
-/// G712 (a fleet finding, 2026-11-13: a code change's batch took in two notes changes, each
+/// G712 (seen 2026-11-13: a code change's batch took in two notes changes, each
 /// merged from its own place by G703 while the batch was checked, and the batch was cut and
 /// checked again twice, 189 s and 370 s lost; changes behind it waited 16 to 35 minutes): a
 /// change that runs from its own place past this head joins no batch of it. It lands alone in
@@ -3777,7 +3776,7 @@ fn passes_left(ctx: &Ctx, queue: &crate::queue::Queue, op_id: &str, at: u64) -> 
     })
 }
 
-/// G867 (a fleet finding, 2026-11-23: a runner took a code change from its own place 18 s after
+/// G867 (seen 2026-11-23: a runner took a code change from its own place 18 s after
 /// another runner claimed a notes head; the head's batch took that change in, checked for about
 /// 1,280 s, and was cut when the change landed, about 21 minutes more for the head): a place
 /// another runner holds lands from its own place past this head, so it joins no batch of it;
@@ -3827,7 +3826,7 @@ fn pass_over_held(
     Ok((taken, readers))
 }
 
-/// G852 (a fleet finding, 2026-11-22: a code change was passed over as one that passes a head on
+/// G852 (seen 2026-11-22: a code change was passed over as one that passes a head on
 /// notes, and the head's batch then took in three code changes from behind it; the batch's code
 /// check read it, so it could not pass that batch (G846), and it waited the whole batch out and
 /// was checked alone after it, 63 minutes in the line): joins the batch again each of
@@ -3880,7 +3879,7 @@ fn keep_checked_prefix(
 }
 
 /// The batch the head `op_id` at place `at` would form on `trunk`, with the policy at
-/// `trunk`: `None` when batching is off, reuse cannot stand for a run (§ 7,
+/// `trunk`: `None` when batching is off, reuse cannot stand for a run (reuse,
 /// [`Ctx::reuse_trusted`]), the head runs ahead of its turn (G554), is a repair, a culprit or
 /// names inputs, its diff wakes a pre-merge check keyed by its commit (G560: the batch's
 /// candidate commit was never checked), fewer members than `max(min, 2)` fold, or the lane's
@@ -3917,7 +3916,7 @@ fn batch_plan(
     // G789: the line as the remote holds it now. The head's visit may stand on the queue its
     // take read, and a place that joined since is in the batch.
     let queue = crate::queue::Queue::read(repo)?;
-    // G554 (a fleet finding, 2026-10-29: a change that needed no check ran from its own place
+    // G554 (seen 2026-10-29: a change that needed no check ran from its own place
     // while the head checked, and planned a batch of ten from the line behind it; the two
     // batches claimed the same members, one landed, and the other gave every member back): a
     // head that runs ahead of its turn, a repair or a change that needs no check, lands alone.
@@ -3925,7 +3924,7 @@ fn batch_plan(
         crate::stderr_line!("bay runner: {op_id} no batch: it runs ahead of its turn");
         return Ok(None);
     }
-    // BACKLOG 326: an expedite runs alone.
+    // An expedite runs alone.
     if queue.entries.get(&at).is_some_and(|entry| entry.expedite) {
         crate::stderr_line!("bay runner: {op_id} no batch: it is an expedite");
         return Ok(None);
@@ -3985,7 +3984,7 @@ fn batch_plan(
         say_commit_keyed(git, &policy, (trunk, revision), op_id)?;
         return Ok(None);
     }
-    // Owner ruling 2026-10-21: a member over the size limits never lands in a batch; the batch
+    // Decided 2026-10-21: a member over the size limits never lands in a batch; the batch
     // ends before it, and it is refused at its own candidate build.
     if policy.limits.is_set() {
         let mut from = trunk.to_owned();
@@ -4132,7 +4131,7 @@ fn lane_failure_rate(
     throughput::failure_rate(outcomes)
 }
 
-/// BACKLOG 431 (b): [`bisect_batch`], and then the holder's lease names its search no more,
+/// [`bisect_batch`], and then the holder's lease names its search no more,
 /// however the search ended.
 fn search_batch(
     ctx: &mut Ctx,
@@ -4160,14 +4159,14 @@ fn search_batch(
 /// prefix whose tree a search before this one already failed ([`failed_before`]) fails with no
 /// run. Returns the search and what each check found; `None` when no worker answered.
 ///
-/// G1031 (a fleet reading, 2026-12-03: a head's batch of 11 ran four rounds of about 16 min, each
+/// G1031 (seen 2026-12-03: a head's batch of 11 ran four rounds of about 16 min, each
 /// check `unknown` at its time limit on a machine that could not finish it, and each round halved
 /// the batch as if a member had failed; the head then landed alone in 7 s, and ten changes waited
 /// 69 min behind it): a prefix that gave no answer on this machine ([`machine_gaps`]) names no
 /// member, so the search ends there with `None`. The head goes on alone, where a gap of its own
 /// goes to another machine (G915, G950).
 ///
-/// BACKLOG 431 (b): from its second prefix on, the lease names the step of the search each check
+/// From its second prefix on, the lease names the step of the search each check
 /// is ([`crate::lease::Search`]), so a read of the head says where the search stands.
 fn bisect_batch(
     ctx: &mut Ctx,
@@ -4180,7 +4179,7 @@ fn bisect_batch(
     let mut search = throughput::Bisect::new(members.len());
     let mut checks = Vec::new();
     ctx.repo.fetch_evidence_once(&ctx.keys);
-    // BACKLOG 431: one line as each prefix starts and one with its verdict, so a search of an
+    // One line as each prefix starts and one with its verdict, so a search of an
     // hour reads as a search, not as a check that hangs.
     let said = |prefix: usize, tree: &str, verdict: &str, search: &throughput::Bisect| {
         let tree = tree.get(..10).unwrap_or(tree);
@@ -4202,7 +4201,7 @@ fn bisect_batch(
             "bay runner: {op_id} batch-{id}: checks the first {prefix} of {}",
             members.len()
         );
-        // G845: the lease names the members this check covers; BACKLOG 431 (b): once the whole
+        // G845: the lease names the members this check covers; once the whole
         // batch was judged, the step of the search this check is, too.
         let covered = members[..prefix].iter().map(|member| member.op_id.clone());
         let step = (search.done() > 0).then(|| crate::lease::Search {
@@ -4292,14 +4291,14 @@ fn failed_before(ctx: &Ctx, policy: &policy::Policy, tree: &str) -> Result<bool,
     }))
 }
 
-/// E59 (a fleet finding, 2026-10-30): the members of the checked prefix `landing` behind the
+/// E59 (seen 2026-10-30): the members of the checked prefix `landing` behind the
 /// head join it in turn (claimed into `others`). A member that cannot join, such as one whose
 /// owner sent a new revision while the batch was checked, used to end the batch: every claim
 /// went back and the head ran alone, so the check and each join before it were lost. Now the
 /// batch is cut to the members before it, which keep their claims; that prefix is checked
-/// again as its own tree, and the members past the prefix that passes go back. The journal names the member and why. The member that could not join keeps its
-/// place for its own turn. Returns the members that land, or `None` when fewer than two do
-/// (every claim given back).
+/// again as its own tree, and the members past the prefix that passes go back. The journal names
+/// the member and why. The member that could not join keeps its place for its own turn. Returns the
+/// members that land, or `None` when fewer than two do (every claim given back).
 fn join_or_cut<'a>(
     ctx: &mut Ctx<'a>,
     (op_id, trunk, policy, id): (&str, &str, &policy::Policy, &str),
@@ -4389,7 +4388,7 @@ fn join_members<'a>(
     None
 }
 
-/// A batch member other than the head, loaded, verified and claimed by this executor (§ 9a),
+/// A batch member other than the head, loaded, verified and claimed by this executor,
 /// or, when it cannot join, why: its request no longer verifies, it is a repair or waits for
 /// a change not on trunk, or it is not this executor's to run.
 fn joined<'a>(
@@ -4407,7 +4406,7 @@ fn joined<'a>(
     if verify_request(&mut other, &member.op_id)?.is_some() {
         return Ok(Err("its request does not verify".to_owned()));
     }
-    // A repair is judged by its own policy alone, never in a batch (§ 7). G273: a member that
+    // A repair is judged by its own policy alone, never in a batch. G273: a member that
     // lands after a change not yet on trunk never joins one.
     if other.repair.is_some() {
         return Ok(Err("a repair runs alone".to_owned()));
@@ -4427,7 +4426,7 @@ fn joined<'a>(
 }
 
 /// The claims of a batch's other members (`others`, for `members` after the head) go back, so
-/// each runs as its own head with no lease to wait out (§ 9a).
+/// each runs as its own head with no lease to wait out.
 fn give_back(others: &mut [Ctx], members: &[throughput::Member], cause: &str) {
     for (other, member) in others.iter_mut().zip(&members[1..]) {
         release_after_fault(other, &member.op_id, &member.revision, cause);
@@ -4448,7 +4447,8 @@ struct Built {
 /// to the last member with every member's landed marker, intent marker, queue release and records
 /// ([`batch_with_records`]). A push refused goes again without the records, each chain read
 /// first, and each landing is derived from trunk; a refusal the host made, other than bay's own
-/// judgement, counts as the batch's first push. `None` when a member is no longer this executor's: nothing was pushed.
+/// judgement, counts as the batch's first push. `None` when a member is no longer this executor's:
+/// nothing was pushed.
 fn land_batch<'a>(
     ctx: &mut Ctx<'a>,
     others: &mut [Ctx<'a>],
@@ -4495,7 +4495,7 @@ fn land_batch<'a>(
         kill_point("before-publish");
         publish_batch_push(repo, tip, &pushes, &bare)
     };
-    // BACKLOG 83 (2026-10-28: the host refused one batch twice with main unmoved, and each
+    // (2026-10-28: the host refused one batch twice with main unmoved, and each
     // refusal gave the batch back to be built and checked again, 4.5 min each; the third push of
     // the same refs landed): a refusal on an unmoved main, other than bay's own judgement, is
     // pushed again as built, as a single change's is (B4), before the batch is given back.
@@ -4509,7 +4509,7 @@ fn land_batch<'a>(
         std::thread::sleep(HOOK_RETRY_WAIT);
         answer = publish_batch_push(repo, tip, &pushes, &bare);
     }
-    // G881 (a fleet finding, 2026-11-24: the host took a batch of eight with its records and
+    // G881 (seen 2026-11-24: the host took a batch of eight with its records and
     // answered the push with a fault; the head read its chain again, found it landed, and yielded
     // "main moved" over its own landing, so its record read admitted on a change main held): a
     // push the host took can answer a fault. Main holding the batch's tip is its landing, whatever
@@ -4648,8 +4648,7 @@ enum WithRecords {
     /// No push the host judged for itself: the records go apart, a record could not be written, a
     /// ref moved under a lease, or bay's hook refused the push.
     Unsent,
-    /// The host refused the push for a reason of its own, as it said: the batch's first push
-    /// (BACKLOG 83).
+    /// The host refused the push for a reason of its own, as it said: the batch's first push.
     Refused(String),
 }
 
@@ -4922,10 +4921,16 @@ fn publish_batch_push(
 }
 
 /// Batching (`crate::throughput`): notes on the queued operation `op_id` of change `id` that
-/// batch `batch` found it the first member that fails, so it runs alone when it is head. Like
+/// batch `batch` sets it apart for the reason `note` gives, so it runs alone when it is head. Like
 /// the early-conflict note (G177) it takes no ownership and moves neither the operation's
 /// state nor its place. Returns whether the chain was pushed.
-fn note_culprit(repo: &Repo, id: &str, op_id: &str, batch: &str) -> Result<bool, String> {
+fn note_culprit(
+    repo: &Repo,
+    id: &str,
+    op_id: &str,
+    batch: &str,
+    note: &str,
+) -> Result<bool, String> {
     let step = Step::new("batch");
     let mut ctx = Ctx::load(repo, &step, id)?;
     let Some(op) = ctx.record.operations.iter().find(|op| op.op_id == op_id) else {
@@ -4939,15 +4944,11 @@ fn note_culprit(repo: &Repo, id: &str, op_id: &str, batch: &str) -> Result<bool,
     let executor = ctx.executor_signer()?;
     ctx.chain.sign_with(executor);
     ctx.op_mut(op_id).batch_culprit = Some(batch.to_owned());
-    ctx.save(
-        &revision,
-        None,
-        &format!("{op_id} is the first member of batch {batch} that fails"),
-    )?;
+    ctx.save(&revision, None, note)?;
     Ok(ctx.push_chain())
 }
 
-/// BACKLOG 216 (a fleet finding, 2026-11-02: cotffvzj): a host that refuses this box's push for
+/// A host that refuses this box's push for
 /// permission refuses each retry the same way, so a change's own run gives the operation to the
 /// runners at once, with no retry counted, and says what the host said.
 fn left_to_the_runners(
@@ -4966,8 +4967,8 @@ fn left_to_the_runners(
     Ok(queued)
 }
 
-/// Whether a head whose place was released with `reason` while it published rejoins (§ 6):
-/// after its progress deadline, or G691 (a fleet finding, 2026-11-09) after `unavailable`. A
+/// Whether a head whose place was released with `reason` while it published rejoins:
+/// after its progress deadline, or G691 (seen 2026-11-09) after `unavailable`. A
 /// runner whose box could not serve the head releases its place a push or two after recording
 /// the wait, and a serving runner may take the head in between; its checks passed, so the wait
 /// is over.
@@ -4975,9 +4976,9 @@ fn rejoins_mid_publish(reason: &str) -> bool {
     matches!(reason, "deadline" | crate::queue::UNAVAILABLE)
 }
 
-/// Another change landed this generation of the intent: never a retry (§ 6). The marker is
-/// the ref or its shard index record (§ 10a); an unread remote is an error, never "absent".
-/// BACKLOG 235: the generation may be one this change never won, whose merge is another
+/// Another change landed this generation of the intent: never a retry. The marker is
+/// the ref or its shard index record; an unread remote is an error, never "absent".
+/// The generation may be one this change never won, whose merge is another
 /// change's. That change superseded this one, whose work is not on main: never "already
 /// merged", whose guidance says never to retry a change that has work still to land. `None`
 /// when no merge holds the generation.
@@ -5014,7 +5015,85 @@ fn generation_landed(ctx: &Ctx, op_id: &str) -> Result<Option<BayResult>, String
     ))
 }
 
-/// A publishing push was refused (§ 6): reports the existing landing, retries the same
+/// A batch the host refused for `why`, or because main `moved`, gives its members back
+/// ([`give_back`]). G1306: the host refuses each batch that holds a change whose generation of its
+/// intent merged as another change. So the head `landing[0]`, when it is such a change, ends
+/// ([`end_superseded`]) and its answer is returned; another such member joins no batch again and
+/// ends at its own turn. A generation the remote does not say now is judged at the next refusal.
+fn take_apart(
+    ctx: &mut Ctx,
+    others: &mut [Ctx],
+    landing: &[throughput::Member],
+    id: &str,
+    moved: bool,
+    why: &str,
+) -> Result<Option<BayResult>, String> {
+    let fault = if moved {
+        "main moved under the batch".to_owned()
+    } else {
+        format!("the batch did not land ({})", host_said(why))
+    };
+    let head = &landing[0];
+    let superseded = generation_superseded(ctx, &head.op_id).ok().flatten();
+    let apart: Vec<bool> = others
+        .iter()
+        .zip(&landing[1..])
+        .map(|(other, member)| matches!(generation_superseded(other, &member.op_id), Ok(Some(_))))
+        .collect();
+    give_back(others, landing, &fault);
+    for (member, _) in landing[1..].iter().zip(apart).filter(|(_, apart)| *apart) {
+        let note = format!(
+            "{} merges alone: its intent merged as another change",
+            member.op_id
+        );
+        let _ = note_culprit(ctx.repo, &member.change, &member.op_id, id, &note);
+    }
+    superseded
+        .map(|refused| end_superseded(ctx, &head.op_id, &head.revision, refused))
+        .transpose()
+}
+
+/// [`generation_landed`] when another change merged the generation. A change whose own merge is
+/// found is no such change: it is on main.
+fn generation_superseded(ctx: &Ctx, op_id: &str) -> Result<Option<BayResult>, String> {
+    Ok(generation_landed(ctx, op_id)?
+        .filter(|refused| refused.reason == Some(Reason::ChangeSuperseded)))
+}
+
+/// G1306 (seen 2026-12-24: a head whose generation had merged as another change was refused, kept
+/// the first place of the line, and led each batch after it, so nothing merged for an hour): an
+/// operation `refused` because another change merged its generation ([`generation_superseded`])
+/// ends blocked on that, so its place is released and the line moves. Its author's next start
+/// claims the next generation, and its next merge arms the operation again. A runner that no
+/// longer owns the operation writes nothing, and a refusal for any other cause ends nothing.
+fn end_superseded(
+    ctx: &mut Ctx,
+    op_id: &str,
+    revision: &str,
+    refused: BayResult,
+) -> Result<BayResult, String> {
+    if refused.reason != Some(Reason::ChangeSuperseded) {
+        return Ok(refused);
+    }
+    if let Some(report) = still_owner(ctx, op_id, revision)? {
+        return Ok(report);
+    }
+    let op = ctx.op_mut(op_id);
+    op.state = OpState::Blocked;
+    op.outcome = Some(Reason::ChangeSuperseded.code().to_owned());
+    op.blocked_on = None;
+    ctx.save(
+        revision,
+        None,
+        &format!("blocked {op_id}: its intent merged as another change"),
+    )?;
+    if !ctx.push_chain() {
+        return Err("the change chain could not be pushed; nothing was merged".to_owned());
+    }
+    Ok(refused)
+}
+
+/// A publishing push was refused: reports the existing landing, retries the same
 /// candidate after a hook timeout, rejoins the queue, or moves to the new trunk (`None`: build
 /// and check again).
 fn after_refused_push(
@@ -5036,7 +5115,7 @@ fn after_refused_push(
         return Ok(Some(existing(result)));
     }
     if let Some(refused) = generation_landed(ctx, op_id)? {
-        return Ok(Some(refused));
+        return end_superseded(ctx, op_id, revision, refused).map(Some);
     }
     // A cancel or a newer request that the hook's own transaction saw: the refusal is the
     // stated answer, never `failed` (G33).
@@ -5052,7 +5131,7 @@ fn after_refused_push(
             return registry_changed(ctx, op_id, revision, attempt, &registry);
         }
         // Trunk moved as well: C can no longer be re-signed on its parent. The move is the
-        // refusal that counts (`MAIN_MOVED`, § 6), and the rebuild signs under the current
+        // refusal that counts (`MAIN_MOVED`), and the rebuild signs under the current
         // registry.
     }
     if error.contains(Reason::HookTimeout.code()) || error.contains(Reason::OriginNotHolder.code())
@@ -5060,7 +5139,7 @@ fn after_refused_push(
         return hook_timed_out(ctx, op_id, revision);
     }
     // A release created while this head was publishing ([`rejoins_mid_publish`]), whether or not
-    // trunk moved: rejoin, uncounted toward `QUEUE_DEADLINE_EXCEEDED`, one publish retry (§ 6).
+    // trunk moved: rejoin, uncounted toward `QUEUE_DEADLINE_EXCEEDED`, one publish retry.
     // A release for any other reason is no publish retry and no reason to rejoin: a newer
     // revision, a cancel or another executor's outcome ended this head's turn, and the chain
     // says which on the next pass.
@@ -5100,7 +5179,7 @@ fn after_refused_push(
     if now == *trunk && held_lock(error) {
         return lock_held(ctx, op_id, revision);
     }
-    // B4 (a fleet finding, 2026-10-26/27: GitHub refused a passed head's push with a bare
+    // B4 (seen 2026-10-26/27: GitHub refused a passed head's push with a bare
     // "(failed)" and with GH009, both cleared on a retry, and bay released the place as
     // `failed`): trunk did not move, so the host's refusal is a fault of the push, never of the
     // change. The same candidate is pushed again after a short wait, uncounted toward
@@ -5149,14 +5228,14 @@ fn after_refused_push(
     after_trunk_moved(ctx, op_id, revision, seq, &moved)
 }
 
-/// The hook refused C with `REGISTRY_CHANGED` (`DESIGN` § 10a): a key behind C (its executor
+/// The hook refused C with `REGISTRY_CHANGED`: a key behind C (its executor
 /// key, or a producer key behind its evidence) was revoked after C was signed. Re-reads the
 /// registry and this box's keys. Returns the current registry when this executor's key is valid
 /// in it, and its chain is signed with that key from now on. Otherwise returns the answer that
 /// gives the operation up (queued `REGISTRY_CHANGED`), never `failed`:
 /// - this box's executor key is the revoked one: it writes nothing more, since the hook takes
 ///   no transition it signs. The revocation itself releases the operation: an executor with a
-///   valid key takes it over at once, without waiting out the lease ([`holder_revoked`], § 9a);
+///   valid key takes it over at once, without waiting out the lease ([`holder_revoked`]);
 /// - the registry read back is still the one C names (the fetch failed): no newer registry is
 ///   in sight to act on, so nothing is re-signed (never a loop of re-signs), and the operation
 ///   waits for the registry. A later pass reads it again.
@@ -5230,7 +5309,7 @@ fn registry_changed(
     Ok(None)
 }
 
-/// § 10a: whether the operation's holder signed its last chain commit with an executor key the
+/// Whether the operation's holder signed its last chain commit with an executor key the
 /// current registry no longer holds. That key can write nothing more (no heartbeat, no
 /// release), so its lease is not waited out: the revocation released the operation.
 fn holder_revoked(ctx: &Ctx, op_id: &str) -> Result<bool, String> {
@@ -5254,16 +5333,16 @@ fn executor_key_valid(ctx: &Ctx, registry: &Registry) -> Result<bool, String> {
     Ok(registry.holds(KeyClass::Runner, &signer.name, &key_type, &blob))
 }
 
-/// After this many uncounted publish retries an operation is `MERGE_RETRY_EXHAUSTED` (§ 6).
+/// After this many uncounted publish retries an operation is `MERGE_RETRY_EXHAUSTED`.
 const PUBLISH_RETRY_LIMIT: u32 = 5;
 /// The short wait before a publishing push the hook timed out is tried again.
 const HOOK_RETRY_WAIT: Duration = Duration::from_secs(1);
 /// How many times a batch's push the host refused on an unmoved main is pushed again as built
-/// before the batch is given back (BACKLOG 83).
+/// before the batch is given back.
 const BATCH_REPUSH_LIMIT: u32 = 2;
 
 /// The trunk hook timed out on the publishing push: retry the same candidate after a short wait
-/// (`None`), uncounted toward `MAIN_MOVED` and the queue's deadline (`INTERFACES` § 2).
+/// (`None`), uncounted toward `MAIN_MOVED` and the queue's deadline.
 fn hook_timed_out(ctx: &mut Ctx, op_id: &str, revision: &str) -> Result<Option<BayResult>, String> {
     if let Some(blocked) = uncounted_retry(ctx, op_id, revision, "hook timeout")? {
         return Ok(Some(blocked));
@@ -5275,7 +5354,7 @@ fn hook_timed_out(ctx: &mut Ctx, op_id: &str, revision: &str) -> Result<Option<B
 /// G81: the publishing push failed and trunk could not then be read, so whether C landed is
 /// unknown: the reply may have been lost after the remote moved trunk. bay acts on nothing and
 /// says so; the next executor pass (G621, [`asked_again`]) or the change's next land reads trunk
-/// again and finds the landing or builds anew, never a second publication (`DESIGN` § 9).
+/// again and finds the landing or builds anew, never a second publication.
 fn outcome_unknown(
     ctx: &mut Ctx,
     op_id: &str,
@@ -5320,7 +5399,7 @@ fn lock_held(ctx: &mut Ctx, op_id: &str, revision: &str) -> Result<Option<BayRes
 }
 
 /// Counts one uncounted retry (a `HOOK_TIMEOUT`, or a deadline release during a publish): the
-/// fifth blocks the operation with `MERGE_RETRY_EXHAUSTED` (`DESIGN` § 6). The count lives in
+/// fifth blocks the operation with `MERGE_RETRY_EXHAUSTED`. The count lives in
 /// the chain, since the next pass re-reads the record from the remote.
 fn uncounted_retry(
     ctx: &mut Ctx,
@@ -5398,7 +5477,7 @@ fn after_trunk_moved(
         }
         return yield_head(ctx, op_id, revision, at, "main moved").map(Some);
     }
-    // § 6: bay retries once more, then the operation joins the publication queue.
+    // Bay retries once more, then the operation joins the publication queue.
     if ctx.op(op_id).trunk_moved >= TRUNK_MOVED_LIMIT && seq.is_none() {
         return enqueue(ctx, op_id, revision, Reason::Queued).map(Some);
     }
@@ -5420,7 +5499,7 @@ fn head_probe() -> Duration {
     HEAD_PROBE
 }
 
-/// G861 (BACKLOG 248, fix A; a fleet finding, 2026-10-26: a head nobody held waited twenty
+/// G861 (fix A; seen 2026-10-26: a head nobody held waited twenty
 /// minutes while all three runners checked changes behind it): what a check ahead of its turn
 /// watches of the line, from its beat. Each [`HEAD_PROBE`] it makes one `ls-remote` of the line
 /// and the leases ([`crate::queue::remote_head_leased`]). When two probes in a row find a head
@@ -5539,7 +5618,7 @@ struct Replaced {
     owner: Option<String>,
 }
 
-/// G1086 (a fleet reading, 2026-12-06: a runner checked an operation for 27 minutes after its
+/// G1086 (seen 2026-12-06: a runner checked an operation for 27 minutes after its
 /// author asked again and another runner took the new request; it built the old one again when
 /// main moved, held two of its machine's three check places while the new request was refused
 /// one, and learned only at its record's write, 39 minutes on, that the chain had moved): what
@@ -5723,7 +5802,7 @@ fn after_stopped_check(
     Ok(next)
 }
 
-/// F11 (a fleet finding, 2026-10-25: one head rebuilt twelve times in one pass while main moved
+/// F11 (seen 2026-10-25: one head rebuilt twelve times in one pass while main moved
 /// outside bay, and no other change was given a place for an hour): the head gives its claim
 /// back and keeps its place, so the runner's pass goes on to every other change. The next pass
 /// runs it again, as the head, with a batch of the places behind it when `batch` is set.
@@ -5748,9 +5827,9 @@ fn yield_head(
     Ok(result)
 }
 
-/// § 7: a candidate checked under an older policy is `POLICY_CHANGED` and rechecked under the new
-/// one. That is no `MAIN_MOVED` refusal, and it counts toward no limit (§ 6): an operation that
-/// holds no place rechecks at once (`None`). G1198 (a fleet finding, 2026-12-16: a repair that
+/// A candidate checked under an older policy is `POLICY_CHANGED` and rechecked under the new
+/// one. That is no `MAIN_MOVED` refusal, and it counts toward no limit: an operation that
+/// holds no place rechecks at once (`None`). G1198 (seen 2026-12-16: a repair that
 /// changed the policy landed while the head checked; the head, released and queued again at the
 /// back, lost its 52 minutes of checks and waited 35 more behind six changes): a head keeps its
 /// place, as a head main moved does (G768, G796). It builds again in this visit, at most
@@ -5779,7 +5858,7 @@ fn recheck_under_new_policy(
     Ok(Some(result))
 }
 
-/// The acceptance policy at `commit`, by the two things that make a policy older (§ 7): its
+/// The acceptance policy at `commit`, by the two things that make a policy older: its
 /// `revision` and its manifest digest. `None` when the commit has no policy.
 fn policy_identity(git: &Git, commit: &str) -> Result<Option<(u64, String)>, String> {
     Ok(policy::load_at(git, commit)?.map(|policy| (policy.revision, policy.manifest_digest)))
@@ -5794,7 +5873,7 @@ enum Gate {
     Wait(Box<BayResult>),
 }
 
-/// The queue gate (§ 6). A newer revision replaces its change's entry in place, or releases it
+/// The queue gate. A newer revision replaces its change's entry in place, or releases it
 /// when it is the head; an operation that is not the head reserves a place and runs no check.
 fn queue_gate(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Gate, String> {
     let signer = ctx.executor_signer().ok().flatten();
@@ -5816,7 +5895,7 @@ fn queue_gate(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Gate, String> {
                 .with_op(op_id),
         )));
     }
-    // BACKLOG 326: an operation that asks an expedite and holds no place takes one right behind
+    // An operation that asks an expedite and holds no place takes one right behind
     // the head, before a newer revision would take its change's older place.
     if queue.of(op_id).is_none() && expedite(ctx, op_id, trunk, &queue)? {
         queue = crate::queue::Queue::read(ctx.repo)?;
@@ -5842,7 +5921,7 @@ fn queue_gate(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Gate, String> {
         let _ = crate::queue::replace(ctx.repo, signer.as_ref(), &older, op_id)?;
         queue = crate::queue::Queue::read(ctx.repo)?;
     }
-    // § 6: a head released because no worker answered rejoins at the back once it is served
+    // A head released because no worker answered rejoins at the back once it is served
     // again, live queue or not, behind whatever queued meanwhile.
     if ctx.op(op_id).unavailable.is_some()
         && queue.of(op_id).is_none()
@@ -5871,11 +5950,11 @@ fn queue_gate(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Gate, String> {
     // Repair first: while main is red, a change that names the red's owning change (`Fixes:`,
     // `Reverts:`, `Supersedes:`) runs as a head from its own place, ahead of the line it
     // unblocks. Main's state chooses it, never a priority; once main is green, the line is in
-    // arrival order again. BACKLOG 119: so does a change past places that main's red holds,
+    // arrival order again. So does a change past places that main's red holds,
     // which wait in arrival order.
     // G552: a change that needs no check runs from its own place too, unless main moved under
     // the head once already: then it keeps its place until that head leaves the head.
-    // BACKLOG 139: neither it nor a change past the red's places runs from its own place while
+    // Neither it nor a change past the red's places runs from its own place while
     // main moved under a running repair: it keeps its place until that repair leaves the line.
     // A repair with no place yet takes one and runs from it in this visit, never a pass later.
     // G1292: past a head under a long check, or one main moved under, only a change whose merge
@@ -5913,7 +5992,7 @@ fn queue_gate(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Gate, String> {
     Ok(Gate::Wait(Box::new(queued)))
 }
 
-/// G936 (BACKLOG 349; a load test, 2026-11-27: with the line empty, two runners each published
+/// G936 (a load test, 2026-11-27: with the line empty, two runners each published
 /// a different change free on one main; the second landing push was refused and its change
 /// checked again, twelve times in a row in one minute, each runner losing to the other): whether
 /// another runner's presence this store holds reads live, so that a publication free of the line
@@ -5948,7 +6027,7 @@ fn placed_meanwhile(repo: &Repo, op_id: &str) -> Result<Option<u64>, String> {
         .map(|head| head.seq))
 }
 
-/// BACKLOG 326: grants the expedite `op_id`'s request asks, when the operation never held a place:
+/// Grants the expedite `op_id`'s request asks, when the operation never held a place:
 /// a place right behind the head (`crate::queue::Grant`), within `[expedite]`'s limits, and gives
 /// back the older place of its change. Says whether the operation took a place. An ask it does not
 /// need (no line, its change holds the head, it needs no check, or it repairs a red main) is let
@@ -6063,16 +6142,16 @@ fn passes_fresh(
     passes_unread(ctx, queue, (place, trunk, revision), &AheadReads::default())
 }
 
-/// G1292 (owner ruling 2026-12-23, "a ready change passes a slow head"; a fleet measurement the
+/// G1292 (decided 2026-12-23, "a ready change passes a slow head"; a fleet measurement the
 /// same week: on days a half-hour check headed the line, changes of other files waited behind it
 /// for its whole length): whether the change at `revision` can land past queue place `entry` at
 /// the cost of no check. It can when each check `entry` and its batch run before their merge
 /// declares what it reads (`footprint = true`), so that it goes on while main moves by this
-/// change, and its record carries onto the new main ([`carried_across`], G1224); no red of main runs before that merge; and main refused
-/// `entry`'s own push fewer than [`PASSES_PER_ENTRY`] times. That last count bounds the wait of
-/// `entry`: past it, no change passes. How many changes landed past it, and how long its check
-/// has run (G753, G791), then cost it one rebuild of its candidate at the end, whatever their
-/// number.
+/// change, and its record carries onto the new main ([`carried_across`], G1224); no red of main
+/// runs before that merge; and main refused `entry`'s own push fewer than [`PASSES_PER_ENTRY`]
+/// times. That last count bounds the wait of `entry`: past it, no change passes. How many changes
+/// landed past it, and how long its check has run (G753, G791), then cost it one rebuild of its
+/// candidate at the end, whatever their number.
 fn costs_nothing(
     ctx: &Ctx,
     queue: &crate::queue::Queue,
@@ -6132,7 +6211,7 @@ fn costs_nothing(
 /// not carried.
 const PASSES_PER_ENTRY: u32 = 3;
 
-/// G703 (owner ruling 2026-11-12; a fleet finding the same day: changes to notes waited 213 to
+/// G703 (decided 2026-11-12; seen in use the same day: changes to notes waited 213 to
 /// 395 s behind a code change's check that never read them): whether the operation at queue
 /// place `place`, of `revision`, runs from its own place, ahead of every live entry before it.
 /// It does when evidence reuse is on, it changes no `.bay/` path, and for each live entry ahead
@@ -6211,7 +6290,7 @@ fn passes_unread(
     Ok(true)
 }
 
-/// G975 (BACKLOG 396: one batch plan read the head's chain three times, its lease, a merge-base
+/// G975 (one batch plan read the head's chain three times, its lease, a merge-base
 /// and a diff-tree once for each place behind it, 100 of its 261 Git calls): what
 /// [`passes_unread`] read of each entry ahead, kept for one plan of the places behind a head.
 /// An entry ahead of several places is read once. A plan that fetches the chains again starts
@@ -6345,7 +6424,7 @@ struct Main<'p> {
 /// one with none reads its `paths` (or `when_paths`) in order, as [`throughput::list_reads`]
 /// reads a list (G500: a `!` exclusion holds).
 ///
-/// G1000 (BACKLOG 418, found by reading before footprints went into the load run: a change could
+/// G1000 (found by reading before footprints went into the load run: a change could
 /// pass a head that runs a red post check before its merge, and each pass stopped that check): a
 /// red check of main on `changed` runs before the merge too, judged against the candidate's base
 /// ([`policy::Policy::judging_red`]). A move of main gives the candidate a new base, which has
@@ -6421,7 +6500,7 @@ fn refused_pushes(repo: &Repo, entry: &crate::queue::Entry) -> u32 {
         .unwrap_or(0)
 }
 
-/// G753 (a fleet finding, 2026-11-16: four changes merged past one head in 23 minutes while it
+/// G753 (seen 2026-11-16: four changes merged past one head in 23 minutes while it
 /// checked and then waited for another box's runner, and it yielded once: the cap counted its
 /// yields only): how many changes landed past `entry` while it was live, read from the queue:
 /// each later place released `published`. A head that checks, or waits for a runner of another
@@ -6435,10 +6514,9 @@ fn passed(queue: &crate::queue::Queue, entry: &crate::queue::Entry) -> u32 {
     u32::try_from(count).unwrap_or(u32::MAX)
 }
 
-/// BACKLOG 119 (a fleet finding, 2026-10-28: zynsylhi was claimed eight times in half an hour
-/// and queued again at the back each time, at places 1687 to 1720; rlkohjff eleven times in 25
-/// minutes): `gate`, unless main's red holds the operation ([`red_gate`]), which then waits in
-/// its place before any runner claims it.
+/// `gate`, unless main's red holds the operation ([`red_gate`]), which then waits in its place
+/// before any runner claims it. Seen 2026-10-28: a change was claimed eight times in half an hour,
+/// and queued again at the back each time.
 fn unless_red(ctx: &mut Ctx, op_id: &str, trunk: &str, gate: Gate) -> Result<Gate, String> {
     let revision = ctx.op(op_id).revision.clone();
     red_gate(ctx, &revision, trunk)?;
@@ -6449,7 +6527,7 @@ fn unless_red(ctx: &mut Ctx, op_id: &str, trunk: &str, gate: Gate) -> Result<Gat
 /// change that lands past it then costs it at most this much work done again.
 pub const PASSER_HOLD_S: u64 = 120;
 
-/// G791 (owner ruling 2026-11-19, "hold passers on long checks"; fleet findings: overnight 21 of
+/// G791 (decided 2026-11-19, "hold passers on long checks"; seen in use: overnight 21 of
 /// 207 landings were checked again because main moved, nearly all 10-minute heads checked two
 /// to four times while changes that passed them landed; the next morning one 18-minute head
 /// ran three times, and 13 changes waited behind it): whether the queue's `head` is under a long
@@ -6491,7 +6569,7 @@ fn head_check_long(repo: &Repo, head: &crate::queue::Entry) -> bool {
         .is_some_and(|at| crate::live::unix_now().saturating_sub(at) >= hold)
 }
 
-/// G552 (a fleet finding, 2026-10-29: one head yielded "main moved" pass after pass while
+/// G552 (seen 2026-10-29: one head yielded "main moved" pass after pass while
 /// changes that need no check landed past it, each one under its batch's check): whether a
 /// publishing push of the queue's `head` was refused because main moved, read from its change
 /// chain as this box last fetched it. A change that needs no check then waits its turn, so one
@@ -6519,7 +6597,7 @@ fn moved_under(repo: &Repo, entry: &crate::queue::Entry) -> Option<ChangeRecord>
         .then_some(record)
 }
 
-/// BACKLOG 139 (a fleet finding, 2026-10-30: the repair 3t7jrfsw of a red post check was refused
+/// (Seen 2026-10-30: the repair 3t7jrfsw of a red post check was refused
 /// "main moved" on four tries, while documents and changes past the red's places landed under
 /// it; the head, waiting on the red, held none of them): whether main moved under a running
 /// repair of a red post check on `trunk` at a live place other than `op_id`'s. A change that
@@ -6552,7 +6630,7 @@ fn repair_moved_under(
     Ok(false)
 }
 
-/// Nothing to check, nothing to wait (owner, 2026-10-26: a document must reach main at once):
+/// Nothing to check, nothing to wait (seen 2026-10-26: a document must reach main at once):
 /// whether no pre-merge check of `trunk`'s policy is required for `revision`'s changes, so it
 /// can change no other change's result. A change to `.bay/`, an unreadable policy, or a policy
 /// that checks nothing at all is never this case.
@@ -6662,7 +6740,7 @@ fn enqueue(
         ctx.push_chain();
     }
     let head = queue.head().cloned();
-    // BACKLOG 291: a place behind another names who holds that head, as its lease in this store
+    // A place behind another names who holds that head, as its lease in this store
     // says, so a reader of the runner's line can tell a line that moves from one that is stuck.
     let head_holder = head
         .as_ref()
@@ -6697,13 +6775,13 @@ fn mark_queued(op: &mut Operation) {
     op.outcome = Some(Reason::Queued.code().to_owned());
 }
 
-/// G1012 (BACKLOG 434; a fleet measurement, 2026-12-02: a push to the fleet's host took about 7 s
+/// G1012 (a fleet measurement, 2026-12-02: a push to the fleet's host took about 7 s
 /// whatever it carried, and a join took two, its place and then its change's `queued` record):
 /// joins the line with the change's `queued` record, when one is owed, in the push of the new
 /// place. A refused push takes neither: the record goes back, and [`enqueue`] writes it with the
 /// place the join got, as before. Returns the queue as the join read it after its push.
 ///
-/// A place the join gives back as a duplicate of an earlier one (§ 6) leaves the record naming the
+/// A place the join gives back as a duplicate of an earlier one leaves the record naming the
 /// later place's number, as a `queued` record written before the duplicate was seen always has.
 fn join_with_record(
     ctx: &mut Ctx,
@@ -6758,7 +6836,7 @@ fn ahead_of_turn(ctx: &mut Ctx, op_id: &str, trunk: &str, mut result: BayResult)
     }
     ctx.step.set("ahead");
     let checked = precheck(ctx, op_id, trunk);
-    // G1048 (BACKLOG 479): the head the check gave way to is named, so the pass that lands that
+    // G1048: the head the check gave way to is named, so the pass that lands that
     // head visits this operation again at once (`crate::executor`), never after its interval.
     if let Some(head) = ctx.gave_way.take()
         && let Some(detail) = result.detail.as_mut()
@@ -6789,7 +6867,7 @@ fn ahead_of_turn(ctx: &mut Ctx, op_id: &str, trunk: &str, mut result: BayResult)
 fn precheck(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Option<serde_json::Value>, String> {
     let repo = ctx.repo;
     let git = &repo.git;
-    // § 7: no record shows named inputs, and a pre-check's records count only through reuse.
+    // No record shows named inputs, and a pre-check's records count only through reuse.
     if !repo.config.evidence_reuse() || !inputs::names(&ctx.record.declared_inputs).is_empty() {
         return Ok(None);
     }
@@ -6816,7 +6894,7 @@ fn precheck(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Option<serde_json
     let Ok(Some(at_trunk)) = policy::load_at(git, trunk) else {
         return Ok(None);
     };
-    // § 7, G318: a pre-check is worth making only where the policy at the base lets its
+    // G318: a pre-check is worth making only where the policy at the base lets its
     // record stand for a run.
     if ahead.is_empty() || !ctx.reuse_trusted(trunk) {
         return Ok(None);
@@ -6914,7 +6992,7 @@ fn shown_precheck(on: &str, precheck: &Precheck) -> serde_json::Value {
     })
 }
 
-/// Speculative batches (owner, 2026-10-27: "go for speculative batch pipelining"; a fleet
+/// Speculative batches (seen 2026-10-27: "go for speculative batch pipelining"; a fleet
 /// finding the same night: one batch was checked at a time, on a check of under two minutes,
 /// while runners spent about half their time pre-checking single entries the batch would check
 /// again). From the trunk tip, the batches the heads will form are planned one after another,
@@ -7021,7 +7099,7 @@ fn speculate_batch(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Ahead, Str
             if leader.op_id != op_id {
                 return Ok(if failed { Ahead::Open } else { Ahead::Leave });
             }
-            // G936 (BACKLOG 349): an operation alone right behind the head's batch is checked
+            // G936: an operation alone right behind the head's batch is checked
             // as a batch of one on the tip the head predicts, not alone on trunk: once the head
             // lands, its turn is the same tree on the same base, and exact reuse lands it.
             let next_to_head = planned == 1;
@@ -7067,7 +7145,7 @@ enum Ahead {
 /// the operation.
 const SCREEN_MARK_SLACK_MS: u64 = 10 * 60 * 1000;
 
-/// G861 (BACKLOG 248, fix A; a fleet measurement, 2026-11-20: 28 red batches were bisected one
+/// G861 (fix A; a fleet measurement, 2026-11-20: 28 red batches were bisected one
 /// check after another, and the line's head was held 10.3 hours in all): an operation behind the
 /// head that no planned check covers is checked alone, merged onto the trunk tip, ahead of its
 /// turn. This is its screen. A change that fails on its own is then known before a batch holds
@@ -7257,14 +7335,14 @@ fn held_batch(git: &Git, change: &str, op_id: &str) -> Option<Vec<String>> {
     crate::lease::batch_of(git, change, op)
 }
 
-/// G846 (a fleet finding, 2026-11-21: a code change passed a head whose own paths no check of
+/// G846 (seen 2026-11-21: a code change passed a head whose own paths no check of
 /// the code change reads, but the head was checked in a batch of nine that held code changes;
 /// its landing stopped that batch's 18-minute check, and the next head was passed the same way):
 /// the live entries other than `entry` that its holder's check covers, as its lease names them
 /// (G845), read from `queue`: empty when no holder's lease names a batch, `None` when one of
 /// them cannot be read.
 ///
-/// G867 (a fleet finding, 2026-11-23: a passer decided 18 s after another runner claimed the
+/// G867 (seen 2026-11-23: a passer decided 18 s after another runner claimed the
 /// head, before that runner's lease named its batch, and the batch it passed was cut when it
 /// landed): `None` too while `holder`, a runner other than `me`, holds the entry and its lease
 /// names no batch yet. The holder names one before its check starts, alone or in a batch.
@@ -7285,7 +7363,7 @@ fn batch_behind(
         .collect()
 }
 
-/// G1006 (BACKLOG 424; a load measurement, 2026-12-01: in the window after a broken change
+/// G1006 (a load measurement, 2026-12-01: in the window after a broken change
 /// landed, each batch ran main's red post check at its turn, 33-46 s, one batch after the
 /// other, so a change waited for the red-checked batch ahead of it and then ran its own): the red
 /// post checks the head of a batch runs before its merge, read as that head reads them
@@ -7511,7 +7589,7 @@ fn screen_failed_wake(ctx: &Ctx, op_id: &str, tree: &str) -> Result<(), String> 
     crate::log::append(ctx.repo, &executor, signer.as_ref(), &event).map(|_| ())
 }
 
-/// The ownership claim (§ 9a): a compare-and-swap on the remote chain that raises the epoch.
+/// The ownership claim: a compare-and-swap on the remote chain that raises the epoch.
 /// Returns a report when this executor does not get to run the operation: it already
 /// published, it is not runnable, or another executor's claim won the race.
 fn claim(
@@ -7537,7 +7615,7 @@ fn claim(
     if ctx.find_op(op_id).is_none() {
         return Err(CHAIN_MOVED.to_owned());
     }
-    // G693 (a fleet finding, 2026-11-10: three runners that did not serve a change's environment
+    // G693 (seen 2026-11-10: three runners that did not serve a change's environment
     // took it twelve times in fifteen minutes, a minute of each runner's time apiece): the visit
     // judged the wait on the chain the pass had read, which a claim made since showed without
     // one, since each claim ends the wait until its holder records it again (G690). The claim
@@ -7550,20 +7628,20 @@ fn claim(
     };
     // An operation waiting for a worker holds no lease against a box that serves it: its holder
     // recorded that it cannot run it and writes nothing more, so this executor, its own holder
-    // or another, takes it at once (§ 7). A box that does not serve it passed it over already
-    // (`waits_for_worker`). G425 (a fleet finding, 2026-10-28): each serving runner watched a
+    // or another, takes it at once. A box that does not serve it passed it over already
+    // (`waits_for_worker`). G425 (seen 2026-10-28): each serving runner watched a
     // full lease, ten minutes, before taking over a head another runner had left waiting, and
     // ran nothing meanwhile. The claim raises the epoch by compare-and-swap, so two serving
     // runners never both hold it.
     let waiting = op.unavailable.is_some();
     let held =
         op.owner.is_some() && matches!(op.state, OpState::Running | OpState::Checked) && !waiting;
-    // BACKLOG 437: a lease this runner's own ended process left holds nothing against it (G1024).
+    // A lease this runner's own ended process left holds nothing against it (G1024).
     let restarted = held && crate::lease::earlier_process(&ctx.repo.git, &id, op, &name);
     // Another process holds the operation: take it over only once its lease expired, on this
     // process's own clock, or at once when the lease names this runner's ended process. Any
     // other restarted runner watches a full lease again. A holder whose executor key the
-    // registry revoked holds no lease (§ 10a).
+    // registry revoked holds no lease.
     let quiet = holder_lease(
         &ctx.repo.config,
         ctx.find_op(op_id).and_then(|op| op.owner.as_deref()),
@@ -7606,7 +7684,7 @@ fn claim(
         if op.state.is_terminal() && !frozen {
             return Ok(Some(superseded(&id, op_id, op.epoch, op.owner.as_ref())));
         }
-        // G600 (a fleet finding, 2026-10-31: four runners claimed and checked a failed operation
+        // G600 (seen 2026-10-31: four runners claimed and checked a failed operation
         // again on one main, one after another): a pass visits an operation it listed while
         // another runner ran it, and that runner blocked it meanwhile. A blocked operation is
         // claimed only once its re-arm reached the remote ([`retry_blocked`]).
@@ -7644,7 +7722,7 @@ fn claim(
                 return Ok(None);
             }
             // The claim never reached the remote: it leaves this box's chain ref too, so no
-            // other process here pushes it later for an owner that gave up (§ 9a).
+            // other process here pushes it later for an owner that gave up.
             ctx.withdraw(&before);
         }
         // Lost: another process on this box moved the local chain ref first, or the remote's
@@ -7686,7 +7764,7 @@ fn lost_claim(ctx: &mut Ctx, op_id: &str, read: u64) -> Result<Option<BayResult>
     Ok(None)
 }
 
-/// G910 (a fleet finding, 2026-11-25: on one host in 30 h, runners checked a batch head for 10 to
+/// G910 (seen 2026-11-25: on one host in 30 h, runners checked a batch head for 10 to
 /// 36 minutes after another runner took its claim, then claimed four to eleven members, found the
 /// head gone only at its persist, and gave every member back, while the head's new holder waited
 /// for them): whether a beat of this visit's lease on `op_id` found a later holder's.
@@ -7715,7 +7793,7 @@ fn taken_from(ctx: &mut Ctx, op_id: &str, revision: &str) -> Result<Option<BayRe
 }
 
 /// Before the publishing push: the executor reads the chain from the remote, and if its epoch
-/// is no longer current it never pushes (§ 9a, G24). It reports the existing publication, or
+/// is no longer current it never pushes (G24). It reports the existing publication, or
 /// that it was superseded.
 fn still_owner(ctx: &mut Ctx, op_id: &str, revision: &str) -> Result<Option<BayResult>, String> {
     if ctx.refetch().is_err() {
@@ -7872,7 +7950,7 @@ enum Membership {
     Batch,
 }
 
-/// G754 (owner ruling 2026-11-16, "freeze batch members"; a fleet finding the same day: two
+/// G754 (decided 2026-11-16, "freeze batch members"; seen in use the same day: two
 /// checked batches of six were thrown away because an author revised one member during the
 /// batch's check): whether `op` was superseded only by its author's newer request, of a change
 /// neither abandoned nor taken over and not on main. Such a member of a batch in its check still
@@ -7909,7 +7987,7 @@ fn superseded(id: &str, op_id: &str, epoch: u64, owner: Option<&String>) -> BayR
 }
 
 /// The condition an operation was blocked on: the revision, the trunk, the evidence on the
-/// candidate tree, and the versions the change observed of its named inputs (§ 8: reading the
+/// candidate tree, and the versions the change observed of its named inputs (reading the
 /// required version is what retries an `INPUT_UNOBSERVED`). A retry under the same condition
 /// can only reach the same outcome.
 fn condition(
@@ -7970,7 +8048,7 @@ fn failed_checks(git: &Git, tree: &str) -> Result<Vec<serde_json::Value>, String
         .collect())
 }
 
-/// A blocked operation retried (§ 2 of the interfaces): an unchanged condition is refused with
+/// A blocked operation retried (the of the interfaces): an unchanged condition is refused with
 /// the same code and no work, unless the code is transient; a changed one re-arms the operation.
 fn retry_blocked(
     ctx: &mut Ctx,
@@ -8049,7 +8127,7 @@ fn retry_blocked(
         {
             detail["checks"] = json!(failed_checks(&ctx.repo.git, tree)?);
         }
-        // G956 (BACKLOG 375): an unchanged retry runs nothing, so it repeats the block's why.
+        // G956: an unchanged retry runs nothing, so it repeats the block's why.
         if let Some(why) = blocked_why {
             detail["why"] = json!(why);
         }
@@ -8079,7 +8157,7 @@ fn retry_blocked(
     Ok(None)
 }
 
-/// G637 (a fleet finding, 2026-11-02: two changes whose own task cards failed a records check
+/// G637 (seen 2026-11-02: two changes whose own task cards failed a records check
 /// were checked again on each new main, and failed the same way each time): whether the block
 /// of `op_id` stands although trunk moved. It stands when its last two candidates, each its own
 /// on a different main, failed the same units for the same reasons, each failing unit names a
@@ -8235,7 +8313,7 @@ fn waiver_answers(ctx: &Ctx, op_id: &str) -> Result<bool, String> {
 
 /// G284: whether `op` waits for a person's approval: blocked `APPROVAL_PENDING`. That is a
 /// wait, not an end. It holds no queue place (its place was released as `approval_pending`,
-/// which counts toward no limit, § 6), and every executor pass asks it again ([`execute`]):
+/// which counts toward no limit), and every executor pass asks it again ([`execute`]):
 /// an approval for its exact candidate lands that candidate, a rejection ends it
 /// `CHECK_FAILED`, and a moved trunk rebuilds it, so the approval must name the new one.
 #[must_use]
@@ -8249,11 +8327,11 @@ pub fn awaits_approval(op: &Operation) -> bool {
 pub const UNKNOWN_RETRIES: usize = 3;
 
 /// Whether every executor pass asks blocked `op` again ([`retry_blocked`]): it waits for an
-/// approval ([`awaits_approval`]), or, G574 (a fleet finding, 2026-10-29: a pre check ran on
+/// approval ([`awaits_approval`]), or, G574 (seen 2026-10-29: a pre check ran on
 /// its author's machine and printed no result, and the change waited for its author while its
 /// result said to wait), a check gave no clear answer on fewer than [`UNKNOWN_RETRIES`] of its
 /// candidates. Asked again, it is re-armed only once its condition changed (a moved trunk), so
-/// an unchanged one costs no run. G621 (a fleet finding, 2026-10-31: an operation blocked
+/// an unchanged one costs no run. G621 (seen 2026-10-31: an operation blocked
 /// `MERGE_OUTCOME_UNKNOWN` said bay would look again by itself, and no pass ever did): so is a
 /// publication whose outcome is unknown. The pass reads trunk first, so a candidate that landed
 /// is recorded landed, never published again; one that did not is re-armed and runs.
@@ -8335,7 +8413,7 @@ fn verify_request_digest(ctx: &Ctx, op_id: &str) -> Result<Option<BayResult>, St
     let text = match ctx.repo.git.file_at(request_id, "request.json") {
         Ok(Some(text)) => text,
         Ok(None) => return refuse("its request is not a request commit"),
-        // A fleet finding (2026-10-27): with the remote's credential gone, a lazy fetch of the
+        // Seen (2026-10-27): with the remote's credential gone, a lazy fetch of the
         // request object failed, and healthy changes were refused for it. A read that fails is
         // this executor's fault, said and retried, never a refusal of the request.
         Err(error) => {
@@ -8369,7 +8447,7 @@ fn verify_request_digest(ctx: &Ctx, op_id: &str) -> Result<Option<BayResult>, St
     Ok(None)
 }
 
-/// The executor verifies the agent-signed request before it builds anything (§ 9a): signed by
+/// The executor verifies the agent-signed request before it builds anything: signed by
 /// a key in the agent file, under the actor the change records (G25). Unsigned, as without a
 /// registry, under `[policy] signing = "approvals"` (N-21).
 fn verify_request(ctx: &mut Ctx, op_id: &str) -> Result<Option<BayResult>, String> {
@@ -8381,7 +8459,7 @@ fn verify_request(ctx: &mut Ctx, op_id: &str) -> Result<Option<BayResult>, Strin
     };
     let request = ctx.op(op_id).request_id.clone().unwrap_or_default();
     // A request is judged by the registry version it names, so revoking a departed agent's key
-    // later does not strand its queued request (§ 10a). That version is on the registry chain,
+    // later does not strand its queued request. That version is on the registry chain,
     // as the hook requires; a request naming any other commit is judged under none.
     let named = ctx
         .repo
@@ -8407,7 +8485,7 @@ fn verify_request(ctx: &mut Ctx, op_id: &str) -> Result<Option<BayResult>, Strin
     if principal.as_deref() == Some(registry.agent_of(&ctx.record.actor.name)) {
         return Ok(None);
     }
-    // The last resort (§ 7): a request signed by a registry key is a policy repair.
+    // The last resort: a request signed by a registry key is a policy repair.
     let registrars = registry.class_file(&ctx.repo.git, KeyClass::Registry)?;
     if let Some(registrar) = signing::verify_commit(&ctx.repo.git, &request, &registrars)
         .map_err(|error| error.message())?
@@ -8517,7 +8595,7 @@ fn stand_on_view_base(ctx: &mut Ctx, trunk: &str) {
 }
 
 /// Step 1: freezes the view into the revision. An unchanged view keeps the latest draft, so a
-/// retry names the same revision. A view that is not ready is refused (§ 10). G1168: the
+/// retry names the same revision. A view that is not ready is refused. G1168: the
 /// agent's words `said` are committed in the view first ([`crate::change::commit_said`]).
 fn freeze(ctx: &Ctx, said: Option<&str>) -> Result<Result<String, BayResult>, String> {
     let (repo, id) = (ctx.repo, ctx.id.as_str());
@@ -8528,7 +8606,7 @@ fn freeze(ctx: &Ctx, said: Option<&str>) -> Result<Result<String, BayResult>, St
                 json!({"view": repo.view_path(id).display().to_string()}),
             )));
     }
-    // BACKLOG 49: a new file over the limit leaves the view's freeze for the assets plugin.
+    // A new file over the limit leaves the view's freeze for the assets plugin.
     crate::assets::offload_view(repo, &repo.view_path(id))?;
     let view = Git::new(repo.view_path(id));
     if let Some(said) = said {
@@ -8563,7 +8641,7 @@ fn observe_inputs(ctx: &mut Ctx) -> Result<(), String> {
 }
 
 /// Appends the request for a new operation; the compare-and-swap allocates its number. An
-/// `expedite` reason is part of the signed request (BACKLOG 326).
+/// `expedite` reason is part of the signed request.
 fn submit(ctx: &mut Ctx, revision: &str, expedite: Option<&str>) -> Result<String, String> {
     let request_digest = digest(&json!({
         "change": ctx.id,
@@ -8573,7 +8651,7 @@ fn submit(ctx: &mut Ctx, revision: &str, expedite: Option<&str>) -> Result<Strin
     let op_id = format!("{}.{}", ctx.id, ctx.record.operations.len() + 1);
     ctx.record.state = ChangeState::Ready;
     ctx.record.submitted(ctx.repo, crate::live::unix_now());
-    // § 10a: a newer revision supersedes every unpublished operation of the change by itself;
+    // A newer revision supersedes every unpublished operation of the change by itself;
     // their executors find it before they publish.
     for earlier in &mut ctx.record.operations {
         if !earlier.state.is_terminal() {
@@ -8655,7 +8733,7 @@ const CHAIN_MOVED: &str = "the change chain moved on the remote while the reques
 const RIDING_UNPUSHED: &str =
     "the checked record riding toward the landing push could not be pushed, so it was taken back";
 
-/// The abandon request (§ 4, G40): an agent-signed request of kind `abandon` on the change
+/// The abandon request (G40): an agent-signed request of kind `abandon` on the change
 /// chain, by the actor the chain records as current. The change becomes `abandoned` and any
 /// actor may then adopt its intent. Its pending operations are cancelled; trunk, the requests
 /// ref and the view stay as they are.
@@ -8672,7 +8750,7 @@ fn abandon_change(
     };
     let me = crate::change::current_actor(&repo.common_dir)?;
     if me.name != ctx.record.actor.name {
-        // A fleet finding (2026-11-11): the refusal named the change's actor `current_actor`,
+        // Seen (2026-11-11): the refusal named the change's actor `current_actor`,
         // which a session read as its own identity, and so looked for an owner it was shown.
         // It names the change's owner and the caller apart.
         return Ok(BayResult::blocked(Reason::AbandonRefused)
@@ -8701,7 +8779,7 @@ fn abandon_change(
         "actor": ctx.record.actor,
         "registry": ctx.signing().map(|registry| registry.commit.clone()),
     });
-    // A fleet finding (2026-10-26): an audit of abandoned work could say who gave a change up,
+    // Seen (2026-10-26): an audit of abandoned work could say who gave a change up,
     // never why. The reason, when given, is part of the signed request.
     if let Some(why) = why.filter(|why| !why.trim().is_empty()) {
         request["why"] = json!(why);
@@ -8727,14 +8805,14 @@ fn abandon_change(
     )
 }
 
-/// Brings the remote's chain here (§ 9a): the remote holds what executors recorded. The local
+/// Brings the remote's chain here: the remote holds what executors recorded. The local
 /// chain moves only forward ([`Repo::remote_chain`], G289): local-only work the sync before
 /// this could not push is kept, and this landing carries it.
 fn adopt_remote_chain(repo: &Repo, id: &str) {
     let _ = repo.remote_chain(id);
 }
 
-/// § 3a submission order: the request is persisted; then the configured executor's `submit`
+/// The request is persisted; then the configured executor's `submit`
 /// returns a durable job handle, which is persisted before admission is acknowledged. With no
 /// external executor configured the request in the chain is the submission.
 fn admit(ctx: &mut Ctx, op_id: &str, revision: &str) -> Result<(), String> {
@@ -8824,7 +8902,7 @@ fn admit(ctx: &mut Ctx, op_id: &str, revision: &str) -> Result<(), String> {
             "the runner's submit reply has no job".to_owned(),
         ))
     });
-    // A submission the executor never took ends the operation with a stated outcome (§ 9a),
+    // A submission the executor never took ends the operation with a stated outcome,
     // so no executor pass lands what this land answered as failed.
     let job = match started {
         Ok(job) => job,
@@ -8855,8 +8933,9 @@ fn not_admitted(ctx: &mut Ctx, op_id: &str, revision: &str, outcome: &str, why: 
 /// was built on the current trunk and checked like any other (`refusal` is how the check ended
 /// when it did not pass); it is never published. The operation is held, `lane::CHECKED`, on the
 /// condition of that candidate, and the result is `ok` with the verdicts so the agent learns
-/// them (0.3.0: it is not a refusal). A refusal that is not a check's verdict (a conflict, a check no worker could run, an
-/// operation another executor holds) is returned as it is: no check ran to an answer.
+/// them (0.3.0: it is not a refusal). A refusal that is not a check's verdict (a conflict, a check
+/// no worker could run, an operation another executor holds) is returned as it is: no check ran to
+/// an answer.
 fn lane_never_lands(
     ctx: &mut Ctx,
     op_id: &str,
@@ -8982,7 +9061,7 @@ fn lane_leak(ctx: &Ctx, trunk: &str, revision: &str) -> Result<Option<BayResult>
 /// G244, G677: the red post checks (and the checks a fix answers, E35) on paths this change
 /// touches, unless it names the landing that made it red (by `--fixes`, an undo, or a supersede),
 /// go in `ctx.red_checks`: they run on its candidate before the merge, judged against main
-/// ([`policy::Policy::judging_red`]). The change never waits for main (owner ruling 2026-11-07,
+/// ([`policy::Policy::judging_red`]). The change never waits for main (decided 2026-11-07,
 /// "merge unless worse"). A check no landing in the window answers (NEW-6,
 /// [`crate::red::Pending`]) is unknown, not red: it adds nothing here, and `bay status` lists it
 /// as `red_pending`, never as clear.
@@ -9012,7 +9091,7 @@ fn red_gate(ctx: &mut Ctx, revision: &str, trunk: &str) -> Result<(), String> {
     if blocking.is_empty() {
         return Ok(());
     }
-    // G677 (owner ruling 2026-11-07, "merge unless worse"): the change never waits for main;
+    // G677 (decided 2026-11-07, "merge unless worse"): the change never waits for main;
     // each red check on its paths runs on its candidate before the merge, judged against main,
     // and only a failure main does not have refuses it ([`policy::Policy::judging_red`]).
     // G815: that run asks again the units the red failed, as a post run on main does (G540):
@@ -9029,7 +9108,7 @@ fn red_gate(ctx: &mut Ctx, revision: &str, trunk: &str) -> Result<(), String> {
 /// `MAIN_HELD`, naming the hold. Nothing is published and no limit is counted. The operation
 /// stays queued and holds no queue place, so a fix behind it reaches the head: a place it holds
 /// is released as `trunk_held`, which counts toward neither `QUEUE_DEADLINE_EXCEEDED` nor
-/// `MERGE_RETRY_EXHAUSTED` (§ 6). A claim this executor holds is given back, and a later
+/// `MERGE_RETRY_EXHAUSTED`. A claim this executor holds is given back, and a later
 /// pass tries the operation again; once the hold clears it rejoins the queue. An operation
 /// another executor holds is left as it is. `None` when trunk is clear or the change passes.
 fn hold_gate(
@@ -9104,7 +9183,7 @@ fn give_back_place(ctx: &Ctx, op_id: &str, release: &str) -> Result<(), String> 
 /// N-8, G273: `op_id` waits, as `reason`, on a condition outside its own work (a held trunk,
 /// a dependency that has not landed), and holds no queue place meanwhile, so the operations
 /// behind it reach the head. A place it holds is released as `release`, a reason that counts
-/// toward neither `QUEUE_DEADLINE_EXCEEDED` nor `MERGE_RETRY_EXHAUSTED` (§ 6). A claim this
+/// toward neither `QUEUE_DEADLINE_EXCEEDED` nor `MERGE_RETRY_EXHAUSTED`. A claim this
 /// executor holds is given back (a running operation returns to admitted or submitted) and the
 /// outcome names `reason`, written once with the chain message `message`; a later pass tries
 /// the operation again. An operation another executor holds is left as it is.
@@ -9217,7 +9296,7 @@ fn dependency_unrun(ctx: &Ctx, op_id: &str, trunk: &str) -> Result<Option<BayRes
         .map(|waiting| with_progress(&ctx.repo.git, op, waiting)))
 }
 
-/// B3 (a fleet finding, 2026-10-26: `ahead = 32` merged to main stopped every bay command on
+/// B3 (seen 2026-10-26: `ahead = 32` merged to main stopped every bay command on
 /// every box): a change that edits `.bay/config.toml` into one this bay cannot load is blocked
 /// `POLICY_INVALID`, naming why, before it waits in line, so its owner repairs it in a new
 /// revision. `None` when the change leaves the config as its base has it, or it loads.
@@ -9338,7 +9417,7 @@ fn dependency_waiting(ctx: &Ctx, op_id: &str, trunk: &str) -> Result<Option<BayR
         "this change merges only after {}, not yet merged into main",
         names.join(", ")
     );
-    // BACKLOG 157, G604: a change no request was made for, or one that stopped, never merges by
+    // A change no request was made for, or one that stopped, never merges by
     // waiting; who must act on it is named.
     for stalled in pending.iter().filter_map(|dependency| dependency.stalled()) {
         let _ = write!(why, "; {}", stalled.clause());
@@ -9392,7 +9471,7 @@ fn merged(
     }
 }
 
-/// `CHANGE_TOO_LARGE` at candidate build (owner ruling 2026-10-21): the merged `tree` changes
+/// `CHANGE_TOO_LARGE` at candidate build: the merged `tree` changes
 /// `trunk` past a `[limits]` limit of the policy at `trunk`. The operation is blocked on the
 /// limit, as on a conflict; no candidate is committed and no check runs.
 fn too_large(
@@ -9468,7 +9547,7 @@ fn not_writable(
     ))
 }
 
-/// `LOCK_NOT_HELD` at candidate build (BACKLOG 57): the merged `tree` changes a path the policy
+/// `LOCK_NOT_HELD` at candidate build: the merged `tree` changes a path the policy
 /// at `trunk` marks `lockable` (in `.gitattributes`), and no commit of that path's lock names this
 /// change (a save names its change in its lock). Such an edit
 /// went around the lock, and two copies of a file that never merges cannot be combined. The
@@ -9506,7 +9585,7 @@ fn lock_not_held(
     ))
 }
 
-/// `ASSET_MISSING` at candidate build (BACKLOG 49, owner ruling 2026-10-24): the merged `tree`'s
+/// `ASSET_MISSING` at candidate build: the merged `tree`'s
 /// `.bay-assets` adds lines whose bytes the assets plugin does not hold (`exists`), or the
 /// plugin cannot say. A merge would name bytes no store keeps, so the operation is blocked, as
 /// on a conflict; no candidate is committed and no check runs. G956: a plugin that could not
@@ -9571,7 +9650,7 @@ fn unheld(paths: &[String]) -> String {
     }
 }
 
-/// G956 (BACKLOG 374; a fleet finding, 2026-11-28: on a machine that held no credential for the
+/// G956 (seen 2026-11-28: on a machine that held no credential for the
 /// store, a runner's assets plugin exited 2 for `exists`, and the change was blocked
 /// `ASSET_MISSING` there, a fault of that machine, not of the change): a plugin that could not
 /// answer on this machine leaves the operation to a live runner on another machine that serves
@@ -9615,7 +9694,7 @@ fn asked_elsewhere(
     Some(waiting)
 }
 
-/// `UNDOES_MERGED` at candidate build (BACKLOG 64 F1, owner ruling 2026-10-24): a change written
+/// `UNDOES_MERGED` at candidate build: a change written
 /// from an older copy of a file, by any tool, merged cleanly and put back the file as it was
 /// before another change main merged after this change began. For each such commit on main's
 /// line since the change began (`base_first`) that touched the change's own files (its edits
@@ -9931,7 +10010,7 @@ fn build_and_check(
         };
         // G675: an edit of the policy or a check's own files states the next revision itself.
         let tree = crate::merge::raise_revision(&ctx.repo.git, trunk, &tree)?;
-        // Owner ruling 2026-10-21: the candidate's change to trunk, over a size limit of the
+        // Decided 2026-10-21: the candidate's change to trunk, over a size limit of the
         // policy at trunk, is refused before it is committed or checked.
         if let Some(refusal) = too_large(ctx, op_id, revision, trunk, &tree)? {
             return Ok(Err(refusal));
@@ -9941,12 +10020,12 @@ fn build_and_check(
         if let Some(refusal) = not_writable(ctx, op_id, revision, trunk, &tree)? {
             return Ok(Err(refusal));
         }
-        // BACKLOG 57: a file that never merges reaches main only from the change that held
+        // A file that never merges reaches main only from the change that held
         // its lock.
         if let Some(refusal) = lock_not_held(ctx, op_id, revision, trunk, &tree)? {
             return Ok(Err(refusal));
         }
-        // BACKLOG 49: the bytes a change's manifest names are in the store before it merges.
+        // The bytes a change's manifest names are in the store before it merges.
         // G956: a machine whose plugin could not answer waits for a runner on another one.
         if let Some(refusal) = asset_missing(ctx, op_id, revision, trunk, &tree)? {
             if refusal.reason == Some(Reason::CheckUnavailable) {
@@ -9954,7 +10033,7 @@ fn build_and_check(
             }
             return Ok(Err(refusal));
         }
-        // BACKLOG 64 F1: no change silently puts back what another merged after it began.
+        // No change silently puts back what another merged after it began.
         if let Some(refusal) = undoes_merged(ctx, op_id, revision, trunk, &tree)? {
             return Ok(Err(refusal));
         }
@@ -9978,13 +10057,13 @@ fn build_and_check(
 
     // Step 4: check the exact candidate under the policy at its base.
     // NEW-4: a red trunk holds landings; a lane change never lands, so its checks run.
-    // G428, G429 (fleet findings, 2026-10-28): asked once the candidate merges, and before the
+    // G428, G429 (seen 2026-10-28): asked once the candidate merges, and before the
     // input providers run, as a batch asks it first. A head that conflicted with main judged
     // main's red for minutes before its twenty-second merge refused it.
     if ctx.record.lane.is_none() {
         red_gate(ctx, revision, trunk)?;
     }
-    // G429 (a fleet finding, 2026-10-28): the input providers run once the candidate is known to
+    // G429 (seen 2026-10-28): the input providers run once the candidate is known to
     // merge and to be landable. A head that conflicted with main ran them for four to eight
     // minutes first; they judge main's version of an input, never the merged candidate.
     let judged = match input_gate(ctx, op_id, revision, trunk)? {
@@ -10102,7 +10181,7 @@ fn persist_attempt(
         None
     };
     // The evidence is on the remote before the chain names the candidate checked: it goes in
-    // the chain's push, atomically (BACKLOG 92).
+    // the chain's push, atomically.
     if refusal.is_none() && has_policy {
         ctx.evidence_rides = Some(ctx.producer()?.0);
     }
@@ -10196,7 +10275,7 @@ enum Persisted {
     Lost(Box<BayResult>),
 }
 
-/// Step 5's write (§ 9a): `apply` to the operation this executor claimed, appended and pushed
+/// Step 5's write: `apply` to the operation this executor claimed, appended and pushed
 /// under the chain's compare-and-swap. A lost race, on this box's shared chain ref or on the
 /// remote, re-reads the remote chain and applies again while the operation is still this
 /// executor's epoch; once another epoch holds it, or the remote lacks it, it is `superseded`.
@@ -10244,7 +10323,7 @@ fn persist_owned(
     Ok(Persisted::Unpushed)
 }
 
-/// § 8: a failing candidate of a change whose input moved is a repair still owed on that
+/// A failing candidate of a change whose input moved is a repair still owed on that
 /// input (`INPUT_CHANGED`); a passing one is the candidate validated under the required
 /// versions. Returns the refusal the attempt ends with.
 fn judged_outcome(
@@ -10275,7 +10354,7 @@ fn judged_outcome(
     }
 }
 
-/// § 8: a change that has not observed what trunk now requires of its inputs is refused
+/// A change that has not observed what trunk now requires of its inputs is refused
 /// before any candidate is built. Returns every named input judged at `trunk`.
 fn input_gate(
     ctx: &mut Ctx,
@@ -10339,7 +10418,7 @@ fn input_gate(
     Ok(Ok(judged))
 }
 
-/// The refusal on a stale input (§ 8): what changed, which assumption it invalidated, and
+/// The refusal on a stale input: what changed, which assumption it invalidated, and
 /// which repair remains, with every named input's coverage. `check` is the failed check a
 /// changed input's candidate was refused by.
 fn input_refusal(
@@ -10388,7 +10467,7 @@ fn input_refusal(
 }
 
 /// Why a candidate that edits the policy or an adapter path does not raise the revision of the
-/// policy at `trunk` (§ 7), or that revision's read fault; `None` when it raises it. An invalid
+/// policy at `trunk`, or that revision's read fault; `None` when it raises it. An invalid
 /// base policy still states its revision, and a repair must raise it too.
 fn unraised(
     git: &Git,
@@ -10434,10 +10513,10 @@ fn check_candidate(
     let mut adapters_from: Option<String> = None;
     let base_policy = match policy::load_at(git, trunk) {
         Ok(policy) => policy,
-        // § 7: a registry-signed repair is judged by its own new policy alone, so an invalid
+        // A registry-signed repair is judged by its own new policy alone, so an invalid
         // base policy stays repairable.
         Err(policy::LoadError::Invalid(_)) if ctx.repair.is_some() => None,
-        // B2 (owner ruling 2026-10-26): the policy at the accepted base breaks a validity rule,
+        // The policy at the accepted base breaks a validity rule,
         // so the candidate is judged by the last valid policy on main's first-parent line, with
         // that commit's adapters, and every result says so. Only when main never had a valid
         // one is the candidate refused: a bad policy never passes its own candidate.
@@ -10468,8 +10547,8 @@ fn check_candidate(
         }
         other => other,
     };
-    // The missing-policy ruling: no policy at the base is unknown criteria, and unknown is
-    // never pass. Only a registry-signed repair, judged by its own new policy alone (§ 7), may
+    // No policy at the base is unknown criteria, and unknown is
+    // never pass. Only a registry-signed repair, judged by its own new policy alone, may
     // stand on such a base; a candidate's own policy never judges it otherwise.
     if base_policy.is_none() && ctx.repair.is_none() {
         return Ok(policy_missing(ctx, op_id, trunk));
@@ -10504,7 +10583,7 @@ fn check_candidate(
         return Ok((!policy.unchecked, verdict, refusal));
     }
 
-    // A change to the policy or an adapter path (§ 7): it must raise the revision; it is
+    // A change to the policy or an adapter path: it must raise the revision; it is
     // checked by the base's adapter and by its own new adapter, and both must pass. A
     // registry-signed repair is checked by its own new adapter alone.
     let own_policy = match policy::load_at(git, commit) {
@@ -10515,7 +10594,7 @@ fn check_candidate(
                 policy::POLICY_PATH
             ));
         }
-        // § 7: the candidate's own new policy breaks a validity rule. The same refusal as for
+        // The candidate's own new policy breaks a validity rule. The same refusal as for
         // the base's, naming the candidate, so the agent repairs it in a new revision.
         Err(policy::LoadError::Invalid(why)) => {
             return Ok(policy_invalid(ctx, op_id, commit, "candidate", &why));
@@ -10546,7 +10625,7 @@ fn check_candidate(
     let Some(policy) = &base_policy else {
         return Ok(policy_missing(ctx, op_id, trunk));
     };
-    // The unchecked-base ruling: the criteria are judged at the base. Under an unchecked base
+    // The criteria are judged at the base. Under an unchecked base
     // the candidate lands unchecked by the base's policy; a policy or adapter it adds takes
     // effect only after it lands, never for its own landing, so none of its checks runs here.
     if policy.unchecked {
@@ -10559,7 +10638,7 @@ fn check_candidate(
     }
     let own_id = format!("{candidate_id}-own");
     let (own_verdict, refusal) = run(&own_id, &own_policy, commit)?;
-    // Checked twice (§ 7): the base's checks ran and passed, so a candidate whose own new
+    // Checked twice: the base's checks ran and passed, so a candidate whose own new
     // policy is unchecked is still a checked pass by the base.
     let verdict = if own_verdict == UNCHECKED {
         verdict
@@ -10628,13 +10707,13 @@ fn approval_repair(
 }
 
 /// The verdict word of an attempt whose judging policies declare `unchecked = true`: it ran
-/// no check, so it is never a `pass` (the missing-policy ruling).
+/// no check, so it is never a `pass`.
 pub const UNCHECKED: &str = "unchecked";
 
 /// What a landing under an unchecked policy says, in its result and its terminal record.
 pub const UNCHECKED_BY_POLICY: &str = "unchecked by policy";
 
-/// `POLICY_MISSING` (the missing-policy ruling): the base has no `.bay/policy.toml`, so the
+/// `POLICY_MISSING`: the base has no `.bay/policy.toml`, so the
 /// criteria are unknown. The detail names the base commit and the path.
 fn policy_missing(ctx: &Ctx, op_id: &str, base: &str) -> (bool, &'static str, Option<BayResult>) {
     (
@@ -10656,7 +10735,7 @@ fn policy_missing(ctx: &Ctx, op_id: &str, base: &str) -> (bool, &'static str, Op
     )
 }
 
-/// `POLICY_INVALID` (§ 2, § 7): the policy at `at`, the base's or the candidate's own (`which`),
+/// `POLICY_INVALID`: the policy at `at`, the base's or the candidate's own (`which`),
 /// breaks a validity rule, so it judges nothing.
 fn policy_invalid(
     ctx: &Ctx,
@@ -10677,7 +10756,7 @@ fn policy_invalid(
     )
 }
 
-/// The change `ctx` lands at `revision`, as a check request names it (`INTERFACES` § 3).
+/// The change `ctx` lands at `revision`, as a check request names it.
 fn change_facts(ctx: &Ctx, revision: &str) -> check::ChangeFacts {
     check::ChangeFacts {
         id: ctx.id.clone(),
@@ -10774,7 +10853,7 @@ fn run_policy(
     // every check but its own part (G26, G62). It is never under the repository: its path
     // holds no `/.git`, which some tools leave out (G241, `check::scratch_root`).
     let scratch = check::scratch_root(&ctx.repo.common_dir)?.join(candidate_id);
-    // A fleet finding (2026-10-27): the scratch was removed only after a check run that
+    // Seen (2026-10-27): the scratch was removed only after a check run that
     // returned, so an error left it behind, and one box's runners held 17 GB of finished
     // candidates. It goes on every path out.
     let _cleanup = crate::run::Scratch(scratch.clone());
@@ -10810,11 +10889,11 @@ fn run_policy(
     // comments, here as in the host hook and in `bay status`.
     let judged = policy.judging(git, (trunk, commit), &changed)?;
     let policy: &policy::Policy = &judged;
-    // § 7: a required pair runs only on a box that declares its environment. A pair the box
+    // A required pair runs only on a box that declares its environment. A pair the box
     // does not serve, with no evidence yet, runs nothing here: it waits for a worker.
     // G859: a failure that a record reused or carried in place of a run already answers (G713)
-    // ends the run before it starts, as a failure in the run ends it (owner ruling 2026-10-25).
-    // A fleet finding, 2026-11-22: a batch's culprit, refused on the bisection's carried record,
+    // ends the run before it starts, as a failure in the run ends it.
+    // Seen 2026-11-22: a batch's culprit, refused on the bisection's carried record,
     // held the head of the line 19 minutes while the checks after it ran.
     let known = known_failures(policy, &reused, &changed, (commit, &base_tree));
     // G1139: a box that declares nothing runs no check that names a variable it does not set.
@@ -10835,7 +10914,7 @@ fn run_policy(
     let mut keep = |record: &mut evidence::EvidenceRecord| -> Result<(), String> {
         // G958: a run again of a check an earlier try of this candidate kept a record of.
         record.id = evidence::unused_id(git, &producer, record)?;
-        // The producer signs outside the check's sandbox, after reading its output (§ 7).
+        // The producer signs outside the check's sandbox, after reading its output.
         if let Some(signer) = &producer_signer {
             record.sign(&signer.key)?;
         }
@@ -11017,7 +11096,7 @@ fn run_policy(
             .iter()
             .all(|id| waived.iter().any(|waiver| waiver.check == *id))
         {
-            // A check this box does not serve still waits for a worker (§ 7).
+            // A check this box does not serve still waits for a worker.
             if !missing.is_empty() {
                 let waiting = unavailable(ctx, op_id, &missing, None);
                 return Ok((
@@ -11058,7 +11137,7 @@ fn run_policy(
     }
     let (all, carried) =
         counted_and_carried(ctx, policy, (commit, tree, &base_tree), change.is_some())?;
-    // What to repair: this run's records and the ones reused in place of a run (§ 8).
+    // What to repair: this run's records and the ones reused in place of a run.
     let named: Vec<&evidence::EvidenceRecord> = records.iter().chain(&reused).collect();
     Ok(judge_seen(
         ctx,
@@ -11102,7 +11181,7 @@ fn baseline_of(
     }))
 }
 
-/// S5 (BACKLOG 447): the counted records on the base's tree `base_tree` that a check of
+/// S5: the counted records on the base's tree `base_tree` that a check of
 /// `policy` with `reuse = "units"` is offered groups of units from (`check::Limits::reusable`):
 /// the baseline's records when a check has one, else read as [`baseline_of`] reads them. Empty,
 /// and nothing read, when no check of `policy` reuses.
@@ -11148,7 +11227,7 @@ fn base_records(
     Ok(records)
 }
 
-/// What one run of a policy's checks saw on a candidate, for its verdict (§ 7).
+/// What one run of a policy's checks saw on a candidate, for its verdict.
 struct Seen<'a> {
     candidate_id: &'a str,
     adapter_from: &'a str,
@@ -11160,7 +11239,7 @@ struct Seen<'a> {
     changed: &'a [String],
     /// Every counted record on the candidate's tree.
     all: &'a [evidence::EvidenceRecord],
-    /// What to repair: this run's records and the ones reused in place of a run (§ 8).
+    /// What to repair: this run's records and the ones reused in place of a run.
     named: &'a [&'a evidence::EvidenceRecord],
     /// G292: the approvals of earlier candidates of the change that answer here (in `all`
     /// too), and those set aside because the files they cover changed.
@@ -11365,7 +11444,7 @@ pub fn pending_approval(
     Ok((!rows.is_empty()).then(|| approval_detail(&rows, commit, tree, registry)))
 }
 
-/// `CHECK_UNAVAILABLE` (§ 7): no worker answered for `environments`. With `adapter`, the check
+/// `CHECK_UNAVAILABLE`: no worker answered for `environments`. With `adapter`, the check
 /// adapter's reason; without, this box does not declare them (`bay.checkEnvironment`).
 fn unavailable(
     ctx: &Ctx,
@@ -11430,7 +11509,7 @@ fn naming_unset(
     waiting
 }
 
-/// BACKLOG 280: a runner's pass on a box at or above a check-start load limit it sets
+/// A runner's pass on a box at or above a check-start load limit it sets
 /// (`crate::load`) claims nothing and writes nothing: a runner on another box takes the
 /// operation, or this one at its first pass below the limits. A limit that cannot be read, or a
 /// load that cannot be measured, claims nothing either, and says why. A `merge --wait` runs its
@@ -11462,15 +11541,15 @@ fn now_ms() -> u64 {
 }
 
 /// The gap before an operation released after an adapter's `unavailable` answer rejoins
-/// (§ 6): one lease, doubled with each repeated answer, at most ten leases.
+/// one lease, doubled with each repeated answer, at most ten leases.
 fn rejoin_gap(lease: Duration, repeats: u32) -> Duration {
     lease * 2u32.saturating_pow(repeats).min(10)
 }
 
-/// `CHECK_UNAVAILABLE` reached (§ 7): nothing was observed, so no attempt is recorded and no
+/// `CHECK_UNAVAILABLE` reached: nothing was observed, so no attempt is recorded and no
 /// evidence is pushed. The operation stays this executor's and records what it waits for, and
 /// the executor stops renewing its lease, so an executor whose box serves it claims it after
-/// the lease (§ 9a). This executor passes over it until its own box serves it
+/// the lease. This executor passes over it until its own box serves it
 /// ([`waits_for_worker`]).
 fn wait_for_worker(
     ctx: &mut Ctx,
@@ -11567,12 +11646,12 @@ fn wait_for_worker(
 /// again: unknown never passes. `None` for any other refusal, a machine that handed it back
 /// already, or no live runner that serves it: blocked, as before.
 ///
-/// G915 (a fleet finding, 2026-11-25: a runner's check gave no answer in 0.3 s on its machine,
+/// G915 (seen 2026-11-25: a runner's check gave no answer in 0.3 s on its machine,
 /// and the change was blocked `CHECK_UNKNOWN` on a quiet main, where nothing asks it again and
 /// its author's unchanged `bay merge` is refused): a runner's pass hands it on the same way, to
 /// another live runner, once per machine; only a placing visit never does.
 ///
-/// G950 (a fleet finding, 2026-11-27: one unit of a check could not load a native addon on one
+/// G950 (seen 2026-11-27: one unit of a check could not load a native addon on one
 /// machine, an `infra_failure`, and the run was `unknown` because it named that unit, so it was
 /// never handed on; the same machine ran it again ten minutes later, and it blocked): a gap whose
 /// units that did not pass are all `infra_failure` is the machine's too ([`machine_gap`]). It
@@ -11650,7 +11729,7 @@ fn machine_gaps(refusal: &BayResult) -> bool {
 /// G1032: the most checks a visit keeps for its terminal record ([`Ctx::other_checks`]).
 const OTHER_CHECKS_MAX: usize = 32;
 
-/// G1032 (a fleet reading, 2026-12-03: a head checked a batch of 11 four times, about 16 min
+/// G1032 (seen 2026-12-03: a head checked a batch of 11 four times, about 16 min
 /// each, and landed alone; its terminal record held only the lone check, 7 s of a check phase of
 /// 83 min, so a reading of the records found no check-bound landing): keeps `row`, a check of
 /// this visit no attempt records, in `rows` (the visit's [`Ctx::other_checks`]).
@@ -11689,11 +11768,11 @@ fn checked_on(ctx: &Ctx, mut refusal: BayResult) -> BayResult {
     refusal
 }
 
-/// G797: how many times a place is kept for another runner before it is released (owner ruling
+/// G797: how many times a place is kept for another runner before it is released (decision
 /// 2026-11-19, "keep place, bounded": two hand-offs between runners, or one lease of waiting).
 const HANDOFFS: u32 = 2;
 
-/// G797 (owner ruling 2026-11-19, "keep place, bounded"; a fleet finding the same day: on a
+/// G797 (decided 2026-11-19, "keep place, bounded"; seen in use the same day: on a
 /// shared test box a check not started within 120 s was answered `unavailable`, and its change
 /// went to the back of the line): after this runner's worker answered `unavailable` for
 /// `environments`, the place `op_id` keeps in line so that another live runner that serves them
@@ -11729,15 +11808,15 @@ fn keeps_place(ctx: &Ctx, op_id: &str, environments: &[String]) -> Option<KeptPl
     })
 }
 
-/// A fleet finding (2026-10-26): a runner whose box does not serve an environment a check of
+/// Seen (2026-10-26): a runner whose box does not serve an environment a check of
 /// `op_id` runs in leaves the operation, unclaimed and in its place, to a live runner whose box
 /// serves them all, and writes nothing. Before, it claimed the queue head, found no worker and
 /// released the place, which sent the change to the back of the queue (33 changes in one night).
 /// `None` when this box serves them, or when no other live runner does: the operation then
-/// waits for a worker as before (§ 7), so a queue never stalls on an environment no one serves.
+/// waits for a worker as before, so a queue never stalls on an environment no one serves.
 ///
-/// G569 (a fleet finding, 2026-10-29: ueapozv7): a box with no check sandbox that has not
-/// chosen to run checks without one runs no check (ruling R14), so it serves no environment.
+/// G569 (seen 2026-10-29: ueapozv7): a box with no check sandbox that has not
+/// chosen to run checks without one runs no check, so it serves no environment.
 /// Before, `bay merge --wait` on such a box claimed the operation, every check was
 /// `infra_failure`, and the operation stayed blocked with no place, which no runner takes.
 ///
@@ -11747,7 +11826,7 @@ fn keeps_place(ctx: &Ctx, op_id: &str, environments: &[String]) -> Option<KeptPl
 /// claim): the red post checks this change runs before its merge (G677, [`red_gate`], which
 /// the queue gate asked first) are required of it here as well.
 ///
-/// G819 (a fleet finding, 2026-11-20: for 14 minutes nothing merged while the head needed two
+/// G819 (seen 2026-11-20: for 14 minutes nothing merged while the head needed two
 /// environments no live runner served together; each runner served one, found the other served
 /// elsewhere, and left the head to that runner, which did the same): the other runner must serve
 /// every environment the head needs, not only those this machine lacks, since one runner runs them
@@ -11897,7 +11976,7 @@ fn unable_here(ctx: &Ctx, op: &Operation, environments: &[String]) -> Option<Str
         .then_some(machine)
 }
 
-/// BACKLOG 214 (a fleet finding, 2026-11-02: ftltlvo6): a change's own run (`bay merge --wait`)
+/// A change's own run (`bay merge --wait`)
 /// on a bay older than main's policy read that policy as invalid and refused the change with
 /// `POLICY_INVALID`, a refusal no session was told of, and a runner merged it minutes later. A
 /// policy this bay cannot read is a live runner's to judge: the run leaves the operation,
@@ -11927,13 +12006,13 @@ fn policy_unread_here(ctx: &Ctx, op_id: &str, trunk: &str) -> Option<BayResult> 
     Some(result)
 }
 
-/// An operation waiting for a worker (§ 6, § 7) is passed over with nothing written while this
+/// An operation waiting for a worker is passed over with nothing written while this
 /// box does not serve what it waits for, and, after an adapter's `unavailable` answer, by the
 /// runner whose worker gave it until its rejoin gap has passed ([`rejoin_gap`]). Writing
 /// nothing is what lets the lease of the executor that recorded the wait lapse, so an executor
-/// that serves it takes it over (§ 9a).
+/// that serves it takes it over.
 ///
-/// G797 (a fleet finding, 2026-11-19: on a shared test box a check not started within 120 s was
+/// G797 (seen 2026-11-19: on a shared test box a check not started within 120 s was
 /// answered `unavailable`, and the change waited out the gap on every runner): the answer is
 /// about that runner's worker, so another runner that serves the environments takes the
 /// operation at once.
@@ -11947,7 +12026,7 @@ fn waits_for_worker(ctx: &Ctx, op_id: &str, revision: &str, trunk: &str) -> Opti
     if op.state.is_terminal() || op.state == OpState::Blocked {
         return None;
     }
-    // G954 (a fleet finding, 2026-11-28: a claim ends the wait (G690), and so does a retry, while
+    // G954 (seen 2026-11-28: a claim ends the wait (G690), and so does a retry, while
     // the machines that could not run the check stay named; a runner on one of them read no wait,
     // took the change again and ran its check 25 minutes to the same `infra_failure`): with no
     // wait, a runner on such a machine passes it over too, while a live runner on another
@@ -11979,7 +12058,7 @@ fn waits_for_worker(ctx: &Ctx, op_id: &str, revision: &str, trunk: &str) -> Opti
     let not_run = not_run_here(ctx, &served, revision, trunk);
     let not_served =
         |environment: &String| !served.serves(environment) || not_run.contains(environment);
-    // G431 (a fleet finding, 2026-10-28): a wait recorded under an older policy named an
+    // G431 (seen 2026-10-28): a wait recorded under an older policy named an
     // environment the policy at trunk no longer requires of this change, and every runner that
     // did not serve it passed the change over for hours. Only an environment still required
     // keeps the wait; a policy that cannot be read keeps every one.
@@ -11990,7 +12069,7 @@ fn waits_for_worker(ctx: &Ctx, op_id: &str, revision: &str, trunk: &str) -> Opti
                 .as_ref()
                 .is_none_or(|still| still.contains(environment))
     });
-    // G888 (BACKLOG 278; a fleet finding, 2026-11-24: a change needed checks in two environments
+    // G888 (seen 2026-11-24: a change needed checks in two environments
     // and no live runner served both; each runner served the environment the last wait named,
     // took the operation over, found no worker for the other and named that one: 25 claims in 20
     // minutes): one runner runs every check of a candidate (G819), so a box that does not serve
@@ -12025,7 +12104,7 @@ fn waits_for_worker(ctx: &Ctx, op_id: &str, revision: &str, trunk: &str) -> Opti
 /// `None` when that cannot be read. G797: a post check main is red on counts too: the change
 /// runs it before its merge (G677), and only a box that serves it takes the change.
 ///
-/// G818 (a fleet finding, 2026-11-20: a change waited for a box serving both its own checks'
+/// G818 (seen 2026-11-20: a change waited for a box serving both its own checks'
 /// environment and a red post check's; main went green on that check, and the change waited
 /// on for hours, as every post check it woke counted, red or not): main's reds are read as
 /// `red_gate` reads them, and a post check counts only while main is red on it. Reds that
@@ -12051,9 +12130,9 @@ fn needed_here(ctx: &Ctx, revision: &str, trunk: &str) -> Option<Needed> {
     )
 }
 
-/// What a candidate needs one runner to serve (§ 7, G819: one runner runs every check of it).
+/// What a candidate needs one runner to serve (G819: one runner runs every check of it).
 ///
-/// G973 (BACKLOG 392; a fleet finding, 2026-11-28: a change that moved a check from one
+/// G973 (seen 2026-11-28: a change that moved a check from one
 /// environment to another waited two days. Its wait named only the first, the box that held it
 /// served that one, and `bay status` said a live runner would take it, while no box served
 /// both): a wait names every environment the candidate needs, and the checks its own policy
@@ -12166,9 +12245,9 @@ pub fn waits_whole(
 
 /// The policies a candidate of `revision` is checked by: the policy at `trunk`, and the
 /// change's own policy when it raises the revision, since a change to the policy is checked
-/// by both (§ 7). `None` when the policy at trunk cannot be read.
+/// by both. `None` when the policy at trunk cannot be read.
 ///
-/// G579 (a fleet finding, 2026-10-30: 6cpulzc2): a change that added a check in an
+/// G579 (seen 2026-10-30: 6cpulzc2): a change that added a check in an
 /// environment one box served was routed by the policy at trunk alone. Every box claimed it,
 /// ran the base's checks, found no worker for its own new check and sent it to the back; one
 /// operation was claimed 41 times.
@@ -12276,7 +12355,7 @@ fn verdict(
                     "verdict": record.verdict, "why": why})
             }),
     );
-    // Owner ruling 2026-10-25: a failed check ends the run (`crate::check::run_all`), so each
+    // Decided 2026-10-25: a failed check ends the run (`crate::check::run_all`), so each
     // required check with no record at all never started; it is named `not_run`, never passed.
     if code == Reason::CheckFailed {
         why.extend(
@@ -12312,18 +12391,18 @@ fn gap_row(record: &evidence::EvidenceRecord) -> serde_json::Value {
     row
 }
 
-/// How the policy at `trunk` reached trunk (`DESIGN` § 10a, `INTERFACES` § 6). Each edit
+/// How the policy at `trunk` reached trunk. Each edit
 /// outside bay that it still stands on is recorded as a `policy_changed_outside_bay` event
-/// (`INTERFACES` § 5) in this executor's log, unless a log already holds it. Two executors
+/// in this executor's log, unless a log already holds it. Two executors
 /// that land at once may both write it; its id (`evt_<commit>`) is the same in both, so a
-/// reader de-duplicates (`INTERFACES` § 4). A new event is told to the notify adapter only once
+/// reader de-duplicates. A new event is told to the notify adapter only once
 /// the operation reached its outcome (`Ctx::tell_deferred`), never while it holds its lease.
 fn provenance(
     ctx: &Ctx,
     trunk: &str,
     policy: &policy::Policy,
 ) -> Result<policy::Provenance, String> {
-    // One read of the remote's landed markers serves every path (§ 10a).
+    // One read of the remote's landed markers serves every path.
     let landed: std::cell::OnceCell<LandedMarkers> = std::cell::OnceCell::new();
     let edits = policy::outside_edits(&ctx.repo.git, trunk, policy, &|commit| {
         let markers = if let Some(markers) = landed.get() {
@@ -12361,7 +12440,7 @@ fn provenance(
 
 const OUTSIDE_EVENT: &str = "policy_changed_outside_bay";
 
-/// Whether trunk commit `commit` is a bay publication (`DESIGN` § 10a): it carries one
+/// Whether trunk commit `commit` is a bay publication: it carries one
 /// `Change-Id` and the remote's `refs/bay/landed/<Change-Id>` (in `markers`) names it.
 fn is_publication(git: &Git, markers: &LandedMarkers, commit: &str) -> Result<bool, String> {
     let change = git
@@ -12379,7 +12458,7 @@ fn is_publication(git: &Git, markers: &LandedMarkers, commit: &str) -> Result<bo
     Ok(markers.of(git, change)?.as_deref() == Some(commit))
 }
 
-/// The remote's landed markers (§ 10a), read once: `Change-Id` to the commit its
+/// The remote's landed markers, read once: `Change-Id` to the commit its
 /// `refs/bay/landed/<Change-Id>` names, in one `ls-remote`, and a compacted one from the record
 /// its shard index keeps, one shard read for each change asked about, never every record (G921).
 pub(crate) struct LandedMarkers {
@@ -12430,7 +12509,7 @@ impl LandedMarkers {
     }
 }
 
-/// Renews the executor's lease while a check runs (§ 9a). G787 (owner ruling 2026-11-18): one
+/// Renews the executor's lease while a check runs. G787: one
 /// beat of its lease ref (`crate::lease`), signed by the executor and pushed alone by
 /// compare-and-swap, never a commit on the change's history: the history moves only on real
 /// state. A beat that fails means another holder took over; the persist step finds out. G856: a
@@ -12452,7 +12531,7 @@ fn heartbeat(ctx: &Ctx, op_id: &str) {
 }
 
 /// G845: the holder's lease names `members` (operation ids, `op_id` first) as what its check of
-/// `op_id` covers (`crate::lease::Holding::checks`), and BACKLOG 431 (b) `bisect`, the step of a
+/// `op_id` covers (`crate::lease::Holding::checks`), and `bisect`, the step of a
 /// red batch's search that check is. G867: when a place outside `members` stands
 /// in the line, the beat that says so goes out now, before the check starts, since that place
 /// passes the head only once the lease names its batch ([`batch_behind`]). With none, the next
@@ -12477,14 +12556,14 @@ fn names_batch(ctx: &Ctx, op_id: &str, members: Vec<String>, bisect: Option<crat
     }
 }
 
-/// G679 (a fleet finding, 2026-11-08: twice in one hour a change's own `bay merge` claimed its
+/// G679 (seen 2026-11-08: twice in one hour a change's own `bay merge` claimed its
 /// operation, recorded its check and stopped, and both runners watched the dead claim for the
 /// full 450 s lease, running nothing else): how long a holder's chain and lease may stay quiet
 /// before its claim is taken over. A runner holds the configured lease, which covers its longest quiet
 /// step. A change's own run, whose owner is bay's default name for a clone that is no runner,
 /// holds six heartbeats: it beats its lease while its check runs, and its other steps are
 /// short. Taking over a live one costs a repeated check, never a second landing: the claim
-/// raises the epoch, and a holder whose epoch moved never publishes (§ 9a).
+/// raises the epoch, and a holder whose epoch moved never publishes.
 #[must_use]
 pub fn holder_lease(config: &crate::config::Config, owner: Option<&str>) -> Duration {
     let lease = config.lease();
@@ -12549,11 +12628,11 @@ pub fn sighted(git: &Git, change: &str, head: &str) -> Option<Instant> {
 }
 
 /// Watches an operation another executor holds for `lease` on this process's monotonic
-/// clock, from its own first sighting (§ 9a). Returns whether the lease expired: neither the
+/// clock, from its own first sighting. Returns whether the lease expired: neither the
 /// chain head nor the holder's lease ref changed (G787, [`crate::lease::watched`]). Any change
 /// means the owner is alive.
 ///
-/// G696 (a fleet finding, 2026-11-11: every runner but the head's holder spent 20 to 35 s of
+/// G696 (seen 2026-11-11: every runner but the head's holder spent 20 to 35 s of
 /// each pass, and up to 30 fetches, watching the holder's chain until its next heartbeat). A
 /// looping runner's pass never waits here: it notes when it first saw this head and judges the
 /// lease against that on each later pass. Any other caller watches as before.
@@ -12566,7 +12645,7 @@ fn lease_expired(ctx: &mut Ctx, lease: Duration) -> bool {
     }
     let first = watched(ctx);
     let seen = Instant::now();
-    // G749 (a fleet finding, 2026-11-16: each `merge --wait` behind a held operation fetched its
+    // G749 (seen 2026-11-16: each `merge --wait` behind a held operation fetched its
     // chain five times a second, about 3,000 to 7,700 Git commands a wait, while the holder moves
     // it once a heartbeat): the chain and its lease are read again once a heartbeat, never
     // faster, in one fetch ([`Repo::remote_chain`]).
@@ -12585,7 +12664,7 @@ fn lease_expired(ctx: &mut Ctx, lease: Duration) -> bool {
     true
 }
 
-/// What a check may neither read nor write (§ 7): [`check::hidden_for`].
+/// What a check may neither read nor write: [`check::hidden_for`].
 fn hidden_paths(ctx: &Ctx) -> Vec<std::path::PathBuf> {
     check::hidden_for(ctx.repo, &ctx.keys)
 }
@@ -12600,13 +12679,13 @@ struct Judged<'a> {
     base: &'a str,
     base_tree: &'a str,
     provenance: policy::Provenance,
-    /// The request's `inputs` (`INTERFACES` § 3).
+    /// The request's `inputs`.
     inputs: &'a [String],
 }
 
 /// Checks that already finished on `tree` under the policy's manifest: a resume after a dead
-/// worker runs only what did not finish (§ 7, G22). A check whose inputs include the commit
-/// finished only for `commit` itself, so a re-signed C runs it again (ruling 9a, G33). Only
+/// worker runs only what did not finish (G22). A check whose inputs include the commit
+/// finished only for `commit` itself, so a re-signed C runs it again. Only
 /// records that verify against the current registry count, so a revoked producer key's
 /// results are rechecked. With `[policy] evidence_reuse = "exact-inputs"`, a check also
 /// finished when another operation's records on the same inputs answer it (G7); those records
@@ -12682,10 +12761,10 @@ fn finished_checks(
         }
         // NEW-10: a check keyed by its read set carries the record of an earlier candidate of
         // this operation whose read set is the same, byte for byte (`crate::throughput`).
-        // Items 1 and 2: an observed footprint is exact by itself. G1224 (BACKLOG 2026-12-17:
-        // with lanes off for throughput, a fleet's ten `footprint = true` checks never carried,
-        // and each move of main stopped them): a declared one is the policy owner's statement,
-        // so both carry under exact-inputs reuse with no lanes key.
+        // An observed footprint is exact by itself. G1224 (with lanes off for throughput, a fleet's
+        // ten `footprint = true` checks never carried, and each move of main stopped them): a
+        // declared one is the policy owner's statement, so both carry under exact-inputs reuse with
+        // no lanes key.
         if key == Key::Tree && !check.footprint.is_off() {
             let carried = carry_over(ctx, op_id, policy, judged, check)?;
             if answered(&carried, &id, digest, Key::Tree) {
@@ -12719,7 +12798,7 @@ fn carry_over(
         .iter()
         .map(|attempt| attempt.tree.as_str())
         .chain(op.prechecks.iter().map(|precheck| precheck.tree.as_str()))
-        // Items 1 and 2: main's own tip, the candidate's base, where the last landing's records
+        // Main's own tip, the candidate's base, where the last landing's records
         // and the runner's warm records sit, for an observed footprint.
         .chain((entry.footprint == policy::FootprintMode::Observed).then_some(judged.base_tree))
         // G713: the candidate's own tree, checked on another base. A batch's bisection checks
@@ -12954,8 +13033,7 @@ impl Drop for Anchored<'_> {
 }
 
 /// Main's commit message for a candidate of `revision`: bay's subject and trailers, with the
-/// agent's own words between them and its own trailers after bay's (BACKLOG 58,
-/// [`crate::change::agent_message`]).
+/// agent's own words between them and its own trailers after bay's ([`crate::change::agent_message`]).
 fn candidate_message(
     ctx: &Ctx,
     revision: &str,
@@ -12978,7 +13056,7 @@ fn candidate_message(
     let Some((subject, bay_trailers)) = message.split_once("\n\n") else {
         return message;
     };
-    // G702 (a fleet finding, 2026-11-12: main's title kept an intent the work had outgrown,
+    // G702 (seen 2026-11-12: main's title kept an intent the work had outgrown,
     // and contradicted the body): the agent's own first line titles main's commit, written when
     // the work was done; the intent titles it only when the agent wrote no message. The intent
     // stays in its trailer.
@@ -13035,7 +13113,7 @@ fn bay_message(
             .map_or_else(String::new, |fixed| format!("Fixes: {fixed}\n")),
         after = crate::after::trailers(&record.after),
         actor = record.actor.name,
-        // BACKLOG 438: the person the change was done for, when its start named one.
+        // The person the change was done for, when its start named one.
         requester = record.requester.as_ref().map_or_else(String::new, |who| {
             format!("{}: {who}\n", config.requester_trailer())
         }),
@@ -13044,7 +13122,7 @@ fn bay_message(
 }
 
 /// Pushes the producer's notes ref. A push the remote took holds exactly that commit: Git reports
-/// a ref update only once the remote made it, so nothing is read back (BACKLOG 92).
+/// a ref update only once the remote made it, so nothing is read back.
 ///
 /// G900: a ref lock another process holds on the remote is waited out and the push tried again,
 /// up to [`PUBLISH_RETRY_LIMIT`] tries; it is never read as a collision, and bay never unlinks it
@@ -13085,7 +13163,7 @@ fn push_evidence(repo: &Repo, producer: &str) -> Result<(), String> {
             || message.contains("fetch first")
             || message.contains("rejected")
         {
-            // § 7: one producer name used by two executors is a collision.
+            // One producer name used by two executors is a collision.
             return Err(format!(
                 "producer {producer} collides with another runner: the remote's {notes} holds records this runner never wrote; give each runner its own bay.producerName"
             ));
@@ -13307,7 +13385,7 @@ fn mark_landed(ctx: &mut Ctx, op_id: &str, revision: &str, commit: &str) -> Resu
             return Err(why);
         }
     }
-    // BACKLOG 99: the record stands only if this push lands the operation, and then no other
+    // The record stands only if this push lands the operation, and then no other
     // runner holds a terminal record of it, so no log is fetched to look for one. A refusal
     // takes the mark back with the record.
     ctx.pushed_landing = Some(commit.to_owned());
@@ -13364,7 +13442,7 @@ fn taken_back(ctx: &mut Ctx, before: &str, record: ChangeRecord) {
     ctx.pushed_landing = None;
 }
 
-/// G949 (a fleet finding, 2026-11-27: GitHub refused a landing's push for main, `missing
+/// G949 (seen 2026-11-27: GitHub refused a landing's push for main, `missing
 /// necessary objects`, and still took the chain and the terminal record that rode in it; `bay
 /// status` read the change merged while main never held it, until [`landed_if_on_main`] could
 /// reopen it): a host checks each ref of a push before its transaction and commits the refs that
@@ -13462,7 +13540,7 @@ fn publish_push(
     let landed = format!("{commit}:{}{id}", crate::names::LANDED);
     let done =
         release.map(|(seq, release)| format!("{release}:{}{seq}", crate::queue::DONE_PREFIX));
-    // § 6: each generation of an intent lands once, even if two changes were opened for it.
+    // Each generation of an intent lands once, even if two changes were opened for it.
     let landed_intent = claim.map(|claim| format!("{commit}:{}", claim.landed_ref()));
     // The markers are create-only: a lease that expects no ref refuses one that exists, even
     // when the new value fast-forwards it (a later publication descends from an earlier one).
@@ -13477,7 +13555,7 @@ fn publish_push(
     args.extend(riding.leases.iter().map(String::as_str));
     args.extend([repo.remote(), trunk.as_str(), landed.as_str()]);
     if let Some(done) = &done {
-        // § 6: trunk, the head's release and the landed marker move in one transaction.
+        // Trunk, the head's release and the landed marker move in one transaction.
         args.push(done);
     }
     if let Some(landed_intent) = &landed_intent {
@@ -13489,7 +13567,7 @@ fn publish_push(
 
 /// Step 6's push `args`, of one change ([`publish_push`]) or of a batch
 /// ([`publish_batch_push`]). G1152: a landing to an origin on this machine moves its refs there
-/// in place. G1162 (a fleet reading, 2026-12-12: of 12 landings by the runners on an origin's
+/// in place. G1162 (seen 2026-12-12: of 12 landings by the runners on an origin's
 /// machine, the one batch pushed): a batch's landing too.
 fn land_push(repo: &Repo, args: &[&str]) -> Result<(), String> {
     match crate::inplace::land(repo, args) {
@@ -13533,7 +13611,7 @@ fn scanned(ctx: &mut Ctx, trunk: &str, revision: &str) -> Result<Option<BayResul
         }
         return Ok(Some(result));
     }
-    // G421 (a fleet finding, 2026-10-27): trunk held the change from a push around bay, its
+    // G421 (seen 2026-10-27): trunk held the change from a push around bay, its
     // Change-Id and no Revision-Id. The refusal was written nowhere, so every runner ran it
     // again each pass and its place held the whole line. The refusal ends the operation, and
     // the sweep releases its place.
@@ -13566,7 +13644,7 @@ fn scanned(ctx: &mut Ctx, trunk: &str, revision: &str) -> Result<Option<BayResul
     ))
 }
 
-/// G790 (a fleet finding, 2026-11-19): another revision of the change is on trunk, so the
+/// G790 (seen 2026-11-19): another revision of the change is on trunk, so the
 /// change has ended, but its record stayed `ready`. Every reader counted it live, and each later
 /// visit refused it again and wrote one more receipt (133 on one change in three weeks). The
 /// record ends as landed, with the revision that did land published, linking `draft`. A record
@@ -13595,7 +13673,7 @@ fn end_landed(ctx: &mut Ctx, draft: &str, publication: &Found) -> Result<bool, S
     Ok(ctx.push_chain())
 }
 
-/// BACKLOG 469 (a fleet finding, 2026-12-04: two changes stayed `ready` for five weeks, the
+/// (Seen 2026-12-04: two changes stayed `ready` for five weeks, the
 /// newest operation of each refused `CHANGE_ALREADY_MERGED` by a runner older than G790, so no
 /// visit ended them, and retention and compaction never took their refs): a live change whose
 /// newest operation was refused as already merged ends as landed once a scan of main finds its
@@ -13829,21 +13907,21 @@ pub fn left_unfound(id: &str, head: &str) -> bool {
 /// ends in seconds; its record is never reopened under it.
 const REOPEN_AFTER_S: u64 = 600;
 
-/// G875 (a fleet finding, 2026-11-23: `bay merge --wait` answered a change merged from its
+/// G875 (seen 2026-11-23: `bay merge --wait` answered a change merged from its
 /// chain's record, which another process had pushed before the landing's own push was refused;
 /// main never held the commit): [`derive_landed`] for a landing read from the change's record
 /// alone, once main holds its commit. One main does not hold is answered `MERGE_OUTCOME_UNKNOWN`,
 /// never merged.
 ///
-/// G931 (a fleet finding, 2026-11-27: one landing batch of six changes left every member's
+/// G931 (seen 2026-11-27: one landing batch of six changes left every member's
 /// chain saying landed, while main, fetched again, never held the batch and the remote held no
 /// landed marker of any member; each change kept its intent, so neither it nor a new change
 /// could carry that intent on): a landing main lacks once fetched again, which the remote marks
-/// nowhere, and whose record is older than [`REOPEN_AFTER_S`] ([`recorded_at`]), never happened. Its operation
-/// ends failed `MERGE_OUTCOME_UNKNOWN`, the change is ready again, and `None` tells the land
-/// to go on as for any ready change. Only the author's land reopens such a change, except one whose
-/// landed operation a later write put back on the line, which a runner's idle pass opens again
-/// (G1175, [`reopen_left`]).
+/// nowhere, and whose record is older than [`REOPEN_AFTER_S`] ([`recorded_at`]), never happened.
+/// Its operation ends failed `MERGE_OUTCOME_UNKNOWN`, the change is ready again, and `None` tells
+/// the land to go on as for any ready change. Only the author's land reopens such a change, except
+/// one whose landed operation a later write put back on the line, which a runner's idle pass opens
+/// again (G1175, [`reopen_left`]).
 ///
 /// # Errors
 ///
@@ -13916,7 +13994,7 @@ fn landed_if_on_main(
 /// The most chain states [`recorded_at`] reads back from the head.
 const RECORDED_SPAN: usize = 64;
 
-/// G952 (a fleet finding, 2026-11-27: each `MERGE_OUTCOME_UNKNOWN` answer wrote a receipt on
+/// G952 (seen 2026-11-27: each `MERGE_OUTCOME_UNKNOWN` answer wrote a receipt on
 /// the change's chain, so an author who merged again inside [`REOPEN_AFTER_S`] put the reopen
 /// off each time): when the chain last moved for anything but a receipt ([`last_work`]).
 fn recorded_at(git: &Git, head: &str) -> Option<u64> {
@@ -14012,7 +14090,7 @@ fn derive_landed(
     Ok(landing_row(ctx, op_id, revision, commit))
 }
 
-/// G823 (a fleet finding, 2026-11-20: a batch merged a member's checked revision while its
+/// G823 (seen 2026-11-20: a batch merged a member's checked revision while its
 /// author's newer revision waited with no place in line, and status said it waited its turn):
 /// the operations of the change other than `op_id` that are still under way when `op_id` merges.
 fn under_way_beside(ctx: &Ctx, op_id: &str) -> Vec<String> {
@@ -14110,7 +14188,7 @@ fn landing_row(ctx: &Ctx, op_id: &str, revision: &str, commit: &str) -> BayResul
         Ok(post) => Some(("post_checks", serde_json::Value::Array(post))),
         Err(why) => Some(("post_checks_unread", serde_json::Value::String(why))),
     };
-    // § 8: every answer carries its coverage; a landing of a change with named inputs lists
+    // Every answer carries its coverage; a landing of a change with named inputs lists
     // them as judged at the trunk it landed on.
     let base = ctx
         .op(op_id)
@@ -14170,11 +14248,10 @@ fn approvals_carried(ctx: &Ctx, op_id: &str) -> Result<Vec<serde_json::Value>, S
 }
 
 /// G30: the checks the landing passed without testing code, each a coverage gap: a check
-/// that passed on a `declared_empty` selection under a policy that judged it (§ 7), a check
+/// that passed on a `declared_empty` selection under a policy that judged it, a check
 /// whose runs on the tree were `flaky` and whose entry says `allow_flaky`, with every run, a
 /// check with `baseline = "base"` that passed with units failing on the base too (N-3), with
-/// those units, and each quarantined check that no policy judging the landing required
-/// (ruling 8c).
+/// those units, and each quarantined check that no policy judging the landing required.
 ///
 /// The judging policies are read from the base and the candidate, never from the request, so
 /// a replay gives the same answer: the base's policy when it is valid, and the candidate's own
@@ -14273,7 +14350,7 @@ fn coverage_gaps(ctx: &Ctx, op_id: &str) -> Result<Vec<serde_json::Value>, Strin
             }
         }
     }
-    // Ruling 8c: a quarantined check that no judging policy required was never tested.
+    // A quarantined check that no judging policy required was never tested.
     for quarantine in judged.iter().flat_map(|policy| policy.quarantined.iter()) {
         let required = judged.iter().any(|policy| {
             policy.manifest.iter().any(|entry| {
@@ -14585,7 +14662,7 @@ pub fn post_answers(
 }
 
 /// [`post_answers`] of each landed `(commit, tree)`, in their order, read in a few batches for
-/// them all, never six git processes a landing (a fleet finding, 2026-10-29: a red window of
+/// them all, never six git processes a landing (seen 2026-10-29: a red window of
 /// 99 landings was 594 of them, most of one `bay status --all`): one `cat-file --batch-check`
 /// names their bases, [`policy::load_many`] loads the bases' policies, one `diff-tree --stdin`
 /// reads their diffs and [`evidence::records_for_many`] their notes.
@@ -14641,7 +14718,7 @@ pub fn post_answers_many(
     Ok(out)
 }
 
-/// BACKLOG 348: the post answers of landed `commit` judged by the policy at `commit` itself,
+/// The post answers of landed `commit` judged by the policy at `commit` itself,
 /// from the records on its `tree`: what a run of no change on it answered, as the run on the
 /// base of a red's range is (`crate::bisect`). The landing that added a post check has no base
 /// policy that lists it, so [`post_answers`] never reads that run.
@@ -14703,24 +14780,23 @@ pub fn post_passed_units(
     ))
 }
 
-/// BACKLOG 237: the answer row field of a post check its landing's own tree holds no record of,
+/// The answer row field of a post check its landing's own tree holds no record of,
 /// which a newer landing's run on trunk answered for it: that landing's commit.
 pub const ANSWERED_ON: &str = "answered_on";
 
-/// [`post_checks`] of landed `commit`, read on main as of `trunk` (BACKLOG 237, a fleet finding,
-/// 2026-11-14: four landings showed their post checks `pending` for hours, each answered by a run
-/// on a newer tip). A runner runs a post check on main's newest tip only, and that run answers
-/// every landing since the check's previous run (G439), so the first record at or after a landing
-/// is its answer. A row still [`unanswered`] reads forward along main's first-parent line, the
-/// oldest landing first, to the first landing with an answer of the check, past each landing that
-/// did not require it and holds no run of it (G1132): when that answer is a pass, or `flaky` (a
-/// failure and a pass on a tree that holds this landing; G1201, a fleet finding, 2026-12-16: a
-/// row read `pending` for 4.5 hours, as if no runner took it, while the first run after it was
-/// flaky), the row takes it and names the landing in [`ANSWERED_ON`]. A failure leaves the row
-/// as it was and names the landing in [`FAILED_ON`]: a red names its range, never one landing in
-/// it, and only a run narrowed to this one (G495, `[runner] bisect_post`) can say it failed. At
-/// most [`crate::red::DEFAULT_REACH`] newer landings are read, a few at first, as the first
-/// record is near.
+/// [`post_checks`] of landed `commit`, read on main as of `trunk` (seen 2026-11-14: four landings
+/// showed their post checks `pending` for hours, each answered by a run on a newer tip). A runner
+/// runs a post check on main's newest tip only, and that run answers every landing since the
+/// check's previous run (G439), so the first record at or after a landing is its answer. A row
+/// still [`unanswered`] reads forward along main's first-parent line, the oldest landing first, to
+/// the first landing with an answer of the check, past each landing that did not require it and
+/// holds no run of it (G1132): when that answer is a pass, or `flaky` (a failure and a pass on a
+/// tree that holds this landing; G1201, seen 2026-12-16: a row read `pending` for 4.5 hours, as if
+/// no runner took it, while the first run after it was flaky), the row takes it and names the
+/// landing in [`ANSWERED_ON`]. A failure leaves the row as it was and names the landing in
+/// [`FAILED_ON`]: a red names its range, never one landing in it, and only a run narrowed to this
+/// one (G495, `[runner] bisect_post`) can say it failed. At most [`crate::red::DEFAULT_REACH`]
+/// newer landings are read, a few at first, as the first record is near.
 ///
 /// # Errors
 ///
@@ -14807,7 +14883,7 @@ pub const FAILED_ON: &str = "failed_on";
 /// tree holds no run of it.
 pub const NOT_REQUIRED: &str = "not_required";
 
-/// BACKLOG 237: whether a newer landing's run answers a post answer row: `pending` with no
+/// Whether a newer landing's run answers a post answer row: `pending` with no
 /// rerun due, or `unknown` (G953: a run that answered nothing, a unit its machine could not
 /// run), which a newer pass answers as it answers a pending one.
 #[must_use]
@@ -14860,7 +14936,7 @@ fn answers_of(
         if let Some(due) = due {
             row[RERUN_DUE] = json!(crate::clock::rfc3339_of(due));
         }
-        // BACKLOG 340: the units a failure failed, for the red judgement alone.
+        // The units a failure failed, for the red judgement alone.
         if recorded
             && matches!(state, "flaky" | "product_failure")
             && let Some(units) = evidence::failed_units(&records, &id, &policy.manifest_digest, key)
@@ -14891,7 +14967,7 @@ fn answers_of(
 /// failure is the check's answer.
 pub const RERUN_DUE: &str = "rerun_due";
 
-/// BACKLOG 340: the answer row field, on a row the red judgement reads, of a post check that
+/// The answer row field, on a row the red judgement reads, of a post check that
 /// answers `flaky` or `product_failure`: the units its failures failed
 /// ([`evidence::failed_units`]). Absent when a failure names no unit.
 pub const FAILED_UNITS: &str = "failed_units";
@@ -14902,7 +14978,7 @@ pub const FAILED_UNITS: &str = "failed_units";
 pub const PASSED_BY: &str = "passed_by";
 pub const FAILED_BY: &str = "failed_by";
 
-/// The compact terminal record that outlives the drafts (§ 9a). Written once per operation.
+/// The compact terminal record that outlives the drafts. Written once per operation.
 fn write_terminal(
     ctx: &Ctx,
     op_id: &str,
@@ -14924,7 +15000,7 @@ fn terminal_record(
     published: Option<&str>,
 ) -> Result<Option<serde_json::Value>, String> {
     let executor = ctx.executor_name();
-    // BACKLOG 99: after this process's own push landed the operation, no runner can hold its
+    // After this process's own push landed the operation, no runner can hold its
     // terminal record (that push would have been refused), so no log is fetched to look for one.
     if ctx.pushed_landing.is_none() {
         // G887: as for an event ([`crate::log::holds_event`]), the logs on this box first.
@@ -14970,7 +15046,7 @@ fn terminal_record(
     if let Some(started_at) = ctx.record.started_at {
         record["started_at"] = json!(started_at);
     }
-    // ROADMAP § 3: queue wait and check time, from the commit times of the chain's own states.
+    // Queue wait and check time, from the commit times of the chain's own states.
     if let Some(fields) = record.as_object_mut() {
         fields.extend(crate::timing::of(&ctx.repo.git, &ctx.head, op, outcome));
     }
@@ -15002,7 +15078,7 @@ fn terminal_record(
     Ok(Some(record))
 }
 
-/// Why landed `commit` was never checked (the missing-policy and unchecked-base rulings), or
+/// Why landed `commit` was never checked, or
 /// `None` when it was. `verdict` is the verdict of the attempt that built `commit`, when the
 /// chain holds it. Judged at the base (`commit^1`), and fail closed: a base that cannot be
 /// read, or a missing attempt where only a passing one would show a check ran, never reads as
@@ -15119,7 +15195,7 @@ fn landed_keeps(ctx: &Ctx) -> Result<Option<Kept>, String> {
 }
 
 /// An abandoned change keeps what its abandoning state commit links (the latest draft, which an
-/// adopter re-roots from, and the abandon request) and the latest land request, if any (§ 10a).
+/// adopter re-roots from, and the abandon request) and the latest land request, if any.
 /// G599: the latest land request is the newest one its record names, which the chain links.
 /// A runner reads no requests ref, so the cut of a change merged from another clone and then
 /// abandoned left it out, the host refused the cut, and every pass tried it again. G1173: a change
@@ -15173,7 +15249,7 @@ fn committer_time(commit: &[u8]) -> Option<u64> {
     line.rsplit(' ').nth(1)?.parse().ok()
 }
 
-/// The ended changes a pass may retention cut (§ 5), as [`retention_due`] reads them.
+/// The ended changes a pass may retention cut, as [`retention_due`] reads them.
 #[derive(Debug, Default)]
 pub struct Closed {
     /// Those whose cut the window makes due: ended longer ago than the window, or at a time that
@@ -15184,7 +15260,7 @@ pub struct Closed {
     pub within: Vec<String>,
 }
 
-/// Why a pass retention cuts a change (§ 5).
+/// Why a pass retention cuts a change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cut {
     /// It ended longer ago than the retention window.
@@ -15194,12 +15270,12 @@ pub enum Cut {
     Budget,
 }
 
-/// G200b: the ended changes of `chains` whose retention cut may be due (§ 5), so an executor
+/// G200b: the ended changes of `chains` whose retention cut may be due, so an executor
 /// pass costs what its live work costs, not what its history holds: a chain already cut, and one
 /// not ended landed, abandoned or (G1173) with no effect, are left out before any fetch, and one
 /// closed less than the retention window ago is `within` it. An abandoned change is closed since
 /// its chain head (`committed`), a landed one since its published commit, whose times one
-/// `git cat-file --batch` reads. G1173 (a fleet finding, 2026-12-13: on one remote 19 changes with no
+/// `git cat-file --batch` reads. G1173 (seen 2026-12-13: on one remote 19 changes with no
 /// effect and 20 landed ones whose records name no published commit, as `end_left` and older
 /// runners wrote them, were never cut): those are closed since their chain heads. One that still
 /// names an operation that waits is left out until an idle pass ends it (G1151), so its record
@@ -15258,7 +15334,7 @@ pub fn retention_due(repo: &Repo, chains: &[HeldChain]) -> Closed {
     }
 }
 
-/// The retention cut (§ 5): once a landed, abandoned or (G1173) no-effect change is older than the
+/// The retention cut: once a landed, abandoned or (G1173) no-effect change is older than the
 /// retention window, or a ref budget needs its refs (`cut`), its chain is cut to one head that
 /// keeps what still matters. Superseded drafts become collectable; a landed change's terminal
 /// record stays in the log.
@@ -15332,7 +15408,7 @@ mod tests {
     use super::{UNCHECKED, UNCHECKED_BY_POLICY, unchecked_reason};
     use crate::git::Git;
 
-    /// BACKLOG 81: a refusal record keeps what the host said, never the command line.
+    /// A refusal record keeps what the host said, never the command line.
     #[test]
     fn a_refusal_names_what_the_host_said() {
         // git prints the hook's lines first, so the first of them shares the command's line.
@@ -15353,7 +15429,7 @@ mod tests {
         );
     }
 
-    /// BACKLOG 216: a host's refusal for permission is told from a refusal a retry clears.
+    /// A host's refusal for permission is told from a refusal a retry clears.
     #[test]
     fn a_refusal_for_permission_is_told_from_one_a_retry_clears() {
         let push = "git push -q --atomic origin x:refs/heads/main failed: ";
@@ -15405,7 +15481,7 @@ mod tests {
         }
     }
 
-    /// BACKLOG 90: only an added `git merge-tree` marker (labelled with a commit) marks a path;
+    /// Only an added `git merge-tree` marker (labelled with a commit) marks a path;
     /// a removed one, one with another label, and a content line that looks like a header do not.
     #[test]
     fn only_an_added_merge_tree_marker_marks_its_path() {

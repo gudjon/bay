@@ -1,4 +1,4 @@
-//! The scoped host hook (`DESIGN` § 10a): ref-prefix scoping by key class.
+//! The scoped host hook: ref-prefix scoping by key class.
 //!
 //! Git does not tell a hook which key pushed, so the hook judges a push by the signatures on
 //! what it adds. It runs as `pre-receive`, which sees every ref of the push at once and
@@ -9,8 +9,9 @@
 //! change chains (agent, executor and registry signatures; adoption; no deletion; the
 //! retention cut), requests, evidence notes, executor logs, the registry, queue reservations
 //! and releases, intent claims, the landed intent, live summary refs, runner presences, holders'
-//! leases (`crate::lease`), talks (`crate::talk`), and marker compaction into the shard indexes (`crate::compact`): a compacted name is never created
-//! again, a marker is deleted only by its compaction, and a shard index only appends.
+//! leases (`crate::lease`), talks (`crate::talk`), and marker compaction into the shard indexes
+//! (`crate::compact`): a compacted name is never created again, a marker is deleted only by its
+//! compaction, and a shard index only appends.
 //!
 //! N-21: when the policy at the host's trunk tip, before the push, says `[policy] signing =
 //! "approvals"`, the hook judges only what that mode signs: the registry (only a registry key
@@ -22,7 +23,7 @@
 //! or without a registry (`targets`, `crate::target`): it is refused with `PROMOTION_REFUSED`
 //! unless the target moves to a promotable commit.
 //!
-//! An adopt of another actor's open change is judged by the host's own clock (ruling R1): the
+//! An adopt of another actor's open change is judged by the host's own clock: the
 //! chain head's age is the age of its newest entry in the host reflog, and the last heartbeat
 //! of the change's actor is the newest entry of a live ref's host reflog with a fresh row of the
 //! change; both must be at least the takeover window (`[runner] takeover_s` on trunk) old.
@@ -78,7 +79,7 @@ fn archive(update: &Update) -> Result<(), String> {
 /// merging side reads to know it waits its turn (`QUEUED`).
 pub const QUEUE_HELD_BY: &str = "the publication queue is held by";
 
-/// The most live refs a host holds and an adopt check reads (§ 10a: the hook's work is bounded).
+/// The most live refs a host holds and an adopt check reads (the hook's work is bounded).
 const LIVE_REFS_MAX: usize = 256;
 /// The most host reflog entries of one live ref an adopt check reads. An honest machine pushes
 /// at most one summary per heartbeat, so this covers a takeover window of 64 heartbeats.
@@ -121,10 +122,10 @@ const PUBLICATION_FIELDS: [&str; 5] = [
     "%cn",
 ];
 
-/// G159 (owner ruling Q1): an evidence record is never withdrawn. Every record of the old note
+/// G159: an evidence record is never withdrawn. Every record of the old note
 /// on `tree` is in the new note (`None`: the note is removed) with the same JSON value, which is
 /// the same canonical bytes its signature covers. The order of a note is not its meaning (records
-/// combine by record, never latest-wins, § 7), so a reordering keeps every record. Only a
+/// combine by record, never latest-wins), so a reordering keeps every record. Only a
 /// registry-signed retention cut may remove one, and no retention cut of evidence notes exists
 /// yet: every removal is refused.
 fn kept(old: &str, new: Option<&str>, tree: &str) -> Result<(), String> {
@@ -163,7 +164,7 @@ fn strict(summaries: Vec<crate::live::SummaryRead>) -> Result<Vec<Option<Value>>
     summaries.into_iter().collect()
 }
 
-/// § 10a: one push's compaction is bounded, so its judgement stays cheap.
+/// One push's compaction is bounded, so its judgement stays cheap.
 fn compaction_bound(updates: &[Update]) -> Result<(), String> {
     let compactions = updates
         .iter()
@@ -234,7 +235,7 @@ pub fn pre_receive(git: &Git, input: &str) -> Result<(), String> {
     };
     for update in &updates {
         let name = update.name.as_str();
-        // § 10a: every bay ref name is validated first: ids from the fixed alphabet, operator
+        // Every bay ref name is validated first: ids from the fixed alphabet, operator
         // names short and lower-case, so no bay ref can be a directory of another.
         crate::names::bay_ref(name)?;
         let verdict = if let Err(why) = judge.not_compacted(update) {
@@ -474,7 +475,7 @@ struct Judge<'a> {
 }
 
 impl Judge<'_> {
-    /// A publication that is not the head's (§ 6, the trust-agents ruling 2026-10-26) stands
+    /// A publication that is not the head's (2026-10-26) stands
     /// only when it releases its change's own place in this push, and nothing ahead can be
     /// affected: its change needs no pre-merge check (`crate::publish::needs_no_check`), or it
     /// names, by `Fixes:`, `Reverts:` or `Supersedes:`, what answers a red post check on the
@@ -561,7 +562,7 @@ impl Judge<'_> {
         self.git.ref_target(name).map_err(|error| message(&error))
     }
 
-    /// What the shard index records for `name` after this push (§ 10a, ruling R11).
+    /// What the shard index records for `name` after this push.
     fn recorded(&self, name: &str) -> Result<Option<String>, String> {
         match self.after(&compact::index_ref(name))? {
             Some(index) => compact::recorded_at(self.git, &index, name),
@@ -577,7 +578,7 @@ impl Judge<'_> {
         }
     }
 
-    /// § 10a: create-only holds after compaction. A create of a name the shard index records
+    /// Create-only holds after compaction. A create of a name the shard index records
     /// is refused, whatever else the push carries.
     fn not_compacted(&self, update: &Update) -> Result<(), String> {
         if !compact::compactable(&update.name) || !is_zero(&update.old) || is_zero(&update.new) {
@@ -593,7 +594,7 @@ impl Judge<'_> {
     }
 
     /// A marker, a chain or a request is deleted only by its compaction: the same push appends
-    /// its shard index with a record of the ref's target (§ 10a), or the shard already records
+    /// its shard index with a record of the ref's target, or the shard already records
     /// that target (G966), and of a chain's or a request's
     /// record as that target holds it (G921, [`Judge::read_appended`]). Only a landed change that
     /// retention cut gives up its markers. A chain goes once its record says its change ended,
@@ -609,7 +610,7 @@ impl Judge<'_> {
             Some(append) if !is_zero(&append.new) => self.appended(append)?,
             _ => Appended::default(),
         };
-        // G966 (BACKLOG 385): or the shard, as this push leaves it, already records that target:
+        // G966: or the shard, as this push leaves it, already records that target:
         // an earlier push appended its record, and the ref was listed again after it.
         let kept = match records.get(&update.name) {
             Some(target) => *target == update.old,
@@ -716,7 +717,7 @@ impl Judge<'_> {
         Ok(())
     }
 
-    /// § 10a: change `id` landed and retention cut its chain, so its markers may be compacted.
+    /// Change `id` landed and retention cut its chain, so its markers may be compacted.
     /// With `claim` (`<hash>/<generation>`), the change also held that claim.
     fn cut_landing(&self, id: &str, claim: Option<&str>) -> Result<(), String> {
         let refused = || format!("change {id} has not merged with its chain cut by retention");
@@ -908,7 +909,7 @@ impl Judge<'_> {
         Ok(Rc::new(records))
     }
 
-    /// A shard index (ruling R11): never deleted, fast-forward only, executor-signed, and its
+    /// A shard index: never deleted, fast-forward only, executor-signed, and its
     /// new tree only adds records (`read_appended`), each of a ref the same push deletes from
     /// the target it records.
     fn landed_index(&self, update: &Update) -> Result<(), String> {
@@ -1023,7 +1024,7 @@ impl Judge<'_> {
             .map(|tag| Some(tag.as_str()).filter(|tag| !tag.is_empty()))
             .collect();
         let roles = throughput::roles(&tagged)?;
-        // § 6: while a reservation is live only the head publishes, releasing itself in the
+        // While a reservation is live only the head publishes, releasing itself in the
         // same transaction. A batch the head leads lands its members with it.
         let queue = crate::queue::Queue::local(self.git)?;
         if let Some(head) = queue.head() {
@@ -1141,7 +1142,7 @@ impl Judge<'_> {
         if change.is_empty() {
             return Err(not_a_publication());
         }
-        // § 10a: the `Registry-Id` is on the registry chain, and the signing key is valid in the
+        // The `Registry-Id` is on the registry chain, and the signing key is valid in the
         // current registry, so naming an older registry version cannot revive a revoked key. A
         // key valid under the version C names but not under the current one was revoked after C
         // was signed: that is `REGISTRY_CHANGED`, answered only once every other rule holds.
@@ -1168,12 +1169,12 @@ impl Judge<'_> {
                 request.revision
             ));
         }
-        // No newer request of the change names another revision (§ 10a).
+        // No newer request of the change names another revision.
         let latest = self
             .after(&format!("{}{change}", crate::names::REQUESTS))?
             .ok_or_else(|| format!("change {change} has no requests ref"))?;
         let latest = self.request(&latest, &change)?;
-        // G754 (owner ruling 2026-11-16, "freeze batch members"): a batch member its author
+        // G754 (decided 2026-11-16, "freeze batch members"): a batch member its author
         // revised during the batch's check lands the revision it was checked as; the newer one
         // goes in after as the next change. Never once the change was abandoned.
         if latest.revision != revision
@@ -1217,7 +1218,7 @@ impl Judge<'_> {
         if !request.repair {
             self.writable(commit, &change, actor.as_deref())?;
         }
-        // § 10a, G33: evidence counts only under the current registry. Evidence that passes
+        // G33: evidence counts only under the current registry. Evidence that passes
         // under the version C names but not under the current one rests on a producer key the
         // registry revoked since: that is `REGISTRY_CHANGED` too, and the executor rechecks.
         let evidence =
@@ -1319,7 +1320,7 @@ impl Judge<'_> {
         } else {
             parent.clone()
         };
-        // The missing-policy ruling: no policy where the publication is judged is unknown
+        // No policy where the publication is judged is unknown
         // criteria, never a pass. An unchecked policy has an empty manifest, so it needs no
         // evidence.
         let Some(policy) = policy::load_at(self.git, &judged_by)? else {
@@ -1418,7 +1419,7 @@ impl Judge<'_> {
 
     /// A request commit of `change`, signed by its actor's agent key under the registry version
     /// it names (so a later revocation does not strand it), or by a registry key (a repair).
-    /// That version must be on the registry chain (§ 10a): a request naming a registry commit
+    /// That version must be on the registry chain: a request naming a registry commit
     /// off the chain, which anyone can write, is never judged under it.
     fn request(&self, request_id: &str, change: &str) -> Result<Request, String> {
         let text = self
@@ -1608,11 +1609,11 @@ impl Judge<'_> {
         Ok(())
     }
 
-    /// § 4: another actor adopts an open change only when its chain head has not moved for the
+    /// Another actor adopts an open change only when its chain head has not moved for the
     /// takeover window, and no heartbeat of its current actor naming it is newer than that
     /// window. Both ages are read from this host's reflog, on this host's clock.
     ///
-    /// The work is bounded (§ 10a): the chain's reflog gives one entry; each live ref gives at
+    /// The work is bounded: the chain's reflog gives one entry; each live ref gives at
     /// most [`LIVE_REFLOG_MAX`] entries, their summaries are read by one batch, and only its
     /// newest entry with a fresh row of the change by that actor is verified (a live ref is
     /// bound to one key, so an older entry is signed by the same key or by one no longer
@@ -1733,7 +1734,7 @@ impl Judge<'_> {
             .collect())
     }
 
-    /// A lock ref (BACKLOG 57, `crate::locks`): its tip is a `bay.lock/1` commit of the path the
+    /// A lock ref (`crate::locks`): its tip is a `bay.lock/1` commit of the path the
     /// ref is named for, signed by the agent key enrolled for the actor it names, so no one
     /// writes a lock as another agent. A deletion is not judged: it frees the path, and a
     /// change whose lock is gone holds nothing at merge.
@@ -1758,7 +1759,7 @@ impl Judge<'_> {
         Ok(())
     }
 
-    /// A live summary ref (§ 10a, ruling R1): never deleted; one parentless, agent-signed
+    /// A live summary ref: never deleted; one parentless, agent-signed
     /// commit whose tree is `live.json` alone, at most [`crate::live::LIVE_MAX_BYTES`], a
     /// `bay.live/1` summary of this machine naming the fingerprint of the key that signed it.
     /// The ref is bound to its first key: an update is accepted only from the key of the tip
@@ -1972,7 +1973,7 @@ impl Judge<'_> {
 
     /// A talk chain (`crate::talk::judge`).
     fn talk(&self, update: &Update, talk: &str) -> Result<(), String> {
-        // The owner ruling (2026-10-25): a host whose main does not turn talk on takes no talk
+        // The decided 2026-10-25): a host whose main does not turn talk on takes no talk
         // ref. The sender and the recipient judge the table's other keys.
         if !is_zero(&update.new) {
             let trunk = format!("refs/heads/{}", crate::host::served_branch(self.git));
@@ -2009,7 +2010,7 @@ impl Judge<'_> {
     }
 
     /// The one non-fast-forward update of a chain: an executor-signed cut of a landed change
-    /// that keeps the latest land request (§ 5, § 10a).
+    /// that keeps the latest land request.
     fn retention_cut(&self, update: &Update, id: &str) -> Result<(), String> {
         let record = Chain::new(self.git)
             .record_at(&update.new)
@@ -2023,7 +2024,7 @@ impl Judge<'_> {
         ) {
             return Err("a retention cut is signed by a runner key".to_owned());
         }
-        // § 10a: only a landed change, or one whose chain (before the cut) is abandoned. G1173:
+        // Only a landed change, or one whose chain (before the cut) is abandoned. G1173:
         // or ended with no effect, or landed with no landed marker, as `end_left` ends a change.
         let landed = self
             .marker(&format!("{}{id}", crate::names::LANDED))?
@@ -2071,7 +2072,7 @@ impl Judge<'_> {
             return Err("names a request of another change".to_owned());
         }
         // Judged under the registry version it names, which must already be on the registry
-        // chain (§ 10a), as a publication of it will be judged ...
+        // chain, as a publication of it will be judged ...
         self.request(&update.new, id)?;
         // ... and against the current registry: a request signed by a key already revoked is
         // refused at its push.
@@ -2257,7 +2258,7 @@ impl Judge<'_> {
                 return Err(format!("{commit} is not signed by a registry key"));
             }
             let next = Registry::load_at(self.git, commit)?;
-            // A removal stands (owner ruling 2026-10-22): a revoked key is never trusted again.
+            // A removal stands: a revoked key is never trusted again.
             let kept = next.removed_text();
             if let Some(dropped) = previous
                 .removed()
@@ -2322,7 +2323,7 @@ impl Judge<'_> {
                 "a reservation is replaced only by a newer operation of its own change".to_owned(),
             );
         }
-        // BACKLOG 326: a replacement carries its place's rank and expedite as they were, never
+        // A replacement carries its place's rank and expedite as they were, never
         // new ones.
         let was: Value = self
             .git
@@ -2374,7 +2375,7 @@ impl Judge<'_> {
         Ok(())
     }
 
-    /// BACKLOG 326: a new reservation that holds an expedite stands right behind the head of the
+    /// A new reservation that holds an expedite stands right behind the head of the
     /// line, for an operation whose agent-signed request asked one, while the repository grants
     /// one now: `[expedite]` in main's config, none live, the UTC day's budget not spent.
     fn expedite_grant(&self, entry: &Value, queue: &crate::queue::Queue) -> Result<(), String> {
@@ -2408,9 +2409,46 @@ impl Judge<'_> {
         }
     }
 
+    /// Whether `record`, the chain head `commit` of a change on the remote, may take the claim it
+    /// names: the claim it held before was never taken here, or another change took it. A change
+    /// that holds its claim takes no other, and a change keeps its intent.
+    fn lost_its_claim(
+        &self,
+        commit: &str,
+        record: &crate::change::ChangeRecord,
+    ) -> Result<bool, String> {
+        let chain = format!("{}{}", crate::names::CHANGES, record.id);
+        let before = match self.by_name.get(chain.as_str()) {
+            Some(moved) if !is_zero(&moved.old) => moved.old.clone(),
+            _ => format!("{commit}^1"),
+        };
+        let chains = Chain::new(self.git);
+        // The first commit of a chain names the first claim of its change.
+        let Ok(before) = chains.record_at(&before) else {
+            return Ok(true);
+        };
+        let (Some(held), Some(claim)) = (&before.claim, &record.claim) else {
+            return Ok(false);
+        };
+        if held.hash != claim.hash {
+            return Ok(false);
+        }
+        if held.generation == claim.generation {
+            return Ok(true);
+        }
+        let Some(by) = self.after(&held.intent_ref())? else {
+            return Ok(true);
+        };
+        let by = chains.record_at(&by).map_err(|error| error.message())?;
+        Ok(by.id != record.id)
+    }
+
     /// An intent claim: created once, together with its change, by the change's agent; the
     /// next generation only after the previous one's change closed: it landed, or it ended
-    /// without landing (abandoned, superseded or no effect, G272) (§ 4).
+    /// without landing (abandoned, superseded or no effect, G272). G1306: a live change
+    /// that never won its generation claims the next one on the chain it has: this push, or an
+    /// earlier one, puts the chain at the commit that holds the claim. A change that holds a
+    /// generation itself closes it only by landing or ending, so it claims no second one.
     fn intent(&self, update: &Update, claim: &str) -> Result<(), String> {
         if !is_zero(&update.old) || is_zero(&update.new) {
             return Err("an intent claim is created once and never moved or deleted".to_owned());
@@ -2438,9 +2476,18 @@ impl Judge<'_> {
                 && is_zero(&other.old)
                 && other.new == update.new
         });
-        if !matches || !with_change {
+        let on_its_chain = record.state.is_live()
+            && self
+                .after(&format!("{}{}", crate::names::CHANGES, record.id))?
+                .as_deref()
+                == Some(update.new.as_str())
+            && self
+                .marker(&format!("{}{}", crate::names::LANDED, record.id))?
+                .is_none()
+            && self.lost_its_claim(&update.new, &record)?;
+        if !matches || !(with_change || on_its_chain) {
             return Err(
-                "an intent claim is created in the same push as the change that holds it"
+                "an intent claim is created with the change that holds it, at the head of its chain"
                     .to_owned(),
             );
         }
@@ -2455,10 +2502,11 @@ impl Judge<'_> {
 
     /// Whether generation `generation` of the intent `hash` is closed: its change landed, by its
     /// landed marker or (G1174) with none by its publication on main, or its chain's current
-    /// record ended it without a landing (abandoned, superseded or no effect, G272). A compacted claim was compacted with its landed claim (`compacted_delete`),
-    /// so its landed claim's publication names the change, which carries its landed marker
-    /// (§ 10a), or (G1110) alone, once its change was abandoned and cut; one with no landed claim
-    /// is read from the commit it records ([`Judge::claimant_closed`]).
+    /// record ended it without a landing (abandoned, superseded or no effect, G272). A compacted
+    /// claim was compacted with its landed claim (`compacted_delete`), so its landed claim's
+    /// publication names the change, which carries its landed marker, or (G1110) alone,
+    /// once its change was abandoned and cut; one with no landed claim is read from the commit it
+    /// records ([`Judge::claimant_closed`]).
     fn generation_closed(&self, hash: &str, generation: u64) -> Result<bool, String> {
         let claim = format!("{}{hash}/{generation}", crate::names::INTENT);
         if let Some(previous) = self.after(&claim)? {
@@ -2501,12 +2549,12 @@ impl Judge<'_> {
     }
 
     /// Whether the change whose chain commit `claimed` is, the commit a compacted claim with no
-    /// landed claim records, closed its generation: it landed (G1068, a fleet finding,
-    /// 2026-12-06: 34 claims were recorded in their shards while their landed claims were neither
-    /// here nor in a shard), or (G1110) it was abandoned and retention cut it, so its claim moved
-    /// without one. A claim leaves this host only by a compaction this hook takes, and only from a
-    /// closed generation: once this host no longer holds the commit, as one that is no ref's is
-    /// pruned, the generation is closed.
+    /// landed claim records, closed its generation: it landed (G1068, seen 2026-12-06: 34 claims
+    /// were recorded in their shards while their landed claims were neither here nor in a shard),
+    /// or (G1110) it was abandoned and retention cut it, so its claim moved without one. A claim
+    /// leaves this host only by a compaction this hook takes, and only from a closed generation:
+    /// once this host no longer holds the commit, as one that is no ref's is pruned, the generation
+    /// is closed.
     fn claimant_closed(&self, claimed: &str) -> Result<bool, String> {
         if !self.git.exists(&format!("{claimed}^{{commit}}")) {
             return Ok(true);
@@ -2553,14 +2601,14 @@ impl Judge<'_> {
     }
 
     /// Whether generation `generation` of the intent `hash` is claimed after this push: by its
-    /// claim ref, or by the shard index record that stands in for it (§ 10a).
+    /// claim ref, or by the shard index record that stands in for it.
     fn claim_exists(&self, hash: &str, generation: u64) -> Result<bool, String> {
         let claim = format!("{}{hash}/{generation}", crate::names::INTENT);
         Ok(self.marker(&claim)?.is_some())
     }
 
     /// A landed-intent marker: created once, with the trunk update that lands its generation,
-    /// whose change held that claim (§ 6: two changes may hold one generation; the one that
+    /// whose change held that claim (two changes may hold one generation; the one that
     /// lands names it).
     fn landed_intent(&self, update: &Update, claim: &str, trunk: &str) -> Result<(), String> {
         if !is_zero(&update.old) {
@@ -2625,7 +2673,7 @@ impl Judge<'_> {
         Ok(())
     }
 
-    /// § 10a queue retention: a queue ref is removed only with its partner, as one whole
+    /// A queue ref is removed only with its partner, as one whole
     /// (reservation, release) pair, below the head, never the highest pair, and only when the
     /// operation the reservation names is finished in its change chain (terminal, or gone from
     /// a chain the retention cut closed), so no place a later judgement counts is lost. One
