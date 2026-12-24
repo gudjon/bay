@@ -20,6 +20,8 @@ pub const PROBE_MOST: Duration = Duration::from_secs(10);
 pub struct Spec {
     source: String,
     destination: String,
+    /// It begins with `+`: Git moves the destination without a fast-forward.
+    forced: bool,
 }
 
 impl Spec {
@@ -27,7 +29,9 @@ impl Spec {
     /// a full ref name, more than one `*` on a side, or a `*` on one side only.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let text = text.strip_prefix('+').unwrap_or(text);
+        let (forced, text) = text
+            .strip_prefix('+')
+            .map_or((false, text), |rest| (true, rest));
         let (source, destination) = text.split_once(':')?;
         let stars = |side: &str| side.matches('*').count();
         (source.starts_with("refs/")
@@ -37,6 +41,7 @@ impl Spec {
         .then(|| Self {
             source: source.to_owned(),
             destination: destination.to_owned(),
+            forced,
         })
     }
 
@@ -50,6 +55,12 @@ impl Spec {
     #[must_use]
     pub fn destination(&self) -> &str {
         &self.destination
+    }
+
+    /// Whether the refspec begins with `+`.
+    #[must_use]
+    pub fn forced(&self) -> bool {
+        self.forced
     }
 
     /// Where the remote ref `name` goes under this spec; `None` when the spec does not take it.
@@ -99,13 +110,26 @@ pub struct Plan<'a> {
     pub remote: &'a str,
     /// Its refspecs.
     pub specs: Vec<Spec>,
+    /// Its negative refspecs, without their `^`: the remote refs it does not take.
+    pub without: Vec<&'a str>,
     /// Its own `--prune` (`Some(true)`) or `--no-prune` (`Some(false)`).
     pub prune: Option<bool>,
 }
 
+impl Plan<'_> {
+    /// Whether one of the fetch's negative refspecs leaves out the remote ref `name`.
+    #[must_use]
+    pub fn leaves_out(&self, name: &str) -> bool {
+        self.without
+            .iter()
+            .any(|pattern| substitute(pattern, pattern, name).is_some())
+    }
+}
+
 /// The fetch `args` as [`unchanged`] judges it: `git fetch --no-tags <remote> <spec>...`
 /// with options that change no ref beyond its specs, and at least one spec [`Spec::parse`]
-/// reads. `None` for any other call: a fetch that follows tags, names no spec, or takes
+/// reads. `None` for any other call: a fetch that follows tags, names no spec, prunes with a
+/// negative refspec (what Git then keeps is not judged), or takes
 /// another option (`--depth`, `--filter`, `--tags`, `--prune-tags`, a `-c` before it).
 #[must_use]
 pub fn plan<'a>(args: &[&'a str]) -> Option<Plan<'a>> {
@@ -142,7 +166,16 @@ pub fn plan<'a>(args: &[&'a str]) -> Option<Plan<'a>> {
         }
     }
     let (&remote, specs) = words.split_first()?;
-    if !no_tags || specs.is_empty() {
+    let (without, specs): (Vec<&str>, Vec<&str>) =
+        specs.iter().partition(|spec| spec.starts_with('^'));
+    let without: Vec<&str> = without.iter().map(|spec| &spec[1..]).collect();
+    if !no_tags
+        || specs.is_empty()
+        || !without.is_empty() && prune == Some(true)
+        || without
+            .iter()
+            .any(|name| !name.starts_with("refs/") || name.matches('*').count() > 1)
+    {
         return None;
     }
     let specs = specs
@@ -152,6 +185,7 @@ pub fn plan<'a>(args: &[&'a str]) -> Option<Plan<'a>> {
     Some(Plan {
         remote,
         specs,
+        without,
         prune,
     })
 }
@@ -295,6 +329,28 @@ mod tests {
     }
 
     #[test]
+    fn a_negative_refspec_leaves_its_refs_out_and_judges_no_prune() {
+        let args = ["fetch", "-n", "o", "+refs/a/*:refs/a/*", "^refs/a/x/*"];
+        let taken = plan(&args).unwrap();
+        assert!(taken.leaves_out("refs/a/x/1"));
+        assert!(!taken.leaves_out("refs/a/y"));
+        let pruned = [
+            "fetch",
+            "-n",
+            "-p",
+            "o",
+            "+refs/a/*:refs/a/*",
+            "^refs/a/x/*",
+        ];
+        assert_eq!(plan(&pruned), None);
+        assert_eq!(
+            plan(&["fetch", "-n", "o", "^refs/a/x"]),
+            None,
+            "takes nothing"
+        );
+    }
+
+    #[test]
     fn a_spec_reads_full_names_with_a_star_on_both_sides_or_neither() {
         assert_eq!(
             spec("+refs/bay/queue/*:refs/bay/queue/*").map("refs/bay/queue/a/b"),
@@ -356,6 +412,7 @@ mod tests {
             Plan {
                 remote: "origin",
                 specs: vec![spec("+refs/bay/queue/*:refs/bay/queue/*")],
+                without: Vec::new(),
                 prune: Some(true),
             }
         );

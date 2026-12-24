@@ -1,6 +1,6 @@
 //! bay: land, verify and recover changes from many coding agents on one Git repository.
 //!
-//! The design is `DESIGN`; the contracts are `INTERFACES`.
+//! The contracts are the docs at <https://getbay.io/docs>.
 
 pub mod adapter;
 pub mod after;
@@ -40,6 +40,7 @@ pub mod executor;
 pub mod expedite;
 pub mod facts;
 pub mod fetch_bound;
+pub mod fetch_moved;
 pub mod fetch_tips;
 pub mod fetch_unchanged;
 pub mod fleet;

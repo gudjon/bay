@@ -28,7 +28,7 @@
 //! merges: a view's declared files, a merge, a materialized tree. A fetch that brings blobs may
 //! fetch the delta bases its thin pack names (G432). No call that may fetch writes the
 //! commit-graph or starts Git's auto maintenance (`NO_GRAPH_WRITE`, G1102). Git before 2.45
-//! ignores the variable; the shared cache needs 2.48 (`GIT-FEATURES` § 1), so below it no store
+//! ignores the variable; the shared cache needs 2.48, so below it no store
 //! should have a promisor remote, and one that does fetches lazily as before.
 
 use std::borrow::Cow;
@@ -100,7 +100,7 @@ enum Quarantine {
 /// Item 325: whether this process is a hook Git started to judge a push ([`judging_a_push`]).
 static JUDGING_A_PUSH: AtomicBool = AtomicBool::new(false);
 
-/// Item 325 (a fleet finding, 2026-11-25: one `bay status`, in a process whose environment
+/// Item 325 (seen 2026-11-25: one `bay status`, in a process whose environment
 /// named another object directory with the store's own as its alternate, wrote 18 refs into a
 /// shared store; their 150 objects went to that directory, which was then removed, and every
 /// fetch of the store failed on them): marks this process as a hook Git started to judge a push,
@@ -231,14 +231,14 @@ pub struct Route {
 static ROUTES: std::sync::LazyLock<Mutex<std::collections::HashMap<PathBuf, Option<Route>>>> =
     std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
-/// BACKLOG 290: how long the calls of a store whose origin did not answer go to the hosted
+/// How long the calls of a store whose origin did not answer go to the hosted
 /// remote before the store asks its origin again.
 const ORIGIN_DOWN_FOR: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Where the calls of a store whose origin did not answer go meanwhile ([`Git::past_origin`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Down {
-    /// BACKLOG 290: to the hosted remote, which the origin works through.
+    /// To the hosted remote, which the origin works through.
     Hosted,
     /// G1073: its writes go by the relay the origin serves on its hosted remote
     /// ([`crate::relay::client`]), and its reads go to the hosted remote.
@@ -277,7 +277,7 @@ fn remember_peer(common: &Path, peer: &str) {
         .insert(key, peer.to_owned());
 }
 
-/// BACKLOG 290: the stores whose origin did not answer, by common directory: until when their
+/// The stores whose origin did not answer, by common directory: until when their
 /// calls go past it, and where.
 type DownStores = std::collections::HashMap<PathBuf, (Instant, Down)>;
 static ORIGIN_DOWN: std::sync::LazyLock<Mutex<DownStores>> =
@@ -323,7 +323,7 @@ fn set_down(common: &Path, origin: &str, way: Option<Down>, shared: bool) {
     }
 }
 
-/// G1090 (a fleet finding, 2026-12-08: a desk whose origin's name does not resolve paid a failed
+/// G1090 (seen 2026-12-08: a desk whose origin's name does not resolve paid a failed
 /// lookup and a read of the hosted remote's marks in each bay process, since only the process
 /// that asked kept the answer): the file in a store's `bay` folder that says where the calls of
 /// each bay process of the store go while its origin's name does not resolve, `<way> <origin>`.
@@ -438,7 +438,7 @@ fn unheld_by_id(args: &[&str], said: &str) -> bool {
             .any(|refusal| said.contains(refusal))
 }
 
-/// BACKLOG 290: the words of a call its origin (`routed`) never answered, `None` for any other
+/// The words of a call its origin (`routed`) never answered, `None` for any other
 /// answer. G1196: so are the words of a host that answered with no repository at the origin's
 /// path ([`repository_missing`]).
 fn unreached_by(routed: bool, output: &Result<Output, GitError>) -> Option<String> {
@@ -458,7 +458,7 @@ fn unreached_by(routed: bool, output: &Result<Output, GitError>) -> Option<Strin
 /// G1160: the words that begin the reason of a read its origin did not finish ([`stalled_by`]).
 const ORIGIN_STALLED: &str = "the origin did not finish";
 
-/// G1160 (a fleet finding, 2026-12-12: on 2026-12-06 one box's ssh tunnel to its origin
+/// G1160 (seen 2026-12-12: on 2026-12-06 one box's ssh tunnel to its origin
 /// connected and then stalled, and 5 of its 60 reads that day ran to their 30 s bound and failed,
 /// since bay went past an origin only for a call that never connected): the reason a read that
 /// the store's origin (`routed`) did not finish within its bound goes past the origin; `None`
@@ -493,7 +493,7 @@ fn down_reason(why: &str) -> (&str, bool) {
     )
 }
 
-/// BACKLOG 290: whether a call's answer says it reached no host ([`HOST_UNREACHED`]), so the
+/// Whether a call's answer says it reached no host ([`HOST_UNREACHED`]), so the
 /// remote took nothing.
 #[must_use]
 pub fn never_connected(stderr: &str) -> bool {
@@ -756,7 +756,7 @@ type OpenReaders = std::collections::HashMap<PathBuf, std::sync::Arc<Mutex<Optio
 static OPEN_READERS: std::sync::LazyLock<Mutex<OpenReaders>> =
     std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
-/// G803 (a fleet finding, 2026-11-20: a runner held 36 exited `git` children, one for each new
+/// G803 (seen 2026-11-20: a runner held 36 exited `git` children, one for each new
 /// binary it had moved to in six days): ends every open reader of this process and waits for
 /// it. A runner calls it before it execs a new binary ([`crate::executor::reexec`]): the exec
 /// keeps the process and its children but no destructor runs, so each reader, its pipes closed,
@@ -1109,7 +1109,7 @@ pub enum GitError {
         args: String,
         secs: u64,
     },
-    /// BACKLOG 218: a call to a remote that this process's deadline left no time for, not run
+    /// A call to a remote that this process's deadline left no time for, not run
     /// ([`crate::deadline`]).
     Deadline {
         args: String,
@@ -1292,7 +1292,7 @@ impl Git {
         let Some(wanted) = bay_key(key) else {
             return ask_git();
         };
-        // One snapshot per directory for the whole process (a fleet finding, 2026-10-27: one
+        // One snapshot per directory for the whole process (seen 2026-10-27: one
         // agent hook listed the same config five times, once per handle on the same directory).
         let mut snapshots = SNAPSHOTS.lock().unwrap_or_else(PoisonError::into_inner);
         let slot = snapshots.entry(self.dir.clone()).or_default();
@@ -1711,7 +1711,7 @@ impl Git {
             }
             let raced = fetch_raced(args, &output.stderr);
             let wait = retry_wait(raced, wait);
-            // BACKLOG 218: no retry this process's deadline would cut.
+            // No retry this process's deadline would cut.
             if crate::deadline::bounded(wait) != Some(wait) {
                 break;
             }
@@ -1824,7 +1824,7 @@ impl Git {
             .as_deref()
             .map_or(asked, |common| crate::fetch_bound::of(common, args));
         let args_display = args.join(" ");
-        // BACKLOG 218: a call to a remote ends by this process's deadline, and none starts after it.
+        // A call to a remote ends by this process's deadline, and none starts after it.
         let timeout = if talks_to_remote(args) {
             crate::deadline::bounded(asked).ok_or_else(|| GitError::Deadline {
                 args: args_display.clone(),
@@ -1858,7 +1858,7 @@ impl Git {
                 if let Some(answer) = self.answered_by_origin(args, route, timeout) {
                     return Ok(answer);
                 }
-                // What the listing took came out of the process's deadline (BACKLOG 218).
+                // What the listing took came out of the process's deadline.
                 crate::deadline::bounded(timeout).ok_or_else(|| GitError::Deadline {
                     args: args_display.clone(),
                 })?
@@ -1891,7 +1891,7 @@ impl Git {
         if let Some(served) = self.by_id_at_origin(args, (&routed, &output), asked, &run) {
             return Ok(served);
         }
-        // BACKLOG 290: a call its origin never answered goes to the hosted remote while the
+        // A call its origin never answered goes to the hosted remote while the
         // origin works through it, within what is left of the process's deadline. G1160: so does
         // a read the origin took and then did not finish within its bound.
         let stalled = stalled_by(routed.is_some(), args, &output);
@@ -1926,7 +1926,7 @@ impl Git {
         self.with_absent(args, output?, timeout, || run(routed.as_ref(), timeout))
     }
 
-    /// G1291 (a fleet finding, 2026-12-23: two machines' compaction passes failed 19 times in nine
+    /// G1291 (seen 2026-12-23: two machines' compaction passes failed 19 times in nine
     /// hours at "not our ref", each on a talk a few seconds old). A fetch by object id names no
     /// ref, so it goes to the hosted remote ([`through_origin`]). An origin sends that remote its
     /// records after it took them, and in `main` mode never, so an object a listing of the origin
@@ -1963,7 +1963,7 @@ impl Git {
         served
     }
 
-    /// BACKLOG 290, G1073, G1166: the call again, past an origin that did not take it, as `down`
+    /// The call again, past an origin that did not take it, as `down`
     /// says: a push by the origin's relay, a call to the origin's peer that holds main, else to
     /// the hosted remote, within what is left of `asked`. `routed` becomes the route it took.
     fn past_down(
@@ -2090,18 +2090,154 @@ impl Git {
         let held = self.refs_held(&plan, route, timeout)?;
         match held {
             Held::All => crate::cache::lookup(crate::cache::REFS, true),
-            Held::Moved => crate::cache::new_data(crate::cache::REFS),
-            Held::Unread => crate::cache::lookup(crate::cache::REFS, false),
+            Held::Moved(moves) => {
+                crate::cache::new_data(crate::cache::REFS);
+                self.fetch_moved(args, &moves?, route, timeout)?;
+            }
+            Held::Unread => {
+                crate::cache::lookup(crate::cache::REFS, false);
+                return None;
+            }
         }
-        (held == Held::All).then(|| Output {
+        Some(Output {
             status: std::process::ExitStatus::default(),
             stdout: Vec::new(),
             stderr: Vec::new(),
         })
     }
 
+    /// G1307: does what the fetch `args` would, for the refs that `moves` names alone
+    /// ([`crate::fetch_moved`]): Git fetches through `route` what the store lacks, and a ref whose
+    /// object the store holds whole is written here. `None` when a step fails; the whole fetch
+    /// then runs and says why, and what this did of it is done.
+    fn fetch_moved(
+        &self,
+        args: &[&str],
+        moves: &crate::fetch_moved::Moves,
+        route: &Route,
+        timeout: std::time::Duration,
+    ) -> Option<()> {
+        // Written as a string, not a stream.
+        use std::fmt::Write as _;
+        let placeable: Vec<&str> = moves
+            .moved
+            .iter()
+            .filter(|moved| moved.placeable)
+            .map(|moved| moved.id.as_str())
+            .collect();
+        let whole = self.held_whole(&placeable);
+        let (placed, wanted): (Vec<_>, Vec<_>) = moves
+            .moved
+            .iter()
+            .partition(|moved| moved.placeable && whole.contains(moved.id.as_str()));
+        if !wanted.is_empty() {
+            let mut fetch: Vec<&str> = args
+                .iter()
+                .copied()
+                .filter(|word| *word == "fetch" || word.starts_with('-'))
+                .collect();
+            fetch.push(crate::fetch_unchanged::plan(args)?.remote);
+            fetch.extend(
+                wanted
+                    .iter()
+                    .flat_map(|moved| &moved.specs)
+                    .map(String::as_str),
+            );
+            let tips = self.fetch_tips(&fetch);
+            let mut cmd = self.command();
+            if fetches_blobs(&fetch) && !self.lazy_fetch {
+                cmd.args(NO_GRAPH_WRITE).env("GIT_NO_LAZY_FETCH", "0");
+            }
+            cmd.args(as_formatted(&fetch)).args(&tips);
+            for (key, value) in route_env(route) {
+                cmd.env(key, value);
+            }
+            let left = crate::deadline::bounded(timeout)?;
+            let began = Instant::now();
+            let fetched = run_bounded_for(cmd, &fetch.join(" "), None, left);
+            let spent = began.elapsed();
+            record_time(&fetch, spent);
+            record_tier(&fetch, true, unreached_by(true, &fetched).is_none(), spent);
+            fetched.ok().filter(|out| out.status.success())?;
+        }
+        let mut updates = String::new();
+        for moved in placed {
+            for (name, held) in &moved.writes {
+                match held {
+                    Some(held) => {
+                        let _ = writeln!(updates, "update {name} {} {held}", moved.id);
+                    }
+                    None => {
+                        let _ = writeln!(updates, "create {name} {}", moved.id);
+                    }
+                }
+            }
+        }
+        for (name, held) in &moves.gone {
+            let _ = writeln!(updates, "delete {name} {held}");
+        }
+        if updates.is_empty() {
+            return Some(());
+        }
+        self.quick_read(&["update-ref", "--stdin"], &updates)
+            .map(|_| ())
+    }
+
+    /// G1307: the ids of `ids` whose objects this store holds, with all they reach that its refs
+    /// do not reach already: what Git asks of a fetched id before it writes a ref, without
+    /// the list of every promised object. None when one of them lacks an object.
+    fn held_whole(&self, ids: &[&str]) -> std::collections::BTreeSet<String> {
+        let none = std::collections::BTreeSet::new;
+        if ids.is_empty() {
+            return none();
+        }
+        let asked = ids.join("\n") + "\n";
+        let Some(said) = self.quick_read(&["cat-file", "--batch-check=%(objectname)"], &asked)
+        else {
+            return none();
+        };
+        let held: std::collections::BTreeSet<String> = said
+            .lines()
+            .filter(|line| !line.contains(' '))
+            .map(str::to_owned)
+            .collect();
+        if held.is_empty() {
+            return held;
+        }
+        let tips = held.iter().fold(String::new(), |all, id| all + id + "\n");
+        let walk = [
+            "rev-list",
+            "--objects",
+            "--quiet",
+            "--stdin",
+            "--not",
+            "--all",
+        ];
+        match self.quick_read(&walk, &tips) {
+            Some(_) => held,
+            None => none(),
+        }
+    }
+
+    /// The output of the local command `args` with `input`, or `None` when it fails.
+    fn quick_read(&self, args: &[&str], input: &str) -> Option<String> {
+        let mut cmd = self.command();
+        cmd.args(args);
+        let began = Instant::now();
+        let read = run_bounded_for(
+            cmd,
+            &args.join(" "),
+            Some(input.as_bytes()),
+            GIT_CALL_TIMEOUT,
+        );
+        record_time(args, began.elapsed());
+        let read = read.ok().filter(|out| out.status.success())?;
+        Some(String::from_utf8_lossy(&read.stdout).into_owned())
+    }
+
     /// G1097: whether every ref the fetch of `plan` writes is as `route` lists its source
-    /// (G1250: [`Held`]); `Unread` when either read fails. `None` for a remote whose config that module does not judge.
+    /// (G1250: [`Held`]); `Unread` when either read fails. `None` for a remote whose config that
+    /// module does not judge.
     fn refs_held(
         &self,
         plan: &crate::fetch_unchanged::Plan<'_>,
@@ -2111,6 +2247,9 @@ impl Git {
         use crate::fetch_unchanged::{self as judge, Spec};
         let configured = judge::configured(plan.remote, &self.config_entries()?)?;
         let prunes = judge::prunes(plan, &configured)?;
+        if prunes && !plan.without.is_empty() {
+            return None;
+        }
         let mut listing = vec!["ls-remote", "--refs", plan.remote];
         listing.extend(plan.specs.iter().map(Spec::source));
         let probe = timeout.min(judge::PROBE_MOST);
@@ -2133,7 +2272,8 @@ impl Git {
             };
             listed
         };
-        let remote = judge::refs(&listed.stdout);
+        let mut remote = judge::refs(&listed.stdout);
+        remote.retain(|name, _| !plan.leaves_out(name));
         let mut reading = vec!["for-each-ref", "--format=%(objectname)%09%(refname)"];
         reading.extend(
             plan.specs
@@ -2150,8 +2290,16 @@ impl Git {
             return Some(Held::Unread);
         };
         let local = judge::refs(&read.stdout);
-        let held = judge::unchanged(plan, &configured, prunes, &remote, &local);
-        Some(if held { Held::All } else { Held::Moved })
+        if judge::unchanged(plan, &configured, prunes, &remote, &local) {
+            return Some(Held::All);
+        }
+        Some(Held::Moved(crate::fetch_moved::moves(
+            plan,
+            &configured,
+            prunes,
+            &remote,
+            &local,
+        )))
     }
 
     /// The answer of the call `args` that its route lets this process give without the call:
@@ -2275,14 +2423,14 @@ impl Git {
         let Some(route) = route.filter(|route| through_origin(args, Some(&route.trunk))) else {
             return Ok(Way::Direct);
         };
-        // BACKLOG 290: the calls of a store whose origin did not answer go past it for a while.
+        // The calls of a store whose origin did not answer go past it for a while.
         let push = command_of(args) == Some("push");
         match origin_down(&common, &route.origin) {
             None => Ok(Way::Origin(route)),
             // G1166: the store origin's peer holds main.
             Some(Down::Peer) => Ok(Way::Origin(peer_route(&common, &route).unwrap_or(route))),
             Some(Down::Relay) if push => Ok(Way::Relay(route)),
-            // G1073 (BACKLOG 505 R3): a write while the calls go to the hosted remote asks again
+            // G1073: a write while the calls go to the hosted remote asks again
             // how the origin works, since it may serve the relay, or tail, by now.
             Some(Down::Hosted) if push => match self.markers(&route) {
                 Ok(Markers { relay: true, .. }) => {
@@ -2311,7 +2459,7 @@ impl Git {
         }
     }
 
-    /// G1085 (a fleet finding, 2026-12-07: once a fleet's origin tailed, the status reads of its
+    /// G1085 (seen 2026-12-07: once a fleet's origin tailed, the status reads of its
     /// stores said no runner ran while seven did). A status sweep asks for bay's refs and each
     /// promotion target in one fetch. A target is a branch the origin does not serve
     /// ([`through_origin`]), so the whole sweep went to the hosted remote, whose copies of what a
@@ -2356,14 +2504,13 @@ impl Git {
         Ok((!served.is_empty() && !hosted.is_empty()).then_some((served, hosted)))
     }
 
-    /// BACKLOG 290: where a call `route` sent to an origin that never answered (`why`) goes
+    /// Where a call `route` sent to an origin that never answered (`why`) goes
     /// instead, as the hosted remote's [`Markers`] say. G1073: while the origin serves the relay,
     /// this store's writes go by it and its reads go to the hosted remote. Else while the hosted
     /// remote holds no [`crate::names::ORIGIN_TAILS`] its calls go to the hosted remote: an
     /// origin that works through its hosted remote takes nothing the hosted remote lacks, and it
     /// takes what other writers write there. Either holds for [`ORIGIN_DOWN_FOR`]. An origin that
-    /// tails and serves no relay may hold what the hosted remote lacks, so the call waits for it
-    /// (ruling R5).
+    /// tails and serves no relay may hold what the hosted remote lacks, so the call waits for it.
     ///
     /// # Errors
     ///
@@ -2547,19 +2694,18 @@ impl Git {
     }
 
     /// Each of `names` that resolves, with its object id, in the order given. A name is resolved
-    /// through trees, which a blob-less store holds: no blob is read. G593 (a fleet finding,
-    /// 2026-10-30: a runner's red judgement took 682 s with its thread on a CPU for 12 s; its
-    /// evidence read asked for each note at every depth of the notes tree, and each name absent
-    /// from the tree cost a `rev-parse` of its own, about 27,000 of them): the `<rev>:<path>`
-    /// names of one rev are resolved by one `ls-tree` a chunk. G1018 (a fleet finding,
-    /// 2026-12-02: a runner's pass took about 130 s, and 80 s of it went to 12,039 `rev-parse`
-    /// processes, one for each ref of the changes its compaction moved that the store does not
-    /// hold): full ref names are resolved by one `for-each-ref` a chunk ([`Git::refs_at`]). G1063:
-    /// a full object id is its own object id, so no process is spent on it (a compaction asks for
-    /// the entries of thousands of talks by id). G1095: the `<rev>:<path>` names are first read
-    /// from the trees on their way ([`Git::walk_trees`]), for every rev at once, and listed only
-    /// where that read cannot answer. A listing that fails resolves its names one at a time, as
-    /// any other name is.
+    /// through trees, which a blob-less store holds: no blob is read. G593 (seen 2026-10-30: a
+    /// runner's red judgement took 682 s with its thread on a CPU for 12 s; its evidence read asked
+    /// for each note at every depth of the notes tree, and each name absent from the tree cost a
+    /// `rev-parse` of its own, about 27,000 of them): the `<rev>:<path>` names of one rev are
+    /// resolved by one `ls-tree` a chunk. G1018 (seen 2026-12-02: a runner's pass took about 130 s,
+    /// and 80 s of it went to 12,039 `rev-parse` processes, one for each ref of the changes its
+    /// compaction moved that the store does not hold): full ref names are resolved by one
+    /// `for-each-ref` a chunk ([`Git::refs_at`]). G1063: a full object id is its own object id, so
+    /// no process is spent on it (a compaction asks for the entries of thousands of talks by id).
+    /// G1095: the `<rev>:<path>` names are first read from the trees on their way
+    /// ([`Git::walk_trees`]), for every rev at once, and listed only where that read cannot answer.
+    /// A listing that fails resolves its names one at a time, as any other name is.
     fn resolve_names<'a>(&self, names: &'a [String]) -> Vec<(&'a str, String)> {
         let mut paths: Vec<(&str, &str)> = Vec::new();
         let mut refs: Vec<&str> = Vec::new();
@@ -3642,7 +3788,7 @@ pub fn take_step_times() -> BTreeMap<&'static str, String> {
         .collect()
 }
 
-/// BACKLOG 257 (a measurement, 2026-11-23: one traced submit pushed the same atomic push twice,
+/// (A measurement, 2026-11-23: one traced submit pushed the same atomic push twice,
 /// ten seconds each, and no record said what the host answered the first time): what the host
 /// said on each call this process tried again ([`HOST_RETRY_WAITS`]), oldest first, at most
 /// [`RETRIES_KEPT`] of them.
@@ -3698,7 +3844,7 @@ pub fn process_times() -> Vec<(String, std::time::Duration, u32)> {
         .collect()
 }
 
-/// BACKLOG 434 part B (a reading of the timing lines, 2026-12-02: a merged `bay merge` made p50
+/// (A reading of the timing lines, 2026-12-02: a merged `bay merge` made p50
 /// 10 fetches in 16.2 s, and each line named only the Git command, so no line said which refs
 /// those fetches read): this process's time in each network Git command by the ref families
 /// the call names ([`ref_families`]), over every thread, and how many ran.
@@ -3717,19 +3863,19 @@ pub fn process_families() -> Vec<(String, std::time::Duration, u32)> {
         .collect()
 }
 
-/// BACKLOG 447 (cache tiers, each over 99 % hits; plan row S5: the bay origin is the LAN tier,
+/// (The bay origin is the LAN tier,
 /// the hosted remote the cold one): a network call its store's bay origin served ([`Route`]).
 pub const TIER_ORIGIN: &str = "origin";
 
-/// BACKLOG 447: a network call sent to its store's bay origin that never reached it
+/// A network call sent to its store's bay origin that never reached it
 /// ([`never_connected`]), so the store's own remote was asked instead.
 pub const TIER_ORIGIN_DOWN: &str = "origin-down";
 
-/// BACKLOG 447: a network call that went to its store's own remote: the hosted remote, unless the
+/// A network call that went to its store's own remote: the hosted remote, unless the
 /// store's remote is itself an origin (a store with no `bay.origin` that was cloned from one).
 pub const TIER_DIRECT: &str = "direct";
 
-/// BACKLOG 447: this process's time in network Git commands by the tier each call went to
+/// This process's time in network Git commands by the tier each call went to
 /// ([`TIER_ORIGIN`], [`TIER_ORIGIN_DOWN`], [`TIER_DIRECT`]), over every thread, and how many
 /// ran, so the share of calls the LAN tier served can be read per store.
 static PROCESS_TIERS: Mutex<BTreeMap<&'static str, (std::time::Duration, u32)>> =
@@ -3748,19 +3894,21 @@ pub fn process_tiers() -> Vec<(&'static str, std::time::Duration, u32)> {
 }
 
 /// G1250: what [`Git::refs_held`] found of the refs a fetch writes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum Held {
     /// Each is as the origin lists its source: the fetch need not run.
     All,
-    /// One moved on the origin: the fetch brings new data.
-    Moved,
+    /// One moved on the origin: the fetch brings new data, for the refs named here (G1307), or
+    /// for its whole set.
+    Moved(Option<crate::fetch_moved::Moves>),
     /// A read failed: the fetch runs with no answer.
     Unread,
 }
 
 /// G1062: starts this process's counts again ([`process_times`], [`process_families`],
 /// [`process_tiers`], [`process_retries`], and G1187's [`crate::cache`] counts), so the next
-/// line a looping runner writes counts only its own time. A call that ends while the counts start again may be counted in neither line.
+/// line a looping runner writes counts only its own time. A call that ends while the counts start
+/// again may be counted in neither line.
 pub fn restart_process_counts() {
     PROCESS_TIMES
         .lock()
@@ -3781,7 +3929,7 @@ pub fn restart_process_counts() {
     crate::cache::restart();
 }
 
-/// BACKLOG 447: the tier of a Git call of `args` that `routed` sent to its store's origin or not,
+/// The tier of a Git call of `args` that `routed` sent to its store's origin or not,
 /// and that `reached` that origin or not; `None` for a call that does not ask a remote.
 fn tier_of(args: &[&str], routed: bool, reached: bool) -> Option<&'static str> {
     let command = command_of(args)?;
@@ -3795,7 +3943,7 @@ fn tier_of(args: &[&str], routed: bool, reached: bool) -> Option<&'static str> {
     })
 }
 
-/// BACKLOG 447: counts a Git call of `args` that took `spent` under its tier ([`tier_of`]).
+/// Counts a Git call of `args` that took `spent` under its tier ([`tier_of`]).
 fn record_tier(args: &[&str], routed: bool, reached: bool, spent: std::time::Duration) {
     let Some(tier) = tier_of(args, routed, reached) else {
         return;
@@ -4197,7 +4345,7 @@ fn batch_missing(out: &[u8], contents: bool) -> Vec<String> {
 /// whatever options come before it (G685), with `--no-write-fetch-head` (G1149).
 fn as_formatted<'a>(args: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
     let first = args.first().copied();
-    // G685 (a fleet finding, 2026-11-09: 556 git processes and 20 GB of memory on a box whose
+    // G685 (seen 2026-11-09: 556 git processes and 20 GB of memory on a box whose
     // bay commands fetched a 5 GB store every few seconds, each fetch leaving a detached
     // `git maintenance run --auto` whose cruft repack outlived the next fetch): bay fetches far
     // more often than a person, so none of its fetches starts Git's auto maintenance. The store
@@ -4217,7 +4365,7 @@ fn as_formatted<'a>(args: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
     let quiet = match first {
         Some("log" | "show") => Some("--no-show-signature"),
         Some("push") if records_only(&args[1..]) => Some("--no-verify"),
-        // A fleet finding (2026-10-27): a runner's blob-less clone read each queue entry and
+        // Seen (2026-10-27): a runner's blob-less clone read each queue entry and
         // change record by a fetch of its own, one round trip each, 2 s apiece on a hosted
         // remote: a pass over 30 places spent two minutes on them. A fetch of bay's records alone
         // brings their blobs, which are small, so every later read of them is local.
@@ -4241,7 +4389,7 @@ fn as_formatted<'a>(args: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
         .chain(args[split..].iter().copied())
 }
 
-/// G432 (a fleet finding, 2026-10-28): whether `args` is a fetch that brings blobs, as bay's
+/// G432 (seen 2026-10-28): whether `args` is a fetch that brings blobs, as bay's
 /// fetch of its records does (`--no-filter`). The remote sends a thin pack, each blob a delta
 /// against its version in a commit the store holds, and a blob-less store never fetched that
 /// version: Git fetches the base from the promisor remote, and with lazy fetch off the whole
@@ -4296,7 +4444,7 @@ fn host_refused(args: &[&str], stderr: &[u8]) -> bool {
     text.contains("[remote rejected]") && !ref_moved(&text)
 }
 
-/// G847 (a fleet finding, 2026-11-21: a runner's calls to its remote failed three times in one
+/// G847 (seen 2026-11-21: a runner's calls to its remote failed three times in one
 /// hour on a host name that did not resolve for a moment, and the change at the head of the
 /// line, whose check had passed, lost its place): whether a failed `git <args>` that talks to a
 /// remote reached no host ([`HOST_UNREACHED`]), so it sent nothing, or, for a call that is not a
@@ -4321,7 +4469,7 @@ fn fetch_raced(args: &[&str], stderr: &[u8]) -> bool {
 }
 
 /// G847: the words of a call to a remote that reached no host: its name did not resolve, no
-/// connection opened, or (BACKLOG 290) the ssh server sent no greeting, so no git ran there.
+/// connection opened, or the ssh server sent no greeting, so no git ran there.
 const HOST_UNREACHED: [&str; 6] = [
     "Could not resolve host",
     "Failed to connect to",
@@ -4392,7 +4540,8 @@ fn records_only(words: &[&str]) -> bool {
 /// fetch or ls-remote does when it names refs and every one is one of bay's or
 /// `refs/heads/<trunk>`. Any other call goes to the hosted remote, which holds every
 /// branch and object: a read that names no ref or another branch, one by object id (`--stdin`; G1291:
-/// the origin answers it when that remote does not hold the object), a clone, a pull. With no `trunk` (one not yet read), any branch may be it.
+/// the origin answers it when that remote does not hold the object), a clone, a pull. With no
+/// `trunk` (one not yet read), any branch may be it.
 fn through_origin(args: &[&str], trunk: Option<&str>) -> bool {
     let Some(at) = command_at(args) else {
         return false;
@@ -4926,7 +5075,7 @@ mod tests {
         assert_eq!(retry_wait(false, host), host);
     }
 
-    /// BACKLOG 290: a call that reached no git on its host is one an origin never took; a
+    /// A call that reached no git on its host is one an origin never took; a
     /// connection that broke after it opened is not.
     #[test]
     fn a_call_the_origin_never_took_is_told_from_one_it_broke_off() {
@@ -5851,8 +6000,8 @@ mod tests {
     }
 
     /// 0.7.0: what a store's origin serves: a push that writes one of bay's refs or main, and a
-    /// read whose every ref is one of bay's or main. A read of another branch, of no named ref, or by object id goes to the
-    /// hosted remote.
+    /// read whose every ref is one of bay's or main. A read of another branch, of no named ref, or
+    /// by object id goes to the hosted remote.
     #[test]
     fn the_origin_serves_pushes_and_reads_of_bays_refs_and_main() {
         use super::through_origin;
@@ -6197,15 +6346,8 @@ mod tests {
         git(&client, &["config", "remote.origin.promisor", "true"]);
         let change = |name: &str| format!("{CHANGES}{name}");
         let push_to_origin = |name: &str| {
-            git(
-                &client,
-                &[
-                    "push",
-                    "-q",
-                    origin.to_str().unwrap(),
-                    format!("HEAD:{}", change(name)).as_str(),
-                ],
-            );
+            let to = format!("HEAD:{}", change(name));
+            git(&client, &["push", "-q", origin.to_str().unwrap(), &to]);
         };
         push_to_origin("a");
         set_route(
@@ -6233,18 +6375,23 @@ mod tests {
                 .split(", ")
                 .any(|entry| entry.starts_with("fetch "))
         };
-        let _ = ran();
         store.run(&fetch).unwrap();
         assert_eq!(git(&client, &["rev-parse", change("a").as_str()]), a);
-        assert!(ran(), "the first fetch did not run");
         store.run(&fetch).unwrap();
-        assert!(!ran(), "a fetch of refs the store holds ran");
+        assert!(!ran(), "a fetch of refs or records the store holds ran");
         git(&client, &["commit", "-q", "--allow-empty", "-m", "b"]);
         let b = git(&client, &["rev-parse", "HEAD"]);
         push_to_origin("a");
         store.run(&fetch).unwrap();
         assert_eq!(git(&client, &["rev-parse", change("a").as_str()]), b);
-        assert!(ran(), "a fetch that moves a ref did not run");
+        assert!(!ran(), "a record this store made was fetched");
+        let tree = git(&origin, &["rev-parse", &format!("{b}^{{tree}}")]);
+        let far = git(&origin, &["commit-tree", "-m", "far", "-p", &b, &tree]);
+        git(&origin, &["update-ref", change("far").as_str(), &far]);
+        store.run(&fetch).unwrap();
+        assert_eq!(git(&client, &["rev-parse", change("far").as_str()]), far);
+        assert!(ran(), "a record the store lacks was not fetched");
+        assert_eq!(git(&client, &["rev-parse", change("a").as_str()]), b);
         git(&origin, &["update-ref", "-d", change("a").as_str()]);
         store.run(&fetch).unwrap();
         assert!(
@@ -6347,7 +6494,7 @@ mod times {
         );
     }
 
-    /// BACKLOG 434 part B: a network call is named by the ref families it reads or writes.
+    /// A network call is named by the ref families it reads or writes.
     #[test]
     fn a_network_call_is_named_by_the_ref_families_it_names() {
         let queue = [
@@ -6392,7 +6539,7 @@ mod times {
         assert_eq!(ref_families(&four), "a+b+c");
     }
 
-    /// BACKLOG 434 part B: the process counts each network call under its command and families,
+    /// The process counts each network call under its command and families,
     /// and a local command under none.
     #[test]
     fn the_process_counts_each_network_call_by_its_families() {
@@ -6427,7 +6574,7 @@ mod times {
         );
     }
 
-    /// BACKLOG 447: a network call is counted under the tier it went to: the origin that served
+    /// A network call is counted under the tier it went to: the origin that served
     /// it, an origin it never reached, or the store's own remote. A local command has no tier.
     #[test]
     fn a_network_call_is_counted_under_the_tier_it_went_to() {
