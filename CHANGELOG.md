@@ -8,7 +8,7 @@
 - A check can report the CPU it used on another machine, as `remote_cpu_s`; the CPU of each merge counts it.
 - The record of a retry names the failed run in `retry_of`, so nobody reads it as a full pass.
 - The check time of a change merged in a batch is its batch's, no longer nearly zero.
-- A runner's partial clone no longer stores objects again and again; `bay doctor` names a store at risk and its repair.
+- A runner's partial clone no longer stores objects again and again; `bay doctor` names a store at risk.
 
 ## 0.7.171
 
