@@ -159,11 +159,12 @@ would meet before opening it: `bay start <intent> --paths <paths> --dry-run`.
 2. `.bay/policy.toml` lists the required checks. Each `[[check]]` needs `expected_minimum`. A
    repository that wants no checks says `unchecked = true`. A check with `when_paths` runs only
    for a change to a path its globs match: `when_paths = ["**/AGENTS.md", "!notes/**"]` is every
-   `AGENTS.md` outside `notes/`. A glob that starts with `!` drops the paths it matches, read in
-   order as `.gitignore` reads it: the last glob that matches decides, so a later glob can take a
-   path back, and the list starts with a glob that takes paths. Paths that need a person's approval
-   get a `[[check]]` with `kind = "approval"` and `when_paths`, and no command; each approver is
-   enrolled with `bay enrol approver <name> <key.pub>` and approves with `bay approve <change>`.
+   `AGENTS.md` outside `notes/`. Each glob starts at the top of the repository: `scripts/` is that
+   folder only, and `**/scripts/**` takes one at any depth (`.gitignore` reads `scripts/` otherwise).
+   A glob that starts with `!` drops the paths it matches. The last glob that matches decides, so a
+   later glob can take a path back, and the list starts with a glob that takes paths. Paths that
+   need a person's approval get a `[[check]]` with `kind = "approval"` and `when_paths`, and no
+   command; each approver is enrolled with `bay enrol approver <name> <key.pub>` and approves with `bay approve <change>`.
    It records a signed approval record of the exact candidate.
    An approval check may say `logic_only = true` (never a run check): a path it covers whose
    change touches only comments then asks no yes, and the result names it under `comments_only`.

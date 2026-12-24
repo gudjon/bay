@@ -3158,10 +3158,10 @@ fn collect_examples(glob: &[&str], top: &[&str], path: &mut Vec<String>, found: 
     path.pop();
 }
 
-/// Whether the `when_paths` list `globs` matches changed path `path` (G500), read in order as
-/// `.gitignore` reads it: the last glob that matches the path decides, an include taking it
-/// and a `!` exclusion dropping it, and a path no glob matches is not matched. Each glob is
-/// matched by [`glob_matches`], an exclusion without its `!`.
+/// Whether the `when_paths` list `globs` matches changed path `path` (G500), read in order, each
+/// glob from the top of the repository (unlike `.gitignore`): the last glob that matches the
+/// path decides, an include taking it and a `!` exclusion dropping it, and a path no glob
+/// matches is not matched. Each glob is matched by [`glob_matches`], an exclusion without its `!`.
 #[must_use]
 pub fn globs_match(globs: &[String], path: &str) -> bool {
     globs
@@ -3955,6 +3955,10 @@ mod tests {
         assert!(!glob_matches("shared/*.txt", "shared/deep/lib.txt"));
         assert!(glob_matches("Cargo.toml", "Cargo.toml"));
         assert!(!glob_matches("Cargo.toml", "sub/Cargo.toml"));
+        // A folder is the one at the top; `.gitignore` would take it at any depth.
+        assert!(!glob_matches("scripts/", "tools/scripts/a.sh"));
+        assert!(glob_matches("**/scripts/**", "tools/scripts/a.sh"));
+        assert!(glob_matches("**/scripts/**", "scripts/a.sh"));
         assert!(glob_matches("src/?.rs", "src/a.rs"));
         assert!(!glob_matches("src/?.rs", "src/ab.rs"));
     }
