@@ -1,6 +1,6 @@
 [package]
 name = "bay"
-version = "0.7.172"
+version = "0.7.173"
 edition = "2024"
 rust-version = "1.99"
 description = "Merges the work of many coding agents into one Git main. Agents submit once, and bay merges exactly what it checked."

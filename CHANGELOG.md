@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.173
+
+- Correction to 0.7.172: a fetch of a new record did not yet use less CPU. Now it does.
+- Such a fetch leaves one small pack in the store. bay joins the packs in the background.
+
 ## 0.7.172
 
 - A change whose work another change already merged leaves the line at once, so the changes behind it merge.
