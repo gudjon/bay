@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://getbay.io">Website</a> · <a href="https://getbay.io/docs">Docs</a> · <a href="https://getbay.io/docs/install">Install</a> ·
-  <a href="https://getbay.io/docs/quickstart">Quickstart</a> · <a href="https://getbay.io/docs/changelog">Changelog</a> · <a href="https://github.com/gudjon/bay/issues/new/choose">Issues</a>
+  <a href="https://getbay.io/docs/quickstart">Quickstart</a> · <a href="https://getbay.io/docs/changelog">Changelog</a> · <a href="mailto:hello@getbay.io">Contact</a>
 </p>
 
 <p align="center">
@@ -528,14 +528,14 @@ Take one, and send a pull request: [CONTRIBUTING.md](CONTRIBUTING.md) has the co
 
 ## Contributing
 
-bay is built in the open, and issues, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
+bay is built in the open, and bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
 lists the format, lint and test commands, and how to send a pull request. Read the [code of conduct](CODE_OF_CONDUCT.md)
 too. A maintainer merges each pull request through the gate above.
 
 ## Community and support
 
-- **Questions, bugs and ideas:** [open an issue](https://github.com/gudjon/bay/issues/new/choose).
-- **Email:** [hello@getbay.io](mailto:hello@getbay.io).
+- **Questions, bugs and ideas:** email [hello@getbay.io](mailto:hello@getbay.io). For a bug, send the command, what bay
+  printed, and the output of `bay doctor`.
 - **A security problem:** report it privately, as [SECURITY.md](SECURITY.md) says.
 
 If bay helps your team, a star helps others find it.
