@@ -2099,6 +2099,21 @@ fn fresh_of<'a>(
     Ok(fresh)
 }
 
+/// Whether a push was refused only because another runner moved one of its shards first: each
+/// rejected ref says `stale info`, or that the atomic push fell with it, and at least one says
+/// the first (a fleet finding, 2026-12-24: two runners race about twice an hour, and each loss
+/// printed ten lines of Git errors).
+fn lost_race(refusal: &str) -> bool {
+    let mut rejected = refusal
+        .lines()
+        .filter(|line| line.contains("rejected]"))
+        .peekable();
+    rejected.peek().is_some()
+        && refusal.contains("(stale info)")
+        && rejected
+            .all(|line| line.ends_with("(stale info)") || line.ends_with("(atomic push failed)"))
+}
+
 /// What a refused compaction push of `moved` that took `took` says. BACKLOG 366: each name the
 /// host could not lock goes into `refusals`, so the next pushes leave it out.
 fn refused_push(
@@ -2107,6 +2122,14 @@ fn refused_push(
     took: std::time::Duration,
     refusals: Option<&std::path::Path>,
 ) -> String {
+    if lost_race(refusal) {
+        return format!(
+            "another runner moved a shard of this push first, so its {} names stay for a later \
+             pass ({:.1} s); nothing is lost",
+            moved.len(),
+            took.as_secs_f64(),
+        );
+    }
     let unlocked = unlockable(refusal, moved);
     let mut said = format!(
         "the compaction could not be pushed ({} names, {:.1} s): {refusal}",
@@ -2558,13 +2581,32 @@ fn commit(
 mod tests {
     use std::time::Duration;
 
+    /// A push that lost its shard to another runner says so in one line; any other refusal
+    /// keeps Git's words. Guard to mutate: have `lost_race` accept every rejected line.
+    #[test]
+    fn a_push_that_lost_its_shard_says_so_in_one_line() {
+        let moved = vec![("refs/bay/landed/aaaa".to_owned(), "a1".to_owned())];
+        let said = |refusal: &str| refused_push(refusal, &moved, Duration::from_secs(1), None);
+        let race = "git push failed: To ssh://host/store.git\n \
+                    ! [rejected]  a1 -> refs/bay/landed-index/107 (stale info)\n \
+                    ! [rejected]  b1 -> refs/bay/landed-index/116 (atomic push failed)\n\
+                    error: failed to push some refs";
+        let line = said(race);
+        assert!(line.contains("another runner"), "{line}");
+        assert_eq!(line.lines().count(), 1, "{line}");
+        // A refusal of another kind beside the lost shard is named in full.
+        let other = format!("{race}\n ! [remote rejected] c1 -> refs/bay/landed/aaaa (disk full)");
+        assert!(said(&other).contains("disk full"));
+        assert!(said("fatal: unable to access the host").contains("unable to access"));
+    }
+
     use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
     use super::{
         ASKS, FIRST, HOLD, KEPT, Over, PUSH_MAX, PUSH_MIN, REFUSED_STANDS, TARGET, Timed,
         UNGIVEN_FOR, Ungiven, absent_of, batch, compactable, cost, counted, forgotten, index_ref,
         keep, landed_of, lifted, loose, name_of, order, owned, path, pushes, record_file, refuse,
-        refused, runners, shard, sized, target_of, to_cut, unheld_landed, unlockable,
+        refused, refused_push, runners, shard, sized, target_of, to_cut, unheld_landed, unlockable,
     };
     use crate::change::{HeldChain, IntentClaim};
     use crate::git::{Git, take_times};
