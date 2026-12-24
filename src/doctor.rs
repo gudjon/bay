@@ -436,6 +436,7 @@ fn store_row(git: &Git, config: &Config, info: &crate::git::RepoInfo) -> Value {
             .flatten()
             .map(String::as_str),
     );
+    notes.extend((promisor && registered).then(|| unmarking(&get)).flatten());
     json!({"name": "store",
         "packs": packs,
         "refs": refs,
@@ -454,6 +455,21 @@ fn store_row(git: &Git, config: &Config, info: &crate::git::RepoInfo) -> Value {
         "commit_graph": graph.detail(),
         "fetch_writes_commit_graph": fetch_writes,
         "notes": notes})
+}
+
+/// G1303 (a measurement, 2026-12-24: a runner's blob-less store grew from 5 to 14 GB): Git's
+/// scheduled incremental repack writes a partial clone's packs again without their promisor
+/// mark, and Git then copies each object a later fetch links to into a new pack, every hour
+/// anew. The note for a store that task runs in, read from its config alone.
+fn unmarking(get: &impl Fn(&str) -> Option<String>) -> Option<&'static str> {
+    let runs = match get("maintenance.incremental-repack.enabled") {
+        Some(enabled) => !matches!(enabled.as_str(), "false" | "no" | "off" | "0"),
+        None => get("maintenance.strategy").is_some_and(|strategy| strategy == "incremental"),
+    };
+    runs.then_some(
+        "Git's scheduled incremental repack drops this partial clone's promisor marks, so fetches \
+         store objects again (git config maintenance.incremental-repack.enabled false)",
+    )
 }
 
 /// G877 (a measurement, 2026-11-23: a machine's shared store kept a shallow boundary of 17 commits
@@ -611,10 +627,10 @@ fn stuck_store_row(git: &Git, report: &mut Report) {
             "note": "maintenance is not keeping up: every read of the store searches each pack",
         }));
         // A fleet finding (2026-11-09): one git gc on a partial clone dropped 34 trees, which
-        // bay never fetches on demand, so a runner's every read of them failed. Git's scheduled
-        // incremental repack keeps every object.
+        // bay never fetches on demand, so a runner's every read of them failed. A geometric
+        // repack keeps every object, and a partial clone's promisor marks (G1303).
         recoveries.push(
-            "run git maintenance start, or once git maintenance run --task=incremental-repack"
+            "run git maintenance start, or once git repack -d --geometric=2 --write-midx"
                 .to_owned(),
         );
     }

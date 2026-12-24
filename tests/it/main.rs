@@ -215,6 +215,7 @@ mod g1295_a_place_waits_only_for_what_it_installs;
 mod g1298_a_stuck_read_lists_what_stands_still;
 mod g12_failures_record_themselves;
 mod g1300_a_change_says_what_it_waits_for;
+mod g1303_a_partial_clones_packs_keep_their_promisor_mark;
 mod g138_a_box_serves_only_the_environments_it_declares;
 mod g13_a_submission_outlives_its_session;
 mod g140_a_reviewer_key_signs_only_review_records;

@@ -7,7 +7,7 @@
 //! Run here against Git's test scheduler (`GIT_TEST_MAINT_SCHEDULER`), so nothing is scheduled.
 //!
 //! Guard to mutate: in `src/service.rs` `install_in`, load the service alone (the command starts
-//! no maintenance, and the store is not registered).
+//! no maintenance, and the store is not registered), or leave out the `config` command (G1303).
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -32,10 +32,10 @@ fn a_runner_install_schedules_its_stores_maintenance() {
     let (code, installed) = result_json(test_box.bay(&root).args(["runner", "install"]));
     assert_eq!(code, 0, "{installed}");
     let load = installed["detail"]["load"].as_str().unwrap().to_owned();
-    let (maintain, _) = load
-        .split_once(" && ")
+    let at = load
+        .find(" maintenance start && ")
         .unwrap_or_else(|| panic!("the command starts no maintenance: {load}"));
-    assert!(maintain.ends_with(" maintenance start"), "{load}");
+    let maintain = &load[..at + " maintenance start".len()];
 
     // WHEN its maintenance part runs (on Git's test scheduler)
     let ran = std::process::Command::new("sh")
@@ -73,5 +73,10 @@ fn a_runner_install_schedules_its_stores_maintenance() {
     assert_eq!(
         test_box.git_ok(&root, &["config", "maintenance.strategy"]),
         "incremental"
+    );
+    // G1303: without the one task that drops a partial clone's promisor marks.
+    assert_eq!(
+        test_box.git_ok(&root, &["config", "maintenance.incremental-repack.enabled"]),
+        "false"
     );
 }

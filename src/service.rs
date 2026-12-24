@@ -331,7 +331,15 @@ fn install_in(dir: &Path, request: &Request) -> Result<BayResult, String> {
     // held 20 GB, another not repacked for 10 days behind a stale lock): a runner's store is kept
     // by Git's scheduled maintenance, hourly and one run at a time, never by its fetches (G685).
     // The same one command registers it.
-    let maintain = format!("git -C '{}' maintenance start", repo.work_root.display());
+    // G1303 (a measurement, 2026-12-24: a blob-less store grew by 2 GB in minutes): the hourly
+    // incremental repack writes a partial clone's packs again without their promisor mark, and
+    // Git then copies every object a later fetch links to into a new pack. So that one task is
+    // off; bay's own geometric repack ([`crate::packs`]) bounds the packs and keeps the mark.
+    let root = repo.work_root.display();
+    let maintain = format!(
+        "git -C '{root}' config maintenance.incremental-repack.enabled false && \
+         git -C '{root}' maintenance start"
+    );
     let load = format!("{maintain} && {}", load_command(&service, exists));
     detail["written"] = json!(true);
     detail["replaced"] = json!(exists);
