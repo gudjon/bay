@@ -6,7 +6,7 @@
 //! ref is read in one batch, and a closed chain costs a fetch only once its retention cut may
 //! be due. Once the retention window has passed, the pass removes the finished
 //! (reservation, release) pairs below the head as whole pairs, keeps the highest pair, and
-//! keeps the head (`DESIGN` § 10a).
+//! keeps the head.
 
 use crate::support;
 
@@ -80,6 +80,19 @@ pub(crate) fn pass(test_box: &TestBox, dir: &Path, name: &str) -> (BTreeMap<Stri
     (counts, result)
 }
 
+/// The cheapest of three passes in a row: what a pass costs when nothing else is due.
+///
+/// A pass also does timed work, such as writing its machine's presence again once that is old. On
+/// a slow box that work fell into the one pass measured of the smaller history, so the larger
+/// history read as cheaper and the test failed. A cost that grows with history is in every pass,
+/// so it is in the cheapest one too.
+fn steady(test_box: &TestBox, dir: &Path, name: &str) -> (BTreeMap<String, usize>, Value) {
+    (0..3)
+        .map(|n| pass(test_box, dir, &format!("{name}-{n}")))
+        .min_by_key(|(counts, _)| counts.values().sum::<usize>())
+        .expect("three passes")
+}
+
 /// The queue refs on the remote.
 pub(crate) fn queue_refs(test_box: &TestBox, remote: &Path) -> Vec<String> {
     test_box
@@ -101,11 +114,11 @@ pub(crate) fn queue_refs(test_box: &TestBox, remote: &Path) -> Vec<String> {
 fn a_pass_costs_the_same_with_one_or_twenty_closed_changes_and_queue_places() {
     let (one_box, _, one_executor) = history(1);
     let (many_box, many_remote, many_executor) = history(20);
-    // The first pass of a new clone warms it; the second is the steady state that is measured.
+    // The first pass of a new clone warms it; the steady state after it is measured.
     pass(&one_box, &one_executor, "one-warm");
     pass(&many_box, &many_executor, "many-warm");
-    let (one, _) = pass(&one_box, &one_executor, "one");
-    let (many, ran) = pass(&many_box, &many_executor, "many");
+    let (one, _) = steady(&one_box, &one_executor, "one");
+    let (many, ran) = steady(&many_box, &many_executor, "many");
     let total = |counts: &BTreeMap<String, usize>| counts.values().sum::<usize>();
     assert!(
         total(&many) <= total(&one) + HISTORY_SLACK,
