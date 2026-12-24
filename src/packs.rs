@@ -67,6 +67,8 @@ fn unmarked_bytes() -> u64 {
 /// each as the path of the mark it lacks. While one stands, Git copies its objects into a new
 /// pack at each fetch that links to them, also when a marked pack holds them too (reproduced
 /// 2026-12-24); with the mark there it stops, and a geometric repack joins the copies.
+/// A smaller copy stays: Git also copies each file directly in a linked tree that is loose or in
+/// an unmarked pack, marked or not (`list-objects.c` checks the mark on trees, not on blobs).
 #[must_use]
 pub fn unmarked(common: &Path) -> Vec<std::path::PathBuf> {
     let least = unmarked_bytes();
