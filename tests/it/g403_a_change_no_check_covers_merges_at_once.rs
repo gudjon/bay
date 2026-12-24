@@ -43,9 +43,12 @@ fn a_document_merges_while_the_head_still_runs() {
         merged.contains(&note),
         "the document waited behind the head: {pass}"
     );
+    // The newest is first. The document's merge moves main, so the head is checked again, and
+    // that run is not held: the head may have merged since, but only after the document.
+    let place = |id: &str| merged.iter().position(|merged| merged == id);
     assert!(
-        !merged.contains(&slow),
-        "the head was still running: {merged:?}"
+        place(&slow).is_none_or(|slow| Some(slow) < place(&note)),
+        "the head merged before the document: {merged:?}"
     );
     held.go();
     let _ = finished(runner_a);
