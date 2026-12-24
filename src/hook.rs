@@ -1542,6 +1542,12 @@ impl Judge<'_> {
             {
                 return Err(format!("{commit} changes the lane of change {id}"));
             }
+            // A change keeps the intent it was started for, so it never claims a second one.
+            if let Some(before) = previous.as_ref().and_then(|before| before.claim.as_ref())
+                && record.claim.as_ref().map(|claim| &claim.hash) != Some(&before.hash)
+            {
+                return Err(format!("{commit} changes the intent of change {id}"));
+            }
             // G272: a change that ended without landing stays closed once a newer generation
             // of its intent is claimed; that newer change carries the intent on.
             if let (Some(before), Some(claim)) = (&previous, &record.claim)

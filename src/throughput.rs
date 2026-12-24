@@ -142,7 +142,7 @@
 
 use serde_json::{Value, json};
 
-use crate::change::{Chain, OpState};
+use crate::change::{Chain, IntentClaim, OpState};
 use crate::evidence::{EvidenceRecord, Producer, Subject};
 use crate::git::Git;
 use crate::merge::{Merge, merge_onto};
@@ -188,6 +188,25 @@ pub struct Queued {
     pub expedite: bool,
     /// G960: the machines whose run of its check gave no answer there (G811, G950).
     pub unable: Vec<String>,
+    /// The generation of its intent that its change names.
+    pub claim: Option<IntentClaim>,
+}
+
+/// One batch holds one change of each generation of an intent: two changes that name the same one
+/// write the same marker, so Git refuses the whole push. A place of `line` whose generation `head`
+/// or an earlier place names is passed over. Once the other merged, it ends at its own turn.
+pub fn pass_over_rivals(head: &Queued, line: &mut [Queued]) {
+    let mut named: Vec<IntentClaim> = head.claim.iter().cloned().collect();
+    for queued in line.iter_mut().filter(|queued| queued.live) {
+        let Some(claim) = &queued.claim else {
+            continue;
+        };
+        if named.contains(claim) {
+            queued.batchable = false;
+        } else {
+            named.push(claim.clone());
+        }
+    }
 }
 
 /// G960 (found 2026-11-28 while fixing G954): a place whose check `machine` could
@@ -247,6 +266,7 @@ impl Queued {
             }),
             expedite: entry.expedite,
             unable: op.unable.clone(),
+            claim: record.claim.clone(),
         })
     }
 }
@@ -1914,6 +1934,7 @@ mod tests {
             holder: None,
             expedite: false,
             unable: Vec::new(),
+            claim: None,
         }
     }
 
@@ -1956,6 +1977,39 @@ mod tests {
         let (members, ..) = plan_batch(&git, &policy, &trunk, &head, &behind, 8, false).unwrap();
         let seqs: Vec<u64> = members.iter().map(|member| member.seq).collect();
         assert_eq!(seqs, [1, 3]);
+    }
+
+    /// Two changes that name one generation of an intent never share a batch, whether the first
+    /// of them is the head or a member; a change of another generation joins.
+    #[test]
+    fn two_changes_of_one_generation_never_share_a_batch() {
+        let (_dir, git, trunk, revisions) = three_on_a_base();
+        let policy = crate::policy::load_at(&git, &trunk).unwrap().unwrap();
+        let of = |seq: u64, at: usize, hash: &str| {
+            let claim = Some(crate::change::IntentClaim {
+                hash: hash.to_owned(),
+                generation: 1,
+            });
+            Queued {
+                claim,
+                ..queued(seq, &revisions[at], Vec::new())
+            }
+        };
+        let batched = |line: [Queued; 3]| -> Vec<u64> {
+            let [head, mut behind @ ..] = line;
+            super::pass_over_rivals(&head, &mut behind);
+            let (members, ..) =
+                plan_batch(&git, &policy, &trunk, &head, &behind, 8, false).unwrap();
+            members.iter().map(|member| member.seq).collect()
+        };
+        assert_eq!(
+            batched([of(1, 0, "a"), of(2, 1, "a"), of(3, 2, "b")]),
+            [1, 3]
+        );
+        assert_eq!(
+            batched([of(1, 0, "a"), of(2, 1, "b"), of(3, 2, "b")]),
+            [1, 2]
+        );
     }
 
     /// Measured on 0.5.20 (2026-10-27): batches ended at a member that may not join one. It is

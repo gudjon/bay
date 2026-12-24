@@ -3942,6 +3942,7 @@ fn batch_plan(
         holder: Some(ctx.executor_name()),
         expedite: false,
         unable: Vec::new(),
+        claim: ctx.record.claim.clone(),
     };
     let waiting = queue.behind(at);
     // G867: the chains and leases as the remote holds them now, so a place another runner took
@@ -3951,6 +3952,7 @@ fn batch_plan(
     let _ = repo.remote_chains(&chains);
     let (mut behind, unread) = throughput::read_line(git, waiting.iter().copied());
     pass_over_unable(repo, &mut behind);
+    throughput::pass_over_rivals(&head, &mut behind);
     let reds = match crate::red::holding(git, trunk, ctx.registry.as_ref()) {
         Ok(reds) => reds,
         Err(err) => {
@@ -5077,6 +5079,10 @@ fn end_superseded(
     }
     if let Some(report) = still_owner(ctx, op_id, revision)? {
         return Ok(report);
+    }
+    // The chain was read again: its author may have claimed the next generation meanwhile.
+    if generation_superseded(ctx, op_id)?.is_none() {
+        return Ok(refused);
     }
     let op = ctx.op_mut(op_id);
     op.state = OpState::Blocked;
@@ -8147,6 +8153,10 @@ fn retry_blocked(
     op.unavailable = None;
     op.unavailable_answers = 0;
     op.trunk_moved = 0;
+    if reason == Some(Reason::ChangeSuperseded) {
+        // What set it apart from its batch was the generation it no longer names.
+        op.batch_culprit = None;
+    }
     ctx.save_or_moved(revision, None, &format!("rearmed {op_id}"))?;
     ctx.push_chain();
     // G284: an approval (or a rejection) arrived for the candidate it waited on, or trunk
