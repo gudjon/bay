@@ -436,9 +436,8 @@ fn store_row(git: &Git, config: &Config, info: &crate::git::RepoInfo) -> Value {
             .flatten()
             .map(String::as_str),
     );
-    notes.extend((promisor && registered).then(|| unmarking(&get)).flatten());
-    let unmarked_note = promisor.then(|| unmarked_row(git)).flatten();
-    notes.extend(unmarked_note.as_deref());
+    let marks = promisor.then(|| marks_row(git, registered));
+    notes.extend(marks.iter().flatten().map(String::as_str));
     json!({"name": "store",
         "packs": packs,
         "refs": refs,
@@ -463,15 +462,24 @@ fn store_row(git: &Git, config: &Config, info: &crate::git::RepoInfo) -> Value {
 /// scheduled incremental repack writes a partial clone's packs again without their promisor
 /// mark, and Git then copies each object a later fetch links to into a new pack, every hour
 /// anew. The note for a store that task runs in, read from its config alone.
-fn unmarking(get: &impl Fn(&str) -> Option<String>) -> Option<&'static str> {
+fn unmarking(git: &Git) -> Option<String> {
+    let get = |key: &str| git.run(&["config", "--get", key]).ok();
     let runs = match get("maintenance.incremental-repack.enabled") {
         Some(enabled) => !matches!(enabled.as_str(), "false" | "no" | "off" | "0"),
         None => get("maintenance.strategy").is_some_and(|strategy| strategy == "incremental"),
     };
     runs.then_some(
         "Git's scheduled incremental repack drops this partial clone's promisor marks, so fetches \
-         store objects again (git config maintenance.incremental-repack.enabled false)",
+         store objects again (git config maintenance.incremental-repack.enabled false)"
+            .to_owned(),
     )
+}
+
+/// G1303: what a partial clone's store says of its promisor marks, the task that drops them
+/// first (only where maintenance is scheduled).
+fn marks_row(git: &Git, registered: bool) -> Vec<String> {
+    let task = registered.then(|| unmarking(git)).flatten();
+    task.into_iter().chain(unmarked_row(git)).collect()
 }
 
 /// G877 (a measurement, 2026-11-23: a machine's shared store kept a shallow boundary of 17 commits
