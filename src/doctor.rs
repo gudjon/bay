@@ -437,6 +437,8 @@ fn store_row(git: &Git, config: &Config, info: &crate::git::RepoInfo) -> Value {
             .map(String::as_str),
     );
     notes.extend((promisor && registered).then(|| unmarking(&get)).flatten());
+    let unmarked_note = promisor.then(|| unmarked_row(git)).flatten();
+    notes.extend(unmarked_note.as_deref());
     json!({"name": "store",
         "packs": packs,
         "refs": refs,
@@ -546,6 +548,26 @@ fn packs_row(git: &Git) -> (Option<usize>, Option<String>) {
             )
         });
     (packs, note)
+}
+
+/// G1303 (a fleet finding, 2026-12-24: a store went on copying 1.5 GB after the task that drops
+/// the marks was off): the note for a partial clone with large packs that lack their mark.
+fn unmarked_row(git: &Git) -> Option<String> {
+    let common = git
+        .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .ok()?;
+    let marks = crate::packs::unmarked(Path::new(common.trim()));
+    (!marks.is_empty()).then(|| {
+        let marks: Vec<String> = marks
+            .iter()
+            .map(|mark| format!("'{}'", mark.display()))
+            .collect();
+        format!(
+            "large packs of this partial clone lack their promisor mark, so fetches store their \
+             objects again and again (touch {})",
+            marks.join(" ")
+        )
+    })
 }
 
 /// G781 (a measurement, 2026-11-18: 119,575 local refs made each fetch of one store walk them

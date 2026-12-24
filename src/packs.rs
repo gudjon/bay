@@ -47,6 +47,46 @@ pub fn count(common: &Path) -> usize {
     })
 }
 
+/// G1303: an unmarked pack at least this large is worth naming: each fetch that links into it can
+/// copy that much again. Smaller ones (what this store wrote itself) cost nothing to notice.
+const UNMARKED_BYTES: u64 = 50_000_000;
+
+/// [`UNMARKED_BYTES`]; a test build honours `BAY_TEST_UNMARKED_BYTES`.
+fn unmarked_bytes() -> u64 {
+    if crate::version::TEST_HOOKS
+        && let Some(least) = std::env::var("BAY_TEST_UNMARKED_BYTES")
+            .ok()
+            .and_then(|text| text.parse().ok())
+    {
+        return least;
+    }
+    UNMARKED_BYTES
+}
+
+/// The large packs of the partial clone at `common` that have no `.promisor` mark beside them,
+/// each as the path of the mark it lacks. While one stands, Git copies its objects into a new
+/// pack at each fetch that links to them, also when a marked pack holds them too (reproduced
+/// 2026-12-24); with the mark there it stops, and a geometric repack joins the copies.
+#[must_use]
+pub fn unmarked(common: &Path) -> Vec<std::path::PathBuf> {
+    let least = unmarked_bytes();
+    let mut marks: Vec<_> = std::fs::read_dir(common.join("objects").join("pack"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let path = entry.path();
+            path.extension().is_some_and(|ext| ext == "pack")
+                && path.with_extension("idx").exists()
+                && entry.metadata().is_ok_and(|meta| meta.len() >= least)
+        })
+        .map(|entry| entry.path().with_extension("promisor"))
+        .filter(|mark| !mark.exists())
+        .collect();
+    marks.sort();
+    marks
+}
+
 /// Starts one compaction of the store at `common` when it holds more than [`limit`] packs and
 /// none started within [`EVERY_S`], and one packing of its refs past [`LOOSE_LIMIT`] loose refs
 /// (G782). Best effort: any fault starts nothing.
