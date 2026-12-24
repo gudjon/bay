@@ -416,17 +416,8 @@ fn store_row(git: &Git, config: &Config, info: &crate::git::RepoInfo) -> Value {
         );
     }
     let left_behind = crate::view::left_behind();
-    let left_note = format!(
-        "views of a repository that is gone, not removed since they may hold unsaved work: {}",
-        left_behind
-            .iter()
-            .map(|dir| dir.display().to_string())
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    if !left_behind.is_empty() {
-        notes.push(&left_note);
-    }
+    let left_note = left_behind_note(&left_behind);
+    notes.extend(left_note.as_deref());
     let (packs, pack_note) = packs_row(git);
     let (refs, crowded, refs_note) = refs_row(git);
     let (shallow, shallow_note) = shallow_row(git);
@@ -473,6 +464,17 @@ fn unmarking(git: &Git) -> Option<String> {
          store objects again (git config maintenance.incremental-repack.enabled false)"
             .to_owned(),
     )
+}
+
+/// The note that names the views whose repository is gone, when there are any.
+fn left_behind_note(views: &[PathBuf]) -> Option<String> {
+    let views: Vec<String> = views.iter().map(|dir| dir.display().to_string()).collect();
+    (!views.is_empty()).then(|| {
+        format!(
+            "views of a repository that is gone, not removed since they may hold unsaved work: {}",
+            views.join(", ")
+        )
+    })
 }
 
 /// G1303: what a partial clone's store says of its promisor marks, the task that drops them
