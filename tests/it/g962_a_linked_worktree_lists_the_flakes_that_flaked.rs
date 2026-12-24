@@ -1,4 +1,4 @@
-//! G962 (owner ruling 2026-11-28): a listing read in a linked worktree, not in its store's own
+//! G962: a listing read in a linked worktree, not in its store's own
 //! checkout, keeps of the flake rows the ones that flaked, and of each promotion target its
 //! decision; `detail.trimmed` counts what it left out and names the checkout that lists it whole.
 //! The own checkout lists every row, and `flow` stays whole in both.

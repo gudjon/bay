@@ -1,11 +1,12 @@
-//! G356 (owner ruling 2026-10-24, BACKLOG 62): a kind of file is kept out of Git whatever its
+//! G356: a kind of file is kept out of Git whatever its
 //! size.
 //!
 //! Some documents must be erasable on request, and a blob in Git cannot be erased without
 //! rewriting history that bay's signed evidence binds to. Size alone does not say which files
-//! those are, so `*.pdf bay-offload` in main's `.gitattributes` (BACKLOG 65, the one home of a
-//! path's class) sends every new file of that kind to the store, however small, and `.bay-assets` names its bytes; the store
-//! can purge them later and history keeps their address. Other files stay in Git.
+//! those are, so `*.pdf bay-offload` in main's `.gitattributes` (the one home of a
+//! path's class) sends every new file of that kind to the store, however small, and `.bay-assets`
+//! names its bytes; the store can purge them later and history keeps their address. Other files
+//! stay in Git.
 //!
 //! Guard to mutate: `src/assets.rs` `Rule::offloads`: drop the `by_kind` arm (the document enters
 //! Git).

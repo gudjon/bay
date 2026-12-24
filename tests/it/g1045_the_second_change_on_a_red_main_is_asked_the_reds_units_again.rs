@@ -1,4 +1,4 @@
-//! G1045 (a fleet finding, 2026-12-04: the newest failing landing of a red post check held one
+//! G1045 (seen 2026-12-04: the newest failing landing of a red post check held one
 //! record, the run before its merge, judged against its base. Its own verdict was a pass, and on
 //! main a failure (G677). The next change on the check's paths was asked none of the red's units,
 //! because they were read from failing records by their own verdict. Its run passed on paths that

@@ -1,5 +1,4 @@
-//! The agent-product payload adapters behind `bay hook <event>` (`DESIGN` § 11, § 11a,
-//! `ROADMAP` § 8).
+//! The agent-product payload adapters behind `bay hook <event>`.
 //!
 //! One entry, [`dispatch`], maps a hook's stdin to bay's events and runs what bay does there:
 //! the session work record of every probed event in a repository but pre-tool
@@ -7,16 +6,15 @@
 //! sessions in the same tree (`crate::claims`, G101), an edit or a `git commit` in another
 //! actor's view (`crate::view::actor_at`, G520), the shell deny list (G39) and the
 //! stale-write judgement of an edit tool against the coordination cache (`crate::coord`, G8,
-//! G23), the stop refusal at `stop` (ruling R7), and at `step.end` and
+//! G23), the stop refusal at `stop`, and at `step.end` and
 //! `turn.start` the notices of the session's change (`crate::notice`, R6). Each product
 //! has its own small payload module, which reads only the shapes recorded for it: `claude`
 //! (`tests/fixtures/claude-code-2.1.302`) and `codex` (`tests/fixtures/codex-0.153.2`, G308).
-//! An event with no recorded payload has no behaviour (ruling R16), and a field the recordings
+//! An event with no recorded payload has no behaviour, and a field the recordings
 //! do not show is never read. The product is the `[agent] product` of the config at trunk
 //! ([`Product::configured`]), never a `bay hook` argument. A hook never blocks the session
 //! except by the deny exit, a held path's deny, another actor's view, the stale-write refusal,
-//! the one stop refusal and a `tool.before` payload it cannot read (`HOOK_INPUT_INVALID`, ruling
-//! R-H1, G59), so every other outcome exits 0: the events that only record allow an unreadable
+//! the one stop refusal and a `tool.before` payload it cannot read (`HOOK_INPUT_INVALID`, G59), so every other outcome exits 0: the events that only record allow an unreadable
 //! one.
 //! Both products deny by exit 2 with the reason on stderr; Codex also runs the tool when its
 //! hook crashes, hangs or exits otherwise (probed on 0.153.2), so there the deny is advisory and
@@ -100,9 +98,9 @@ impl Product {
         }
     }
 
-    /// What a `tool.before` payload (a JSON object) calls, or why bay cannot judge it (ruling R-H1,
-    /// G59): a call with no string `tool_name`, or a shell call with no string
-    /// `tool_input.command`, the shell's shape in both products' recordings.
+    /// What a `tool.before` payload (a JSON object) calls, or why bay cannot judge it (G59): a call
+    /// with no string `tool_name`, or a shell call with no string `tool_input.command`, the shell's
+    /// shape in both products' recordings.
     fn call(self, value: &Value) -> Result<Call, &'static str> {
         let Some(tool) = value["tool_name"].as_str() else {
             return Err("has no string tool_name");
@@ -190,7 +188,7 @@ impl Event {
         }
     }
 
-    /// The event's name in the work record (`INTERFACES` § 5a): `PostToolBatch` →
+    /// The event's name in the work record: `PostToolBatch` →
     /// `post_tool_batch`.
     #[must_use]
     pub fn record_name(self) -> &'static str {
@@ -212,7 +210,7 @@ impl Event {
         }
     }
 
-    /// The session's state after this event, where § 11a's wiring names one. A teammate's
+    /// The session's state after this event, where the wiring names one. A teammate's
     /// `TeammateIdle` is recorded as idle; it is not a mailbox.
     #[must_use]
     pub fn state_after(self) -> Option<&'static str> {
@@ -225,7 +223,7 @@ impl Event {
         }
     }
 
-    /// What the event does with the view's Git status for the write record (§ 11a): an agent's
+    /// What the event does with the view's Git status for the write record: an agent's
     /// start (the session's, a subagent's) keeps the baseline its first step diffs against, so
     /// what the view held before is not its write; the product's post-tool and stop events list
     /// the step's writes.
@@ -420,14 +418,14 @@ pub struct Outcome {
     pub stderr: String,
 }
 
-/// BACKLOG 218: how long `bay hook` may wait for the remote, from its start
+/// How long `bay hook` may wait for the remote, from its start
 /// ([`crate::deadline`]). A product ends a hook at its entry's timeout and drops what the hook
 /// says (Claude Code ended `UserPromptSubmit` at 30 s). The hook's poll runs in a child
 /// ([`crate::hook_poll`]); the budget bounds what stays in the hook, as the locks a write takes
 /// (G336), and what bay does after it reads and writes only this machine.
 pub const BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// G158 (owner ruling 2026-11-20, Code Mode): how long past its [`budget`] `bay hook` may take
+/// G158 (decided 2026-11-20, Code Mode): how long past its [`budget`] `bay hook` may take
 /// before it answers allow: well within the entry's timeout ([`PRE_TOOL_TIMEOUT_S`]), so a hook
 /// that hangs never reaches the product's timeout. With bay's entry the call would wait out the
 /// timeout and then go on; under a site's `onFailure: "block"`, Code Mode would refuse it.
@@ -476,11 +474,11 @@ pub fn budget(event: &str) -> Option<std::time::Duration> {
 use crate::version::TEST_HOOKS;
 
 /// `bay hook <event>` with `input` on stdin, run in `dir`, for the configured product. The
-/// exit protocol of both products (`INTERFACES` § 1): exit 2 denies, with the reason on stderr.
+/// exit protocol of both products: exit 2 denies, with the reason on stderr.
 #[must_use]
 pub fn dispatch(event: &str, input: &str, dir: &Path) -> Outcome {
     crate::git::keep_ref_reads();
-    // BACKLOG 52 H4: a guest's payload in a shape bay reads (Grok's) is judged as Claude Code's.
+    // A guest's payload in a shape bay reads (Grok's) is judged as Claude Code's.
     let translated = guest::as_claude(input);
     // G54: the idle wait an asynchronous hook runs: exit 2 (the wake) at the first accepted talk.
     // G689: a guest runs the entry in the foreground (it drops `asyncRewake`), so there the wait
@@ -496,7 +494,7 @@ pub fn dispatch(event: &str, input: &str, dir: &Path) -> Outcome {
     }
     let input = translated.as_deref().unwrap_or(input);
     let product = Product::configured(input, dir);
-    // BACKLOG 61 a: the product that called, a guest named as itself, reaches the session's row.
+    // A: the product that called, a guest named as itself, reaches the session's row.
     let caller = translated.as_ref().map_or(product.name(), |_| guest::GROK);
     let outcome = dispatch_as(product, caller, event, input, dir);
     product.deliver(event, outcome)
@@ -516,7 +514,7 @@ fn dispatch_as(product: Product, caller: &str, event: &str, input: &str, dir: &P
     if let Some(why) = misnamed_tool_call(event, input) {
         return invalid_payload(product, input, dir, &why, true);
     }
-    // `PreToolUse` is the blocking path (its deny exit): § 11a gives it only the refusal,
+    // `PreToolUse` is the blocking path (its deny exit): it gives only the refusal,
     // and the same step's end (`PostToolBatch`, Codex's `PostToolUse`) records it.
     let mut recorded = crate::session::Recorded::default();
     let mut product_event = Event::Unprobed;
@@ -524,7 +522,7 @@ fn dispatch_as(product: Product, caller: &str, event: &str, input: &str, dir: &P
     if let Some(session) = parsed.as_ref().and_then(|payload| payload.session.as_ref()) {
         crate::session::act_as_kept(session);
     }
-    // BACKLOG 66 C: every hook names its session against the agent's process, so the agent's
+    // Every hook names its session against the agent's process, so the agent's
     // own bay commands find it with no `BAY_SESSION` (`crate::agent_pid`).
     // G810: the common directory as the files say it, with no Git process where they do.
     if let Some(session) = parsed.as_ref().and_then(|payload| payload.session.as_ref()) {
@@ -539,7 +537,7 @@ fn dispatch_as(product: Product, caller: &str, event: &str, input: &str, dir: &P
     if event == "tool.ask" {
         return ask(parsed.as_ref(), caller, input);
     }
-    // G54, G427, dossier 63, BACKLOG 218: what the hook asks of the remote (its talks, the
+    // G54, G427: what the hook asks of the remote (its talks, the
     // fleet's presence, the end of its question talks) runs in a child it waits for a short
     // while, so a slow remote holds no hook past the product's timeout.
     let questions = parsed
@@ -555,7 +553,7 @@ fn dispatch_as(product: Product, caller: &str, event: &str, input: &str, dir: &P
         product_event = payload.event;
         let mut extra = serde_json::Map::new();
         extra.insert("product".to_owned(), Value::from(caller));
-        // Dossier 63 item 1: why the session waits, as Claude Code 2.1.310 records it. The
+        // Why the session waits, as Claude Code 2.1.310 records it. The
         // kind reaches the live row; the message stays in the session's own record.
         if payload.event == Event::Notification
             && let Ok(value) = serde_json::from_str::<Value>(input)
@@ -577,7 +575,7 @@ fn dispatch_as(product: Product, caller: &str, event: &str, input: &str, dir: &P
         }
         recorded = crate::session::record_with(&payload, &extra);
     }
-    // Ruling R7: a stop over uncheckpointed edits is refused once; exit 2 keeps the session
+    // A stop over uncheckpointed edits is refused once; exit 2 keeps the session
     // going, with the reason as its next instruction.
     if let Some(reason) = recorded.stop_refused {
         return Outcome {
@@ -608,7 +606,7 @@ fn dispatch_as(product: Product, caller: &str, event: &str, input: &str, dir: &P
 /// The most of a question tool's input, or a notification's message, the session's record keeps.
 const MAX_QUESTION_BYTES: usize = 8192;
 
-/// `tool.ask` (dossier 63, owner ruling 2026-10-25): the session asks a person with a question
+/// `tool.ask`: the session asks a person with a question
 /// tool (`AskUserQuestion`, `ExitPlanMode`). It is recorded, waiting for a question, with the
 /// tool's input kept in the session's own record and never in the live row, and the hook says
 /// nothing, so the product's dialog opens as it would without bay.
@@ -622,7 +620,7 @@ fn ask(payload: Option<&Payload>, caller: &str, input: &str) -> Outcome {
     extra.insert("event".to_owned(), Value::from("question"));
     extra.insert("state".to_owned(), Value::from("waiting"));
     let mut waiting = serde_json::json!({"kind": "question", "tool": value["tool_name"]});
-    // Dossier 63 item 2: with a registry, each question is a talk this session opens; the
+    // With a registry, each question is a talk this session opens; the
     // live row names the talks, never their text.
     let talks = question_talks(payload, &value);
     if !talks.is_empty() {
@@ -639,7 +637,7 @@ fn ask(payload: Option<&Payload>, caller: &str, input: &str) -> Outcome {
     };
     extra.insert("question".to_owned(), kept);
     let _ = crate::session::record_with(payload, &extra);
-    // Dossier 63 item 4: with a wait set, a person's signed answer on every question of the
+    // With a wait set, a person's signed answer on every question of the
     // call answers the tool; none, or only some, by the deadline, and the dialog opens.
     if talks.is_empty() {
         return Outcome::default();
@@ -686,7 +684,7 @@ fn answered(payload: &Payload, value: &Value, talks: &[String]) -> Option<Value>
     let prefix = format!("{}{}/", crate::talk::TALK_PREFIX, actor.name);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait);
     loop {
-        // BACKLOG 218: a fetch ends by the wait's own deadline, inside the entry's timeout.
+        // A fetch ends by the wait's own deadline, inside the entry's timeout.
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         let _ = repo.git.run_bytes_for(
             &[
@@ -755,7 +753,7 @@ const QUESTION_FOLLOW_UP_S: u64 = 3600;
 /// The most of a plan a question talk carries, leaving the rest of the talk its room.
 const MAX_PLAN_BYTES: usize = 6144;
 
-/// The question talks a question tool call opens (dossier 63 item 2): one discovery talk per
+/// The question talks a question tool call opens: one discovery talk per
 /// question (`decision: question:<tool_use_id>:<n>`, in the tool's order), from the session's
 /// actor to itself, its options and `multi_select` as data; for a plan, one yes-or-no talk
 /// with the plan as its context. Returns the ids sent. Without a registry that signs all, or
@@ -879,7 +877,7 @@ fn open_questions(dir: &Path, file: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Dossier 63: any later event of the session means its question tool ended (answered at the
+/// Any later event of the session means its question tool ended (answered at the
 /// terminal, or the session went on), so its open question talks close as `ended`. Takes them
 /// from the session's state, each with whether the tool took its answer (G1131), for the hook's
 /// poll to close ([`crate::hook_poll`]).
@@ -1177,15 +1175,15 @@ fn shell_deny(product: Product, event: &str, input: &str, dir: &Path) -> Outcome
     }
 }
 
-/// An AGENT-HOOKS-0.1 `deny` verdict (§ 5) for a judging `tool.before` row of the work record
-/// (ruling R-H2, G60). `reason` is a bay reason code, never a `host_error:*` one; the verdict
+/// An AGENT-HOOKS-0.1 `deny` verdict for a judging `tool.before` row of the work record
+/// (G60). `reason` is a bay reason code, never a `host_error:*` one; the verdict
 /// fields bay has no facts for (`transform`, `approval`, `evidence`, `result_labels`) are left
 /// out. `bay.result/1` keeps its own words.
 fn deny_verdict(reason: Reason) -> Value {
     serde_json::json!({ "decision": "deny", "reason": reason.code() })
 }
 
-/// An AGENT-HOOKS-0.1 `allow` verdict with a warning, AH's words for bay's notice (§ 5.1: there
+/// An AGENT-HOOKS-0.1 `allow` verdict with a warning, AH's words for bay's notice (there
 /// is no `warn` decision): the write is allowed, and `reason` says why it was not judged.
 fn allow_verdict_with_warning(reason: Reason) -> Value {
     serde_json::json!({
@@ -1206,7 +1204,7 @@ fn record_pre_tool(product: Product, input: &str, dir: &Path, extra: Value) {
     }
 }
 
-/// The `tool.before` payload and what it calls, when bay can judge it (ruling R-H1, G59): a JSON
+/// The `tool.before` payload and what it calls, when bay can judge it (G59): a JSON
 /// object whose call the product's module reads ([`Product::call`]). Else why not. An empty
 /// stdin and one that is not UTF-8 (read as empty) are not JSON.
 fn pre_tool_call(product: Product, input: &str) -> Result<(Value, Call), &'static str> {
@@ -1224,7 +1222,7 @@ fn pre_tool_call(product: Product, input: &str) -> Result<(Value, Call), &'stati
     Ok((value, call))
 }
 
-/// A `tool.before` payload bay cannot read is denied (ruling R-H1, AGENT-HOOKS-0.1 § 6.3), never
+/// A `tool.before` payload bay cannot read is denied (AGENT-HOOKS-0.1), never
 /// allowed: a product release that renames a field would otherwise turn the deny list and the
 /// stale-write refusal off without a word. Exit 2 with one line on stderr, the deny exit of the
 /// product's protocol; stdout holds the `bay.result/1` of the refusal, for a caller that reads
@@ -1241,7 +1239,7 @@ fn misnamed_tool_call(event: &str, input: &str) -> Option<String> {
     }
     let payload: Value = serde_json::from_str(input).ok()?;
     let tool = payload.get("tool_name")?;
-    // Dossier 63: `tool.ask` takes the question tools and nothing else, so no other call is
+    // `tool.ask` takes the question tools and nothing else, so no other call is
     // ever let through unjudged under it.
     if event == "tool.ask" {
         return (!crate::agent_settings::QUESTION_TOOLS
@@ -1306,10 +1304,10 @@ fn invalid_payload(
     }
 }
 
-/// The notices `step.end` or `turn.start` gives the agent (`crate::notice`, ruling R6).
-/// § 11 names `additionalContext`, but the recorded payloads show only the hooks' input, so no
+/// The notices `step.end` or `turn.start` gives the agent (`crate::notice`).
+/// The hook contract names `additionalContext`, but the recorded payloads show only the hooks' input, so no
 /// probe has shown this event delivering that field on 2.1.302 (R16): the same text also goes
-/// on stderr at exit 0, the probed exit-0 path (ruling R-B3-6), and the session's row names
+/// on stderr at exit 0, the probed exit-0 path, and the session's row names
 /// each notice.
 fn notice(event: Event, text: String) -> Outcome {
     let name = match event {
@@ -1330,7 +1328,7 @@ fn notice(event: Event, text: String) -> Outcome {
 }
 
 /// `tool.before` on an edit tool, or on Bash when the command names a path: denied when another
-/// live session of the target's tree holds that path (`DESIGN` § 11c, G101; `crate::claims`).
+/// live session of the target's tree holds that path (`crate::claims`).
 /// The deny exits 2 with one line naming the reason code, the holder and the path, and its row
 /// in the denied session's work record is a G60 verdict. A payload with no session id is not
 /// the holder's. `Ok(None)` passes it to the next judgement; `Ok(Some(_))` does too, but a
@@ -1517,7 +1515,7 @@ fn lock_refused(refused: crate::locks::Refused) -> (Reason, Value, String) {
                 line,
             )
         }
-        // BACKLOG 57, the successor rule: an edit from an older base would drop main's change.
+        // The successor rule: an edit from an older base would drop main's change.
         crate::locks::Refused::Stale { path, last, base } => (
             Reason::InputChanged,
             serde_json::json!({
@@ -1578,7 +1576,7 @@ fn held_target(
 }
 
 /// A `tool.before` call the later judgements allowed (`outcome`, exit 0) whose claims file could
-/// not be read: allowed with a `COVERAGE_UNKNOWN` notice (ruling R5, G101), never silently. The
+/// not be read: allowed with a `COVERAGE_UNKNOWN` notice (G101), never silently. The
 /// notice goes in `additionalContext`, beside any notice the write already had, and on stderr;
 /// the session's row records it with its G60 verdict.
 fn claims_unknown(
@@ -1635,7 +1633,7 @@ fn claims_unknown(
 /// What `tool.before` does not judge (G306), as `bay help --json` declares it: a shell command is
 /// judged only by the deny list (G39); an edit whose payload names no target is an edit to an
 /// unknown path; a write against a coordination cache older than `[hooks] cache_max_age_s` is
-/// allowed with `COVERAGE_UNKNOWN` (ruling R5).
+/// allowed with `COVERAGE_UNKNOWN`.
 pub const CANNOT_SEE: &[&str] = &[
     "shell writes, judged only by the deny list",
     "an edit whose payload names no target (no file_path, or a patch with no file header)",
@@ -1646,7 +1644,7 @@ pub const CANNOT_SEE: &[&str] = &[
 /// coordination cache ([`judge_targets`]). An edit that names no target (a `NotebookEdit`, an
 /// `apply_patch` with no file header) is an edit to an unknown path. A refusal exits 2, the
 /// deny exit of the shell deny list (G39); a `COVERAGE_UNKNOWN` notice allows the write with
-/// `additionalContext` (ruling R5) and the same line on stderr, since no probe has yet shown
+/// `additionalContext` and the same line on stderr, since no probe has yet shown
 /// `PreToolUse` delivering that field. Both are recorded in the session's row.
 fn pre_tool_write(
     product: Product,

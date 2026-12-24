@@ -1,4 +1,4 @@
-//! BACKLOG 280 (an operator's ask, 2026-11-24: two runners' checks started beside another job
+//! (An operator's ask, 2026-11-24: two runners' checks started beside another job
 //! on a box at load1 30.5 and CPU some avg10 41 %, and that job's own load watch stopped it). A
 //! box sets check-start load limits as Git config `bay.checkStartLoad1` and
 //! `bay.checkStartCpuSome`. While it is at or above either, its runner's pass claims nothing and

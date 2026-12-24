@@ -1,4 +1,4 @@
-//! G700 (a fleet finding, 2026-11-12: a 17-minute check cost its runner some 3,400 `rev-list`
+//! G700 (seen 2026-11-12: a 17-minute check cost its runner some 3,400 `rev-list`
 //! and 3,400 `cat-file` calls). Each heartbeat of a running check read every state of the
 //! change's chain to find its newest draft, and each beat adds a state, so a long check's beats
 //! cost its square. A beat reads the head state alone: the chain's states read per beat stay

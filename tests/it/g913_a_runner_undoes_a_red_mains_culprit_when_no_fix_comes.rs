@@ -1,4 +1,4 @@
-//! Item 98 (a fleet finding, 2026-11-25: checks moved from before the merge to after it, and a
+//! Item 98 (seen 2026-11-25: checks moved from before the merge to after it, and a
 //! red main then stood until the session whose change broke it came back): with `[red]
 //! undo_after_s`, a runner undoes a red main's culprit on its own when no fix comes in time.
 //!
@@ -12,7 +12,7 @@
 //! while its fix is in line) and the wait (a culprit is undone at once). The `read_main` test,
 //! main moved under the decision, is G943's. The `never_undoes` filter (G1144: a check `[red]
 //! never_undo` names is undone). In
-//! `name_in`: a row that names no undo (BACKLOG 322: `bay status` names the undo, or when it is due).
+//! `name_in`: a row that names no undo (`bay status` names the undo, or when it is due).
 
 #![cfg(unix)]
 

@@ -1,4 +1,4 @@
-//! G948 (a fleet finding, 2026-11-27): a post check's `TMPDIR`, in its scratch under bay's state
+//! G948 (seen 2026-11-27): a post check's `TMPDIR`, in its scratch under bay's state
 //! directory, was 98 bytes on the fleet's boxes, and a Unix socket a test bound in a directory of
 //! it took 110: past the 107 bytes of an `AF_UNIX` path, so `listen` failed with EINVAL on every box
 //! that ran the test. Under `bwrap` the check's scratch `tmp` is bound at a short path,

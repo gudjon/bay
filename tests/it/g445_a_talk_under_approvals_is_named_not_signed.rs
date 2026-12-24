@@ -1,4 +1,4 @@
-//! G445 (N-21, owner ruling 2026-10-28): under `[policy] signing = "approvals"` a talk is
+//! G445 (N-21): under `[policy] signing = "approvals"` a talk is
 //! accepted unsigned, attributed to its actor (`BAY_ACTOR`) as a merge is, and acked unsigned by
 //! its recipient. No key registry is needed, and none is fetched. The rules of who writes what stay,
 //! judged by actor name: only the sender or `decides` supersedes, only `who` or `decides` answers.

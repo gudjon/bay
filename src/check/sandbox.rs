@@ -1,4 +1,4 @@
-//! The check sandbox is an allow-list (`INTERFACES` § 4, § 7; G62). A check reads nothing
+//! The check sandbox is an allow-list. A check reads nothing
 //! outside its own scratch (its candidate tree and its adapter paths) and the system files a
 //! program needs to start. The repository, its common dir, every view, `HOME` and every key
 //! are absent because nothing binds them, not because a list hides them. The network is
@@ -167,7 +167,7 @@ pub fn unseen_on_path<'a>(
     })
 }
 
-/// G979 (BACKLOG 403, a fleet finding, 2026-11-29: a package manager's program on one box was a
+/// G979 (seen 2026-11-29: a package manager's program on one box was a
 /// link to a file outside every read path, so the sandbox showed the link and not its file, the
 /// program never started, and every check of the environment collected 0 units): each place of
 /// `places` (a directory programs are looked up in, or a file) that the sandbox of `kind` does

@@ -1,4 +1,4 @@
-//! G695 (a fleet finding, 2026-11-10: every runner pass listed 30,000 remote refs, 2.3 MB and
+//! G695 (seen 2026-11-10: every runner pass listed 30,000 remote refs, 2.3 MB and
 //! 1.7 s, to learn they were under a budget of 100,000). An idle pass on a store with a ref budget,
 //! or one that holds a change cut by retention, counts the remote's bay refs; once a count finds
 //! them under the budget, the passes of the next hour list none. A count over the budget stands

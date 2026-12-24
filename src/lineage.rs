@@ -1,4 +1,4 @@
-//! `bay status --lineage [<range>]` (G76; `DESIGN` § 4, § 5; the review dossier's K5): the
+//! `bay status --lineage [<range>]` (G76): the
 //! lineage pairs of a first-parent trunk range, as JSON.
 //!
 //! Each first-parent commit of the range (oldest first) whose `Reverts:`, `Supersedes:` or

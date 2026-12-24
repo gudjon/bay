@@ -7,7 +7,7 @@
 //! the scan starts at `base_first`; `status` shows the change landed, never open.
 //!
 //! G790: the change's own record ends as landed too, so no reader counts it live and no later
-//! visit refuses it again (a fleet finding: one such record stayed `ready` for three weeks and
+//! visit refuses it again (seen in use: one such record stayed `ready` for three weeks and
 //! gathered 133 refusal receipts).
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.

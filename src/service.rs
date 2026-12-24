@@ -327,7 +327,7 @@ fn install_in(dir: &Path, request: &Request) -> Result<BayResult, String> {
     }
     std::fs::write(&service.path, &service.content)
         .map_err(|error| format!("{}: {error}", service.path.display()))?;
-    // G686 (a fleet finding, 2026-11-09: one store repacked by every fetch until 556 git processes
+    // G686 (seen 2026-11-09: one store repacked by every fetch until 556 git processes
     // held 20 GB, another not repacked for 10 days behind a stale lock): a runner's store is kept
     // by Git's scheduled maintenance, hourly and one run at a time, never by its fetches (G685).
     // The same one command registers it.

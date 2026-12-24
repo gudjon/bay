@@ -1,4 +1,4 @@
-//! G1062 (BACKLOG 491; a reading of a day of timing lines, 2026-12-05: every runner's store held
+//! G1062 (a reading of a day of timing lines, 2026-12-05: every runner's store held
 //! no line, since a command writes its line in `crate::spent` when it ends, and a looping runner
 //! does not end, so where a runner's network time went could not be read): a runner writes one
 //! line an hour to its store's `bay/spent`, command `runner`. The line holds its Git and network

@@ -1,4 +1,4 @@
-//! Merging a draft onto trunk without touching any workspace (`DESIGN` § 6 step 2).
+//! Merging a draft onto trunk without touching any workspace.
 
 use crate::git::{Git, GitError};
 
@@ -22,7 +22,7 @@ pub fn merge_onto(git: &Git, trunk: &str, draft: &str) -> Result<Merge, GitError
     merge_tree(git, None, trunk, draft)
 }
 
-/// The tree that reverts `commit` onto `trunk` (`bay undo`, ruling R10):
+/// The tree that reverts `commit` onto `trunk` (`bay undo`):
 /// `git merge-tree --write-tree --merge-base=<commit> <trunk> <commit>^`.
 ///
 /// # Errors
@@ -38,7 +38,7 @@ fn merge_tree(git: &Git, base: Option<&str>, ours: &str, theirs: &str) -> Result
     args.extend(base.as_deref());
     args.extend([ours, theirs]);
     // A content merge reads the blobs both sides changed: in a blob-less store, Git fetches them.
-    // BACKLOG 67 item 1a: merge attributes (`merge=union` for an append-only list) come from
+    // Item 1a: merge attributes (`merge=union` for an append-only list) come from
     // `ours`, main, never from the change merged onto it, so no change picks how it is merged.
     let (code, stdout, stderr) = git
         .fetching()
@@ -71,7 +71,7 @@ fn merge_tree(git: &Git, base: Option<&str>, ours: &str, theirs: &str) -> Result
     }
 }
 
-/// BACKLOG 49: a conflict in `.bay-assets` alone is no conflict of the work. Its lines are
+/// A conflict in `.bay-assets` alone is no conflict of the work. Its lines are
 /// keyed by path, so it is merged path by path (`crate::assets::merge3`): two changes that each
 /// add a file merge, and only a path both sides changed differently stays a conflict. The
 /// resolved manifest replaces the marked one in `tree`; the other paths stay as Git left them.
@@ -219,7 +219,7 @@ pub fn raise_revision(git: &Git, trunk: &str, tree: &str) -> Result<String, Stri
     with_file(git, tree, path, &with_revision(&text, at, main + 1)).map_err(|error| error.message())
 }
 
-/// G668 (a fleet finding, 2026-11-06: a policy edited 58 times in a week, and two unrelated edits
+/// G668 (seen 2026-11-06: a policy edited 58 times in a week, and two unrelated edits
 /// collided on `revision`, twice in one hour; two that raise it to one number merge cleanly and
 /// then fail "must raise"). `revision` only says the policy changed, so when main and a change
 /// both raised it, that is no disagreement: the rest of the file merges as ever, and the result

@@ -1,4 +1,4 @@
-//! G698 (a fleet finding, 2026-11-12: a change was refused `CHECK_UNKNOWN` and its agent guessed
+//! G698 (seen 2026-11-12: a change was refused `CHECK_UNKNOWN` and its agent guessed
 //! at a timeout under load; the record held the real cause, "the check did not start", but
 //! neither the sentence nor `bay status` showed it). A check that gives no clear answer names
 //! why in the result's `say`, and `bay status` shows it on the change's receipt.

@@ -3,7 +3,7 @@ name = "bay"
 version = "0.7.171"
 edition = "2024"
 rust-version = "1.99"
-description = "The landing layer for agent fleets: agents submit once, bay lands exactly what was checked."
+description = "Merges the work of many coding agents into one Git main. Agents submit once, and bay merges exactly what it checked."
 authors = ["Gudjon Mar Gudjonsson"]
 license = "MIT"
 readme = "README.md"
@@ -29,6 +29,7 @@ tempfile = "3.27.0"
 # The gate's evidence writer runs its own test with the suite (G1047).
 [[example]]
 name = "gate_evidence"
+path = "tools/gate_evidence.rs"
 test = true
 
 [lints.rust]

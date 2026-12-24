@@ -268,9 +268,9 @@ enum Command {
     },
     /// Ask another agent one thing: `bay talk <agent> "<what>"` sends a discovery talk, its
     /// reply owed by the policy's default time (`[talk] follow_up_s`, one hour). It is one talk to
-    /// one agent: one action, one target; the same ask while it is open is the same talk. `--to` more than once, or
-    /// `--to-live`, asks many as one round. Arrival is the recipient's ack, written when its bay
-    /// fetches. --show <id> reads a talk and its replies
+    /// one agent: one action, one target; the same ask while it is open is the same talk. `--to`
+    /// more than once, or `--to-live`, asks many as one round. Arrival is the recipient's ack,
+    /// written when its bay fetches. --show <id> reads a talk and its replies
     ///
     /// The recipient replies with one command per kind: a discovery talk with
     /// `bay talk --answer <id> <value>`; a delivery or reliability talk with
@@ -662,14 +662,15 @@ enum HostAction {
         #[arg(long)]
         accept_loss: bool,
     },
-    /// Hand main to this origin's peer while both answer: it takes no new push, sends the peer all it holds, and the peer's `bay host takeover` takes main
+    /// Hand main to this origin's peer while both answer: it takes no new push, sends the peer all
+    /// it holds, and the peer's `bay host takeover` takes main
     Handover {
         /// The origin's bare repository
         path: PathBuf,
     },
 }
 
-/// `bay host <path>` (0.4.0, BACKLOG 51 R7: one word for one step), and the hidden host hook
+/// `bay host <path>` (0.4.0: one word for one step), and the hidden host hook
 /// that a host's own hook files call.
 #[derive(Args)]
 #[command(
@@ -900,7 +901,7 @@ enum RunnerAction {
 }
 
 /// The `CONFIG_MISSING` refusal of a command that needs the trunk or policy, so needs the
-/// `.bay/config.toml` committed at trunk (ruling: config location), before anything else the
+/// `.bay/config.toml` committed at trunk, before anything else the
 /// command does.
 /// The host, doctor's box rows, install, update and the agent hook do not.
 /// G714: a listing whose store stands as its saved answer was built from is that answer, read
@@ -1008,7 +1009,7 @@ static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new
 
 fn parse() -> Cli {
     BEGAN.get_or_init(std::time::Instant::now);
-    // R6 (ruling 2026-10-22): `bay --help` is the page `bay help` prints (G303), grouped for
+    // R6 (2026-10-22): `bay --help` is the page `bay help` prints (G303), grouped for
     // people, agents and admins; `bay <command> --help` stays clap's help of that command.
     match page_asked(std::env::args_os().skip(1)) {
         Some(Page::Whole) => {
@@ -1302,19 +1303,19 @@ fn start_change(dir: &std::path::Path, command: Command) -> BayResult {
     )
 }
 
-/// `bay hook <event>`: the agent product's hook, which follows its exit protocol (INTERFACES § 1).
+/// `bay hook <event>`: the agent product's hook, which follows its exit protocol.
 fn hook(dir: &std::path::Path, event: String) -> ExitCode {
-    // BACKLOG 218: the hook ends its wait for the remote in time for the product to read
+    // The hook ends its wait for the remote in time for the product to read
     // what it says.
     let budget = bay::agent_hook::budget(&event);
     if let Some(budget) = budget {
         bay::deadline::set(std::time::Instant::now() + budget);
     }
-    // The agent hook follows the agent product's exit protocol (INTERFACES § 1): for
+    // The agent hook follows the agent product's exit protocol: for
     // Claude Code, exit 2 denies. The payload adapter decides (agent_hook.rs).
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
-    // G158 (owner ruling 2026-11-20, Code Mode): bay denies only on purpose. A fault of
+    // G158 (decided 2026-11-20, Code Mode): bay denies only on purpose. A fault of
     // its own (a panic) or a hook that runs past its deadline answers allow, never the
     // product's failure: a wait to the entry's timeout, or under a site's
     // `onFailure: "block"` a refusal; main's guard judges every change.
@@ -1474,8 +1475,8 @@ fn main() -> ExitCode {
         Command::Help { command } => return help(&command, cli.json),
         Command::Hook { event } => return hook(&cli.dir, event),
     };
-    // A command that fetched trunk leaves the coordination cache the `tool.before` hook reads
-    // (`DESIGN` § 11); a hook never writes it.
+    // A command that fetched trunk leaves the coordination cache the `tool.before` hook reads;
+    // a hook never writes it.
     bay::coord::after_command();
     finish_as(&cli.dir, &result, cli.json, otlp.as_ref())
 }
@@ -1918,9 +1919,9 @@ fn render(result: &BayResult, json: bool) -> ExitCode {
 }
 
 fn shown(result: &BayResult, json: bool, stderr_terminal: bool) -> Shown {
-    // G313 (ruling 2026-10-22, ch. 35 R5): a person at a terminal reads the plain sentence
+    // G313 (2026-10-22): a person at a terminal reads the plain sentence
     // first, with no document; a program reads stdout through a pipe, or passes `--json`, and
-    // always gets the result document, with human text on stderr (`INTERFACES` § 1).
+    // always gets the result document, with human text on stderr.
     let code = ExitCode::from(u8::try_from(result.decision.exit_code()).unwrap_or(20));
     if !json && stdout_is_terminal() {
         return Shown {
@@ -1934,7 +1935,7 @@ fn shown(result: &BayResult, json: bool, stderr_terminal: bool) -> Shown {
         Ok(text) => Shown {
             how: if json { "json" } else { "pipe" },
             out: with_config_used(text),
-            // G961 (ruling 2026-11-28): the human copy is for a person who reads stderr
+            // G961 (2026-11-28): the human copy is for a person who reads stderr
             // live. When stderr is not a terminal either, a program captures both streams and
             // has the document, so a copy only doubles what it reads.
             err: if json || !stderr_terminal {

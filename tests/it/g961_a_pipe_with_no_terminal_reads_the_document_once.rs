@@ -1,4 +1,4 @@
-//! G961 (owner ruling 2026-11-28): bay writes its human copy on stderr only for a person
+//! G961: bay writes its human copy on stderr only for a person
 //! who may read it live.
 //!
 //! Through a pipe, stdout is the `bay.result/1` document (G313). bay wrote the same result again

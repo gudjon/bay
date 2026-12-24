@@ -1,4 +1,4 @@
-//! SSH signatures (`DESIGN` § 10a; `GIT-FEATURES`).
+//! SSH signatures (`GIT-FEATURES`).
 //!
 //! Commits are signed by Git (`gpg.format=ssh`, `commit-tree -S`) and verified with
 //! `git verify-commit` against the class file the commit must verify against; the exit code
@@ -12,7 +12,7 @@ use std::process::Command;
 
 use crate::git::{self, Git, GitError};
 
-/// The Git config keys 0.4.0 renamed (owner ruling 2026-10-23, BACKLOG 53): each old name and
+/// The Git config keys 0.4.0 renamed: each old name and
 /// the one bay reads. bay never reads an old name; `bay install` moves its value to the new one
 /// (`--machine` in global config, else in the clone's), and `bay doctor` names one still set.
 pub const RENAMED_KEYS: &[(&str, &str)] = &[
@@ -114,7 +114,7 @@ pub fn own_producer_name(git: &Git) -> String {
 pub const UNNAMED: &str = "local";
 
 impl Keys {
-    /// Validates the operator-chosen names (§ 10a).
+    /// Validates the operator-chosen names.
     ///
     /// # Errors
     ///

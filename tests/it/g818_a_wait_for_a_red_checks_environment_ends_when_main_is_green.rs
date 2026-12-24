@@ -1,4 +1,4 @@
-//! G818 (a fleet finding, 2026-11-20: a change waited for a box serving both its own checks'
+//! G818 (seen 2026-11-20: a change waited for a box serving both its own checks'
 //! environment and that of a post check main was red on (G677). Main went green on that check,
 //! and the change waited on for hours: a runner judging a recorded wait (G431, G797) counted
 //! every post check the change woke, red or not). A recorded wait for a worker keeps only the

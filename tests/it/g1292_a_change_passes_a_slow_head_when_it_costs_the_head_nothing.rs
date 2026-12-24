@@ -1,4 +1,4 @@
-//! G1292 (owner ruling 2026-12-23, "a ready change passes a slow head"; a fleet measurement the
+//! G1292 (decided 2026-12-23, "a ready change passes a slow head"; a fleet measurement the
 //! same week: while a half-hour check headed the line, changes of other files waited behind it
 //! for its whole length). G791 holds every change behind a head under a long check, since a merge
 //! past it used to cost that head its check. A head whose checks all declare `footprint = true` on

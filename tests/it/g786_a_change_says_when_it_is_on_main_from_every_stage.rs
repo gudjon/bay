@@ -1,4 +1,4 @@
-//! G786 (owner, 2026-11-18: "I just want to know exactly when this will be on origin/dev, and
+//! G786 (seen 2026-11-18: "I just want to know exactly when this will be on origin/dev, and
 //! what to do for speeding that up"). A live change's row names its `eta`: the stage it is in
 //! (a draft too, counted from when `bay start` opened it), when it is on main as a range
 //! (`on_main_at`, low, likely and high), what remains of each stage left, and the landings of the

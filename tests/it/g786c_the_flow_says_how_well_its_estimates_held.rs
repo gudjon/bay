@@ -1,4 +1,4 @@
-//! G786c (owner, 2026-11-18: the estimate of when a change is on main must be visible as right
+//! G786c (seen 2026-11-18: the estimate of when a change is on main must be visible as right
 //! or wrong, so it improves). `detail.flow.recent.estimates` replays, for each recent landing,
 //! the estimate it would have been given when it was sent and when it joined the line, from
 //! only the landings before that moment, and says how many it could judge, the share whose range

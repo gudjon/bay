@@ -1,4 +1,4 @@
-//! G1177 (a fleet finding, 2026-12-14: after `bay abandon`, its own actor's `bay start` of the
+//! G1177 (seen 2026-12-14: after `bay abandon`, its own actor's `bay start` of the
 //! same intent answered ok with the abandoned change in its old view; the reopen's checkpoint
 //! took the view's abandoned edits into the change, and its merge landed them beside the one file
 //! meant). A plain start by intent never takes up its own actor's abandoned change: it is refused

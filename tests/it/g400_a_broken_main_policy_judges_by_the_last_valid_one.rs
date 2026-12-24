@@ -1,4 +1,4 @@
-//! G400 (B2, owner ruling 2026-10-26; a fleet finding: an invalid policy merged to main by hand
+//! G400 (B2; seen in use: an invalid policy merged to main by hand
 //! refused every head for a quarter of an hour, twice). While the newest policy on main breaks
 //! a validity rule, a change is judged by the last valid policy on main's first-parent line, and
 //! its result names that policy and why main's is invalid.

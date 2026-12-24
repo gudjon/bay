@@ -1,5 +1,4 @@
-//! G9. A missed notice never hides a landing (`DESIGN` § 6, § 9; `INTERFACES` § 2, § 4, § 5;
-//! ruling R6).
+//! G9. A missed notice never hides a landing.
 //!
 //! An outcome the executor reaches after the agent left is written as a `bay.event/1` record
 //! on the executor's log before anyone is told. The notify adapter is then called once with

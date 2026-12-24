@@ -1,4 +1,4 @@
-//! G954 (a fleet finding, 2026-11-28: a machine could not run a change's check and handed it on
+//! G954 (seen 2026-11-28: a machine could not run a change's check and handed it on
 //! (G950); a runner on a third machine claimed it, which ends the wait (G690), and gave it back on
 //! a fault; a runner on the first machine then read no wait, took the change again and ran its
 //! check 25 minutes to the same `infra_failure`). The machines that could not run a check are

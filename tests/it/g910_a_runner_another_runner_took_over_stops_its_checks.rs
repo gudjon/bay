@@ -1,4 +1,4 @@
-//! G910 (a fleet finding, 2026-11-25: on one host in 30 h, runners checked a batch head for 10 to
+//! G910 (seen 2026-11-25: on one host in 30 h, runners checked a batch head for 10 to
 //! 36 minutes after another runner took its claim, then claimed four to eleven members, found the
 //! head gone only at its persist, and gave every member back while the head's new holder waited
 //! for them). A runner whose lease beat finds that another runner took its operation stops its

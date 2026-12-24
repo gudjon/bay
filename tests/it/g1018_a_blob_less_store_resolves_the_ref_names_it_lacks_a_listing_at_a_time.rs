@@ -1,4 +1,4 @@
-//! G1018 (a fleet finding, 2026-12-02: a runner's pass took about 130 s, and 80 s of it went to
+//! G1018 (seen 2026-12-02: a runner's pass took about 130 s, and 80 s of it went to
 //! 12,039 `git rev-parse` processes). Compaction reads the object of each ref of the changes it
 //! moves (`compact::settle_held`), and a runner's store holds few of those refs. In a blob-less
 //! store each name the read answered `missing` cost a `rev-parse` of its own, to tell an absent

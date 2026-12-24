@@ -1,4 +1,4 @@
-//! G762 (owner, 2026-11-16: "is this an antipattern?", a store of 7.4 GB in 624 packs, up from
+//! G762 (seen 2026-11-16: "is this an antipattern?", a store of 7.4 GB in 624 packs, up from
 //! 117 a day before: bay fetches often, its fetches start no auto maintenance (G685), and a
 //! scheduled incremental repack consolidates slower than they add packs). Past its pack limit, a
 //! store a status sweep reads is compacted in the background by one geometric repack, which keeps

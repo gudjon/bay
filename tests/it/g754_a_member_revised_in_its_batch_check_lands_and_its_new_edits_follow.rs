@@ -1,5 +1,5 @@
-//! G754 (owner ruling 2026-11-16, "freeze batch members", and its follow-up, "auto follow-up";
-//! a fleet finding the same day: two checked batches of six were thrown away because an author
+//! G754 (decided 2026-11-16, "freeze batch members", and its follow-up, "auto follow-up";
+//! seen in use the same day: two checked batches of six were thrown away because an author
 //! revised one member during the batch's check). A member its author revises while its batch
 //! checks still lands its checked version with the batch: nothing checked is thrown away. The
 //! author's next `bay merge` opens the next change of the same intent from the newer version,

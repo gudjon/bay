@@ -1,4 +1,4 @@
-//! G826 (a fleet finding, 2026-11-20: 95 of 557 `red_owner` events in eight days were written
+//! G826 (seen 2026-11-20: 95 of 557 `red_owner` events in eight days were written
 //! again by a second or third runner, each before it could read the first one's log, and each
 //! woke the session again). Of the live runners that serve a red check's environment, one tells
 //! the red: the one whose name weighs most with the check and its environment, as G822 chooses the

@@ -1,4 +1,4 @@
-//! G843 (a fleet finding, 2026-11-21: one `bay start <intent>` made two changes; the first stayed
+//! G843 (seen 2026-11-21: one `bay start <intent>` made two changes; the first stayed
 //! open and empty on the remote, and `bay status` asked its actor to merge it). The host refused
 //! the start's atomic push of its chain and its claim, yet it kept the chain and not the claim.
 //! The start then made a new change for the same claim. A start whose refused push left its

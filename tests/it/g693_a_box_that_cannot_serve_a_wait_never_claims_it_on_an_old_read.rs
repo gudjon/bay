@@ -1,4 +1,4 @@
-//! G693 (a fleet finding, 2026-11-10: three runners that did not serve a change's environment
+//! G693 (seen 2026-11-10: three runners that did not serve a change's environment
 //! took it twelve times in fifteen minutes, each spending a minute to record the same wait). A
 //! visit judges an operation's wait for a worker on the chain its pass read; a claim made since
 //! ends the wait until its holder records it again (G690), so that read can show none. The claim

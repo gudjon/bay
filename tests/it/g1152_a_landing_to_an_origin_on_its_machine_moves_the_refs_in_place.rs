@@ -11,7 +11,7 @@
 //! than bay's own hooks run by the same program (here, a hook of another program) takes the push
 //! as before, and its reflog says `push`.
 //!
-//! G1162 (a fleet reading, 2026-12-12: of 12 landings by the runners on an origin's machine, the
+//! G1162 (seen 2026-12-12: of 12 landings by the runners on an origin's machine, the
 //! one batch pushed): a batch's landing moves its refs in place too.
 //!
 //! The guards to mutate: `land_push` in `src/publish.rs` asks `inplace::land` first (leave it

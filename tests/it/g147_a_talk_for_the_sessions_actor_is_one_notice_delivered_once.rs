@@ -1,5 +1,5 @@
 //! G147. When a talk arrives for the session's actor, the session's agent gets one notice, once
-//! (`plans/wave2.md` G147, ruling R13; `DESIGN` § 11c; like the `check_failed` notice of G23).
+//! (like the `check_failed` notice of G23).
 //!
 //! A talk has arrived when the recipient's accept acked it (a fetching command, `bay status`).
 //! The hook reads the talk refs this repository holds, no fetch, and tells the session's own

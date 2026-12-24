@@ -1,4 +1,4 @@
-//! G584 (a fleet finding, 2026-10-30: a post check that never passed read back to the reach,
+//! G584 (seen 2026-10-30: a post check that never passed read back to the reach,
 //! 545 s a judgement, and its red named the newest failure). The walk back for a red post
 //! check's last pass stops at the landing whose base policy lists other post checks and not this
 //! one: the landing that added the check. With no pass after it, that landing owns the red, ends

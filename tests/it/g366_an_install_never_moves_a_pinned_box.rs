@@ -1,4 +1,4 @@
-//! G366 (owner ruling 2026-10-25, "fix+mitigate"; a fleet rollout's finding: a test loop's
+//! G366 (decided 2026-10-25, "fix+mitigate"; a fleet rollout's finding: a test loop's
 //! `bay install` replaced a shared runner's binary 38 times in 30 minutes). An install never
 //! moves a pinned box.
 //!

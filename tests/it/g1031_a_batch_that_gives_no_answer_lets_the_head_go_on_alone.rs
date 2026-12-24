@@ -1,4 +1,4 @@
-//! G1031 (a fleet reading, 2026-12-03). A head's batch of 11 ran four rounds of about 16 min,
+//! G1031 (seen 2026-12-03). A head's batch of 11 ran four rounds of about 16 min,
 //! each check `unknown` at its time limit on a machine that could not finish it, and each round
 //! halved the batch as if a member had failed; the head then landed alone in 7 s. A batch prefix
 //! that gives no answer on its machine names no member: the search ends there and the head goes

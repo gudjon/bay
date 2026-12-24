@@ -1,4 +1,4 @@
-//! G417 (a fleet finding, 2026-10-27: `bay start` on a change already on main reopened it,
+//! G417 (seen 2026-10-27: `bay start` on a change already on main reopened it,
 //! `bay merge` queued a new edit behind the merged revision, and a runner later refused that
 //! edit as already merged with no word to its author, so the work quietly went nowhere). A change
 //! on main takes no new revision and is never reopened: both are refused at once, saying so, and

@@ -1,4 +1,4 @@
-//! `bay status --since [--since <cursor>]` (`DESIGN` § 4, § 6, § 9; `INTERFACES` § 5; ruling R6): what
+//! `bay status --since [--since <cursor>]`: what
 //! happened after the caller's cursor, so a lost notice never hides anything (G9).
 //!
 //! Landings are not events: they are read from trunk, every first-parent commit after the
@@ -16,8 +16,8 @@
 //! cursor then stops where the listing stopped. With no cursor, a change's
 //! view gets its current state first: the landings since its base, its events, and every
 //! invalidation it has now. Watch reads; it never writes the change record or sends a notice.
-//! Like `bay status`, after a fetch it accepts and acks this actor's talks (`DESIGN` § 11c,
-//! [`crate::talk::receive`]): the ack is the recipient's arrival record, not a notice.
+//! Like `bay status`, after a fetch it accepts and acks this actor's talks
+//! ([`crate::talk::receive`]): the ack is the recipient's arrival record, not a notice.
 //!
 //! `bay status --since --merged` (G73) is the landed stream alone, for a producer that reads every
 //! landing: the same landings and cursor, no events and no invalidations. Each landing names
@@ -41,7 +41,7 @@
 //! A check no landing in the window answers (NEW-6) is listed as `red_pending`, judged at the
 //! cursor's trunk, never as green; it is not an event, and the cursor does not carry it.
 //!
-//! Talks (G47b, `DESIGN` § 11c: watch reads talks, never sends them) are derived the same way:
+//! Talks (G47b: watch reads talks, never sends them) are derived the same way:
 //! the cursor's `talks` holds each open talk this actor sent or must answer, by id, as
 //! `<standing>/<replies>`. A watch lists `talk_arrived` for a talk to this actor it did not hold,
 //! `talk_answered` when a talk gained a backbrief or an answer, `talk_lost` and `talk_stale`
@@ -50,7 +50,7 @@
 //! with the event's `schema`, `id` and `kind`, the talk's own kind as `talk_kind`, and the reply
 //! (G450): `answer`, the latest answer's value as recorded, and `reply`, the latest backbrief's
 //! `status` and `evidence` (each null with none). That is data the actor asked for; a notice never
-//! prints it (ruling R13). A closed talk's row says `standing: "closed"` and owes nothing (G452).
+//! prints it. A closed talk's row says `standing: "closed"` and owes nothing (G452).
 //! Talks are the actor's, so a view lists them all. A watch with no cursor lists, once, each talk
 //! that closed within the week replies are told in (G451). A talk that opens and closes between
 //! two watches from a cursor is listed by neither: the cursor holds open talks only, so it stays
@@ -193,7 +193,7 @@ fn run(dir: &Path, since: Option<&Cursor>, landed_only: bool) -> Result<BayResul
         if online {
             scope.spawn(|| crate::lane::fetch(&repo));
         }
-        // § 11c: a fetching command on the recipient's machine accepts and acks its talks.
+        // A fetching command on the recipient's machine accepts and acks its talks.
         online
             .then(|| crate::talk::poll::command(&repo, crate::live::unix_now()))
             .flatten()
@@ -227,7 +227,7 @@ fn run(dir: &Path, since: Option<&Cursor>, landed_only: bool) -> Result<BayResul
         repo.fetch_evidence(&crate::signing::Keys::load(&repo.git));
     }
     // A watch the caller asked for may run a provider its cache has no answer for, as `status`
-    // does (ruling R-A3-3); a hook that reads watch passes `Probe::Cached`.
+    // does; a hook that reads watch passes `Probe::Cached`.
     let detail = if landed_only {
         collect_landed(&repo, change.as_deref(), since, &trunk)?
     } else {
@@ -279,7 +279,7 @@ pub fn collect(
     let mut events: Vec<Value> = Vec::new();
     for event in read.events {
         let listed = record.as_ref().is_none_or(|record| touches(record, &event));
-        // Two executors may write one event; its id is the same in both (`INTERFACES` § 4).
+        // Two executors may write one event; its id is the same in both.
         if listed && !events.iter().any(|seen| seen["id"] == event["id"]) {
             events.push(event);
         }
@@ -696,10 +696,10 @@ fn talk_events(
     (events, next, None)
 }
 
-/// The event kinds about the acceptance policy, which is an input of every change (ruling R3).
+/// The event kinds about the acceptance policy, which is an input of every change.
 const POLICY_KINDS: [&str; 2] = ["policy_changed_outside_bay", "policy_repair"];
 
-/// Whether `event` touches the inputs of `record`'s change (`INTERFACES` § 5): it is about that
+/// Whether `event` touches the inputs of `record`'s change: it is about that
 /// change, about the policy every change is judged under, or about a named input it declared.
 fn touches(record: &ChangeRecord, event: &Value) -> bool {
     if event["change"] == record.id.as_str()
@@ -873,7 +873,7 @@ fn landings(
     Ok((out, None))
 }
 
-/// § 8: the stale inputs of a live `record` at `trunk` that were not stale in the same way
+/// The stale inputs of a live `record` at `trunk` that were not stale in the same way
 /// (state and required version) at the cursor's trunk. A landed, superseded or abandoned
 /// change has none, and no provider runs for it.
 fn invalidations(

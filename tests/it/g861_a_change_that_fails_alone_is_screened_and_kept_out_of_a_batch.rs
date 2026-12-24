@@ -1,4 +1,4 @@
-//! G861 (BACKLOG 248, fix A; a fleet measurement, 2026-11-20: 28 red batches were bisected one
+//! G861 (fix A; a fleet measurement, 2026-11-20: 28 red batches were bisected one
 //! check after another, and the line's head was held 10.3 hours in all). A change behind the
 //! head that no planned check covers is checked alone on the trunk tip, ahead of its turn: its
 //! screen. Here the check of a later batch, made ahead of its turn, fails, so it covers none of

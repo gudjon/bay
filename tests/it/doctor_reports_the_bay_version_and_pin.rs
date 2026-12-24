@@ -1,5 +1,5 @@
 //! Doctor's `bay` row: the installed version, the newest release from the last recorded check
-//! and the box's pin (`DESIGN`, the binary's lifecycle; `INTERFACES` § 8). There are no update
+//! and the box's pin (the binary's lifecycle). There are no update
 //! channels; a channel setting that is still set is named, never silently ignored.
 //!
 //! The newest release comes only from the last recorded check; doctor makes no network call

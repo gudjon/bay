@@ -1,4 +1,4 @@
-//! G629 (a fleet finding, 2026-11-02: after its red, a Python check ran 2,073 units on each new
+//! G629 (seen 2026-11-02: after its red, a Python check ran 2,073 units on each new
 //! tip, in 627-645 s). A red post check whose newest failing run was asked its failed units again
 //! and answered each one is asked what changed since that run's landing, and runs its failed
 //! units.
@@ -8,7 +8,7 @@
 //! culprit's paths stayed in the range of every later tip, so each run picked the culprit's whole
 //! selection again, though the failing run before it had already tested that range.
 //!
-//! G1061 (a fleet finding, 2026-12-05): a fix deleted the failing units. The next run was asked
+//! G1061 (seen 2026-12-05): a fix deleted the failing units. The next run was asked
 //! them again and what changed since the newest failing run, found each one gone and ran none, so
 //! it was `unknown`; every later run was asked the same, and the red stood on every tip that
 //! changed none of the check's paths. After such a run, the next one is asked since the pass.

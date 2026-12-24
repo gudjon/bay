@@ -1,4 +1,4 @@
-//! `bay talk`: send one talk (ruling R9), or answer a discovery talk (ruling T1).
+//! `bay talk`: send one talk, or answer a discovery talk.
 //!
 //! The simplest send is two words, `bay talk <who> "<what>"` (0.6.0, T1): a discovery talk whose
 //! decision is its `what`, owed a reply `[talk] follow_up_s` after it is sent (one hour when the
@@ -70,7 +70,7 @@ pub struct Ask {
     pub to_live: bool,
     /// The round the talk is one of (T2): bay names it, never the command line.
     pub round: Option<String>,
-    /// A question talk's options, `[{label, description}]` (dossier 63).
+    /// A question talk's options, `[{label, description}]`.
     pub options: Option<Value>,
     /// Whether a question takes several of its options.
     pub multi_select: Option<bool>,
@@ -144,8 +144,7 @@ pub(super) fn open(dir: &Path) -> Result<(Repo, Trust, Actor), Stop> {
     Ok((repo, trust, actor))
 }
 
-/// Whether the `[talk]` table on main allows talk here, and, given `body`, that talk (owner
-/// ruling 2026-10-25). A refusal is read again after a fetch of main, so a repository that just
+/// Whether the `[talk]` table on main allows talk here, and, given `body`, that talk. A refusal is read again after a fetch of main, so a repository that just
 /// turned talk on is never refused for want of a fetch. Off is `detail.talk_off`.
 fn allowed(repo: &Repo, body: Option<&Value>) -> Result<(), Refusal> {
     let refusal = || -> Result<Option<(bool, String)>, Refusal> {
@@ -170,7 +169,7 @@ fn allowed(repo: &Repo, body: Option<&Value>) -> Result<(), Refusal> {
 }
 
 /// This machine's agent key, when the registry enrols it for `name`: the only key a talk or an
-/// entry is signed with (ruling T10).
+/// entry is signed with.
 pub(crate) fn agent_key(git: &Git, registry: &Registry, name: &str) -> Result<PathBuf, Refusal> {
     let not_actor = |why: String| Refusal::new(Reason::TalkRefused, why);
     let key = Keys::load(git).agent.ok_or_else(|| {
@@ -190,7 +189,7 @@ pub(crate) fn agent_key(git: &Git, registry: &Registry, name: &str) -> Result<Pa
 }
 
 /// This machine's approver key and name (`bay.approverKey`, `bay.approverName`), when the
-/// registry enrols that key for that name as an approver: a person's key (dossier 63).
+/// registry enrols that key for that name as an approver: a person's key.
 fn approver_key(git: &Git, registry: &Registry) -> Option<(PathBuf, String)> {
     let get = |key: &str| {
         git.config_get(key)
@@ -866,7 +865,7 @@ pub(super) fn find(repo: &Repo, id: &str) -> Result<Option<Talk>, Stop> {
 }
 
 /// Only the sender (by name) or `decides` of the talk `old` supersedes it, once, and not once it
-/// is closed (ruling T1). `name` is the successor's ref.
+/// is closed. `name` is the successor's ref.
 fn may_supersede(repo: &Repo, old: &str, sender: &str, name: &str) -> Result<(), Stop> {
     let talk = find(repo, old)?.ok_or_else(|| {
         Refusal::invalid(format!(
@@ -925,7 +924,7 @@ fn with_predecessor(repo: &Repo, body: &Value, refspec: String) -> Result<Vec<St
 }
 
 /// Who answers `talk` here, with the key that signs the answer, and whether it is a person.
-/// Dossier 63: a person answers a talk that asks one with their approver key (as they approve),
+/// A person answers a talk that asks one with their approver key (as they approve),
 /// under the name the registry enrols it for; anyone else answers as an agent, by its agent key.
 /// G445: under approvals no agent key signs an answer, and `who` or `decides` answers by name; a
 /// person still answers with their approver key, as an approval is signed. T14: under `all` a

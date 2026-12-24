@@ -1,4 +1,4 @@
-//! G1217 (BACKLOG 2026-12-17 10:54Z). A mirroring origin merges a write from outside bay with the
+//! G1217 (10:54Z). A mirroring origin merges a write from outside bay with the
 //! merge attributes of its own trunk, as every merge bay makes does.
 //!
 //! The intake (G1099) merges a write that another writer put on the hosted trunk into the

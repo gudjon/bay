@@ -1,4 +1,4 @@
-//! G574 (a fleet finding, 2026-10-29: a pre check ran on its author's machine and printed no
+//! G574 (seen 2026-10-29: a pre check ran on its author's machine and printed no
 //! result, so the change was blocked `CHECK_UNKNOWN`; a runner asked again only a block that
 //! waits for an approval, and the change waited for its author while its result said to wait).
 //! A runner pass asks a `CHECK_UNKNOWN` block again, as it asks an approval (G284): once main
@@ -183,7 +183,7 @@ fn a_check_with_no_clear_answer_is_asked_again_at_most_three_times() {
     // THEN it was checked on three candidates in all, and waits for its author.
     assert_eq!(line.op(&id), (Value::from("CHECK_UNKNOWN"), 3), "{ran:?}");
 
-    // G644 (a fleet finding, 2026-11-04: a person read "Wait for it." for 23 hours): out of tries,
+    // G644 (seen 2026-11-04: a person read "Wait for it." for 23 hours): out of tries,
     // its sentence says bay stopped asking, never to wait, and its listing that it needs a fix.
     let read = line.test_box.bay_ok(&line.repo, &["status", &id]);
     let said = read["say"].as_str().unwrap();

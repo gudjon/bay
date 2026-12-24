@@ -1,4 +1,4 @@
-//! G398 (a fleet finding, 2026-10-26: two runners worked one head; when the first runner's run
+//! G398 (seen 2026-10-26: two runners worked one head; when the first runner's run
 //! ended after the second had taken the head over, it gave the head's place back as `failed`,
 //! and a head whose check had passed was never published). A runner gives a head's place back
 //! only while its own claim stands, or once the operation has ended: a runner that lost the

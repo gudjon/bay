@@ -1,4 +1,4 @@
-//! G1198 (a fleet finding, 2026-12-16: a repair that changed the policy landed while a queue
+//! G1198 (seen 2026-12-16: a repair that changed the policy landed while a queue
 //! head checked; the head was released, queued again at the back, lost its 52 minutes of checks
 //! and waited 35 more behind six changes). A head whose merging push main's policy change refused
 //! keeps its place, as a head main moved does (G768, G796): it yields its turn, is rechecked under

@@ -1,4 +1,4 @@
-//! G56: open talks on a change appear where it lands (`DESIGN` § 11c; ruling T9).
+//! G56: open talks on a change appear where it lands.
 //!
 //! `bay merge` and `bay undo` fetch the acting actor's talk refs before they act, and their result
 //! lists under `detail.open_talks` every talk to that actor, unread or open, whose target is the

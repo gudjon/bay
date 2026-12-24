@@ -1,0 +1,10 @@
+# Copy to .bay/policy.toml.
+revision = 1                    # an integer; every policy change raises it
+
+[[check]]
+id = "unit"
+environment = "linux-x86_64"    # a runner that declares no environments serves every one
+command = ".bay/check.py python3 -m unittest"   # put your test command after check.py
+adapter = [".bay/check.py"]     # every file that decides a pass, run from the base
+expected_minimum = 1            # the least units the check must report
+path = ["/usr/local/bin", "/usr/bin", "/bin"]   # the search path the check gets

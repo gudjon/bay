@@ -72,8 +72,8 @@ fn a_write_makes_room_in_its_directory_by_the_answers_read_least_lately() {
         support::sweeps_ended(&repo);
     }
 
-    // THEN each directory a listing wrote a new answer in holds at most its share, or its one new answer,
-    // and lost old answers to make the room
+    // THEN each directory a listing wrote a new answer in holds at most its share, or its one new
+    // answer, and lost old answers to make the room
     let mut wrote_in = 0;
     let mut over = Vec::new();
     for dir in std::fs::read_dir(&answers).unwrap().flatten() {

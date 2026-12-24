@@ -1,4 +1,4 @@
-//! Completion dimensions and profiles (`DESIGN` § 7; `INTERFACES` § 7; ruling R12).
+//! Completion dimensions and profiles.
 //!
 //! A change is published, checked, running and effective, each established by its own
 //! evidence. A profile, `[profile.<name>] require = [...]` in `.bay/policy.toml`, says which of
@@ -6,7 +6,7 @@
 //! reports each dimension apart and a profile verdict that never collapses into "done": a
 //! required dimension that is missing is named ("merged and checked; runtime confirmation
 //! missing"), and a profile bay cannot read is `unknown`, never `complete`. A profile that sets
-//! `require_signed = true` never counts unsigned evidence (G160, owner ruling Q6): a required
+//! `require_signed = true` never counts unsigned evidence (G160): a required
 //! dimension that rests only on unsigned records is `unknown`, never satisfied.
 
 use std::collections::BTreeMap;
@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// One completion dimension (`DESIGN` § 7).
+/// One completion dimension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Dimension {
@@ -146,7 +146,7 @@ pub const DEFAULT_REQUIRE: [Dimension; 2] = [Dimension::Published, Dimension::Ch
 pub struct ProfileEntry {
     pub require: Vec<Need>,
     /// Whether only signed evidence may establish a dimension (G160). Off by default: unsigned
-    /// records count, as unsigned check records do (owner ruling Q6).
+    /// records count, as unsigned check records do.
     #[serde(default)]
     pub require_signed: bool,
 }

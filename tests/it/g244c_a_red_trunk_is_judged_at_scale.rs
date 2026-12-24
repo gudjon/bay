@@ -6,7 +6,7 @@
 //! refuses no landing. A red check names its suspect range: the last landing it passed on, the
 //! first it failed on, and the landings in between, so an operator can bisect.
 //!
-//! G598 (a fleet finding, 2026-10-31: a check on one config file read `pending_beyond_window`
+//! G598 (seen 2026-10-31: a check on one config file read `pending_beyond_window`
 //! for hours once 50 landings missed its paths): when no landing of a full window requires the
 //! check, the line past the window, down to `[red] reach`, decides it. Its newest answer there
 //! passed, so nothing is pending; a landing there that requires it unanswered, or a reach that

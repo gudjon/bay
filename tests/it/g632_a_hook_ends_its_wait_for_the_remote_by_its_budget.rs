@@ -1,4 +1,4 @@
-//! G632 (BACKLOG 218, a fleet finding, 2026-11-02: "`UserPromptSubmit` hook [... `bay hook
+//! G632 (seen 2026-11-02: "`UserPromptSubmit` hook [... `bay hook
 //! turn.start`] timed out after 30s — output discarded", too often). A session's hook polled its
 //! talks and fetched the fleet's presence itself, and each git call had the network bound of its
 //! own (180 s), so one slow remote held the hook past the product's timeout. Now:

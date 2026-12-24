@@ -1,10 +1,10 @@
-//! `bay talk --to-change <change-id|commit>` (G77; the review dossier's K6): the recipient is the
+//! `bay talk --to-change <change-id|commit>` (G77): the recipient is the
 //! actor that landed the change.
 //!
 //! The actor is read from bay's publication record only: the trunk commit must verify as an
 //! executor-signed publication under the registry version it names
 //! ([`crate::publish::verify_publication`]), and the actor is that change's record's, never a
-//! trailer typed on a commit (a trailer on a forge commit is a claim, ruling T10). A change id
+//! trailer typed on a commit (a trailer on a forge commit is a claim). A change id
 //! resolves to its landing ([`crate::undo::landed_commit`]); a commit resolves to the change its
 //! signed `Change-Id` names. A commit on trunk that is no bay publication is
 //! `OUTSIDE_MERGE`; a change that exists, or a commit, that is not on trunk is

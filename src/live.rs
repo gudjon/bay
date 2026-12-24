@@ -1,21 +1,20 @@
-//! The machine's live summary ref, `refs/bay/live/<machine>` (`DESIGN` § 11a, § 10a, § 4;
-//! ruling R1).
+//! The machine's live summary ref, `refs/bay/live/<machine>`.
 //!
 //! A machine publishes its sessions so other machines see them by an ordinary fetch. The ref
 //! holds one parentless commit whose tree is `live.json` alone (schema `bay.live/1`): the
 //! machine's name, the time it was written, the fingerprint of the agent key that signs it, and
-//! one row per live session. A row is a projection of the session's latest work record line
-//! (`INTERFACES` § 5a): session, when it started (G166), actor, change, state, event, agent,
-//! context use, whether its view holds uncheckpointed edits (ruling R7) and time. Local paths
-//! (repository, view, files) stay in the local record. A row whose time is older than the takeover window is reaped: a session
-//! that died without `SessionEnd` stops counting once its own heartbeat is that old, however
-//! often a sibling session on the machine fires. Each write
-//! replaces the ref with a new parentless commit; the host's reflog keeps its history. With a
-//! key registry the commit is signed by this box's agent key; the host hook binds the ref to
-//! its first key, and one key to one live ref.
+//! one row per live session. A row is a projection of the session's latest work record line:
+//! session, when it started (G166), actor, change, state, event, agent,
+//! context use, whether its view holds uncheckpointed edits and time. Local paths
+//! (repository, view, files) stay in the local record. A row whose time is older than the takeover
+//! window is reaped: a session that died without `SessionEnd` stops counting once its own heartbeat
+//! is that old, however often a sibling session on the machine fires. Each write replaces the ref
+//! with a new parentless commit; the host's reflog keeps its history. With a key registry the
+//! commit is signed by this box's agent key; the host hook binds the ref to its first key, and one
+//! key to one live ref.
 //!
 //! The machine name is repository-local `git config bay.machine` (install writes it), by default
-//! the host name folded to `[a-z0-9-]{1,32}`, and is an operator name (§ 10a).
+//! the host name folded to `[a-z0-9-]{1,32}`, and is an operator name.
 //!
 //! A hook event never pushes and never waits: it starts one detached `bay live push --paced`
 //! unless one is running. The pusher holds a lock file for its whole life and looks at the
@@ -51,7 +50,7 @@
 //! (`doctor_of`): the verdict of a store that records none (a runner's clone) never replaces
 //! the verdict of one that does ([`doctor_for`]).
 //!
-//! § 4: a heartbeat naming a change counts as that change's activity only when it is signed by
+//! A heartbeat naming a change counts as that change's activity only when it is signed by
 //! the actor the change chain records as its current actor, and its row of the change is fresh
 //! ([`heartbeat_of`]).
 
@@ -524,7 +523,7 @@ fn write_with(
     });
     let actor = crate::change::current_actor(&repo.common_dir)?.name;
     if let Some(key) = &key {
-        // The host checks both against the signature and binds the ref to them (§ 10a).
+        // The host checks both against the signature and binds the ref to them.
         summary["key"] = json!(signing::fingerprint(key)?);
         let signer = registry
             .as_ref()
@@ -943,7 +942,7 @@ pub fn push(dir: &Path, paced: bool) -> BayResult {
 /// Starts one detached paced `bay live push` in `work_root`, the store's main work tree. Never
 /// waits.
 ///
-/// G1183 (a fleet finding, 2026-12-15): the pusher serves the whole store and outlives the session
+/// G1183 (seen 2026-12-15): the pusher serves the whole store and outlives the session
 /// whose hook started it, so it runs in no session's home, neither as its `-C` nor as its
 /// working directory. A home a pusher ran in stayed in use after its session ended, a successor
 /// took the same home, and on a busy machine the seat home could never be released.
@@ -1001,7 +1000,7 @@ pub fn names_change(summary: &Value, change: &str, actor: &str, window: u64) -> 
     })
 }
 
-/// Whether live commit `commit` is a heartbeat of `change` by `actor` (§ 4): signed by that
+/// Whether live commit `commit` is a heartbeat of `change` by `actor`: signed by that
 /// actor's key in `agents` (without a registry, committed under that actor's name), with a
 /// fresh row of the change ([`names_change`]).
 ///
@@ -1100,7 +1099,7 @@ pub struct LiveHolder {
 }
 
 /// The other live session of `me`'s actor name whose heartbeat in live commit `commit` names
-/// `change` (rulings-open-questions.md Q8, `DESIGN` § 4): a row of the change by that actor name
+/// `change`: a row of the change by that actor name
 /// and of another session than `me`'s, not `ended`, whose own time is less than `window`
 /// before `now` on this observer's clock, in a commit signed by that actor ([`heartbeat_of`]'s
 /// signature rule). A heartbeat signed by anyone else holds nothing.
@@ -1382,7 +1381,7 @@ mod tests {
 
     #[test]
     fn an_idle_row_says_whether_its_view_holds_uncheckpointed_edits() {
-        // Ruling R7: the row of a session that stopped over edits no checkpoint records says
+        // The row of a session that stopped over edits no checkpoint records says
         // so, and a stop that could not be judged says why.
         let base = crate::clock::unix_of("2026-10-19T00:00:00Z").unwrap();
         let mut idle = line("s-idle", base + 50, "idle");

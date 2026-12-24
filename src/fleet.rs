@@ -1,5 +1,4 @@
-//! `bay status --all`: the fleet map read from the local cache (`DESIGN` § 11a,
-//! `INTERFACES` § 5a; G23, G49).
+//! `bay status --all`: the fleet map read from the local cache.
 //!
 //! `bay status` is the fetch ([`fetch`]): after its trunk fetch it copies the remote's
 //! `refs/bay/live/*` into [`FLEET_PREFIX`], a namespace of its own, so it never moves the
@@ -18,7 +17,7 @@
 //! map lists every machine's `doctor` block with its age, `null` for a machine that never ran
 //! doctor, and `ready` sums them up: green, red, never ran doctor, and the lowest bay version.
 //!
-//! A row's age never compares two machines' clocks (ruling R-A2-3): it is the summary's age on
+//! A row's age never compares two machines' clocks: it is the summary's age on
 //! this machine's clock (now, against the fetch that first brought that summary commit) plus
 //! the row's age inside the summary (the summary's `at` against the row's `at`, both the
 //! publisher's). A row a takeover window old drops out. This machine's sessions are read from
@@ -44,7 +43,7 @@ pub const FLEET_EXECUTOR_PREFIX: &str = crate::names::FLEET_EXECUTOR;
 /// The most live summaries the map reads; the host refuses more (`crate::hook`).
 const FLEET_MAX_MACHINES: usize = 256;
 
-/// The talk uplift (owner ruling 2026-10-25): whether talk is on, as the policy at `trunk` says;
+/// Whether talk is on, as the policy at `trunk` says;
 /// a broken policy is judged as `bay talk` judges it, by the last valid one on main (G564).
 fn talk_policy(git: &Git, trunk: &str) -> Value {
     crate::policy::talk_at(git, trunk)
@@ -60,7 +59,7 @@ pub fn fleet(dir: &Path) -> BayResult {
 }
 
 fn run(dir: &Path) -> Result<BayResult, String> {
-    // G772 (owner, 2026-11-17: the panel sat on "Reading bay…"; one map ran 46 Git commands, 19
+    // G772 (seen 2026-11-17: the panel sat on "Reading bay…"; one map ran 46 Git commands, 19
     // of them the same registry read and 5 the same trunk read): the map moves no ref, so each
     // ref it reads is read once.
     let _kept = crate::git::ref_reads_kept();
@@ -117,7 +116,7 @@ struct Fetched {
 }
 
 /// Where bay records a fetch of the remote's live refs: a local file beside the views, never
-/// pushed (ruling: what "fetched" means for `--all`).
+/// pushed.
 fn record_path(repo: &Repo) -> PathBuf {
     repo.common_dir
         .join("bay")
@@ -191,7 +190,7 @@ pub fn fetch(repo: &Repo) {
     }
 }
 
-/// The refspecs of [`fetch`]: the live refs, the executors' presence, and (BACKLOG 61 b) the
+/// The refspecs of [`fetch`]: the live refs, the executors' presence, and (b) the
 /// locks held now, as the remote holds them.
 #[must_use]
 pub fn refspecs() -> [String; 3] {
@@ -285,7 +284,7 @@ impl Map {
         entry.1.insert(machine.to_owned());
     }
 
-    /// An actor on an open talk (§ 11a), last heard `age` seconds ago on no machine the cache
+    /// An actor on an open talk, last heard `age` seconds ago on no machine the cache
     /// names; `None` when the talk says nothing it wrote.
     fn talk_actor(&mut self, name: Option<&str>, age: Option<u64>) {
         let Some(name) = name else {
@@ -482,7 +481,7 @@ fn ready(machines: &[Value]) -> Value {
 }
 
 /// Whether live commit `commit` holding `summary` is signed by the agent key and agent it
-/// names (ruling R-A2-2); the signer, `None` without a registry.
+/// names; the signer, `None` without a registry.
 fn verified(
     git: &Git,
     commit: &str,
@@ -508,12 +507,12 @@ fn verified(
 /// G67: the executor presences of the recorded fetch, as [`crate::presence::rows`] shows them
 /// at `now`.
 ///
-/// BACKLOG 292 (a fleet finding, 2026-11-25: in a runner's clone no fetching `bay status` ran for
+/// (Seen 2026-11-25: in a runner's clone no fetching `bay status` ran for
 /// 8 h, and `--all` read every runner as stale while each pushed its presence every pass): a
 /// row is judged from the copy this store fetched, so once that copy is older than the row's
 /// `stale_after_s` its `stale` is unknown (null) and `stale_why` names the copy's age.
 ///
-/// G1125 (a fleet finding, 2026-12-08: `bay status` said a change's lease looked expired and that
+/// G1125 (seen 2026-12-08: `bay status` said a change's lease looked expired and that
 /// no live runner served its environment, and to tell the user, while seven did): a row that
 /// reads stale now but was live when the copy was fetched is unknown too, since a pass after the
 /// fetch is not in the copy. Only a row already stale in the copy reads stale.
@@ -677,7 +676,7 @@ fn local(repo: &Repo, here: &str, fetched: &Fetched, lines: Option<&[Value]>, ma
 }
 
 /// Every change record this cache holds, by id, read in one batch of every chain (G200b), never
-/// one read per change (a fleet finding, 2026-10-29: 2,029 changes were 4,058 git processes of
+/// one read per change (seen 2026-10-29: 2,029 changes were 4,058 git processes of
 /// one `bay status --all`).
 fn local_records(git: &Git) -> Result<BTreeMap<String, ChangeRecord>, String> {
     Ok(Chain::new(git)
@@ -690,7 +689,7 @@ fn local_records(git: &Git) -> Result<BTreeMap<String, ChangeRecord>, String> {
 
 /// The held changes of this cache that no fresh session row of their actor names. A change
 /// whose view is on this machine and that no session record here names has had no hooked
-/// session: it is `untracked`, `tracked: false`, never idle (§ 11a: a session with hooks
+/// session: it is `untracked`, `tracked: false`, never idle (a session with hooks
 /// disabled). One a record here names had a hooked session that ended or stopped beating, so
 /// it gets no entry. A change whose view is elsewhere cannot be judged from here: its entry
 /// says `unknown`, `tracked: null`. A change already on trunk is landed, not held; that costs
@@ -831,19 +830,18 @@ fn target_rows(repo: &Repo, trunk: &str) -> Value {
         .map_or_else(|why| json!({"unread": why}), Value::from)
 }
 
-/// The fleet map from the recorded fetch (`DESIGN` § 11a, `INTERFACES` § 5a): one entry per
+/// The fleet map from the recorded fetch: one entry per
 /// fresh session row, this machine's from its records, each with how many commits its view's
-/// base is behind trunk (`behind_commits`) and the session's age (`session_age_s`, G166); an entry per held change no session
-/// names ([`unheld`]); every machine and actor the cache knows, each with `age_s`, the actors of
-/// open talks among them; the open talks the cache holds, inside a budget ([`talks`], G47b); and
-/// `default_actor_sessions`, the fresh sessions whose actor's name came from a default rather
-/// than `BAY_ACTOR` (G152). `red` lists the post checks trunk is red on, and `red_pending`
-/// those no landing in the window answers (NEW-6), as `bay status` does, and each entry's
-/// `on_red` names those whose paths cover its change's declared paths or the files its session
-/// last wrote (G244b).
-/// `targets` lists the promotion targets as `bay status` does (NEW-5), from the copies of the
-/// target refs its last fetch made. G314: each machine carries `doctor`, its last verdict with
-/// its age ([`doctor_of`]), and `ready` counts the fleet's verdicts ([`ready`]).
+/// base is behind trunk (`behind_commits`) and the session's age (`session_age_s`, G166); an entry
+/// per held change no session names ([`unheld`]); every machine and actor the cache knows, each
+/// with `age_s`, the actors of open talks among them; the open talks the cache holds, inside a
+/// budget ([`talks`], G47b); and `default_actor_sessions`, the fresh sessions whose actor's name
+/// came from a default rather than `BAY_ACTOR` (G152). `red` lists the post checks trunk is red on,
+/// and `red_pending` those no landing in the window answers (NEW-6), as `bay status` does, and each
+/// entry's `on_red` names those whose paths cover its change's declared paths or the files its
+/// session last wrote (G244b). `targets` lists the promotion targets as `bay status` does (NEW-5),
+/// from the copies of the target refs its last fetch made. G314: each machine carries `doctor`, its
+/// last verdict with its age ([`doctor_of`]), and `ready` counts the fleet's verdicts ([`ready`]).
 ///
 /// `detail.behind` is never a known `false`: whether the remote moved since the fetch cannot
 /// be known without the network, which the map never touches. It is `true` once the fetch is a

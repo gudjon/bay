@@ -147,7 +147,7 @@ fn now_rfc3339(git: &Git) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// G1047 (BACKLOG 475; a gate box, 2026-12-04: a gate stopped after its first three records was
+/// G1047 (a gate box, 2026-12-04: a gate stopped after its first three records was
 /// run again on the same commit, and its first record was refused: "two different records under
 /// one evidence id"). The gate pushes its records only at its end, so a run that stops leaves its
 /// records in the clone. A run again on that commit takes the next free `-again-<n>` id.

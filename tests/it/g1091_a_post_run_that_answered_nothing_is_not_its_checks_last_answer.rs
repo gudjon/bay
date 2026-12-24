@@ -1,4 +1,4 @@
-//! G1091 (BACKLOG 398). A post run that answered nothing is not its check's last answer.
+//! G1091. A post run that answered nothing is not its check's last answer.
 //!
 //! A runner runs each post check once on main's newest tip and asks it what changed since the
 //! newest landing this box holds a record of the check on (G439). On 2026-11-28 a runner had no

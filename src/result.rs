@@ -1,8 +1,8 @@
 //! `bay.result/1` — the one result every command returns.
 //!
 //! Stdout is always this value as JSON. Human text is a rendering of it on stderr.
-//! Exit codes follow `INTERFACES` § 1. Reason codes are the fixed table of
-//! `INTERFACES` § 2 and § 8: every code carries `allowed` and `retry_when`, and every refusal
+//! Exit codes: the docs page "Results and refusals". Reason codes are the fixed table of
+//! Every code carries `allowed` and `retry_when`, and every refusal
 //! carries the agent's next step (`next_step`, [`Reason::next`]). This file is the one home of
 //! what to do on each reason: the skill and the docs point here, through `bay help --json`.
 
@@ -33,7 +33,7 @@ pub enum Decision {
 }
 
 impl Decision {
-    /// Every decision, in the order of `INTERFACES` § 1.
+    /// Every decision.
     pub const ALL: &'static [Self] = &[
         Self::Ok,
         Self::Landed,
@@ -97,7 +97,6 @@ macro_rules! reasons {
 }
 
 reasons! {
-    // INTERFACES § 2
     InputChanged => "INPUT_CHANGED", ["read", "refresh", "repair"], "after_fix", false;
     InputUnobserved => "INPUT_UNOBSERVED", ["read", "refresh"], "after_fix", false;
     MergeConflict => "MERGE_CONFLICT", ["read", "refresh", "repair"], "after_fix", false;
@@ -118,61 +117,60 @@ reasons! {
     CheckUnknown => "CHECK_UNKNOWN", ["wait", "repair"], "after_wait", false;
     PolicyChanged => "POLICY_CHANGED", ["refresh"], "after_fix", false;
     PolicyInvalid => "POLICY_INVALID", ["repair"], "after_new_main", false;
-    // The missing-policy ruling; not yet in INTERFACES § 2: no `.bay/policy.toml` at the base.
+    // No `.bay/policy.toml` at the base.
     PolicyMissing => "POLICY_MISSING", ["read"], "after_setup", false;
     ViewIncomplete => "VIEW_INCOMPLETE", ["refresh"], "after_fix", false;
     PublishOutcomeUnknown => "MERGE_OUTCOME_UNKNOWN", [], "by_itself", false;
     ChangeAlreadyLanded => "CHANGE_ALREADY_MERGED", ["read"], "never", false;
     ChangeSuperseded => "CHANGE_SUPERSEDED", ["read"], "after_wait", false;
-    // Ruled 2026-10-19 (rulings-open-questions.md Q8): another live session of the same actor
+    // Ruled 2026-10-19: another live session of the same actor
     // name holds the change.
     ChangeHeld => "CHANGE_HELD", ["read", "wait"], "after_wait", false;
-    // G1177; not yet in INTERFACES § 2: a plain start by intent of its own actor's abandoned
+    // G1177: a plain start by intent of its own actor's abandoned
     // change, which it never takes up again unasked.
     ChangeAbandoned => "CHANGE_ABANDONED", ["read"], "never", false;
-    // G1298; not yet in INTERFACES § 2: `bay status --stuck` found something that stands still.
+    // G1298: `bay status --stuck` found something that stands still.
     WorkStopped => "WORK_STOPPED", ["read"], "after_fix", false;
     AbandonRefused => "ABANDON_REFUSED", ["read"], "after_wait", false;
-    // G152; not yet in INTERFACES § 2: the policy at the base sets `[agent] require_actor` and
+    // G152: the policy at the base sets `[agent] require_actor` and
     // the actor's name came from a default, not `BAY_ACTOR`.
     ActorUnnamed => "ACTOR_UNNAMED", ["read"], "after_setup", false;
-    // G243b; not yet in INTERFACES § 2: the policy at the base sets `[agent]
+    // G243b: the policy at the base sets `[agent]
     // require_actor_proof` and the agent key cannot prove which actor signs: several actors run
     // sessions under this OS account, which can read a file-based agent key.
     ActorUnproven => "ACTOR_UNPROVEN", ["read"], "after_setup", false;
     CoverageUnknown => "COVERAGE_UNKNOWN", ["wait"], "after_setup", false;
-    // Ruling R-H1 (AGENT-HOOKS-0.1 § 6.3, `context_invalid`); not yet in INTERFACES § 2: a
+    // Ruling R-H1 (AGENT-HOOKS-0.1 § 6.3, `context_invalid`): a
     // `tool.before` payload bay cannot read is denied.
     HookInputInvalid => "HOOK_INPUT_INVALID", ["read"], "after_setup", false;
-    // Ruling R-H2 widened (H3, G60); not yet in INTERFACES § 2: a shell command on the deny list
+    // H3, G60: a shell command on the deny list
     // (G39), as its `tool.before` row's verdict reason. The same command is never allowed.
     ShellDenied => "SHELL_DENIED", ["read"], "never", false;
-    // `DESIGN` § 11c, "Two sessions in one tree" (G101); not yet in INTERFACES § 2: a write of a
+    // "Two sessions in one tree" (G101): a write of a
     // path another live session of the same tree holds, as its `tool.before` deny.
     PathHeld => "PATH_HELD", ["read", "wait"], "after_wait", false;
-    // BACKLOG 57: a change to a lockable path whose lock the change never held, refused at
+    // A change to a lockable path whose lock the change never held, refused at
     // candidate build (`crate::locks::not_held`).
     LockNotHeld => "LOCK_NOT_HELD", ["read", "repair"], "after_fix", false;
-    // BACKLOG 49: a change's `.bay-assets` names bytes the assets plugin does not hold
+    // A change's `.bay-assets` names bytes the assets plugin does not hold
     // (`crate::assets::not_held_at_merge`), refused at candidate build.
     AssetMissing => "ASSET_MISSING", ["read", "repair"], "after_fix", false;
-    // BACKLOG 64 F1: the candidate puts a file back as it was before another change main
+    // The candidate puts a file back as it was before another change main
     // merged after this change began, with no `Reverts:` naming it (`crate::publish`).
     UndoesMerged => "UNDOES_MERGED", ["read", "refresh", "repair"], "after_fix", false;
     RemoteNotFetched => "REMOTE_NOT_FETCHED", ["read"], "after_setup", false;
-    // Ruling: config location (a repository with no `.bay/config.toml` anywhere bay looks);
-    // not yet in INTERFACES § 2
+    // Where the config is read (a repository with no `.bay/config.toml` anywhere bay looks);
     ConfigMissing => "CONFIG_MISSING", ["read"], "after_setup", false;
-    // INTERFACES § 8 (doctor)
+    // (Doctor)
     // 0.3.0: one code for every tool below its floor (git, bay, an agent product) and one for
     // an absent agent product; `detail.tool` names the tool (`git`, `bay`, `claude`, `codex`).
     ToolBelowFloor => "TOOL_BELOW_FLOOR", ["read"], "after_setup", false;
     ToolAbsent => "TOOL_ABSENT", ["read"], "after_setup", false;
     RemoteUnreachable => "REMOTE_UNREACHABLE", ["read"], "after_setup", false;
-    // G1003; not yet in INTERFACES § 8: an origin in `mirror` mode whose hosted remote's trunk
+    // G1003: an origin in `mirror` mode whose hosted remote's trunk
     // lags its own past `bay.lagRedS`, or holds a commit its own does not.
     UpstreamBehind => "UPSTREAM_BEHIND", ["read"], "after_setup", false;
-    // G1166; not yet in INTERFACES § 8: an origin with a peer takes a push only while it holds
+    // G1166: an origin with a peer takes a push only while it holds
     // the epoch. Its client sends the call to the holder, or tries again.
     OriginNotHolder => "ORIGIN_NOT_HOLDER", [], "by_itself", true;
     // G1166: `bay host takeover` refused while the holder answers.
@@ -185,58 +183,58 @@ reasons! {
     HooksMissing => "HOOKS_MISSING", ["read"], "after_setup", false;
     SkillMismatch => "SKILL_MISMATCH", ["read"], "after_setup", false;
     SandboxAbsent => "SANDBOX_ABSENT", ["read"], "after_setup", false;
-    // `bay doctor --role runner` (G63); not yet in INTERFACES § 8
+    // `bay doctor --role runner` (G63)
     CheckEnvUnset => "CHECK_ENV_UNSET", ["read"], "after_setup", false;
-    // G1002; not yet in INTERFACES § 8: a box read path for checks (`bay.checkReadPath`) that
+    // G1002: a box read path for checks (`bay.checkReadPath`) that
     // refuses every check, so a runner's doctor is red before its checks are.
     CheckReadPathRefused => "CHECK_READ_PATH_REFUSED", ["read"], "after_setup", false;
     ExecutorKeyMissing => "RUNNER_KEY_MISSING", ["read"], "after_setup", false;
     ProducerShared => "PRODUCER_SHARED", ["read"], "after_setup", false;
-    // G145; not yet in INTERFACES § 8: a file-based release, producer, executor or registry key,
+    // G145: a file-based release, producer, executor or registry key,
     // or a token beside it, that the account running agent sessions can read.
     KeyExposed => "KEY_EXPOSED", ["read"], "after_setup", false;
-    // INTERFACES § 2 (`bay update`, the binary's lifecycle in `DESIGN`)
+    // (`bay update`, the binary's lifecycle)
     UpdateUnavailable => "UPDATE_UNAVAILABLE", ["read"], "after_setup", false;
     UpdateUnverified => "UPDATE_UNVERIFIED", ["read"], "after_wait", false;
     UpdatePinned => "UPDATE_PINNED", ["read"], "after_setup", false;
-    // `DESIGN` § 11c and rulings R9, T1, T7 and T10 (`bay talk`); not yet in INTERFACES § 2
+    // T1, T7 and T10 (`bay talk`)
     // 0.3.0: one code for a talk bay will not send; `detail.why` says why (it was invalid, a
     // different body under one id, closed, a supersede only its sender or `decides` may make, a
     // second answer, a sender who is no actor, or too many open talks).
     TalkRefused => "TALK_REFUSED", ["read", "repair"], "after_fix", false;
-    // G77 (the review dossier's K6); not yet in INTERFACES § 2: `bay talk --to-change` names a
+    // G77: `bay talk --to-change` names a
     // trunk commit that is no executor-signed bay publication, so no lander can be read from it.
     UnattributedLanding => "OUTSIDE_MERGE", ["read"], "never", false;
-    // G159 (owner ruling Q1); not yet in INTERFACES § 2: the host hook refuses a push of an
+    // G159: the host hook refuses a push of an
     // evidence notes ref whose note drops or changes a record the old note held.
     EvidenceWithdrawn => "EVIDENCE_WITHDRAWN", ["read"], "never", false;
-    // NEW-5, NEW-9 (owner ruling 2026-10-20); not yet in INTERFACES § 2: the host hook refuses a
+    // NEW-5, NEW-9: the host hook refuses a
     // push that moves a promotion target to a commit that is not promotable (off its source's
     // first-parent line, not a fast-forward, a required check not passing, inside its soak, or
     // frozen without Fixes:/Reverts:). `bay status` names the promotable commit.
     PromotionRefused => "PROMOTION_REFUSED", ["read", "wait", "repair"], "after_wait", false;
-    // NEW-4; not yet in INTERFACES § 2: a change of no lane whose view reaches commits of a lane
+    // NEW-4: a change of no lane whose view reaches commits of a lane
     // ref that are not on trunk.
     LaneLeak => "LANE_LEAK", ["read", "repair"], "after_fix", false;
-    // G245 (owner ruling 2026-10-20); not yet in INTERFACES § 2: every other required check
+    // G245: every other required check
     // passed, and an approval check the candidate's paths wake has no pass yet from an enrolled
     // approver's key for this exact tree.
     ApprovalPending => "APPROVAL_PENDING", ["wait"], "after_person", false;
-    // G264 (N-11); not yet in INTERFACES § 2: the policy at the base sets `[agent]
+    // G264 (N-11): the policy at the base sets `[agent]
     // max_live_changes` and the actor already holds that many live changes; or (G310) it sets
     // `[limits] max_waiting_approvals` and that many live changes already wait for a yes.
     WipLimit => "WIP_LIMIT", ["read"], "after_wait", false;
-    // G265 (N-13); not yet in INTERFACES § 2: the box's `bay.minFreeMiB` floor is above the free
+    // G265 (N-13): the box's `bay.minFreeMiB` floor is above the free
     // space of the filesystem a view or a materialized tree would be written to.
     DiskLow => "DISK_LOW", ["read"], "after_setup", false;
-    // N-8; not yet in INTERFACES § 2: trunk is held, by a `[[hold]]` of the trunk or the
+    // N-8: trunk is held, by a `[[hold]]` of the trunk or the
     // hold adapter (`crate::hold`), and the change carries neither `Fixes:` nor `Reverts:`. The
     // operation stays queued, publishes nothing, and is tried again once the hold clears.
     TrunkHeld => "MAIN_HELD", ["wait"], "after_person", false;
-    // N-5; not yet in INTERFACES § 2: `bay start --from <branch>` names a branch that changes
+    // N-5: `bay start --from <branch>` names a branch that changes
     // paths `--paths` does not declare. Nothing is created; a start whose paths cover them can.
     PathsUndeclared => "PATHS_UNDECLARED", ["read", "repair"], "after_fix", false;
-    // S9 part B; not yet in INTERFACES § 2: the change edits a path an `[[access]]` rule of the
+    // S9 part B: the change edits a path an `[[access]]` rule of the
     // policy at its base covers, and its actor is none of that rule's writers. `bay start`
     // refuses a declared path, the runner the change before any check, the host hook a push.
     PathNotWritable => "PATH_NOT_WRITABLE", ["read", "repair"], "after_fix", false;
@@ -244,25 +242,25 @@ reasons! {
     // here holds commits the remote's lacks (a local rebase). Nothing is created; neither is
     // taken silently.
     BranchDiverged => "BRANCH_DIVERGED", ["read", "repair"], "after_fix", false;
-    // G273 (N-16); not yet in INTERFACES § 2: the change was started `--after` a change that has
+    // G273 (N-16): the change was started `--after` a change that has
     // not landed on trunk yet. The operation stays queued, publishes nothing, holds no queue
     // place, and is tried again once every change it names has landed.
     DependencyPending => "DEPENDENCY_PENDING", ["wait"], "after_wait", false;
-    // G273 (N-16); not yet in INTERFACES § 2: a change this one was started `--after` ended
+    // G273 (N-16): a change this one was started `--after` ended
     // without landing (abandoned, superseded or no effect), so this one can never publish.
     DependencyAbandoned => "DEPENDENCY_ABANDONED", ["read", "repair"], "after_fix", false;
-    // Owner ruling 2026-10-21; not yet in INTERFACES § 2: the change is over a `[limits]` size
+    // Decided 2026-10-21: the change is over a `[limits]` size
     // limit of the policy at the base (`crate::limits`), refused at submit and at candidate
     // build, before any check runs.
     ChangeTooLarge => "CHANGE_TOO_LARGE", ["read", "repair"], "after_fix", false;
-    // G520 (B4, a fleet finding 2026-10-28); not yet in INTERFACES § 2: a write in a view whose
+    // G520 (B4, seen 2026-10-28): a write in a view whose
     // journal records another actor than the writer (`crate::view::not_yours`): `bay merge`,
     // `bay save`, `bay start <change>`, and the agent hook's edit or `git commit`.
     ViewNotYours => "VIEW_NOT_YOURS", ["read"], "never", false;
-    // BACKLOG 280: the box is at or above a check-start load limit it sets (`crate::load`); a
+    // The box is at or above a check-start load limit it sets (`crate::load`); a
     // runner's pass claims nothing there until it is below, or a runner on another box takes it.
     BoxBusy => "BOX_BUSY", ["wait"], "by_itself", false;
-    // BACKLOG 326: `bay merge --expedite` was not granted; the change waits in line as a plain
+    // `bay merge --expedite` was not granted; the change waits in line as a plain
     // arrival. One code for every limit; `detail.expedite.refused` names it: `off` (no
     // `[expedite]`), `live` (one expedite is already live) or `spent` (the day's budget).
     ExpediteRefused => "EXPEDITE_REFUSED", ["wait"], "by_itself", false;
@@ -320,8 +318,8 @@ pub struct Freshness {
     pub fetched_at: String,
 }
 
-/// Fields appear in the order of `INTERFACES` § 1. Absent fields are omitted. The JSON also
-/// carries `say` after `reason` (owner ruling 2026-10-21): one plain sentence, made from the
+/// Fields appear in this order. Absent fields are omitted. The JSON also
+/// carries `say` after `reason`: one plain sentence, made from the
 /// decision, the reason and the detail by [`BayResult::say`], never stored, so no call site
 /// writes one.
 #[derive(Debug)]
@@ -385,7 +383,7 @@ struct Wire<'a> {
     freshness: Option<&'a Freshness>,
 }
 
-/// 0.3.5 (owner ruling 2026-10-23): the words a result prints for keys bay names in its own
+/// 0.3.5: the words a result prints for keys bay names in its own
 /// code and stored records. A result is translated once, here, as it is written: the code and
 /// every record in Git keep their names, and nothing printed carries an old word. A key is
 /// renamed only when its new name is not already in the same object.
@@ -647,7 +645,7 @@ impl BayResult {
         if let Some(line) = &self.human {
             return format!("{line}\n");
         }
-        // The plain sentence first (owner ruling 2026-10-21), then the fields.
+        // The plain sentence first, then the fields.
         let mut lines = vec![self.say(), format!("decision: {}", self.decision.word())];
         if let Some(reason) = self.reason {
             lines.push(format!("reason:   {}", reason.code()));
@@ -681,7 +679,7 @@ impl BayResult {
 }
 
 impl BayResult {
-    /// G313 (owner ruling 2026-10-22, ch. 35 R5): what a person at a terminal reads: the plain
+    /// G313 (decided 2026-10-22): what a person at a terminal reads: the plain
     /// sentence, the change it is about, and how to see the rest. No document, no reason code
     /// and no field a person need not read; `--json` prints all of it.
     #[must_use]
@@ -715,8 +713,8 @@ fn push_detail(lines: &mut Vec<String>, detail: &Value) {
     }
 }
 
-/// G311 (owner ruling 2026-10-22, research ch. 35 R1): the one word list. Each word a person
-/// who does not know Git need not know (owner ruling 2026-10-21), with the plain word said
+/// G311 (decided 2026-10-22): the one word list. Each word a person
+/// who does not know Git need not know, with the plain word said
 /// instead. No `say` sentence holds one, nor an inflection of one ([`unplain`]); `bay help
 /// --json` exports the list (`detail.words`), and the skill's "never say" line and the site's
 /// copy checker are held to it, so the list has one home.
@@ -765,7 +763,7 @@ pub const PLAIN_WORDS: &[PlainWord] = &[
     },
 ];
 
-/// One entry of [`PLAIN_WORDS`] (research ch. 35 § 8): the technical `word` a person never
+/// One entry of [`PLAIN_WORDS`] (research): the technical `word` a person never
 /// reads, the word `say` puts in its place, the other names `avoid` lists for the same idea, and
 /// what it `means`, in one line of plain words.
 #[derive(Clone, Copy, Debug)]
@@ -835,7 +833,7 @@ fn plain_token(token: &str) -> String {
         return format!("{}{file}{}", &token[..start], &token[start + core.len()..]);
     }
     // A path on disk is what a person opens or names in a fix: kept whole, never put plainly (a
-    // fleet finding, 2026-10-27: "cannot change to 'bay's records'" stood for a view's folder).
+    // seen 2026-10-27: "cannot change to 'bay's records'" stood for a view's folder).
     if core.starts_with('/') || core.starts_with("~/") {
         return token.to_owned();
     }
@@ -969,7 +967,7 @@ fn failed_unit(detail: Option<&Value>) -> Option<String> {
     Some(format!(": {unit}: {line}"))
 }
 
-/// G764 (a fleet finding, 2026-11-16: a refusal said a check failed on `test a_row_without_a_max_age
+/// G764 (seen 2026-11-16: a refusal said a check failed on `test a_row_without_a_max_age
 /// … ok`, a test that passed, since the reason's first line was the first test it ran): the line
 /// of a failing unit's reason the sentence quotes: the first that reads as the failure (it says it
 /// failed, panicked, or names an error or an assertion), else the first that is no passing line
@@ -1048,7 +1046,7 @@ pub fn unknown_why(detail: Option<&Value>) -> Option<String> {
     })
 }
 
-/// G1169 (a fleet finding, 2026-12-13: a change was blocked `POLICY_INVALID` twice, and its
+/// G1169 (seen 2026-12-13: a change was blocked `POLICY_INVALID` twice, and its
 /// author's `--wait`, its retry, `bay status` and its five receipts each named no why, so its
 /// author read bay's source to find the glob its policy named): a refusal's why, on one line, for
 /// a record that keeps it. An unknown check's why ([`unknown_why`]), else the refusal's own.
@@ -1175,7 +1173,7 @@ fn short(detail: Option<&Value>) -> Option<String> {
     let sentence = line.split_once(". ").map_or(line, |(first, _)| first);
     let words: Vec<&str> = sentence.split_whitespace().collect();
     // Git's own words (a command it ran, or what git printed) are never put plainly: rewritten,
-    // ref names inside them read as nonsense (fleet findings, 0.5.6 and 2026-10-27). Only bay's
+    // ref names inside them read as nonsense (seen in use, 0.5.6 and 2026-10-27). Only bay's
     // words before them make the sentence; git's stay whole in `detail`.
     let git = words.iter().position(|word| {
         *word == "git"
@@ -1604,12 +1602,12 @@ impl Reason {
         })
     }
 
-    /// One plain sentence for a person who does not know Git (owner ruling 2026-10-21): what
+    /// One plain sentence for a person who does not know Git: what
     /// happened and the one next step, with what `detail` names when it is there.
     #[allow(clippy::too_many_lines)]
     #[must_use]
     pub fn say(self, detail: Option<&Value>) -> String {
-        // A fleet finding: GitHub's limit on unauthenticated reads refused updates; the
+        // Seen in use: GitHub's limit on unauthenticated reads refused updates; the
         // sentence says when it resets, and how to read past it.
         if self == Self::UpdateUnavailable
             && let Some(at) = text_at(detail, &["/why"])
@@ -1663,7 +1661,7 @@ impl Reason {
                 "bay does not guard this project yet: {count} of the last {window} changes reached main without its checks. Turn on its safety settings, then run bay install."
             );
         }
-        // BACKLOG 157, G604: a change it lands after that was never submitted, or that stopped,
+        // A change it lands after that was never submitted, or that stopped,
         // is named, with who must act on it.
         if self == Self::DependencyPending
             && let Some(first) = crate::after::stalled(detail).first()
@@ -1842,7 +1840,7 @@ impl Reason {
 }
 
 impl BayResult {
-    /// One plain sentence for a person who does not know Git (owner ruling 2026-10-21): what
+    /// One plain sentence for a person who does not know Git: what
     /// happened and the one next step, at most about 25 words, with none of [`PLAIN_WORDS`]. Made
     /// here from the decision, the reason and a few detail fields, never at a call site.
     #[must_use]
@@ -2018,7 +2016,7 @@ fn answered_say(detail: Option<&Value>) -> Option<&'static str> {
 }
 
 /// `bay queue`: how many changes wait, those no runner has placed too, and the longest wait.
-/// G770 (a fleet finding, 2026-11-17: a saved line an hour old said "4 changes wait … the
+/// G770 (seen 2026-11-17: a saved line an hour old said "4 changes wait … the
 /// longest has waited 68 minutes" while nothing waited): a line read from this machine's copy
 /// a minute or more old, or of no known age, says when that copy was read.
 fn queue_say(result: &BayResult) -> Option<String> {
@@ -2112,7 +2110,7 @@ fn shown_checks(rows: &[&Value]) -> String {
     }
 }
 
-/// 0.6.3 (a fleet finding, 2026-10-29: status read "Done; nothing else is needed." while a
+/// 0.6.3 (seen 2026-10-29: status read "Done; nothing else is needed." while a
 /// fix's run held every change on a check's paths): the sentence of a status read while main is
 /// red on a post check, or waits for the run on a fix of one (`pending_fix`). A read that could
 /// not judge main (`unread`) has no such sentence.
@@ -2139,7 +2137,7 @@ fn main_say(result: &BayResult) -> Option<String> {
     })
 }
 
-/// G1127 (BAY ITEM 5, a fleet finding, 2026-12-08: a change that fixed main's red check ran that
+/// G1127 (BAY ITEM 5, seen 2026-12-08: a change that fixed main's red check ran that
 /// check before its merge and paid a whole pre-merge wait, since nothing told its author the
 /// change could be named the fix): the sentence of a listing in which one of the reader's live
 /// changes is on the paths of a check main holds (`red_on_paths`, G742). It names the start that
@@ -2160,7 +2158,7 @@ fn red_fix_say(result: &BayResult) -> Option<String> {
     ))
 }
 
-/// G643 (a fleet finding, 2026-11-04: a person read "Done; nothing else is needed." with three
+/// G643 (seen 2026-11-04: a person read "Done; nothing else is needed." with three
 /// of their changes refused and a fourth out of tries): the sentence of a status listing. Main
 /// first when it is broken, then the reader's own changes when one needs someone.
 fn status_say(result: &BayResult) -> Option<String> {
@@ -2380,7 +2378,7 @@ fn preview_say(result: &BayResult) -> Option<String> {
     Some(format!("Nothing was started: {waits}{then}.{beside}"))
 }
 
-/// A fleet finding (2026-11-05: `bay status --all` read "Done; nothing else is needed." with four
+/// Seen (2026-11-05: `bay status --all` read "Done; nothing else is needed." with four
 /// machines red): the sentence of the machines the map counts, which never says all is well
 /// while one of them has a problem, or has not been looked at.
 fn fleet_say(result: &BayResult) -> Option<String> {
@@ -2417,7 +2415,7 @@ fn fleet_say(result: &BayResult) -> Option<String> {
     Some(format!("{whole}: {}.", parts.join(", ")))
 }
 
-/// G650 (a fleet finding, 2026-11-04: a new session found five overdue talks only by reading raw
+/// G650 (seen 2026-11-04: a new session found five overdue talks only by reading raw
 /// refs): the sentence of the talks whose reply the reader owes, which `detail.talks` lists.
 fn talks_say(result: &BayResult) -> Option<String> {
     let owed = result.detail.as_ref()?.get("talks_owed")?.as_array()?;
@@ -2430,7 +2428,7 @@ fn talks_say(result: &BayResult) -> Option<String> {
     }
 }
 
-/// G648 (a fleet finding, 2026-11-04: with a change waiting, `bay waiting` read "Already set up:
+/// G648 (seen 2026-11-04: with a change waiting, `bay waiting` read "Already set up:
 /// you can approve changes. See what waits for you with bay waiting."): its sentence says what
 /// waits, and with one change, the command that answers it.
 fn waiting_say(result: &BayResult) -> Option<String> {
@@ -2603,7 +2601,7 @@ fn no_live_runner(detail: &Value) -> bool {
         .is_some_and(|warnings| warnings.iter().any(|row| row["code"] == "no_live_executor"))
 }
 
-/// The sentence of a status read of one change, from that change's own row (fleet findings,
+/// The sentence of a status read of one change, from that change's own row (seen in use,
 /// 2026-10-27: four seats read "Done; nothing else is needed" for a change still in line).
 fn change_say(result: &BayResult) -> Option<String> {
     let said = change_state_say(result)?;
@@ -2644,7 +2642,7 @@ fn eta_say(row: &Value) -> Option<String> {
     Some(said)
 }
 
-/// G973 (BACKLOG 392): the clause that names the checks a change's own policy moves to another
+/// G973: the clause that names the checks a change's own policy moves to another
 /// environment (`moved`), when the wait names any: both policies judge it, so one machine must
 /// serve both environments.
 fn moved_clause(moved: Option<&Value>) -> String {
@@ -2701,7 +2699,7 @@ fn worker_wait_say(id: &str, op: &Value) -> Option<String> {
 }
 
 /// G839: what a change whose runner's lease looks expired waits for. A live runner that serves
-/// its environments takes it over (§ 9a); with none, only the user can start one.
+/// its environments takes it over; with none, only the user can start one.
 fn expired_lease_say(id: &str, eta: &Value) -> String {
     let rows = eta["environments"]
         .as_array()
@@ -2753,7 +2751,7 @@ fn ended_say(id: &str, row: &Value) -> Option<String> {
     // G437: the row's state is bay's own word (`landed`), read before the printed word
     // (`merged`) replaces it; the sentence never matched what status writes.
     match row["state"].as_str() {
-        // G952 (a fleet finding, 2026-11-27: status said a change was on main whose merge main
+        // G952 (seen 2026-11-27: status said a change was on main whose merge main
         // never took): a change recorded merged that main, as read, does not hold.
         Some("landed") if row.get("landed").is_some_and(Value::is_null) => Some(format!(
             "{id} is recorded as added, but main as last read does not hold it: run `bay merge` on it, and bay adds it again if main never took it."
@@ -2768,7 +2766,7 @@ fn ended_say(id: &str, row: &Value) -> Option<String> {
     }
 }
 
-/// BACKLOG 431 (b): the sentence of a change a runner checks now. When that check is a step of a
+/// The sentence of a change a runner checks now. When that check is a step of a
 /// red batch's search (`operation.bisect`), it says where the search stands.
 fn checked_now_say(id: &str, bisect: &Value) -> String {
     let field = |name: &str| bisect[name].as_u64();
@@ -2811,7 +2809,7 @@ fn change_state_say(result: &BayResult) -> Option<String> {
     if let Some(said) = worker_wait_say(id, op) {
         return Some(said);
     }
-    // G839 (a fleet finding, 2026-11-21): a lease that looks expired is no check under way; the
+    // G839 (seen 2026-11-21): a lease that looks expired is no check under way; the
     // sentence said "being checked now" for six hours while no runner served the change.
     match op["lease"].as_str() {
         Some("suspected expired") => return Some(expired_lease_say(id, &row["eta"])),
@@ -2825,7 +2823,7 @@ fn change_state_say(result: &BayResult) -> Option<String> {
         .is_none_or(|outcome| outcome == Reason::DependencyPending.code())
         && let Some(first) = op["after"]
             .as_array()
-            // G793 (a fleet finding, 2026-11-19): a change that ended `no_effect` is met, its
+            // G793 (seen 2026-11-19): a change that ended `no_effect` is met, its
             // work already on main; the sentence said the dependent still waited for it, and its
             // author gave the dependent up.
             .and_then(|after| {
@@ -2916,7 +2914,7 @@ pub fn advise_reopened(operation: &mut Value) {
     }
 }
 
-/// G603 (a fleet finding, 2026-10-31: status of a change whose operation a fault stopped read
+/// G603 (seen 2026-10-31: status of a change whose operation a fault stopped read
 /// "Done; nothing else is needed."): the sentence of an operation with no outcome. A stopped one
 /// says the fault's own words, from its receipt (`fault`), and what to do.
 fn no_outcome_say(id: &str, op: &Value) -> String {
@@ -2984,8 +2982,7 @@ fn update_say(result: &BayResult) -> Option<String> {
 
 /// T12: the sentence of a `bay talk` result (its `detail.talk`, or a round's `detail.round`),
 /// by its state: what happened and what comes next, so a dry run and an open ask never read as
-/// finished. A name, a time or an id is shown only as bay writes one, never the talk's prose
-/// (ruling R13).
+/// finished. A name, a time or an id is shown only as bay writes one, never the talk's prose.
 fn talk_say(result: &BayResult) -> Option<String> {
     let detail = result.detail.as_ref()?;
     let shown = |key: &str| {
@@ -3127,7 +3124,7 @@ fn ok_say(result: &BayResult) -> &'static str {
     if let Some(sentence) = answered_say(detail) {
         return sentence;
     }
-    // The owner setup (`bay install --approver`, owner ruling 2026-10-25): one plain sentence.
+    // The owner setup (`bay install --approver`): one plain sentence.
     if let Some(detail) = detail.filter(|detail| detail.get("approver").is_some()) {
         return if detail["enrolled"] == true || detail["started_registry"] == true {
             "Done: you can now approve changes. See what waits for you with bay waiting, and approve one with bay approve <change>."
@@ -3154,7 +3151,7 @@ fn ok_say(result: &BayResult) -> &'static str {
     if detail.is_some_and(|detail| detail.get("scope") == Some(&Value::from("machine"))) {
         return "bay and its guide are installed on this computer; safety settings come with the project itself.";
     }
-    // G1180 (a fleet finding, 2026-12-14: a give-up that took a view over said "Ready; make
+    // G1180 (seen 2026-12-14: a give-up that took a view over said "Ready; make
     // your edits"): a give-up says so, whatever view it names.
     match detail.and_then(|detail| detail["event"].as_str()) {
         Some("abandoned") => return "Given up; nothing more happens to this change.",
@@ -3735,7 +3732,7 @@ mod tests {
         assert!(!say.contains(" merge "), "an unplain word stayed: {say}");
     }
 
-    /// BACKLOG 53 C (0.4.0): `retry_when` is one of seven, each a kind of lift; the exact
+    /// C (0.4.0): `retry_when` is one of seven, each a kind of lift; the exact
     /// condition is `next_step`'s.
     #[test]
     fn retry_when_is_one_of_seven() {
@@ -3954,7 +3951,7 @@ mod tests {
         assert_plain(&fault.say(), "failed");
     }
 
-    /// BACKLOG 157: a wait on a change nobody submitted names it, and who must send it.
+    /// A wait on a change nobody submitted names it, and who must send it.
     #[test]
     fn a_wait_names_a_dependency_nobody_submitted_and_its_actor() {
         let waiting = BayResult::refused(Decision::Queued, Reason::DependencyPending).with_detail(

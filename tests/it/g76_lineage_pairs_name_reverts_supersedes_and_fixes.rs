@@ -1,5 +1,4 @@
-//! G76. Lineage pairs name reverts, supersedes and fixes (`DESIGN` § 4, § 5; `plans/wave2.md`
-//! G76, corrected by the review dossier's K5).
+//! G76. Lineage pairs name reverts, supersedes and fixes.
 //!
 //! `bay status --lineage [<range>]` lists, for every first-parent commit of the range (trunk by
 //! default) whose `Reverts:`, `Supersedes:` or `Fixes:` trailer names a change, one pair:

@@ -1,4 +1,4 @@
-//! G778 (owner, 2026-11-17: a panel that shows bay was still very long to load; a seat's
+//! G778 (seen 2026-11-17: a panel that shows bay was still very long to load; a seat's
 //! `bay status --deadline 0` took 8-11 s, and a read of one change 4.5 s alone and 77 s beside the
 //! panel's other reads, each built again from the store: no saved answer served a linked worktree,
 //! a named change, or a store whose refs had moved, and on a busy store refs move every second).

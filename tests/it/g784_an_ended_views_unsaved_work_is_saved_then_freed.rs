@@ -1,4 +1,4 @@
-//! G784 (owner ruling, 2026-11-18: "save then free"; a Mac held about 4 GB in views of ended
+//! G784 (decided 2026-11-18: "save then free"; a Mac held about 4 GB in views of ended
 //! changes kept only for the unsaved work in them). A view of an ended change past its
 //! retention window that holds unsaved work — a tracked edit, an untracked file — has that work
 //! saved in one commit of bay's own under the local ref `refs/bay/view-kept/<change>`, read

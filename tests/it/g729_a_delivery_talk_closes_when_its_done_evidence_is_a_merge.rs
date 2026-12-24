@@ -1,4 +1,4 @@
-//! G729, BACKLOG 241 (a talk report, 2026-11-15). A delivery talk also closes as `done` once its
+//! G729. A delivery talk also closes as `done` once its
 //! recipient's latest backbrief says `done` or `validated` and its `evidence` names a merge on
 //! trunk: a commit a registered runner published.
 //!
@@ -6,7 +6,7 @@
 //! `Supersedes:` names X. Only the recipient knows the delivery happened, and the change that
 //! delivered it may not carry that trailer, because nothing told it a talk was waiting: it named
 //! X in its body, and the talk stayed owed by its recipient. Now the recipient closes it the
-//! way a reliability talk closes (BACKLOG 240), with one difference: the evidence must be a
+//! way a reliability talk closes, with one difference: the evidence must be a
 //! merge, never any commit on trunk. A trunk commit that is no merge closes nothing, also one
 //! that carries a `Change-Id:` trailer. The host's judge takes the close only when the evidence
 //! names a change whose landed marker is that commit.

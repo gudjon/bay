@@ -1,4 +1,4 @@
-//! G1017 (BACKLOG 438, a fleet ask, 2026-12-02: a person reaches the fleet's sessions from their
+//! G1017 (a fleet ask, 2026-12-02: a person reaches the fleet's sessions from their
 //! own account, and main's history is to name the person each change was done for). A start
 //! whose environment names a person (`BAY_REQUESTER`) keeps the name in its change record, and
 //! the landing names it in the requester trailer: `Requested-by`, unless `[trailers] requester`

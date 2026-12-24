@@ -1,4 +1,4 @@
-//! G969 (BACKLOG 387, a measurement, 2026-11-28: one `bay status` in a fresh store ran 78 Git calls,
+//! G969 (a measurement, 2026-11-28: one `bay status` in a fresh store ran 78 Git calls,
 //! of them 7 `rev-parse --show-toplevel`, 3 `remote get-url origin` and 10 of one ref read: each URL
 //! read dropped the ref reads the status kept, and threads that asked for a read another thread was
 //! making asked Git again). Each process of a status, the reader and its sweep, asks the top level

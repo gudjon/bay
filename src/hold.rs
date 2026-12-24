@@ -35,7 +35,7 @@ pub const DEFAULT_TIMEOUT_S: u64 = 10;
 pub const STATUS: &str = "status";
 
 /// The release reason of a queue place given back because trunk is held. It counts toward
-/// neither `QUEUE_DEADLINE_EXCEEDED` nor `MERGE_RETRY_EXHAUSTED` (`DESIGN` § 6).
+/// neither `QUEUE_DEADLINE_EXCEEDED` nor `MERGE_RETRY_EXHAUSTED`.
 pub const RELEASE: &str = "trunk_held";
 
 /// A hold in force on trunk.

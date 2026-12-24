@@ -1,5 +1,4 @@
-//! G77. A talk addressed by change reaches its lander (`DESIGN` § 11c; `plans/wave2.md` G77,
-//! corrected by the review dossier's K6).
+//! G77. A talk addressed by change reaches its lander (G77).
 //!
 //! `bay talk --to-change <change-id|commit> <what> …` sends the talk to the actor that landed the
 //! change. The recipient comes from bay's publication record only: the trunk commit must verify

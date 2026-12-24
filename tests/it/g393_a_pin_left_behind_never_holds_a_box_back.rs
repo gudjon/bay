@@ -1,4 +1,4 @@
-//! G393 (a fleet finding, 2026-10-26: a box pinned to 0.5.6 stayed there after 0.5.9 was out,
+//! G393 (seen 2026-10-26: a box pinned to 0.5.6 stayed there after 0.5.9 was out,
 //! and runners told once of a new binary stayed on the old one after their pin moved past it).
 //! A pin is the oldest version a box runs, never a ceiling: `bay update` takes a pinned box to
 //! the newest release above its pin, and a version below the pin is still refused.

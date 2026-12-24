@@ -1,4 +1,4 @@
-//! G1182 (a fleet finding, 2026-12-14 00:51:55Z: the view shadow of a check on one commit read
+//! G1182 (seen 2026-12-14 00:51:55Z: the view shadow of a check on one commit read
 //! "taskset: failed to execute <home>/.local/bin/bay (deleted)", exit 127, while its runner
 //! waited to move to 0.7.120): a runner whose binary an update replaced starts a check's view
 //! with the file its version kept, never with the running file's name. Linux names a replaced

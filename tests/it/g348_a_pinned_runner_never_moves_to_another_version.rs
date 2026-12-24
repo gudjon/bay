@@ -1,4 +1,4 @@
-//! G348 (owner ruling 2026-10-24, BACKLOG 67 item 12: "a pin means one version"): a pinned
+//! G348 (decided 2026-10-24: "a pin means one version"): a pinned
 //! runner never moves to another version.
 //!
 //! A looping `bay runner run` whose binary changed moves to the new one between passes (G251).

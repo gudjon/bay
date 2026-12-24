@@ -292,7 +292,7 @@ impl Trunk {
     }
 }
 
-/// BACKLOG 113: the runner's post work now judges main from the last judgement (`red::judged`,
+/// The runner's post work now judges main from the last judgement (`red::judged`,
 /// as the heads do since 0.5.38), and reads more of it than the red owner: the pending checks
 /// order its post checks, and a red check's suspect range is where the culprit finding runs its
 /// midpoints. At every step of a red that turns, clears and turns again, the judgement from the
@@ -375,7 +375,7 @@ impl Trunk {
     }
 }
 
-/// BACKLOG 113, from a review: the judgement from the last one equals the full one also where its
+/// From a review: the judgement from the last one equals the full one also where its
 /// shortcuts and its window reach: a new commit with no record while red (the carried decision
 /// answers), a second post check answered only long ago (pending in a small window), and a `[red]
 /// window` grown between two judgements, which reaches that old answer.

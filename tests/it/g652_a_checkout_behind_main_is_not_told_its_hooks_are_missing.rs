@@ -1,4 +1,4 @@
-//! G652: a checkout behind main is not told its hooks are missing (a fleet finding, 2026-11-04).
+//! G652: a checkout behind main is not told its hooks are missing (seen 2026-11-04).
 //!
 //! A newer bay hooks more events, and main took the entries that add them. Every checkout not yet
 //! on that commit read `HOOKS_MISSING`, and doctor said to land a change that had already landed,

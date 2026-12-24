@@ -1,4 +1,4 @@
-//! G1085 (a fleet finding, 2026-12-07: once a fleet's origin tailed, every status read of its
+//! G1085 (seen 2026-12-07: once a fleet's origin tailed, every status read of its
 //! stores said no runner was running while seven served). A status read sweeps bay's refs and each
 //! promotion target in one fetch, and a target is a branch the origin does not serve, so the whole
 //! sweep went to the hosted remote. A tailing origin keeps a runner's presence, the leases and the

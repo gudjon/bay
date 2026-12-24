@@ -4,8 +4,7 @@
 //! four runners of a fleet). Its cache (G430) answered only for the same main tip, registry and
 //! evidence, and on a busy line main or a note moves before almost every head, so each head
 //! judged the whole `[red] window` again. Now the judgement starts from the last one
-//! (`red::judge`, G195): it reads the landings after that tip and the notes that moved
-//! (BACKLOG 97).
+//! (`red::judge`, G195): it reads the landings after that tip and the notes that moved.
 //!
 //! The guard to mutate: `red::red` passes its last judgement to `judge` (`src/red.rs`; pass
 //! `None` and every head judges in full).

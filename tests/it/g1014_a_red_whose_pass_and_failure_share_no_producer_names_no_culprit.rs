@@ -1,4 +1,4 @@
-//! G1014 (a fleet finding, 2026-12-02): a post check passed at one tip on one machine and failed
+//! G1014 (seen 2026-12-02): a post check passed at one tip on one machine and failed
 //! at the next tip on another, whose runner could not run it (a missing tool, a stale cache). The
 //! red judgement pinned the merge between the two as the culprit, so its change owned the red and
 //! an undo could take it off main, though the code had not broken the check.

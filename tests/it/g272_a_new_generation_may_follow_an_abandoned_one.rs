@@ -1,4 +1,4 @@
-//! G272. A new generation may follow an abandoned one (`DESIGN` § 4).
+//! G272. A new generation may follow an abandoned one.
 //!
 //! One intent maps to one change per generation. A change that ends without landing
 //! (abandoned, superseded or no effect) closes its generation as a landing does: after `bay

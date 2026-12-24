@@ -1,11 +1,11 @@
-//! G595 (BACKLOG 150; a fleet finding, 2026-10-30: one runner's clone held 244 half-written
+//! G595 (seen 2026-10-30: one runner's clone held 244 half-written
 //! packs, 591 MB). Git's index-pack writes a fetched pack as `objects/pack/tmp_pack_*` and
 //! leaves it when the fetch fails or is stopped at its time bound, whatever the signal. A
 //! runner's pass removes each `objects/pack/tmp_*` file of its own repository that nothing has
 //! touched for a day, read-only as Git leaves it. A recent one is kept, as are the packs
 //! themselves, however old, and the files of every other repository.
 //!
-//! G1274 (a fleet finding, 2026-12-22: 54 whole copies of one history, 17 GB, in one clone): a
+//! G1274 (seen 2026-12-22: 54 whole copies of one history, 17 GB, in one clone): a
 //! fetch stopped later leaves its pack whole with a `.keep` file, which no repack merges. The
 //! same pass removes that file a day on, and never the pack or a `.keep` file a person made.
 //!

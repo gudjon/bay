@@ -1,4 +1,4 @@
-//! G411 (a fleet finding, 2026-10-27: a runner's blob-less clone of a hosted remote fetched each
+//! G411 (seen 2026-10-27: a runner's blob-less clone of a hosted remote fetched each
 //! queue entry and change record by id as it read them, one round trip of about 2 s each, so a
 //! pass over 30 places spent two minutes before any check, and a batch took ten to plan). A
 //! fetch of bay's records alone brings their blobs, so a runner reads the line locally.

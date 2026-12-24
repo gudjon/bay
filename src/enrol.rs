@@ -1,4 +1,4 @@
-//! `bay enrol <class> <name> <public-key-file>` (G299; owner ruling 2026-10-21): adds one key to
+//! `bay enrol <class> <name> <public-key-file>` (G299): adds one key to
 //! the key registry ([`crate::registry`]), so a team never runs Git plumbing to set up keys.
 //!
 //! - It reads `refs/bay/registry` as the remote holds it, and refuses when the remote cannot be
@@ -13,7 +13,7 @@
 //!   when the version before it enrols the key that signed it ([`crate::hook`]).
 //! - The first enrolment creates the registry. It must be of class `registry`, with the public
 //!   half of `bay.registryKey`, so the first version already enrols the key that signs the next.
-//! - `bay enrol --remove <class> <name> --reason rotated|revoked` (owner ruling 2026-10-22) takes
+//! - `bay enrol --remove <class> <name> --reason rotated|revoked` takes
 //!   every key of `name` out of the class file and records each in the `removed` file with the
 //!   reason and the time, in one version signed and pushed the same way. A rotated key's records
 //!   made before then still verify; a revoked key's never do ([`crate::registry`]). The last

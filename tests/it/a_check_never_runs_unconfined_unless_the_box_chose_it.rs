@@ -1,4 +1,4 @@
-//! Ruling R14: a check never runs unconfined unless the box chose it.
+//! A check never runs unconfined unless the box chose it.
 //!
 //! On a machine with no check sandbox, a check is `infra_failure` and an input provider does
 //! not run, unless the box has chosen `git config --global bay.runnerSandbox none`; each

@@ -1,4 +1,4 @@
-//! G361 (BACKLOG 57, owner ruling 2026-10-22: "a signed, create-only hold ref"): a lock counts
+//! G361 (decided 2026-10-22: "a signed, create-only hold ref"): a lock counts
 //! only when its holder signed it.
 //!
 //! Under a key registry that signs every record, the lock commit an edit takes is signed by the

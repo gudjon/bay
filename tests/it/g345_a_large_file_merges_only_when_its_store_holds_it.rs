@@ -1,4 +1,4 @@
-//! G345 (BACKLOG 49, owner ruling 2026-10-24, "the rest of the asset work"): a large file merges
+//! G345 (decided 2026-10-24, "the rest of the asset work"): a large file merges
 //! only when its store holds it, and a purge keeps its address.
 //!
 //! - Durability: at candidate build the runner asks the assets plugin `exists` for each line a
@@ -116,7 +116,7 @@ fn a_retention_line_of_no_days_is_refused() {
 
 /// The site's repro: after the store purges one file, an unrelated change still merges. A
 /// whole-tree check is given every other file kept outside Git and runs without the purged one
-/// (owner ruling 2026-10-24: skip it, its line kept), so one takedown never blocks every merge.
+/// (decided 2026-10-24: skip it, its line kept), so one takedown never blocks every merge.
 ///
 /// Guard to mutate: `src/assets.rs` `fill_check`: refuse when `filled.purged` is not empty (the
 /// check is `infra_failure` and the save waits).

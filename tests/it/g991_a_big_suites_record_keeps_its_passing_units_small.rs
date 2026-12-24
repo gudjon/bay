@@ -1,4 +1,4 @@
-//! BACKLOG 409 (a fleet finding, 2026-11-29: one failing record of a big suite held all 13,334
+//! (Seen 2026-11-29: one failing record of a big suite held all 13,334
 //! of its units, 2.26 MB, and every store fetches it): a record with more units than
 //! `COMPACT_ABOVE` keeps its plain passing units in `passed`, all but the slowest, signed as
 //! written; `bay status` still sums every unit's time.

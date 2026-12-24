@@ -1,5 +1,5 @@
 //! Codex's payloads (`tests/fixtures/codex-0.153.2`, G308): the fields the shared event
-//! handling reads, as the recordings show them (ruling R16).
+//! handling reads, as the recordings show them.
 //!
 //! The recorded events are `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`,
 //! `Stop`, `SubagentStart`, `SubagentStop` and `SessionEnd`; any other name has no behaviour.

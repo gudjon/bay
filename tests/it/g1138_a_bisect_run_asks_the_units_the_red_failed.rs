@@ -1,4 +1,4 @@
-//! G1138 (a fleet finding, 2026-12-11: a red post check had no pass below its first failure, so
+//! G1138 (seen 2026-12-11: a red post check had no pass below its first failure, so
 //! its bisect ran the check once on its range's base, as a change of nothing on it. The adapter
 //! picks units by the changed paths, the run changed none, and it ran no unit: `unknown`,
 //! "collected 0 of the policy's `expected_minimum` 1". The runner read that run as one that decided

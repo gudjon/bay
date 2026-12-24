@@ -1,4 +1,4 @@
-//! G1294 (a fleet finding, 2026-12-23: a check that sends its work to another machine showed
+//! G1294 (seen 2026-12-23: a check that sends its work to another machine showed
 //! almost no CPU, so its cost stayed out of the CPU of a merge): the result may name
 //! `remote_cpu_s`. The record keeps it apart from `cpu_s`, which bay measured, and
 //! `detail.flow.cpu_s` counts both. It decides nothing: one that is no time is left out.

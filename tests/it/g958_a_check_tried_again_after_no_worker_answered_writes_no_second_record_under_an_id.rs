@@ -1,4 +1,4 @@
-//! G958 (BACKLOG 367; a fleet finding, 2026-11-27: a candidate whose check no worker answered was
+//! G958 (seen 2026-11-27: a candidate whose check no worker answered was
 //! tried again by the same runner, and the try failed "two different records under one evidence
 //! id"; the change merged on another runner). An attempt that ends `CHECK_UNAVAILABLE` pushes
 //! nothing, but the records it kept stay in this clone. The next try runs again each check those

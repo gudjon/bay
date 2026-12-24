@@ -1,5 +1,5 @@
 //! G1041: an idle session whose queued operation was refused for a conflict finds main in its
-//! view, with the conflicts marked (BACKLOG 450).
+//! view, with the conflicts marked.
 //!
 //! With `[view] refresh_on_conflict = true`, the idle wait that tells a session its operation
 //! was refused `MERGE_CONFLICT` also runs the step the agent would run next,

@@ -1,4 +1,4 @@
-//! G1167 (BACKLOG 523, G1167a). A holder takes no push past its fence.
+//! G1167. A holder takes no push past its fence.
 //!
 //! An origin that holds the epoch (`refs/bay-origin/epoch`, G1166) takes a push only while a read
 //! of the epoch that found it holding it started within the epoch's fence: `FENCE_POLLS` polls

@@ -1,4 +1,4 @@
-//! G52: an expired talk owes nothing (`DESIGN` § 11c; ruling T3).
+//! G52: an expired talk owes nothing.
 //!
 //! A talk may carry `expires`, after which the ask is void. The read is the recipient's accept,
 //! on record as the ack, and it is judged by the ack's commit time, never by the clock of whoever

@@ -5,7 +5,7 @@
 //! status lists carries `verified: "unsigned"`. With a registry they carry `trust: "signed"`, and
 //! each record `verified` or `unverifiable`. A completion profile that sets
 //! `require_signed = true` (judged at the base, like the profile) never counts unsigned
-//! records: a dimension that rests only on them is `unknown`, never satisfied (owner ruling Q6).
+//! records: a dimension that rests only on them is `unknown`, never satisfied.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -70,7 +70,7 @@ fn without_a_registry_every_result_names_the_evidence_unsigned() {
     for record in records {
         assert_eq!(record["verified"], "unsigned", "{record}");
     }
-    // Unsigned check records still count by default (owner ruling Q6).
+    // Unsigned check records still count by default.
     assert_eq!(change["completion"]["checked"], true, "{change}");
     assert_eq!(
         change["completion"]["profile"]["verdict"], "complete",

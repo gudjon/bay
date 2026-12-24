@@ -1,4 +1,4 @@
-//! G163. A check may name the producers that answer it (owner ruling Q3).
+//! G163. A check may name the producers that answer it.
 //!
 //! `[[check]] producers = ["name", …]` is optional and judged at the base, inside the definition
 //! digest. With it absent any producer answers. With it present, a record for that check from a

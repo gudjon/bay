@@ -201,7 +201,7 @@ pub fn flow(repo: &Repo, trunk: &str) -> Result<Value, String> {
     }))
 }
 
-/// G786d (a fleet finding, 2026-11-18: changes waited 67 minutes for the one runner of a check
+/// G786d (seen 2026-11-18: changes waited 67 minutes for the one runner of a check
 /// environment): `environments` of [`flow`], one row for each environment a check of the policy
 /// at `trunk` runs in (a person's approval runs in none), in name order:
 /// - `checks`: each check there and how long it ran (`p50_s`, `p90_s`, `runs`) at the last
@@ -307,7 +307,7 @@ pub fn serving(rows: &[Value], environment: &str) -> Option<(u64, u64)> {
     Some((live.len() as u64, busy as u64))
 }
 
-/// G1100 (a fleet finding, 2026-12-08: `bay status` told an agent that no live runner served
+/// G1100 (seen 2026-12-08: `bay status` told an agent that no live runner served
 /// a change's environments together and to tell the user, while two live runners on one box
 /// served them; it judged them on the presence refs of its store, which no status read fetches
 /// and which were 18 minutes old): whether one live runner of `rows` serves every one of
@@ -327,7 +327,7 @@ pub fn served_together(rows: &[Value], environments: &[String]) -> Option<bool> 
 }
 
 /// G1100: whether `rows` come from a copy of the runners too old to judge whether any is live:
-/// `crate::fleet` marks each readable row of such a copy `stale: null` (BACKLOG 292), and a row
+/// `crate::fleet` marks each readable row of such a copy `stale: null`, and a row
 /// that was live when the copy was fetched (G1125).
 #[must_use]
 pub fn copy_too_old(rows: &[Value]) -> bool {
@@ -460,7 +460,7 @@ fn queue_wait(published: &[Value]) -> Value {
 /// that morning, not as the week.
 pub const RECENT_S: u64 = 6 * 3600;
 
-/// G759 (owner, 2026-11-16: "make sure we are doing all the right measurements to measure the
+/// G759 (seen 2026-11-16: "make sure we are doing all the right measurements to measure the
 /// velocity, throughput, each wait time"): `recent` of [`flow`], the landings of the last
 /// [`RECENT_S`], from their published terminal records ([`crate::timing`]): how many and how many
 /// an hour; the spread of their time from request to main (`total_s`), of the wait for a first
@@ -471,7 +471,7 @@ pub const RECENT_S: u64 = 6 * 3600;
 ///
 /// G1221: `unused_checks`, the check time of these landings no landing used ([`unused_checks`]).
 ///
-/// G786c (owner, 2026-11-18: the estimate's accuracy is visible, so it improves): `estimates`,
+/// G786c (seen 2026-11-18: the estimate's accuracy is visible, so it improves): `estimates`,
 /// how well the estimate of when a change is on main ([`crate::eta`]) held for these landings,
 /// replayed from the landings before each ([`crate::eta::held`]).
 fn lately(published: &[Value], now: u64) -> Value {
@@ -559,7 +559,7 @@ fn lately(published: &[Value], now: u64) -> Value {
     })
 }
 
-/// G1221 (owner, 2026-12-17: is bay measuring what a fleet of a hundred agents needs to see what
+/// G1221 (seen 2026-12-17: is bay measuring what a fleet of a hundred agents needs to see what
 /// to improve; a check no landing used is capacity the line lost): `unused_checks` of
 /// [`lately`], read from the terminal records in `records` ([`crate::timing`]): the check
 /// seconds they name (`check_s`: each attempt's and each other check's, G1032), the part no
@@ -617,7 +617,7 @@ fn unused_checks(records: &[&Value]) -> Value {
 /// G1219: the most rows `configurations` of [`flow`] holds.
 const CONFIGURATIONS: usize = 8;
 
-/// G1219 (owner, 2026-12-17: the figures of a pipeline vary with how it is configured):
+/// G1219 (seen 2026-12-17: the figures of a pipeline vary with how it is configured):
 /// `configurations` of [`flow`], the landings in `published` split by the configuration their
 /// terminal records name (`configuration` of [`crate::timing`]: the bay version and the
 /// policy's revision and manifest digest), so the effect of a change of configuration is read,
@@ -692,7 +692,7 @@ fn check_time(published: &[Value]) -> Value {
     spread(&mut runs, "runs")
 }
 
-/// S5 (plan row S5, "CPU per landing"): `cpu_s` of [`flow`], `{p50, p90, landed, sum}` in whole
+/// `cpu_s` of [`flow`], `{p50, p90, landed, sum}` in whole
 /// seconds: the CPU of each landing's checks, the summed `cpu_s` of the check records at its last
 /// attempt (`runs[]`, [`crate::timing`]; none there is a landing whose checks all reused a
 /// result: no CPU). A landing with a record that carries no `cpu_s` (written off Linux or by an
@@ -730,7 +730,7 @@ fn whole_seconds(cpu: f64) -> u64 {
     cpu.max(0.0).round() as u64
 }
 
-/// S5 (plan row S5, the tier "check records carried by stamp"): `carried` of [`flow`],
+/// `carried` of [`flow`],
 /// `{runs, carried}`: of the check records at the last attempt of each landing (`runs[]`) that
 /// say whether they were carried, how many there are and how many were carried from another
 /// candidate rather than run ([`crate::throughput::carried`]). Null when there are none.
@@ -746,7 +746,7 @@ fn carried_runs(published: &[Value]) -> Value {
     json!({"runs": runs.len(), "carried": carried})
 }
 
-/// S5 (plan row S5, the tier "test units"): `units` of [`flow`], `{total, reused}`: of the
+/// `units` of [`flow`], `{total, reused}`: of the
 /// check records at the last attempt of each landing (`runs[]`) that say how many units they
 /// hold, how many units there are and how many of them were reused from an earlier record
 /// rather than run (`reuse = "units"`, [`crate::evidence::REUSED`]). Null when there are none.

@@ -74,13 +74,13 @@ pub const BAY: &str = match option_env!("BAY_RELEASE_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
-/// Git floors (`GIT-FEATURES` § 1, `DESIGN` § 15.2).
+/// Git floors.
 ///
 /// `GIT_FLOOR_ANY` is the floor of any machine running bay; doctor uses it outside a repository.
 pub const GIT_FLOOR_ANY: &str = "2.40";
 pub const GIT_FLOOR_AGENT_VIEW: &str = "2.40";
 pub const GIT_FLOOR_HOSTED_TRUNK: &str = "2.54";
-/// The floor of a box in the executor role (`GIT-FEATURES` § 1), enforced by `bay runner
+/// The floor of a box in the executor role, enforced by `bay runner
 /// run` and judged by `bay doctor --role runner` (G63, G68).
 pub const GIT_FLOOR_EXECUTOR: &str = "2.50";
 pub const GIT_SHARED_CACHE: &str = "2.48";
@@ -88,7 +88,7 @@ pub const GIT_RECOMMENDED: &str = "2.50";
 /// The Git whose `backfill` takes a pathspec (2.54): the floor of a view's optional history
 /// warm-up (G175). The role floors do not change.
 pub const GIT_BACKFILL_PATHSPEC: &str = "2.54";
-/// The Claude Code version the hook events were read against (`DESIGN` § 11a).
+/// The Claude Code version the hook events were read against.
 pub const CLAUDE_HOOK_MINIMUM: &str = "2.1.302";
 /// The Codex version the Codex adapter's hook payloads were read against (G308,
 /// `tests/fixtures/codex-0.153.2`).

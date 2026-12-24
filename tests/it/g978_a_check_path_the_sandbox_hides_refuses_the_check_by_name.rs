@@ -1,6 +1,6 @@
 //! G978. A check `path` directory the sandbox hides refuses the check by name.
 //!
-//! A policy's `path` lists the directories a check's `PATH` searches (ruling 8b). The sandbox
+//! A policy's `path` lists the directories a check's `PATH` searches. The sandbox
 //! shows only its system part and the box's read paths (`bay.checkReadPath`, G285), so a lookup
 //! skips a directory outside both, and a program of the same name further on `PATH` runs in
 //! its place: an older tool, with no word that the policy's one was never reached. A `path`

@@ -1,4 +1,4 @@
-//! G604 (a fleet finding, 2026-10-31: an operation waited 22 minutes on a change whose only
+//! G604 (seen 2026-10-31: an operation waited 22 minutes on a change whose only
 //! operation a runner had blocked, and each of its 34 journal lines said only that it waits). A
 //! change it lands after whose every open operation is blocked is stopped: the wait's `say`, its
 //! `detail.pending` and the runner's journal line name that change, its blocked operation and

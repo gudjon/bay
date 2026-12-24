@@ -1,4 +1,4 @@
-//! G849 (a fleet finding, 2026-11-21: in a store no runner worked from, each status sweep took
+//! G849 (seen 2026-11-21: in a store no runner worked from, each status sweep took
 //! about 80 s and brought about 148 MB, the same objects each time: the chains of 1315 ended
 //! changes that a runner on another machine had cut by retention). A sweep fetched every chain the
 //! remote moved but moved only the chains of live changes, so the cut of an ended change was

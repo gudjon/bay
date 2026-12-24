@@ -1,4 +1,4 @@
-//! The files a step wrote, from the view's own Git status (`DESIGN` § 11a).
+//! The files a step wrote, from the view's own Git status.
 //!
 //! At each post-tool and stop event the hook reads the view's changed paths (`git status
 //! --porcelain=v2`) and their working-tree blob ids (`git hash-object`), and diffs them against
@@ -113,8 +113,8 @@ pub enum Edits {
     Unknown(&'static str),
 }
 
-/// The session's stop (ruling R7): [`Step::Diff`], and whether the view holds edits that its
-/// change's latest draft does not record (uncheckpointed edits, `DESIGN` § 4). `head` is the
+/// The session's stop: [`Step::Diff`], and whether the view holds edits that its
+/// change's latest draft does not record (uncheckpointed edits). `head` is the
 /// change's state commit and `cut` whether it is a retention cut.
 ///
 /// A checkpoint stages every file through the view's own index and writes that index as the

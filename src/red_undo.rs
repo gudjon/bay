@@ -1,4 +1,4 @@
-//! Item 98 (a fleet finding, 2026-11-25: checks moved from before the merge to after it, and a
+//! Item 98 (seen 2026-11-25: checks moved from before the merge to after it, and a
 //! red main then stood until the session whose change broke it came back, holding every change
 //! on the check's paths): a runner undoes a red main's culprit on its own when no fix comes in
 //! time. Opt-in: `[red] undo_after_s`, read at main; off when absent.
@@ -11,10 +11,10 @@
 //!
 //! - its session was told it broke the check (its `red_owner` event) at least `undo_after_s`
 //!   ago;
-//! - G1060 (a fleet finding, 2026-12-05: a change added a test, the next one added the test's row
+//! - G1060 (seen 2026-12-05: a change added a test, the next one added the test's row
 //!   to the check's adapter, and that merge's post run judged it with the old adapter): when the
 //!   red's newest failure changed the check, a run of the new check on it failed as well. Until
-//!   that run, the old check alone judged it, and the new one may pass (BACKLOG 402);
+//!   that run, the old check alone judged it, and the new one may pass;
 //! - no change in line answers the red (its `Fixes:`, `Reverts:` or `Supersedes:` names it,
 //!   [`Red::answered_by`]): one with an operation that waits for a runner, submitted or
 //!   queued; and no undo of it is claimed;
@@ -25,7 +25,7 @@
 //! - main has not moved since the decision read it: the remote's main, read again before the
 //!   first undo. A fix the pass itself merged, or another runner's, is not in that read and
 //!   answers the red, so when main moved the pass decides again on main as it read it now, at
-//!   most [`DECISIONS`] times (BACKLOG 358: on a busy line main moved before nearly every
+//!   most [`DECISIONS`] times (on a busy line main moved before nearly every
 //!   decision, which then waited for a next pass that found it moved too, and a due culprit was
 //!   never undone);
 //! - its revert merges onto main's tip without a conflict, and still changes main.
@@ -71,7 +71,7 @@ const UNDO_BOUND: Duration = Duration::from_secs(300);
 /// The verdict of a culprit's own run that an automatic undo needs.
 const PRODUCT_FAILURE: &str = "product_failure";
 
-/// How many times one pass decides on main (BACKLOG 358): a decision main moved under is taken
+/// How many times one pass decides on main: a decision main moved under is taken
 /// again on main as the remote holds it then, which another landing moves again only rarely
 /// within the few reads of one decision.
 const DECISIONS: usize = 3;
@@ -233,7 +233,7 @@ fn undone(
     Ok(Decided::Notes(notes))
 }
 
-/// BACKLOG 322: names `red`'s automatic undo in its `bay status` row (`detail.red[]`). `undo`
+/// Names `red`'s automatic undo in its `bay status` row (`detail.red[]`). `undo`
 /// holds the `culprit` and the undo `change` a runner opened, or the `reason` it opened none, or
 /// `due_at`, when a runner undoes it unless a fix comes first (`null` until its owner is told);
 /// the row's `say` adds the same in one sentence. A row whose red no automatic undo takes (no

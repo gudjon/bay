@@ -1,4 +1,4 @@
-//! G357 (owner ruling 2026-10-25, dossier 63 § 6 item 1): bay records why a session waits.
+//! G357 (decided 2026-10-25): bay records why a session waits.
 //!
 //! A session that needs a person shows only "waiting", and nothing says for what. Claude Code
 //! 2.1.310 (`tests/fixtures/claude-code-2.1.310`) says it: a `Notification` names its kind

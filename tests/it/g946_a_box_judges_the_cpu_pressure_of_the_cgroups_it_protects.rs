@@ -1,4 +1,4 @@
-//! G946 (a fleet finding, 2026-11-27: a box's two runners waited 189 times in a day for CPU some
+//! G946 (seen 2026-11-27: a box's two runners waited 189 times in a day for CPU some
 //! of 20 %, read at 17.6 % for the box while the job it protects stalled 0.7 %): the box's own
 //! checks raised the pressure that held them. A box names the cgroups it protects as Git config
 //! `bay.checkStartCpuCgroup` (a `*` in a segment for a unit named anew at each start); its

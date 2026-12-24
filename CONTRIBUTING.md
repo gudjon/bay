@@ -38,12 +38,28 @@ The integration tests live in `tests/it/`. Most files test one promise, and each
 - **No new dependency** without a reason in the pull request.
 - `unsafe` is forbidden, and clippy's pedantic lints stay on.
 
+## Help finish the Windows port
+
+The port still needs:
+
+- **A check sandbox.** bay runs checks under `bwrap` on Linux and `sandbox-exec` on macOS. Windows has none
+  yet.
+- **Views for checks.** `bay.viewRun` and `bay.viewShadow` serve their view over FUSE, on Linux only.
+- **A runner service.** `bay runner install` writes a launchd agent or a systemd user unit. Windows needs its own;
+  until then, keep `bay runner run` going in a terminal.
+- **A run on Windows.** Nobody has run the ready build on Windows yet: install, `doctor`, `start`, `merge`
+  and `bay update`.
+- **An installer.** `install.sh` installs the macOS and Linux builds only.
+- **Tests on Windows.** The gate compiles bay for Windows, but it does not run the tests there. The unit tests
+  run on Windows; the integration tests are Unix-only.
+- **Captured output.** A program that captures bay's output can wait until bay's background work ends.
+
+Take one, and send a pull request.
+
 ## Organisation-neutral
 
-bay is a general tool. Nothing in this repository is specific to one organisation: no
-organisation-specific names, hosts, paths, branch names, trailers, commands, defaults, examples or test
-fixtures. What one organisation needs goes in its own `.bay/config.toml` and `.bay/policy.toml`, or in
-a plugin behind a public contract.
+bay is a general tool, and nothing in this repository is specific to one organisation. The rule, and the entry
+test for a feature, are in [AGENTS.md](AGENTS.md#organisation-neutral).
 
 ## How code reaches `main`
 

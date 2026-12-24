@@ -1,4 +1,4 @@
-//! `bay waiting` and `bay approve <change>` (G280, G281; owner ruling 2026-10-21): one command
+//! `bay waiting` and `bay approve <change>` (G280, G281): one command
 //! to see what waits for a person's yes, and one to give it, for people who never learn Git.
 //!
 //! - **`bay waiting`** lists the changes whose last operation is held for an approval this

@@ -1,4 +1,4 @@
-//! The publication queue (`DESIGN` § 6): no livelock, and no shared tip to contend on.
+//! The publication queue: no livelock, and no shared tip to contend on.
 //!
 //! Each reservation is one create-only ref `refs/bay/queue/<seq>` whose commit names the
 //! operation; each release is one create-only ref `refs/bay/queue-done/<seq>`. The reservation
@@ -25,7 +25,7 @@ pub const QUEUE_PREFIX: &str = crate::names::QUEUE;
 pub const DONE_PREFIX: &str = crate::names::QUEUE_DONE;
 
 /// The release reason of a head that could not start its check because no worker answered
-/// (`CHECK_UNAVAILABLE`, `DESIGN` § 6). It counts toward neither `QUEUE_DEADLINE_EXCEEDED`
+/// (`CHECK_UNAVAILABLE`). It counts toward neither `QUEUE_DEADLINE_EXCEEDED`
 /// nor `MERGE_RETRY_EXHAUSTED`.
 pub const UNAVAILABLE: &str = "unavailable";
 
@@ -33,11 +33,11 @@ pub const UNAVAILABLE: &str = "unavailable";
 /// its operation takes a place again, the place keeps the operation's rank.
 pub const UNKNOWN: &str = "check_unknown";
 
-/// BACKLOG 326: the release reason of an expedite's place that lost a race with another grant
+/// The release reason of an expedite's place that lost a race with another grant
 /// (one live expedite, `[expedite] per_day` a day): its operation takes a plain place again.
 pub const EXPEDITE_OVER: &str = "expedite_over";
 
-/// BACKLOG 326: what an expedite's entry names besides its operation: the rank and the place of
+/// What an expedite's entry names besides its operation: the rank and the place of
 /// the head it stands right behind, and the ask (`crate::expedite::Ask`).
 #[derive(Clone, Debug)]
 pub struct Grant {
@@ -57,7 +57,7 @@ pub struct Entry {
     /// operation took again after a check that gave no clear answer released the last one, the
     /// rank of that place (`rank` in its entry), so the operation keeps its turn.
     pub rank: u64,
-    /// BACKLOG 326: the place is an expedite's (`expedite` in its entry): it ranks right behind
+    /// The place is an expedite's (`expedite` in its entry): it ranks right behind
     /// the head it was granted behind, runs alone, and ends a batch before it.
     pub expedite: bool,
     /// When the change took the place: the reservation's committer time, in Unix seconds.
@@ -79,7 +79,7 @@ pub struct Queue {
     pub released: BTreeSet<u64>,
     /// The reason each release names (`published`, `deadline`, `check_failed`, …).
     pub release_reasons: BTreeMap<u64, String>,
-    /// Each release's commit and its committer time in Unix seconds, for retention (§ 10a).
+    /// Each release's commit and its committer time in Unix seconds, for retention.
     pub release_commits: BTreeMap<u64, (String, u64)>,
 }
 
@@ -635,11 +635,11 @@ impl Queue {
 
     /// How many times `op_id` was released by a progress deadline, leaving out the places in
     /// `mid_publish`: a release created while the head was publishing is a publish retry, not
-    /// a deadline release that counts toward `QUEUE_DEADLINE_EXCEEDED` (`DESIGN` § 6).
+    /// a deadline release that counts toward `QUEUE_DEADLINE_EXCEEDED`.
     ///
     /// Only a release whose reason is `deadline` counts. A head that could not start its check
     /// because no worker answered is released as [`UNAVAILABLE`], which never counts, so a
-    /// worker outage never turns queued work into `QUEUE_DEADLINE_EXCEEDED` (§ 6). Of the
+    /// worker outage never turns queued work into `QUEUE_DEADLINE_EXCEEDED`. Of the
     /// places released mid-publish, only those whose refused push the head's own executor saw
     /// and saved are left out; a head that crashed before saving it still counts that place.
     #[must_use]
@@ -655,7 +655,7 @@ impl Queue {
             .count()
     }
 
-    /// BACKLOG 326: the live places granted as an expedite, head first.
+    /// The live places granted as an expedite, head first.
     #[must_use]
     pub fn expedites(&self) -> Vec<&Entry> {
         let mut line = self.line();
@@ -663,7 +663,7 @@ impl Queue {
         line
     }
 
-    /// BACKLOG 326: how many expedites were granted on the UTC day of `now` (Unix seconds): the
+    /// How many expedites were granted on the UTC day of `now` (Unix seconds): the
     /// places whose entry names an expedite, taken that day, less those given back as
     /// [`EXPEDITE_OVER`] (a grant that lost a race to another one).
     #[must_use]
@@ -686,7 +686,7 @@ impl Queue {
             })
     }
 
-    /// BACKLOG 326: whether the expedite at place `seq`, just pushed, is over a limit counted
+    /// Whether the expedite at place `seq`, just pushed, is over a limit counted
     /// on the places before it (two runners may grant at once): another live expedite is earlier,
     /// or `per_day` were granted earlier on the day of `now`.
     #[must_use]
@@ -708,7 +708,7 @@ impl Queue {
         (earlier >= usize::try_from(per_day).unwrap_or(usize::MAX)).then_some(Refused::Spent)
     }
 
-    /// BACKLOG 326: whether an expedite that is not the head stands ahead of place `seq`. A
+    /// Whether an expedite that is not the head stands ahead of place `seq`. A
     /// change that could land from its own place past the head (G552, G703) then waits its turn,
     /// so the expedite is the next change to land.
     #[must_use]
@@ -733,11 +733,11 @@ impl Queue {
 }
 
 /// The most (reservation, release) pairs one retention push removes, so the host's judgement
-/// of it stays bounded (§ 10a); a longer history is pruned over later passes.
+/// of it stays bounded; a longer history is pruned over later passes.
 pub const PRUNE_MAX: usize = 64;
 
 impl Queue {
-    /// The places retention may remove (§ 10a): whole (reservation, release) pairs below the
+    /// The places retention may remove: whole (reservation, release) pairs below the
     /// head, never the highest pair, each one whose operation is `finished` and whose release
     /// is at `cutoff` (Unix seconds) or older, lowest first, at most [`PRUNE_MAX`]. A finished
     /// operation is never run or counted again, so its places hold nothing a later judgement
@@ -760,7 +760,7 @@ impl Queue {
                     .is_some_and(|(_, released)| *released <= cutoff)
             })
             .filter(|entry| finished(entry))
-            // BACKLOG 326: an expedite's place counts toward its UTC day's budget, so it is kept
+            // An expedite's place counts toward its UTC day's budget, so it is kept
             // until that day has ended.
             .filter(|entry| {
                 !entry.expedite || entry.joined / 86_400 < crate::live::unix_now() / 86_400
@@ -775,7 +775,7 @@ impl Queue {
 /// lease on the commit `queue` read, then from this repository. Returns the places removed;
 /// none when `seqs` is empty.
 ///
-/// G909 (a fleet finding, 2026-11-25: two runners of one remote removed the same pairs, and the
+/// G909 (seen 2026-11-25: two runners of one remote removed the same pairs, and the
 /// second one's push was refused on every ref, `stale info`, four times in 6 h): after a refused
 /// push the remote's refs of those pairs are read once. A ref gone there was removed by another
 /// runner; the push is made again for the refs that still stand at the commits `queue` read.
@@ -926,7 +926,7 @@ pub fn join(
     join_as(repo, signer, op_id, change, None)
 }
 
-/// [`join`], as an expedite when `grant` is given (BACKLOG 326): the entry names the grant's
+/// [`join`], as an expedite when `grant` is given: the entry names the grant's
 /// rank, the place it follows and the ask, so the place ranks right behind that head.
 ///
 /// # Errors
@@ -985,7 +985,7 @@ fn push_place(repo: &Repo, name: &str, reservation: &str, riders: Option<&Riders
     repo.git.run(&args).is_ok()
 }
 
-/// [`join_as`], with `ride` in the first push of a place (G1012, BACKLOG 434; a fleet
+/// [`join_as`], with `ride` in the first push of a place (G1012; a fleet
 /// measurement, 2026-12-02: a push to the fleet's host took about 7 s whatever it carried, and a
 /// join took two, its place and then its change's `queued` record). A first push the remote
 /// refuses leaves the later tries to push the place alone, as before; the caller pushes what
@@ -1033,7 +1033,7 @@ pub fn join_riding(
                 rode: false,
             });
         }
-        // BACKLOG 326: a grant stands right behind one head; once that head left the line it
+        // A grant stands right behind one head; once that head left the line it
         // names no place, and the host would refuse it on every push.
         if let Some(grant) = grant
             && queue.head().map(Entry::key) != Some((grant.rank, grant.after))
@@ -1058,7 +1058,7 @@ pub fn join_riding(
             let _ = repo.git.run(&["update-ref", &name, &reservation]);
             // Two executors that queue one operation at once both reserve a place. The later
             // one always sees the earlier, since its number is above it, and releases its own,
-            // so the operation holds one place (§ 6).
+            // so the operation holds one place.
             let queue = Queue::read(repo)?;
             if let Some(earlier) = queue
                 .entries
@@ -1101,9 +1101,9 @@ pub fn newer(op_id: &str, than: &str) -> bool {
     number(op_id) > number(than)
 }
 
-/// Replaces a non-head entry in place with a newer operation of the same change (§ 6), and says
+/// Replaces a non-head entry in place with a newer operation of the same change, and says
 /// whether it did. A place released since the caller read the queue is never replaced (G424, a
-/// fleet finding, 2026-10-27: a revision written onto a place released as published was retaken
+/// seen 2026-10-27: a revision written onto a place released as published was retaken
 /// every pass for ten hours); the newer operation joins at its own turn instead. The lease
 /// guards only the entry's ref, so its release is read on the remote just before the push.
 ///
@@ -1124,7 +1124,7 @@ pub fn replace(
     if !listed.trim().is_empty() {
         return Ok(false);
     }
-    // BACKLOG 326, G862: the newer operation keeps the place's rank, the place it follows and
+    // The newer operation keeps the place's rank, the place it follows and
     // its expedite, so a revision never loses the turn its place held.
     let mut replacing = json!({"op_id": op_id, "change": entry.change, "replaces": entry.op_id});
     if let Some(old) = entry_json(&repo.git, &entry.commit, "entry.json")? {
@@ -1154,8 +1154,8 @@ pub fn replace(
         .map_err(|error| error.message())
 }
 
-/// The keys of an entry a newer operation's replacement carries as they were (BACKLOG 326,
-/// G862): the host refuses a replacement that changes one.
+/// The keys of an entry a newer operation's replacement carries as they were: the host refuses a
+/// replacement that changes one.
 pub const KEPT_ON_REPLACE: [&str; 3] = ["rank", "after", "expedite"];
 
 /// The release commit for `seq`, to create in an atomic push (with a publication) or alone.
@@ -1181,7 +1181,7 @@ pub fn release_commit(
 
 /// Releases `seq` on its own: any outcome of the head other than publishing.
 ///
-/// G901 (a fleet finding, 2026-11-25: a runner released a place for the operation it had run, 43
+/// G901 (seen 2026-11-25: a runner released a place for the operation it had run, 43
 /// minutes after a newer revision of the change took that place, and the release refused the
 /// atomic push of a batch of eleven that held the place): a place is released only for the
 /// operation it names. A place this store reads as another operation's, or reads no entry for,
@@ -1309,7 +1309,7 @@ mod tests {
         queue
     }
 
-    /// § 10a: retention takes whole pairs below the head, never the highest pair, only of a
+    /// Retention takes whole pairs below the head, never the highest pair, only of a
     /// finished operation, and only once its release is old enough.
     #[test]
     fn retention_keeps_the_highest_pair_the_head_and_what_is_not_finished() {

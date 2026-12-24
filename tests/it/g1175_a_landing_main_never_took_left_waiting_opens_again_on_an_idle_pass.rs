@@ -76,8 +76,8 @@ fn git_with_input(test_box: &TestBox, dir: &Path, args: &[&str], input: &str) ->
 /// A change queued with one passing check, whose runner ended before its publishing push; then
 /// the remote chain of the change says it landed, linking its candidate, with its operation put
 /// back on the line as a later write of a runner that had not seen the landing left it, its record
-/// committed `age_s` seconds ago. Main never holds it, and the remote holds no landed marker of it. Answers the test box,
-/// the remote, the change, its view and the landing commit main lacks.
+/// committed `age_s` seconds ago. Main never holds it, and the remote holds no landed marker of it.
+/// Answers the test box, the remote, the change, its view and the landing commit main lacks.
 fn put_back_phantom(age_s: u64) -> (TestBox, PathBuf, String, PathBuf, String) {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");

@@ -1,4 +1,4 @@
-//! G665 (BACKLOG 75): finding where a clone's disk went took hand-run `du` and `git`. `bay doctor`
+//! G665: finding where a clone's disk went took hand-run `du` and `git`. `bay doctor`
 //! has one storage row: Git's objects, half-written packs, this repository's views and check
 //! scratch, the worktrees bay did not make, and what the next `bay start` would free. It is read
 //! only, and sizing that runs out of its time budget says `partial`.
@@ -142,7 +142,7 @@ fn sizing_that_runs_out_of_time_says_so() {
     assert!(row["check_scratch_bytes"].is_null(), "{row}");
 }
 
-/// G767 (a fleet finding, 2026-11-16: doctor said `check_scratch_bytes: 0` on a box holding
+/// G767 (seen 2026-11-16: doctor said `check_scratch_bytes: 0` on a box holding
 /// 41 GB of it, since the views spent the time first): the check scratch and bay's own folder
 /// are sized before the views, so they are told even when the views are many.
 #[test]

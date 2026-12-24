@@ -1,4 +1,4 @@
-//! G347 (owner, 2026-10-24: "with git, we only connect git once in the repo to the origin"): a
+//! G347 (seen 2026-10-24: "with git, we only connect git once in the repo to the origin"): a
 //! fresh clone merges with no setup.
 //!
 //! Git needs one fact, the remote, and `git clone` sets it; everything else is derived. bay keeps

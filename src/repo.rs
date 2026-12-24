@@ -1,7 +1,7 @@
 //! The repository bay runs in: its common git directory, its main work tree, its config,
 //! and where views live.
 //!
-//! The config (ruling: config location) is the `.bay/config.toml` committed at the fetched
+//! The config is the `.bay/config.toml` committed at the fetched
 //! trunk tracking ref, `refs/remotes/<remote>/<trunk>`: the same for the main work tree, a
 //! linked worktree and every view, and never a work tree's file or a change's own commits, so
 //! neither an agent's draft nor a change selects the settings it runs and lands under (as
@@ -217,7 +217,7 @@ pub struct Repo {
     reads: Mutex<Reads>,
 }
 
-/// G438 (a fleet finding, 2026-10-28): a runner's pass visits every waiting change, and each
+/// G438 (seen 2026-10-28): a runner's pass visits every waiting change, and each
 /// visit fetched main, the registry and the queue, and the queue head's chain three times, 10 to
 /// 20 s of network a visit only to find that nothing moved. While a pass shares its reads
 /// ([`Repo::share_reads`]), a visit reuses what the pass read within [`PASS_READS`] (G779); a visit
@@ -254,7 +254,7 @@ impl Reads {
 /// ahead of its turn reads main again past it ([`Repo::shared_read_stale`]).
 pub const READ_REUSE: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// G779 (a fleet finding, 2026-11-18: a runner's visits to changes that only wait in line took
+/// G779 (seen 2026-11-18: a runner's visits to changes that only wait in line took
 /// 15 to 83 s each, four to eight fetches and up to five pushes, because at load one visit
 /// outlasted [`READ_REUSE`] and the next fetched main, the queue, the registry and the head's
 /// chain again): how long a shared read stands for a visit that only answers that its change
@@ -830,7 +830,7 @@ impl Repo {
         }
     }
 
-    /// G694 (a fleet finding, 2026-11-10: a runner's pass fetched the queue four times): a visit
+    /// G694 (seen 2026-11-10: a runner's pass fetched the queue four times): a visit
     /// that used a shared read reads again only what was read before it began. What it fetched
     /// itself is as fresh as a second fetch would be, so main, the registry, the queue and the
     /// head's chain are no longer all fetched again for one of them.
@@ -1034,7 +1034,7 @@ impl Repo {
     }
 
     /// The trunk a result reflects: the tracking ref's tip, and when this command fetched it,
-    /// or that it read the local cache without a fetch (G80, `INTERFACES` § 1). `None` before
+    /// or that it read the local cache without a fetch (G80). `None` before
     /// the first fetch, when there is no tracking ref.
     #[must_use]
     pub fn freshness(&self) -> Option<crate::result::Freshness> {
@@ -1125,7 +1125,7 @@ impl Repo {
     }
 
     /// Fetches every other writer's evidence notes ref from the remote, so an operation
-    /// resumed on this machine sees the records its earlier attempts wrote elsewhere (§ 7).
+    /// resumed on this machine sees the records its earlier attempts wrote elsewhere.
     /// The refs of `keys`' own names (its producer and its reviewer) are never fetched: only
     /// this machine writes them, a record written here whose push failed would be lost, and a
     /// remote copy this machine did not write is a collision its push reports. Best effort:
@@ -1145,7 +1145,7 @@ impl Repo {
     }
 
     /// The refspecs of every other writer's evidence notes ([`Repo::fetch_evidence`]): one forced
-    /// pattern of them all, and an exclusion of each of `keys`' own names. A fleet finding
+    /// pattern of them all, and an exclusion of each of `keys`' own names. Seen in use
     /// (2026-10-27): listing the remote's notes refs first cost a second round trip on every
     /// fetch, and a status read fetched them twice. One fetch of the pattern, this machine's own
     /// refs excluded, reads the same refs. A status sweep asks by the same refspecs (G850).
@@ -1212,7 +1212,7 @@ impl Repo {
     ///   remote's head by compare-and-swap: nothing is lost, and no compare-and-swap on the
     ///   ref keeps losing to it (G294). A live process never leaves its own lost write there
     ///   to be set aside: it takes it back itself (`publish::Ctx`).
-    /// - A retention cut (§ 4), the remote's one rewrite of a chain, made only once the change
+    /// - A retention cut, the remote's one rewrite of a chain, made only once the change
     ///   closed and its window passed, replaces the local chain, again by compare-and-swap on
     ///   the head read.
     ///
@@ -1308,7 +1308,7 @@ impl Repo {
     /// Settles each of `changes` on the head [`Repo::remote_chains`] fetched for it, and
     /// deletes the fetched refs. G611: the fetched heads and this store's chain refs are read
     /// in one `cat-file` each and the fetched refs deleted in one transaction; a chain already
-    /// at its remote head is not touched (a fleet finding, 2026-10-31: three git processes a
+    /// at its remote head is not touched (seen 2026-10-31: three git processes a
     /// change, about 2 s a status of 48 changes). A read that fails settles one by one.
     pub(crate) fn settle_fetched(&self, changes: &[String]) {
         let git = &self.git;
@@ -1443,7 +1443,7 @@ impl Repo {
             })
             .filter_map(|(_, name)| name.strip_prefix(prefix).map(str::to_owned))
             .collect();
-        // G426 (a fleet finding, 2026-10-28): the chains the glob fetch refused are read in one
+        // G426 (seen 2026-10-28): the chains the glob fetch refused are read in one
         // fetch, never one or two each. A chain apart from the remote stays refused pass after
         // pass, and each single fetch cost about fifty seconds on a loaded box.
         Ok(self.remote_chains(&differing))

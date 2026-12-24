@@ -1,4 +1,4 @@
-//! G976 (BACKLOG 397, a fleet finding, 2026-11-28: 357 compaction pushes in 3 h on two runners
+//! G976 (seen 2026-11-28: 357 compaction pushes in 3 h on two runners
 //! moved 574 names, 1.6 a push, as one landing's names fall in as many shards and a push moved
 //! one shard). A store whose last compaction push ended less than its hold before pushes only once
 //! the names of the shards it owns fill a batch; once the hold ends it moves what it may, its

@@ -1,4 +1,4 @@
-//! G1020 (BACKLOG 442, a fleet finding, 2026-12-02: a red post check's bisect ran one landing of
+//! G1020 (seen 2026-12-02: a red post check's bisect ran one landing of
 //! twelve, whose run decided nothing (`unknown`: the check's worker ended with no result), and
 //! stopped. The red stood with no culprit, so no undo came, and it held every change on the
 //! check's paths; each runner pass started the same bisect again, which ran nothing and wrote

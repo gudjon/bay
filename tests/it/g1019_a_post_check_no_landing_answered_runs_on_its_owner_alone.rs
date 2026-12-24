@@ -1,4 +1,4 @@
-//! G1019 (BACKLOG 441, a fleet finding, 2026-12-02: a post check that wakes on its own paths had
+//! G1019 (seen 2026-12-02: a post check that wakes on its own paths had
 //! no answer on main's newest 64 landings, and both runners of its environment ran it on one tip,
 //! 587 s each, 4 s apart). G822 gave a post check to its owner only once some producer had
 //! answered it on main's newest landings, so a check that its paths seldom wake ran on every

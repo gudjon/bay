@@ -1,4 +1,4 @@
-//! G1167b (BACKLOG 523): the holder copies each landing to its peer before it takes it, so what
+//! G1167b: the holder copies each landing to its peer before it takes it, so what
 //! a holder acks is on both origins and a takeover loses none of it.
 //!
 //! - The holder's hook ([`send`]) pushes the refs a push moves to the peer, all or none, by

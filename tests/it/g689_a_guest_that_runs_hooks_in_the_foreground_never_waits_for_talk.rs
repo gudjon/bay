@@ -1,9 +1,9 @@
-//! G689 (a fleet finding, 2026-11-09: a Grok session stalled at "Running 4 stop hooks" at every
+//! G689 (seen 2026-11-09: a Grok session stalled at "Running 4 stop hooks" at every
 //! turn end, until it was stopped by hand). `bay hook talk-wait` waits up to an hour for talk,
 //! and is safe only where the product runs it in the background (`asyncRewake`, G493). Grok runs
 //! a repository's `.claude/settings.json` entries but drops `asyncRewake` and runs the entry in
-//! the foreground, so its turn waited on the poll. A wait whose payload is a guest's (BACKLOG 52
-//! H4: Grok's shape) ends at once, exit 0; a wait from Claude Code waits as before.
+//! the foreground, so its turn waited on the poll. A wait whose payload is a guest's (Grok's shape)
+//! ends at once, exit 0; a wait from Claude Code waits as before.
 //!
 //! Guard to mutate: in `src/agent_hook.rs` `dispatch`, the `translated.is_some()` return before
 //! `talk_wait` (the Grok wait polls, and the first case times out).

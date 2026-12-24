@@ -13,10 +13,10 @@
 //! `cursor.no_executor = waiting` (drop it, and the cleared state never arms the line again);
 //! `src/presence.rs` `unserved_queue` returns `false` when `any_fresh(&rows)` (drop it, and a
 //! live executor is reported missing) and (G1126) when `crate::flow::copy_too_old(&rows)` (drop
-//! it, and a runner live in the record is reported missing); `src/session.rs` `notices` calls `no_executor` at
-//! `SessionStart` and at `UserPromptSubmit` (drop either, and that hook says nothing);
-//! `src/hook_poll.rs` `fleet_due` is true for a record older than the window (make it false, and
-//! a prompt never fetches an old record again).
+//! it, and a runner live in the record is reported missing); `src/session.rs` `notices` calls
+//! `no_executor` at `SessionStart` and at `UserPromptSubmit` (drop either, and that hook says
+//! nothing); `src/hook_poll.rs` `fleet_due` is true for a record older than the window (make it
+//! false, and a prompt never fetches an old record again).
 
 // Each case runs shell scripts (the git wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -161,7 +161,7 @@ fn queued_work_with_no_executor_is_told_once_per_state() {
     assert!(!prompt(&test_box, &repo, "s-1", 3600).contains(LINE));
 }
 
-/// G427 (a fleet finding, 2026-10-28): the line judges presence from the last recorded fetch of
+/// G427 (seen 2026-10-28): the line judges presence from the last recorded fetch of
 /// the fleet refs, which only `bay status` makes. A record older than the presence window is
 /// fetched again first, so a live runner whose newer presence the record lacks is never
 /// reported missing, which sent seats to start runners of their own.
@@ -199,7 +199,7 @@ fn a_live_runner_is_never_reported_missing_from_an_old_record() {
         "a live runner was reported missing from an old record, {:?} after its pass (window 20 s): {told}",
         passed.elapsed()
     );
-    // BACKLOG 357: an old record also tells nothing, so the line alone cannot show the refetch.
+    // An old record also tells nothing, so the line alone cannot show the refetch.
     // The prompt's poll fetches the fleet refs again, in the background when the hook's wait
     // ends first.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
@@ -213,7 +213,7 @@ fn a_live_runner_is_never_reported_missing_from_an_old_record() {
     );
 }
 
-/// G1126 (BACKLOG item 3, a fleet finding of 2026-12-08; G1125): a runner that was live when the
+/// G1126 (seen in use of 2026-12-08; G1125): a runner that was live when the
 /// record was fetched, read past its stale window now, is unknown, since a pass after the fetch is
 /// not in the record; an unknown runner is never reported missing. Once it was stale in the record
 /// too, it is.

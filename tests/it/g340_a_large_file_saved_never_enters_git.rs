@@ -1,4 +1,4 @@
-//! G340 (BACKLOG 49 phase 1, owner ruling 2026-10-21: "large files should never enter Git"): a
+//! G340 (decided 2026-10-21: "large files should never enter Git"): a
 //! large file saved never enters Git.
 //!
 //! With `[plugin.assets] command` and `over_limit = "offload"` in `.bay/config.toml`, a new file

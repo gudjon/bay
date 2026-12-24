@@ -33,7 +33,7 @@ pub struct Post {
     running: Vec<Running>,
     /// Whether each pass waits for the pieces it started (`--once`).
     pub waits: bool,
-    /// BACKLOG 348: the journal words each kind's planned rows said the pass before.
+    /// The journal words each kind's planned rows said the pass before.
     said: BTreeMap<String, String>,
     /// G981: the pieces `running` holds, as the runner's presence says them.
     posting: crate::presence::Posting,
@@ -78,7 +78,7 @@ impl Post {
         }
     }
 
-    /// BACKLOG 348 (a load-run finding: two runners each wrote `bisect work (0s)` every 10 s for
+    /// (A load-run finding: two runners each wrote `bisect work (0s)` every 10 s for
     /// a red neither could bisect, and never why): the journal words of a plan's `planned` rows,
     /// one line for each kind, that differ from what that kind's planned rows said the pass
     /// before. A kind with no planned rows this pass says its next words again.
@@ -225,7 +225,7 @@ fn joined(running: Running) -> (&'static str, Value) {
     (kind, done)
 }
 
-/// G1005 (BACKLOG 424, the red window at fleet volume: with `[red] undo_after_s = 0`, the
+/// G1005 (the red window at fleet volume: with `[red] undo_after_s = 0`, the
 /// culprit a bisection named was told and undone only at the pass's next red work, which comes
 /// once every `RED_EVERY` between its visits, or at the next pass): a bisect piece that names a
 /// red's culprit does the red work at once, on its own thread, when that wait is 0

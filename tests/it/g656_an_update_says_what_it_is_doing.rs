@@ -1,4 +1,4 @@
-//! G656 (owner, 2026-11-05: "it felt like a very long process, as there was no feedback on what
+//! G656 (seen 2026-11-05: "it felt like a very long process, as there was no feedback on what
 //! was going on"). `bay update` on a terminal shows the step it is on with the seconds it has
 //! taken, on one line it clears at the end. Only a terminal sees it: stdout stays the one result,
 //! and a command with no terminal, such as the background update, hears nothing. A test build asks

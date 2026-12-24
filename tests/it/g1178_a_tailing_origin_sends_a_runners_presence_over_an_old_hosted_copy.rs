@@ -1,4 +1,4 @@
-//! G1178 (a fleet finding, 2026-12-14: a clone that read bay from the hosted remote listed every
+//! G1178 (seen 2026-12-14: a clone that read bay from the hosted remote listed every
 //! runner retired, its last pass three days before, while four runners served). A tailing origin
 //! kept each runner's presence to itself, so the hosted remote held the copies the runners wrote
 //! there before the origin tailed. The tail now sends a presence too, at most once every half

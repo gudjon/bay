@@ -1,4 +1,4 @@
-//! G827 (a fleet finding, 2026-11-20: a red was told to the merges on its check's paths as "one
+//! G827 (seen 2026-11-20: a red was told to the merges on its check's paths as "one
 //! of N, not a proven cause" (G634), and a later bisection pinned one of them as its culprit; that
 //! change was never told it broke the check). A culprit pinned after its range was told is told
 //! so, once.

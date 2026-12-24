@@ -1,4 +1,4 @@
-//! G1111 (a fleet finding, 2026-12-10: on a box whose job lanes share the runner host, three
+//! G1111 (seen 2026-12-10: on a box whose job lanes share the runner host, three
 //! runners' checks at nice 0 put load1 at 52 to 83 and the lane jobs waited). bay starts each
 //! check under `nice -n 19`, and under `ionice -c3`, the idle I/O class, where the system has
 //! `ionice`, so the check and every process it starts take only the CPU and disk time the box's

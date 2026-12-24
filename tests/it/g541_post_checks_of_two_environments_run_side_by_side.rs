@@ -1,4 +1,4 @@
-//! G541 (#123, a fleet finding, 2026-10-29). The post checks of different environments run side
+//! G541 (#123, seen 2026-10-29). The post checks of different environments run side
 //! by side: a slow post check in one environment never holds back a post check of another.
 //!
 //! A runner did one piece of post work a pass, on the pass's own thread. A post check that ran

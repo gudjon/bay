@@ -1,4 +1,4 @@
-//! G1099 (BACKLOG 423): the intake of a mirroring origin. In `mirror` mode the origin is the
+//! G1099: the intake of a mirroring origin. In `mirror` mode the origin is the
 //! authority for its trunk, and the tail sends it to the hosted remote as a fast-forward. A
 //! writer that reads no origin can still put a commit on the hosted trunk. G1003 left such a
 //! commit a STRAY until a person took it in, and the hosted remote took no landing until then.

@@ -4,7 +4,7 @@
 //! (G193). A fetch that may fetch an absent object, such as the records fetch (G432), then also
 //! wrote the graph. The write merges the graph's layers and looks up each commit in them. For a
 //! commit that gc had pruned, Git fetched it from the promisor remote, with the history it
-//! reaches. A fleet finding, 2026-12-08: each pass of one runner fetched about 80 MB of old
+//! reaches. Seen 2026-12-08: each pass of one runner fetched about 80 MB of old
 //! commits and trees, for about four minutes. Now no call that may fetch lazily writes the
 //! graph, and no fetch that Git starts for such a call does. A call that fetches nothing on its
 //! own still writes the graph, and drops a pruned commit from it.

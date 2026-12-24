@@ -1,4 +1,4 @@
-//! G1000 (BACKLOG 418, a reading of the passing rule: `predicted_reads` skipped every post
+//! G1000 (a reading of the passing rule: `predicted_reads` skipped every post
 //! check, but a head on the paths of a red post check runs that check before its merge (G677),
 //! judged against its base, and that check may read anything). A change runs from its own place
 //! past a head only when no red check of main blocks the head's paths: otherwise it waits, as it

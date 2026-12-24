@@ -1,7 +1,7 @@
-//! BACKLOG 218 (a fleet finding, 2026-11-02: "`UserPromptSubmit` hook [... `bay hook
+//! (Seen 2026-11-02: "`UserPromptSubmit` hook [... `bay hook
 //! turn.start`] timed out after 30s — output discarded", too often): a hook does its work with
 //! the remote in a child it does not wait for. The hook polled its talks (G54), fetched the
-//! fleet's presence (G427) and closed its question talks (dossier 63) itself, one call after
+//! fleet's presence (G427) and closed its question talks itself, one call after
 //! another, each with the network bound of its own (180 s, [`crate::result::GIT_NETWORK_TIMEOUT`]).
 //! One slow remote held the hook past the product's timeout, and the product dropped what the
 //! hook said. Now the hook starts `bay live poll` detached and waits for it at most [`JOIN`]: a
@@ -64,8 +64,8 @@ fn fleet_due(repo: &Repo, event: &str) -> bool {
 }
 
 /// `bay hook <event>` in `dir`: starts the poll that is due, and waits for it at most [`join`]
-/// within the hook's deadline. `questions` are the session's question talks to close as `ended`
-/// (dossier 63), each with whether its question tool took the answer (G1131). With nothing due,
+/// within the hook's deadline. `questions` are the session's question talks to close as `ended`,
+/// each with whether its question tool took the answer (G1131). With nothing due,
 /// nothing starts.
 pub fn start(dir: &Path, event: &str, questions: &[(String, bool)]) {
     // G810: in the hook's own process, which answers before the tool call goes on.
@@ -122,7 +122,7 @@ pub fn start(dir: &Path, event: &str, questions: &[(String, bool)]) {
 }
 
 /// `bay live poll`: the poll a hook started. `talks` accepts this actor's talks (G54), `fleet`
-/// fetches the fleet's presence (G427) and `questions` are closed as `ended` (dossier 63), those
+/// fetches the fleet's presence (G427) and `questions` are closed as `ended`, those
 /// in `taken` as ones whose answer the question tool took (G1131). The talks and the fleet wait
 /// for no other poll: while one runs, this one leaves them to it.
 #[must_use]

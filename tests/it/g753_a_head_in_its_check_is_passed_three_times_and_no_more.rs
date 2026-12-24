@@ -1,4 +1,4 @@
-//! G753 (a fleet finding, 2026-11-16: four changes merged past one head in 23 minutes while it
+//! G753 (seen 2026-11-16: four changes merged past one head in 23 minutes while it
 //! checked and then waited for another box's runner; the cap of G703 counted only the head's
 //! yields, and it had yielded once, so its batch of twenty was checked again and again). The
 //! cap counts every change that landed past an entry while it was live: a head still in its

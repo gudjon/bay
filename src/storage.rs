@@ -136,7 +136,7 @@ pub fn row(git: &Git, dir: &Path) -> Value {
     // What a start would free comes first: it is the row's answer, and the cheapest to bound.
     let (free, mut whole) = crate::start::would_release(&repo, dir, &in_time);
 
-    // G767 (a fleet finding, 2026-11-16: doctor said `check_scratch_bytes: 0` on a box that held
+    // G767 (seen 2026-11-16: doctor said `check_scratch_bytes: 0` on a box that held
     // 41 GB of it; the views spent the time budget first, and a size never taken read as 0): the
     // check scratch and bay's own folder are sized before the views, and a size not taken in time
     // is null, never 0.

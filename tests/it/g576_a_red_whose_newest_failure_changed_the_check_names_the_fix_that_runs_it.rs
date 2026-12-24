@@ -1,4 +1,4 @@
-//! G576 (a fleet finding, 2026-10-29: a change fixed a records lint, its own post run failed on
+//! G576 (seen 2026-10-29: a change fixed a records lint, its own post run failed on
 //! the old lint, and three seats read the red as the fix not working). A post run judges a
 //! landing with its first parent's check (G91), so a landing that changes the check itself never
 //! has a run of the new one. When the newest failure of a red changed the check, its row says so

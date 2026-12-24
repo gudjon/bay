@@ -10,7 +10,7 @@
 //! again is `already_backbriefed` and writes nothing; a different one is the next entry (a
 //! backbrief reports progress, so a talk takes several). The notice of a delivery or reliability
 //! talk names the command, as it names `--answer` for a discovery talk, and the sender hears the
-//! status word, never the prose (ruling R13). A backbrief kept here for want of the remote
+//! status word, never the prose. A backbrief kept here for want of the remote
 //! (`not_pushed`) goes with the same command again, as a resend does.
 //!
 //! Under `signing = "all"` the host's judge takes each backbrief written (the bay host here);

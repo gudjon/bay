@@ -1,4 +1,4 @@
-//! G1074 (BACKLOG 506, 468b; a fleet finding, 2026-12-06: 172 of one remote's 306 talks were
+//! G1074 (468b; seen 2026-12-06: 172 of one remote's 306 talks were
 //! open, with no entry for two weeks past their reply time). No close ever came to such a talk, so
 //! compaction (G1034) never moved it. A runner's idle pass over the ref budget now closes each
 //! quiet talk of its own shards as `lapsed`, signed by its runner key, and a later pass moves it

@@ -1,7 +1,7 @@
 //! G443. A landing reads nothing after its own publishing push that only a later visit needs.
 //!
 //! A single-change head run made 18-20 remote git calls on a fleet's GitHub remote, nine of them
-//! in the publish step (2026-10-28, BACKLOG 99), at 1.2-1.5 s each. After the push that landed
+//! in the publish step (2026-10-28), at 1.2-1.5 s each. After the push that landed
 //! the change, the terminal record fetched every runner's log to look for a record of the same
 //! landing, and the run fetched the change's chain and the queue to release a place the push
 //! had already released. Neither can find anything after this process's own push landed the

@@ -1,4 +1,4 @@
-//! G813 (owner ruling, 2026-11-20; a measurement: one repository's 202 session records held
+//! G813 (decided 2026-11-20; a measurement: one repository's 202 session records held
 //! 341 MB, 96 of them untouched for two weeks, and custody read every one in full). A start
 //! removes a session record no write has touched for the retention window, with its session's
 //! state folder; a record written within the window, and its folder, stay.

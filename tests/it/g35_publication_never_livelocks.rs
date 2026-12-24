@@ -9,12 +9,12 @@
 //! not above every existing one; a `HOOK_TIMEOUT` retries the same candidate, and five
 //! uncounted retries (hook timeouts, deadline releases during a publish) end in
 //! `MERGE_RETRY_EXHAUSTED`; a policy landing during the head's check makes it
-//! `POLICY_CHANGED` while it keeps its place (G1198) and the queue its order; 20 agents and three executors at once all
-//! land with bounded check time; a worker outage releases each head as `unavailable`, never
-//! by its deadline, and all three queued operations land once the workers return; a box that
-//! does not declare a check's environment (`bay.checkEnvironment`) runs nothing for it and
-//! waits with `CHECK_UNAVAILABLE`; an arrival names the head it waits behind and, from that head's
-//! lease, who holds it.
+//! `POLICY_CHANGED` while it keeps its place (G1198) and the queue its order; 20 agents and three
+//! executors at once all land with bounded check time; a worker outage releases each head as
+//! `unavailable`, never by its deadline, and all three queued operations land once the workers
+//! return; a box that does not declare a check's environment (`bay.checkEnvironment`) runs nothing
+//! for it and waits with `CHECK_UNAVAILABLE`; an arrival names the head it waits behind and, from
+//! that head's lease, who holds it.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -159,7 +159,7 @@ fn an_arrival_while_the_queue_is_live_holds_a_place_without_a_check_and_lands_in
     assert_eq!(held["decision"], "queued");
     assert!(held["reason"] == "QUEUED", "{held}");
     assert_eq!(held["detail"]["position"], 2, "{held}");
-    // BACKLOG 291: it names the head it waits behind; nobody holds that head yet.
+    // It names the head it waits behind; nobody holds that head yet.
     assert_eq!(held["detail"]["head"], format!("{first}.1"), "{held}");
     assert!(held["detail"]["head_holder"].is_null(), "{held}");
     assert_eq!(runs(&queued), before, "no check ran for the arrival");
@@ -177,7 +177,7 @@ fn an_arrival_while_the_queue_is_live_holds_a_place_without_a_check_and_lands_in
     );
 }
 
-/// BACKLOG 291: an arrival behind a head that another runner holds names that runner, as the
+/// An arrival behind a head that another runner holds names that runner, as the
 /// head's lease says, so a reader of the line can tell a line that moves from one that is stuck.
 #[test]
 fn an_arrival_behind_a_held_head_names_who_holds_it() {
@@ -500,7 +500,7 @@ fn executor_passes(
 /// and worker time per landing stays bounded: the checks run are at most three per landing
 /// (two `MAIN_MOVED` refusals before the queue, then one check as head) plus one per
 /// executor for a head checked while a publisher that passed the gate before the queue was
-/// live landed (`DESIGN` § 6, `ROADMAP` G35). The 12-minute checks are scaled down to a
+/// live landed. The 12-minute checks are scaled down to a
 /// fraction of a second; the arithmetic of the example load is the design's, not this test's.
 #[test]
 fn twenty_agents_and_three_executors_all_land_with_bounded_check_time() {
@@ -593,7 +593,7 @@ fn twenty_agents_and_three_executors_all_land_with_bounded_check_time() {
     );
 }
 
-/// The head always releases (`DESIGN` § 6): a reservation whose operation already landed (a
+/// The head always releases: a reservation whose operation already landed (a
 /// second place two executors took for it at once, or one whose release a crash lost) is never
 /// run again, so the executor releases it at once instead of letting it hold the queue for
 /// good, and the next change publishes.
@@ -639,9 +639,9 @@ fn a_head_whose_operation_already_landed_is_released_at_once() {
     );
 }
 
-/// The head always releases (`DESIGN` § 6), also for a place of a change that the retention
-/// cut closed: the cut chain keeps no operations, and an expired op id is never run again
-/// (§ 5, § 9a). The executor releases that place at once with the change's state, and the next
+/// The head always releases, also for a place of a change that the retention
+/// cut closed: the cut chain keeps no operations, and an expired op id is never run again.
+/// The executor releases that place at once with the change's state, and the next
 /// change publishes; nothing waits for a progress deadline, which `--once` never sees fire.
 #[test]
 fn a_head_whose_change_the_retention_cut_closed_is_released_at_once() {
@@ -698,7 +698,7 @@ fn a_head_whose_change_the_retention_cut_closed_is_released_at_once() {
     assert!(release.contains("\"landed\""), "{release}");
 }
 
-/// A release the remote refuses never stops the supervisor (`DESIGN` § 6, § 9a): the pass
+/// A release the remote refuses never stops the supervisor: the pass
 /// reports it under `unreleased`, runs every operation it can, and the next pass tries the
 /// release again. Here the remote refuses every release while a landed operation's stale place
 /// is head, then accepts them again.
@@ -754,8 +754,8 @@ fn a_release_the_remote_refuses_is_reported_and_tried_again_on_the_next_pass() {
 
 /// Two executors that queue one operation at once both create a reservation; the later one
 /// read the queue before the earlier place reached the remote, so its own place is above it,
-/// and it releases that place on its read after the push: the operation holds one place
-/// (`DESIGN` § 6, G866).
+/// and it releases that place on its read after the push: the operation holds one place.
+///
 #[test]
 fn one_operation_queued_twice_at_once_holds_one_place() {
     let queued = setup(0, 0);
@@ -855,7 +855,7 @@ fn outage_config(scaled_deadline: bool) -> String {
 }
 
 /// How many places one operation can hold within `span` of an outage, by the rule of
-/// `DESIGN` § 6: the place it held when the outage began, and one per rejoin, the first one
+/// The place it held when the outage began, and one per rejoin, the first one
 /// lease after the `unavailable` release and each later gap doubled, up to ten leases.
 fn places_within(span: std::time::Duration) -> usize {
     let mut places = 1;
@@ -871,7 +871,7 @@ fn places_within(span: std::time::Duration) -> usize {
 }
 
 /// A trunk whose check moves trunk from another clone on each run while `<box>/moving` exists,
-/// and whose adapter answers `unavailable` while `marker` exists (`INTERFACES` § 3), under the
+/// and whose adapter answers `unavailable` while `marker` exists, under the
 /// scaled lease ([`outage_config`]). Returns it and the marker; `moving` exists.
 ///
 /// A gate finding (2026-11-19): the check moved trunk on its first four runs only. A runner that
@@ -951,14 +951,13 @@ fn release_reasons(queued: &Queued) -> (String, Vec<String>) {
 }
 
 /// A two-hour worker outage with three queued operations and their agents gone ends with all
-/// three landing after the workers return, none `QUEUE_DEADLINE_EXCEEDED` (`ROADMAP` G35). The
+/// three landing after the workers return, none `QUEUE_DEADLINE_EXCEEDED`. The
 /// adapter answers `unavailable` while a marker file exists, so every head is released at once
 /// with reason `unavailable` and waits outside the queue for a worker; the executor's passes
 /// span more than three (scaled) progress deadlines. The queue grows by at most the backoff's
-/// bound, and once the marker is gone each change lands exactly once (`DESIGN` § 6;
-/// rulings-open-questions.md Q4). The scaled deadline lands on trunk just before the outage and
-/// the unscaled config just before its end ([`outage_config`]); each executor pass reads the
-/// config at the trunk it fetched.
+/// bound, and once the marker is gone each change lands exactly once.
+/// The scaled deadline lands on trunk just before the outage and the unscaled config just
+/// before its end ([`outage_config`]); each executor pass reads the config at the trunk it fetched.
 #[test]
 fn a_worker_outage_with_three_queued_operations_ends_with_all_three_landed() {
     let (queued, marker) = setup_outage();
@@ -1072,12 +1071,12 @@ fn a_worker_outage_with_three_queued_operations_ends_with_all_three_landed() {
     }
 }
 
-/// A worker with the wrong capabilities is not a substitute (`DESIGN` § 7, `ROADMAP` G35): the
+/// A worker with the wrong capabilities is not a substitute: the
 /// box runs a required pair only when it declares that pair's environment
 /// (`bay.checkEnvironment`). The policy's one check needs `env-b` and the box declares `env-a`:
 /// `land --wait` waits with `CHECK_UNAVAILABLE` for a worker, runs nothing, writes no evidence
 /// and moves no trunk. Once the box declares `env-b`, its executor lands the change under a
-/// record that names `env-b` (rulings-open-questions.md Q4).
+/// record that names `env-b`.
 #[test]
 fn a_worker_with_the_wrong_capabilities_is_not_a_substitute() {
     let test_box = TestBox::new();
@@ -1155,8 +1154,7 @@ fn a_worker_with_the_wrong_capabilities_is_not_a_substitute() {
 /// A policy change lands while the head checks: the head is `POLICY_CHANGED`, keeps its place
 /// (G1198) and lands first, rechecked under the new policy; the queued entries keep their
 /// positions and are rechecked under the new policy when they become head; the change counts
-/// toward neither `QUEUE_DEADLINE_EXCEEDED` nor `MERGE_RETRY_EXHAUSTED` (`DESIGN` § 6,
-/// `ROADMAP` G35).
+/// toward neither `QUEUE_DEADLINE_EXCEEDED` nor `MERGE_RETRY_EXHAUSTED`.
 #[test]
 fn a_policy_landing_during_the_heads_check_keeps_its_place_and_the_queue_keeps_its_order() {
     // Runs 1–2 move trunk, so the first change queues; its run 3 as head lands a policy edit.
@@ -1278,7 +1276,7 @@ fn hosted_with_hook_bound() -> (TestBox, PathBuf, String, PathBuf) {
 
 /// The trunk hook times out on the first two publishing pushes: each is `HOOK_TIMEOUT`, which
 /// retries the same candidate after a short wait and counts as neither a trunk move nor a
-/// deadline release (`INTERFACES` § 2). The third push lands. BACKLOG 294: the journal names
+/// deadline release. The third push lands. The journal names
 /// each refusal of the landing's push with the host's reason.
 #[test]
 fn a_hook_timeout_retries_the_same_candidate_uncounted() {
@@ -1307,7 +1305,7 @@ fn a_hook_timeout_retries_the_same_candidate_uncounted() {
 }
 
 /// A trunk hook that always times out: after five uncounted retries the operation is blocked
-/// with `MERGE_RETRY_EXHAUSTED`, and trunk does not move (DESIGN § 6).
+/// with `MERGE_RETRY_EXHAUSTED`, and trunk does not move.
 #[test]
 fn five_hook_timeouts_end_in_publish_retry_exhausted() {
     let (test_box, host, id, view) = hosted_with_hook_bound();
@@ -1404,7 +1402,7 @@ fn pause_head_and_release_as(
 
 /// A head whose release the progress deadline created while it was publishing has its push
 /// refused; it rejoins the queue, the release counts toward `MERGE_RETRY_EXHAUSTED` and not
-/// toward `QUEUE_DEADLINE_EXCEEDED`, and it lands (DESIGN § 6).
+/// toward `QUEUE_DEADLINE_EXCEEDED`, and it lands.
 #[test]
 fn a_deadline_release_mid_publish_rejoins_and_counts_as_a_publish_retry() {
     let (queued, id, executor, child, go) = head_released_mid_publish();
@@ -1426,7 +1424,7 @@ fn a_deadline_release_mid_publish_rejoins_and_counts_as_a_publish_retry() {
     assert_eq!(op["merge_retries"], 1, "{status}");
 }
 
-/// G691 (a fleet finding, 2026-11-09: a passed head was refused "released (unavailable) while it
+/// G691 (seen 2026-11-09: a passed head was refused "released (unavailable) while it
 /// merged", and another box ran its check again). A runner whose box could not serve the head
 /// releases its place after recording the wait; a serving runner that took the head meanwhile
 /// and passed its checks rejoins, as after a deadline release, and lands.
@@ -1457,7 +1455,7 @@ fn an_unavailable_release_mid_publish_rejoins_and_lands() {
 /// The progress deadline releases the head while it publishes, five times in a row. Each
 /// release rejoins the queue and counts as an uncounted publish retry, never toward
 /// `QUEUE_DEADLINE_EXCEEDED`, so the third does not block it; the fifth ends the operation in
-/// `MERGE_RETRY_EXHAUSTED`, and trunk never moves (`DESIGN` § 6, `INTERFACES` § 2).
+/// `MERGE_RETRY_EXHAUSTED`, and trunk never moves.
 #[test]
 fn the_fifth_deadline_release_mid_publish_ends_in_publish_retry_exhausted() {
     let queued = setup(2, 0);
@@ -1494,7 +1492,7 @@ fn the_fifth_deadline_release_mid_publish_ends_in_publish_retry_exhausted() {
     assert_eq!(op["outcome"], "MERGE_RETRY_EXHAUSTED", "{status}");
 }
 
-/// Only a release the progress deadline created is a publish retry (`DESIGN` § 6). A head
+/// Only a release the progress deadline created is a publish retry. A head
 /// whose place was released for another reason while it published (here `superseded`, as a
 /// newer revision's executor releases it) neither rejoins the queue nor uses a publish retry:
 /// the newer revision is the one that joins at the back. Nothing is published.

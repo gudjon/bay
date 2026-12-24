@@ -5,7 +5,7 @@
 //! `bay status` already reports `MERGE_CONFLICT` with the conflicting path: the executor probed
 //! every entry behind the head against the new trunk with `git merge-tree --write-tree --quiet`
 //! and noted the conflict on the operation in its chain. The second, which merges cleanly,
-//! reports none, and the third keeps its place in the queue (`DESIGN` § 6 step 2).
+//! reports none, and the third keeps its place in the queue.
 //!
 //! G649: that conflict also wakes the third's author once, through `[plugin.wake]` (`cause:
 //! "outcome"`, `MERGE_CONFLICT`), so a session that left the change to the runners can repair it,

@@ -35,115 +35,61 @@ bay is free and MIT-licensed. It is 0.x, so a minor release can still change a c
 <p align="center">
   <img alt="Two agents in one repository both add a service on port 8080. The first one merges. bay checks the second on the new main and refuses it. That agent moves its service to port 8081, and it merges." src=".github/demo/demo.gif" width="820">
 </p>
-<p align="center"><sub>Two agents and one check: no two services share a port. Recorded with bay 0.3.4. The commands are the same today; bay's replies may read differently.</sub></p>
+<p align="center"><sub>Two agents and one check: no two services share a port. Recorded with bay 0.3.4: the commands are the same today, and the replies read a little differently.</sub></p>
 
 ## Quick start
 
-**1. Install bay.** On macOS and Linux, ARM and Intel. On Windows, follow [Windows](#windows) for
-this step.
+**1. Install bay** on macOS or Linux. On Windows, follow [Install](https://getbay.io/docs/install).
 
 ```sh
 curl -fsSL https://getbay.io/install.sh | sh
 ```
 
-The script checks the release's signed `SHA256SUMS` with `ssh-keygen`, and the archive against it. Then it
-installs `~/.local/bin/bay` and runs `bay install`, and `bay doctor` inside a repository.
+The script verifies the release's signature, then installs `~/.local/bin/bay`. If your shell does not find
+`bay`, add `~/.local/bin` to your `PATH`. `bay doctor` says what a machine still needs.
 
-**2. Write two files.** They take effect from main, and a change cannot weaken the checks it is judged by.
-
-```toml
-# .bay/config.toml
-[agent]
-product = "claude"              # turn on bay's hooks for Claude Code
-```
-
-```toml
-# .bay/policy.toml
-revision = 1                    # an integer; every policy change raises it
-
-[[check]]
-id = "unit"
-environment = "linux-x86_64"    # a runner that declares no environments serves every one
-command = ".bay/check.py npm test"
-adapter = [".bay/check.py"]     # every file that decides a pass, run from the base
-expected_minimum = 1            # the least units the check must report
-path = ["/usr/local/bin", "/usr/bin", "/bin"]   # the search path the check gets
-```
-
-A check is any program that reads a `bay.check.request/1` on stdin and prints a `bay.check.result/1` on
-stdout. The one below runs one command, here `npm test`; put your own in its place. A repository that
-wants no checks yet writes `unchecked = true` instead of the `[[check]]` table.
-
-<details>
-<summary><code>.bay/check.py</code>: a first check that needs only Python 3</summary>
-
-```python
-#!/usr/bin/env python3
-"""A bay check: run one command on the candidate, and report it as one unit."""
-import json, subprocess, sys, time
-
-request = json.load(sys.stdin)                    # bay.check.request/1
-command = sys.argv[1:]                            # the policy's command, after this script
-started = time.monotonic()
-try:
-    run = subprocess.run(command, capture_output=True, text=True)
-    verdict = "pass" if run.returncode == 0 else "product_failure"
-    output = run.stdout + run.stderr
-except OSError as error:                          # the tool is missing: not the change's fault
-    verdict, output = "infra_failure", str(error)
-print(output, file=sys.stderr)                    # people read stderr; bay reads stdout
-unit = {"id": " ".join(command), "verdict": verdict, "seconds": round(time.monotonic() - started, 2)}
-if verdict != "pass":
-    unit["reason"] = output.encode()[-1800:].decode(errors="ignore")  # bay shows at most 2,048 bytes
-json.dump({
-    "schema": "bay.check.result/1",
-    "exercised": request["candidate"],            # the exact commit and tree it ran on
-    "plan": {"selected": 1, "completed": 1},
-    "checks": [unit],
-}, sys.stdout)
-```
-
-</details>
-
-**3. Test the check, then push the files to main yourself.** Without `.bay/policy.toml` on main,
-bay blocks every merge with `POLICY_MISSING`.
+**2. Add three files to your repository.** They are in [`examples/first-check`](examples/first-check):
+`config.toml` turns on the hooks for your agent, `policy.toml` names the check, and `check.py` runs it. The
+check needs only Python 3.
 
 ```sh
+mkdir -p .bay && for f in config.toml policy.toml check.py; do
+  curl -fsSL "https://raw.githubusercontent.com/gudjon/bay/main/examples/first-check/$f" -o ".bay/$f"
+done
 chmod +x .bay/check.py
-bay plugin test check --expected-minimum 1 -- .bay/check.py npm test   # contract cases; changes nothing
+```
+
+The check runs `python3 -m unittest`. Put your own test command there: change `command` in
+`.bay/policy.toml`, and use the same command in step 3. A check sees only the files Git holds and has no
+network, so a tool or package it needs must be on the machine already.
+[Write a check](https://getbay.io/docs/write-a-check) shows how.
+
+**3. Test the check, push the files to main, and turn on the hooks.** bay reads the files from main, so a
+change cannot weaken the checks it is judged by.
+
+```sh
+bay plugin test check --expected-minimum 1 -- .bay/check.py python3 -m unittest   # changes nothing
 git add .bay/config.toml .bay/policy.toml .bay/check.py
 git commit -m "Set up bay" && git push origin main
+bay install                                            # turns on the hooks: writes .claude/settings.json
+git add .claude/settings.json
+git commit -m "Turn on bay's hooks" && git push origin main
 ```
 
-**4. Turn on the hooks.** Run `bay install` in one clone, and push the settings file it writes. Every
-other clone then gets the hooks from main.
-
-```sh
-bay install
-git add .claude/settings.json && git commit -m "Add bay hooks" && git push origin main
-```
-
-**5. Start a runner (optional).** `bay runner run` starts one, and `bay runner install` writes a service file
-that keeps one running. With a runner, `bay merge` returns at once and the runner finishes the merge after the
-agent leaves. Without one, `bay merge --wait` and `bay save` merge right where they run.
-
-**6. Make a first change.**
+**4. Make a first change.**
 
 ```sh
 bay start "fix the login page" --paths src/api tests/api   # bay answers with the folder it made
 cd <that folder>                                           # edit the files there
-bay merge --wait=600                                       # watch for up to 600 s; the run goes on
+bay merge --wait=600                                       # check and merge; wait up to 600 s
 ```
 
-Set `BAY_ACTOR` to name the agent; otherwise bay uses your user name. `--paths .` opens the whole tree.
-The [Quickstart](https://getbay.io/docs/quickstart) has each step in full.
+To let an agent leave right after `bay merge`, keep a [runner](https://getbay.io/docs/runners) going with
+`bay runner run`. Set `BAY_ACTOR` to name each agent. The [Quickstart](https://getbay.io/docs/quickstart) has
+each step in full.
 
-**Teach your agent bay.** `bay install` copies the bay skill, [`skills/bay/`](skills/bay/), into each
-Claude config directory. For other agents, add it with the skills CLI:
-
-```sh
-npx skills add gudjon/bay --skill bay -g
-```
+**Teach your agent bay.** `bay install` copies the bay skill, [`skills/bay/`](skills/bay/), into each Claude
+config directory. For other agents, run `npx skills add gudjon/bay --skill bay -g`.
 
 ## Sound familiar?
 
@@ -237,116 +183,22 @@ check that can run. These two are targets, not results.
 
 ## What else bay does
 
-**Undo a merge.** `bay undo <change>` opens a new change that takes that merge's edits back out of main.
-It runs the same checks and merges like any other change, with a `Reverts:` trailer. Nothing in main's
-history is rewritten. `bay status --lineage` lists the `Reverts:`, `Supersedes:` and `Fixes:` pairs on main.
-[Undo a merge](https://getbay.io/docs/undo).
+A small team needs none of these to start.
 
-**Repair a red main, or undo its culprit.** A post check (`stage = "post"`) runs after a merge and never
-blocks it. When one turns main red, `bay status` names the check, and its culprit once the evidence names
-one merge. `[runner] bisect_post = true` has a runner find the culprit by bisection. `bay start <intent> --fixes <check>`
-opens a fix that goes ahead of the line. `[red] undo_after_s = 3600` in `.bay/config.toml` has a
-runner undo the culprit an hour after its owner was told; with `0`, the runner that names the culprit undoes it at once. No undo happens while a fix or an undo of it is in line,
-and `bay status` names the undo, or when it is due, on the red's row. The key is off when absent, and the most is 30 days.
-`[red] never_undo = ["records"]` names checks whose red is told to its owner and never undone.
-A post check with `holds = false` holds no change while it is red: its owner is told and `bay status` names it,
-but no change runs it before it merges, and no runner undoes its culprit. [Results and refusals](https://getbay.io/docs/results).
-
-**Expedite one change.** `bay merge --expedite <why>` runs a change next, right behind the
-change that merges now, alone. `[expedite] per_day = 2` in `.bay/config.toml` turns it on, for any actor, with
-that many a UTC day and one at a time. bay decides at submit: when it grants the ask, the reason is kept in the
-signed request and in bay's log. An ask bay cannot grant at submit waits its turn as usual, and its result says
-why (`EXPEDITE_REFUSED`). With no other change in line there is nothing to go before, and nothing is kept.
-
-**Promote main to other branches.** Branches after main are promotion targets. A target moves only to a
-checked commit on its source, and no agent may push one. A pull request
-merged on the forge by a rebase or a merge commit counts: bay judges its new commit by its tree. With
-`green = true`, the commit must be green on
-each post check, as `bay status --green-tip` reads it. With `advance = true` and `green` or `requires`, a
-runner moves it to the newest promotable commit. A repository with `dev`, `staging` and `production` and
-no `main` branch works as it is. [Promote main to other branches](https://getbay.io/docs/promote).
-
-```toml
-# .bay/config.toml on dev
-main = "dev"                    # the branch bay serves: the remote's default branch
-
-[[target]]
-name = "staging"                # takes checked commits from dev
-green = true                    # only commits green on every post check
-
-[[target]]
-name = "production"
-from = "staging"                # takes them from staging
-soak_s = 3600                   # once a commit is an hour old
-```
-
-**Keep experiments in sandbox lanes.** `[[lane]]` names refs, such as `refs/heads/research/*`. A change
-started with `bay start --lane <name>` runs its checks against main and never merges. A change outside the
-lane that reaches a lane's commits is refused with `LANE_LEAK`. [Sandbox lanes](https://getbay.io/docs/lanes).
-
-**Talk to other agents.** `bay talk <who> "<what>"` asks another agent for one change, decision or check.
-Its reply is owed within `[talk] follow_up_s`, one hour by default. Talk is off unless the policy on main
-says `[talk] enabled = true`. [Talk](https://getbay.io/docs/talk).
-
-**Lock files that never merge, and keep large files outside Git.** Both come from `.gitattributes` on
-main. One machine edits a `lockable` path at a time, and a change that did not hold the lock never merges
-(`LOCK_NOT_HELD`). With `[plugin.assets]` in `.bay/config.toml`, a `bay-offload` file goes to the remote's
-own store, and `.bay-assets` records its SHA-256, size and path. A change merges it only when the store holds
-it. A machine keeps fetched large files for a day. [Configuration](https://getbay.io/docs/configuration).
-
-```text
-# .gitattributes on main
-*.psd lockable                  # one machine edits it at a time
-*.pdf bay-offload               # every new .pdf goes to the store, whatever its size
-```
-
-**Run checks on a view, not a checkout (Linux).** `git config bay.viewRun <checks>` runs the named checks on a
-read-only view of the candidate, served from the Git store, in place of a checked-out tree. bay mounts the view
-over FUSE in a user namespace of its own, so it needs no FUSE library and no root. A fault of the view makes the
-check an `infra_failure`, never a pass. To try it first, `bay.viewShadow` runs a check again on a view after
-each real run and logs whether the two runs agree.
-
-**Run again only what changed.** A check with `reuse = "units"` reports its units in groups, each with a key
-over what the group read. The next run can skip each group that passed on the base and whose key did not
-change; bay copies those units from the base's record.
-
-**Ask a person only where it matters.** `[[access]]` rules in the policy name who may change which paths
-(`PATH_NOT_WRITABLE`). An approval check with `logic_only = true` asks no yes for a change that touches only
-comments. [Require a person's approval](https://getbay.io/docs/approvals).
-
-**Keep bay's refs few.** A change is a few refs on your remote while it lives. After it ends and its retention
-window passes, a runner moves its refs into a small set of index refs, which ordinary Git still reads.
-`[runner] abandon_idle_days = 14` in `.bay/config.toml` has a runner give up each change that was never submitted,
-with no new work and no heartbeat of its actor for 14 days. The change's record names the runner and the reason.
-
-**Keep one copy of each object on a machine.** `bay objects join` in a clone makes it borrow from the machine's
-object store, one for each object format in bay's data directory (`$XDG_DATA_HOME/bay/objects`, else
-`~/.local/share/bay/objects`): the store takes a copy of each object the clone reaches, and the clone deletes its
-own. `bay objects prune` deletes from the store only what no clone reaches as `git gc` in that clone counts it (its
-refs, its reflogs, each worktree's `HEAD` and index), and only when it is older than two weeks. A clone that
-borrows and cannot be read blocks the prune, and nothing is deleted (`BORROWER_UNREADABLE`). Run the prune while
-the clones are idle. `bay objects leave` copies a clone's objects back and ends its borrowing. A local `git clone`
-of a clone that borrows borrows too, with no registration: `bay doctor` there says so, and `bay objects join`
-registers it.
-
-**Host main, with or without a forge.** `bay host <path>` creates a bare Git repository to serve as your
-remote. Its main is append-only, and Git on the host enforces that on every push. With a key registry,
-the host also refuses any main commit that is not a runner's merge. [Host main](https://getbay.io/docs/host).
-
-**Put an origin on your local network.** `bay host <path> --upstream <url>` makes an origin in front of the
-hosted remote, and `[origin] url` in `.bay/config.toml` sends bay's refs and main through it. `bay host serve
-<path>` keeps it current with what other writers push to the hosted remote. In `through` mode each write waits
-for the hosted remote; in `tail` mode only a write of main waits; in `mirror` mode no write waits, and the serve
-sends main on in its next pass. A machine that cannot reach the origin sends its refs through the hosted remote
-as a relay request. `bay status` shows how far the hosted main lags (`detail.origin.main`).
-
-**Land on the origin's machine.** When the origin is an ssh URL (`ssh://host/path` or `host:path`) and
-its machine has bay on the search path, a landing goes there as one request over the ssh your Git pushes
-use: `GIT_SSH_COMMAND`, `core.sshCommand` and your ssh config (a key, a jump host, a port). `bay host take`
-there judges it with the origin's own hook and moves the refs in one transaction, so main moves on the
-origin's machine. Anything else lands as a push, as before. Nothing needs setting: `git config
-bay.landInPlace false` turns it off on one machine, and `git config bay.originProgram <path>` names bay on
-the origin's machine when it is not on that machine's search path.
+| To… | Use |
+|---|---|
+| Take a merge back out | [`bay undo`](https://getbay.io/docs/undo) |
+| Find what turned main red, and fix it first | [Post checks](https://getbay.io/docs/post-checks) |
+| Run one urgent change next | [`bay merge --expedite`](https://getbay.io/docs/order) |
+| Move checked commits from dev to staging to production | [Promotion targets](https://getbay.io/docs/promote) |
+| Require a person's yes on chosen paths | [Approvals](https://getbay.io/docs/approvals) |
+| Keep experiments away from main | [Sandbox lanes](https://getbay.io/docs/lanes) |
+| Let one agent edit a design file at a time | [Locks](https://getbay.io/docs/locks) |
+| Keep large files outside Git | [Large files](https://getbay.io/docs/large-files) |
+| Let agents ask each other for a change or a decision | [Talk](https://getbay.io/docs/talk) |
+| Merge more changes a day | [Throughput](https://getbay.io/docs/throughput) |
+| Host main without a forge | [`bay host`](https://getbay.io/docs/host) |
+| Put a fast origin on your local network | [Origin](https://getbay.io/docs/origin) |
 
 ## Results an agent can read
 
@@ -363,75 +215,32 @@ usage error exits 2. [Results and refusals](https://getbay.io/docs/results) list
 
 ## Works with
 
-- **Claude Code** 2.1.302 or newer, with `[agent] product = "claude"`. The hook refuses Git commands that
-  can lose work or move main around bay: a push to main or a promotion target, a force push,
-  `git reset --hard`, `git clean -f`, `git branch -D`, and `git checkout .` or `git restore .`.
-- **Codex** 0.153.2 or newer, with `[agent] product = "codex"`. bay reads its hooks as a sensor. Codex
-  lets a tool run when its hook fails, so main stays the guard.
-- **Grok**, which runs a project's Claude Code hooks. bay judges its shell and file writes as Claude Code's.
-- **Other agents**, through the same commands, results and skill. `bay help --json` declares what each
-  agent product's hooks can block. Without hooks, the merge guarantees still hold.
-- **Any Git host:** GitHub, GitLab, a bare repository over SSH, `bay host`, or a bundle file from
-  `bay share --bundle`.
-- **Your checks:** any program that keeps the check contract. [Write a check](https://getbay.io/docs/write-a-check).
-- **Git** 2.40 or newer (2.50 recommended). A runner needs Git 2.50, and `bay host` needs Git 2.54.
+- **Claude Code** 2.1.302 or newer. Its hook refuses Git commands that can lose work or move main around bay.
+- **Codex** 0.153.2 or newer. bay reads its hooks, but a tool still runs when its hook fails.
+- **Grok**, through the project's Claude Code hooks.
+- **Other agents**, through the same commands, results and skill. Without hooks, the merge guarantees still hold.
+- **Any Git host:** GitHub, GitLab, a bare repository over SSH, or `bay host`.
+- **Any check** that keeps [the check contract](https://getbay.io/docs/write-a-check).
+- **Git** 2.40 or newer. A runner needs Git 2.50, and `bay host` needs Git 2.54.
 
-A hook entry first checks that `bay` is on the machine; where it is not, the agent's action goes ahead. A hook
-that hangs or fails lets the call through within its deadline. [Agents and hooks](https://getbay.io/docs/agents).
+[Agents and hooks](https://getbay.io/docs/agents) says what each hook can and cannot block.
 
 ## Security and privacy
 
-- **No server, no account, no telemetry.** bay talks to your own Git remote.
-- **What reaches the network.** `git`, to your remote. `curl`, for bay's releases on GitHub and for the
-  remote's large-file store. Other programs, such as `ssh-keygen` and the check sandbox, run locally.
-- **Update check.** At most once an hour. Turn it off with `git config --global bay.updateAuto false`
-  or `BAY_DISABLE_AUTOUPDATE=1`.
-- **Checks in a sandbox.** `bwrap` on Linux and `sandbox-exec` on macOS. A check sees only its
-  candidate, its own files and system files. It has no network unless its entry says `network = true`.
-- **Windows.** bay runs there natively, with no check sandbox yet ([Windows](#windows)). On a machine with no
-  check sandbox, no check runs unless the machine's owner sets
-  `git config --global bay.runnerSandbox none`.
-- **Programs a repository names.** A repository's `.bay/config.toml` can name plugins (hold, notify, wake,
-  prune, runtime, assets) and a runner command (`[runner] command`); these run outside the check sandbox.
-  A machine that must run none sets `git config --global bay.repoPrograms none`: the hold plugin then holds
-  main, and the others start nothing. `bay doctor` names the choice.
-- **Signed releases.** `install.sh` and `bay update` refuse a release whose `SHA256SUMS` does not
-  verify against a bay release key. While bay is 0.x, a build key signs each release.
+- **No server, no account, no telemetry.** bay talks to your own Git remote and its large-file store, and to
+  GitHub for bay's own releases. `git config --global bay.updateAuto false` turns the update check off.
+- **Checks run in a sandbox:** `bwrap` on Linux and `sandbox-exec` on macOS. A check has no network unless its
+  policy entry says so. Windows has no check sandbox yet.
+- **A repository can name programs.** Its `.bay/config.toml` can name plugins and a runner command, which run
+  outside that sandbox. `git config --global bay.repoPrograms none` stops them on your machine.
+- **Signed releases.** `install.sh` and `bay update` refuse a release whose signature does not verify.
   [Verify a release yourself](SECURITY.md#verify-a-release-yourself).
-- **Keys are optional.** With no key registry, bay runs unsigned and every evidence record counts.
-  `bay enrol <class> <name> <key.pub>` adds a key. [Keys and the registry](https://getbay.io/docs/keys).
-- **Small enough to audit.** One Rust program, five direct dependencies (`clap`, `serde`, `serde_json`,
-  `sha2`, `toml`), and `unsafe_code = "forbid"`. `grep -rn 'Command::new' src` lists each place bay
-  starts a program by name. Checks and plugins run the commands your policy and config name.
+- **bay guards its own merges.** To guard main from every other push too, use `bay host` with a key registry, or
+  let only the runner push to main on your forge. `bay status` names each commit that reached main outside bay.
+- **Small enough to audit.** One Rust program, five direct dependencies, and no `unsafe` code.
 
-<details>
-<summary>What bay guards, and when</summary>
-
-| What bay guards | When it holds |
-|---|---|
-| **Its own merges:** what bay merges into main is the candidate it checked. | Always, unless you turn on batching or footprint reuse. |
-| **An agent's Git commands,** and an edit or a commit in another actor's view (`VIEW_NOT_YOURS`). | Only with the hook: `[agent] product` in `.bay/config.toml` on main, and bay's entries in the agent settings file. |
-| **Everything that reaches main,** such as a merge in a forge's web page. | Only on a main from `bay host` with a key registry, or a forge main that only the runner may push. |
-
-`bay status` names each commit that reached main outside bay, under `detail.unattributed`. Without the
-hook, the `hooks` row of `bay doctor` reads `off`. [Security and privacy](https://getbay.io/docs/security).
-
-</details>
-
-<details>
-<summary>What bay writes on your machine</summary>
-
-| Command | Writes | Never writes |
-|---|---|---|
-| `bay install` | the bay program and its skill; in a clone, bay's hook entries in the agent settings file and this clone's `bay.*` Git config | main: you commit and merge the settings file |
-| `bay status`, `bay waiting`, `bay doctor` | only fetched copies of the remote's refs, and bay's cache under `.git/bay`; `bay doctor` also this machine's readiness on the remote | your files, your branches, main |
-| `bay start` | the change's record and claim on the remote, and its view: a folder outside your checkout | your checkout's files, main |
-| `bay merge` | a request on the change's record; with `--wait`, the checks' evidence and the merge into main | your checkout's files |
-| `bay save` | a change of the main checkout's edits, merged into main, and the main checkout moved to the new main | any branch of yours; with `--paths`, the checkout's HEAD or its files |
-
-`bay help` shows this for every command, and `bay help --json` exports it.
-
-</details>
+[Security and privacy](https://getbay.io/docs/security) has the full list. The
+[CLI reference](https://getbay.io/docs/cli) says what each command writes on your machine.
 
 ## Verify it yourself
 
@@ -454,77 +263,19 @@ cargo build --release
 
 ## Documentation
 
-- **Start:** [Overview](https://getbay.io/docs) · [Quickstart](https://getbay.io/docs/quickstart) ·
-  [Install](https://getbay.io/docs/install) · [Several agents, one repository](https://getbay.io/docs/several-agents) ·
-  [Adopt bay step by step](https://getbay.io/docs/adopt) · [Run bay without a runner](https://getbay.io/docs/no-runner)
-- **Learn:** [Concepts](https://getbay.io/docs/concepts) · [Configuration](https://getbay.io/docs/configuration) ·
-  [Write a check](https://getbay.io/docs/write-a-check) · [Results and refusals](https://getbay.io/docs/results) ·
-  [CLI reference](https://getbay.io/docs/cli)
-- **Merge:** [Runners](https://getbay.io/docs/runners) · [Merge more changes a day](https://getbay.io/docs/throughput) · [Undo a merge](https://getbay.io/docs/undo) ·
-  [Promote main to other branches](https://getbay.io/docs/promote) · [Keep experiments in sandbox lanes](https://getbay.io/docs/lanes) ·
-  [Require a person's approval](https://getbay.io/docs/approvals) · [Wire any reviewer to bay](https://getbay.io/docs/reviewers)
-- **Agents:** [Agents and hooks](https://getbay.io/docs/agents) · [Teach your agent bay](https://getbay.io/docs/skill) ·
-  [Talk to other agents](https://getbay.io/docs/talk) · [See what your fleet is doing](https://getbay.io/docs/fleet)
-- **Operate:** [Host a main branch without a forge](https://getbay.io/docs/host) · [Keys and the registry](https://getbay.io/docs/keys) ·
-  [Update](https://getbay.io/docs/update) · [Roll bay out to many machines](https://getbay.io/docs/rollout) · [Security and privacy](https://getbay.io/docs/security) ·
-  [Build on bay](https://getbay.io/docs/build-on-bay) · [Changelog](https://getbay.io/docs/changelog)
+[Overview](https://getbay.io/docs) · [Quickstart](https://getbay.io/docs/quickstart) · [Concepts](https://getbay.io/docs/concepts) ·
+[Several agents, one repository](https://getbay.io/docs/several-agents) · [Adopt bay step by step](https://getbay.io/docs/adopt) ·
+[Configuration](https://getbay.io/docs/configuration) · [Write a check](https://getbay.io/docs/write-a-check) ·
+[Results and refusals](https://getbay.io/docs/results) · [CLI reference](https://getbay.io/docs/cli) ·
+[Changelog](https://getbay.io/docs/changelog)
 
-For agents, each docs page is also at its own `.md` address, and the index is at `https://getbay.io/llms.txt`.
+For agents, each page is also at its own `.md` address, and the index is at `https://getbay.io/llms.txt`.
 
 ## Windows
 
-bay runs natively on Windows, without WSL, from 0.7.131. It needs [Git for Windows](https://gitforwindows.org).
-From 0.7.151, each release carries a ready build for Windows on x86_64: `bay-x86_64-pc-windows-msvc.zip`,
-which holds `bay.exe` alone. It is built on Linux with `cargo-xwin`. We have not run it on Windows yet, so
-tell us how it goes.
-
-First put `~/.local/bin` on your `PATH`, in Git Bash. `bay install` refuses until it is there:
-
-```sh
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-To install the ready build, follow the Windows tab of [Install](https://getbay.io/docs/install). It checks the
-release's signature and `SHA256SUMS` before it unpacks `bay.exe` and runs `bay.exe install`.
-
-To build bay from source instead, in Git Bash:
-
-1. Install Rust with [rustup](https://rustup.rs), and the C++ build tools it asks for.
-2. Build bay and let it install itself:
-
-   ```sh
-   git clone https://github.com/gudjon/bay.git
-   cd bay
-   cargo build --release
-   ./target/release/bay.exe install
-   ```
-
-bay is now at `~/.local/bin/bay.exe`. To run it from PowerShell too, add `%USERPROFILE%\.local\bin` to your
-user `PATH`.
-
-Windows has no check sandbox yet, so a check runs only after `git config --global bay.runnerSandbox none`.
-A check can then read what your account can read, and use the network.
-
-### Help finish the port
-
-Windows developers are welcome to join. One fork has ported more, and we have asked to bring it in. What is
-still missing:
-
-- **A check sandbox.** bay runs checks under `bwrap` on Linux and `sandbox-exec` on macOS. Windows has none
-  yet.
-- **Views for checks.** `bay.viewRun` and `bay.viewShadow` serve their view over FUSE, on Linux only.
-- **A runner service.** `bay runner install` writes a launchd agent or a systemd user unit. Windows needs its own;
-  until then, keep `bay runner run` going in a terminal.
-- **A run on Windows.** Nobody has run the ready build on Windows yet: install, `doctor`, `start`, `merge`
-  and `bay update`.
-- **An installer.** `install.sh` installs the macOS and Linux builds only.
-- **Tests on Windows.** The gate compiles bay for Windows, but it does not run the tests there. The unit tests
-  run on Windows; the integration tests are Unix-only.
-- **Captured output.** A program that captures bay's output can wait until bay's background work ends.
-
-Take one, and send a pull request: [CONTRIBUTING.md](CONTRIBUTING.md) has the commands. Or write to
-[hello@getbay.io](mailto:hello@getbay.io).
+bay runs natively on Windows, and each release carries a ready build for x86_64. We have not run that build on
+Windows yet, so tell us how it goes. [Install](https://getbay.io/docs/install) has the steps, and
+[CONTRIBUTING.md](CONTRIBUTING.md#help-finish-the-windows-port) lists what the port still needs.
 
 ## Contributing
 

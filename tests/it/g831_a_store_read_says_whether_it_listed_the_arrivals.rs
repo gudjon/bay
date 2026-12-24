@@ -1,4 +1,4 @@
-//! G831 (a fleet finding, 2026-11-21: a panel could not tell a store read of the line that lists
+//! G831 (seen 2026-11-21: a panel could not tell a store read of the line that lists
 //! the changes waiting for a runner from one of an older bay that lists none, and a store no
 //! sweep ever ran in said "Nothing waits" with nothing read). The line's document says whether
 //! it read the arrivals (`detail.arrivals_listed`), and a read that did not says so.

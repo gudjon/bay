@@ -1,4 +1,4 @@
-//! Bay ref names (`DESIGN` § 10a).
+//! Bay ref names.
 //!
 //! Every id bay puts in a ref name is generated from a fixed alphabet; the names an operator
 //! chooses (producer, executor, machine) use lower-case letters, digits and `-`, at most 32
@@ -28,7 +28,7 @@ pub const INTENT: &str = "refs/bay/intent/";
 /// `refs/bay/landed-intent/<hash>/<generation>`: a landed intent claim.
 pub const LANDED_INTENT: &str = "refs/bay/landed-intent/";
 /// `refs/bay/landed-index/<shard>`: compacted markers, and the records of compacted changes
-/// (ruling R11, G921).
+/// (G921).
 pub const LANDED_INDEX: &str = "refs/bay/landed-index/";
 /// `refs/bay/queue/<n>`: the publication queue.
 pub const QUEUE: &str = "refs/bay/queue/";
@@ -80,7 +80,7 @@ pub const ARCHIVE_HEADS: &str = "refs/bay/archive/heads/";
 /// The enrolment registry.
 pub const REGISTRY: &str = "refs/bay/registry";
 /// `refs/bay-origin/tails` on a hosted remote: its bay origin tails (`crate::origin`), so the
-/// hosted remote may lag the origin's bay refs (BACKLOG 290). The origin writes it before it
+/// hosted remote may lag the origin's bay refs. The origin writes it before it
 /// tails and removes it once it works through again. It is outside `refs/bay/`, so no mirror,
 /// tail or sweep of bay's refs moves it, and a peer reads it from the hosted remote.
 pub const ORIGIN_TAILS: &str = "refs/bay-origin/tails";
@@ -88,7 +88,7 @@ pub const ORIGIN_TAILS: &str = "refs/bay-origin/tails";
 /// [`RELAY_SERVED`], [`ORIGIN_TRUNK`]) and in its own store ([`ORIGIN_STRAY`]). Only the origin
 /// writes them.
 pub const ORIGIN_MARKS: &str = "refs/bay-origin/";
-/// G1073 (BACKLOG 505): `refs/bay-origin/relay` on a hosted remote: its bay origin applies the
+/// G1073: `refs/bay-origin/relay` on a hosted remote: its bay origin applies the
 /// relay requests ([`RELAY`]) of a machine that cannot reach it (`crate::relay`). Every serve
 /// writes it, in any mode, while `bay.relay` is not `false`, so the machines write through the
 /// relay before the origin tails.
@@ -98,11 +98,11 @@ pub const RELAY_SERVED: &str = "refs/bay-origin/relay";
 /// (`crate::origin::trunk`). The origin writes it before its tail deletes the first of them, and
 /// removes it when it leaves the mode.
 pub const ORIGIN_TRUNK: &str = "refs/bay-origin/trunk";
-/// G1073 (BACKLOG 505 R2): `refs/bay-origin/stray/<oid>` in a bay origin: a value another writer
+/// G1073: `refs/bay-origin/stray/<oid>` in a bay origin: a value another writer
 /// wrote over a bay ref on the hosted remote, which the origin did not take, kept for a person to
 /// read. It is never sent to the hosted remote.
 pub const ORIGIN_STRAY: &str = "refs/bay-origin/stray/";
-/// G1166 (BACKLOG 523): `refs/bay-origin/epoch` on a hosted remote and in each of its two peer
+/// G1166: `refs/bay-origin/epoch` on a hosted remote and in each of its two peer
 /// origins: which origin holds the authority now (`crate::origin::peer`). A commit of the empty
 /// tree whose message names its number and its holder's URL, each epoch's parent the one before.
 /// Only `bay host takeover` moves it on the hosted remote, by compare-and-swap.
@@ -121,7 +121,7 @@ pub const ORIGIN_HANDED: &str = "refs/bay-origin/handed";
 /// holder of `<epoch>` lacked, kept for a person to read when it lost the epoch, or when its
 /// takeover took the hosted remote's value instead.
 pub const ORIGIN_KEPT: &str = "refs/bay-origin/kept/";
-/// G1073 (BACKLOG 505): `refs/bay-relay/<machine>/<id>` on a hosted remote: the relay request
+/// G1073: `refs/bay-relay/<machine>/<id>` on a hosted remote: the relay request
 /// `id` of `machine`, a commit of the empty tree whose message lists the updates it asks for. It is
 /// outside `refs/bay/`, so no mirror, tail or sweep of bay's refs copies or deletes it (R4).
 pub const RELAY: &str = "refs/bay-relay/";
@@ -225,7 +225,7 @@ pub fn bay_ref(name: &str) -> Result<(), String> {
             }
         }
         ["landed-index", shard] => {
-            // Ruling R11: a shard is one byte, in decimal, 0 to 255.
+            // A shard is one byte, in decimal, 0 to 255.
             if *shard == "0" || (decimal(shard) && shard.parse::<u16>().is_ok_and(|n| n < 256)) {
                 Ok(())
             } else {

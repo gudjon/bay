@@ -2,7 +2,7 @@
 //!
 //! `bay host serve` runs for days under a supervisor. Before G892 it kept running the deleted
 //! file of the release it started with, whatever the box installed after it, until a person
-//! restarted it (a fleet finding, 2026-11-24: an origin ran 0.7.7's deleted file while its box ran 0.7.10).
+//! restarted it (seen 2026-11-24: an origin ran 0.7.7's deleted file while its box ran 0.7.10).
 //! Now, between two passes, an origin whose binary file changed asks it the runner's questions
 //! (it answers as bay, it takes this origin's arguments, the box's pin allows it) and execs it in
 //! place: the same pid, the same arguments.

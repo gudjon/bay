@@ -1,8 +1,8 @@
-//! G973 (BACKLOG 392; a fleet finding, 2026-11-28: a change moved a check from one environment
+//! G973 (seen 2026-11-28: a change moved a check from one environment
 //! to another and waited two days. Its wait named only the second environment, a live runner
 //! served that one, and `bay status` said a runner would take it without its author, while no
 //! box served both). A change that raises the policy's revision is judged by the policy at
-//! trunk and by its own (§ 7), and one runner runs every check of a candidate (G819). So a wait
+//! trunk and by its own, and one runner runs every check of a candidate (G819). So a wait
 //! names every environment the candidate needs and each check its own policy moves, and when no
 //! live runner serves them together it says so and says to tell the user.
 //!

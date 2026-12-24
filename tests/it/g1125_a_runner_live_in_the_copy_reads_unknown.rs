@@ -1,4 +1,4 @@
-//! G1125 (a fleet finding, 2026-12-08: `bay status` said a change's lease looked expired and that
+//! G1125 (seen 2026-12-08: `bay status` said a change's lease looked expired and that
 //! no live runner served its environment, and to tell the user, while seven did; 4 min later it
 //! read the lease held). A runner row is judged from the copy of the presences this store
 //! fetched: a row that reads stale now but was live when that copy was fetched is unknown, since a

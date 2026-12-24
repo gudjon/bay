@@ -1,4 +1,4 @@
-//! G869 (a fleet finding, 2026-11-23: the five later changes of one landing batch kept their
+//! G869 (seen 2026-11-23: the five later changes of one landing batch kept their
 //! landed records and their queue releases, but the remote held no landed marker for any of
 //! them, so a change that lands after one of them waited for ever).
 //!

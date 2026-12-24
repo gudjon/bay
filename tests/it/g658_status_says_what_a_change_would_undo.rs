@@ -1,4 +1,4 @@
-//! G658 (a fleet finding, 2026-11-05: a seat read `UNDOES_MERGED` in `bay status` with no paths,
+//! G658 (seen 2026-11-05: a seat read `UNDOES_MERGED` in `bay status` with no paths,
 //! and could not tell what to keep). The refusal named the file and the change, but only to the
 //! command that ran the merge; a session reading it later saw the code alone. Now the operation
 //! keeps them, and `bay status <change>` shows `operation.undoes`.

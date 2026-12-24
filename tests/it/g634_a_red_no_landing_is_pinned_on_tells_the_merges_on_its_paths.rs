@@ -1,4 +1,4 @@
-//! G634 (a fleet finding, 2026-11-02: a red with no culprit was told to its first failure, a
+//! G634 (seen 2026-11-02: a red with no culprit was told to its first failure, a
 //! merge of three documents no path of the check names, and not to the one merge on its paths
 //! since it last passed). A red post check the evidence pins on no landing is told to the merges
 //! on the check's paths since it last passed, up to its first failure, once each.

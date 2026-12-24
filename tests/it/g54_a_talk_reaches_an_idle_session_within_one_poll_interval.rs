@@ -1,5 +1,5 @@
 //! G54: a talk reaches an idle session within one poll interval, and a live session does not
-//! fetch twice inside one (ruling T5; `DESIGN` § 11c).
+//! fetch twice inside one.
 //!
 //! The idle wait (`bay hook talk-wait`, run by an asynchronous hook) polls the actor's talks every
 //! `BAY_TALK_POLL_S` and exits 2, the wake, at the first talk it accepts, with the line a

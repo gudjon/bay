@@ -1,5 +1,5 @@
-//! G569 (a fleet finding, 2026-10-29: ueapozv7). A box with no check sandbox, which has not
-//! chosen to run checks without one, runs no check (ruling R14), so it serves no environment:
+//! G569 (seen 2026-10-29: ueapozv7). A box with no check sandbox, which has not
+//! chosen to run checks without one, runs no check, so it serves no environment:
 //! `bay merge --wait` there leaves the operation, unclaimed and in its place, to a live runner
 //! that serves it. Before, the box claimed the operation, every check was `infra_failure`, and
 //! the operation stayed blocked with `CHECK_UNKNOWN` and no place, which no runner takes.
@@ -90,7 +90,7 @@ fn a_box_with_no_sandbox_leaves_its_operation_to_a_live_runner() {
 
 #[test]
 fn with_no_live_runner_a_box_with_no_sandbox_still_says_check_unknown() {
-    // Ruling R14 as before: no runner serves the environment, so the box's own run is the
+    // No runner serves the environment, so the box's own run is the
     // answer, and it is `infra_failure`, never a pass.
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");

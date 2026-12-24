@@ -1,4 +1,4 @@
-//! G401 (the trust-agents ruling, 2026-10-26; a fleet finding: the fix for a red main sat at
+//! G401 (2026-10-26; seen in use: the fix for a red main sat at
 //! place 115, about 119 hours out, while every change on the red paths was refused). Repair
 //! first: while main is red, a change that names the red's owning change runs as a head from
 //! its own place and publishes ahead of the line, and the host takes that publication. Main's

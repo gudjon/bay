@@ -1,4 +1,4 @@
-//! G161. A fix names the landing it fixes (`DESIGN` § 4, § 5; owner ruling Q2 in `plans/wave2.md`).
+//! G161. A fix names the landing it fixes.
 //!
 //! `bay start <intent> --fixes <Change-Id>` records the landed change the new one fixes, and its
 //! publication carries a `Fixes: <Change-Id>` trailer beside `Supersedes:` and `Reverts:`. The

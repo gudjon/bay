@@ -1,4 +1,4 @@
-//! G377 (a fleet finding, 2026-10-25: a policy merged with checks in one environment while the
+//! G377 (seen 2026-10-25: a policy merged with checks in one environment while the
 //! only runner declared another, and those checks answered `unavailable` with nothing said). A
 //! check environment no live runner serves is named.
 //!

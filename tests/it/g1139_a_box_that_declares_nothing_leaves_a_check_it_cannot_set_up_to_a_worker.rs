@@ -1,4 +1,4 @@
-//! G1139 (a fleet finding, 2026-12-11: a seat's clone declared no `bay.checkEnvironment`, so it
+//! G1139 (seen 2026-12-11: a seat's clone declared no `bay.checkEnvironment`, so it
 //! served every environment; before a merge it ran a red post check whose `env` names a worker's
 //! variables, set none of them, and the run ended `infra_failure`, `CHECK_UNKNOWN`). A box that
 //! declares nothing runs no check that names in `env` a variable the process does not set: a
@@ -6,7 +6,7 @@
 //! (G138), and the box passes the wait over until it sets the variable. The other checks of the
 //! environment it runs all the same, so a change that needs only those lands. Its presence and
 //! doctor's `environments` row name the checks it does not run. A box that declares the
-//! environment runs the check all the same, and it stays `infra_failure` there (ruling 8b).
+//! environment runs the check all the same, and it stays `infra_failure` there.
 //!
 //! Guards to mutate: in `src/check.rs`, `Served::runs` true for a check whose variable is unset
 //! (the box runs it to `infra_failure`), false for a box that declares (the declared box waits),

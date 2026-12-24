@@ -1,4 +1,4 @@
-//! G23. The fleet map is true (`DESIGN` § 11a, `INTERFACES` § 5a, `ROADMAP` § 8).
+//! G23. The fleet map is true.
 //!
 //! Built so far: the per-session work record's writes. A shell tool reports no changed files
 //! (`tests/fixtures/claude-code-2.1.302`), so the files a step wrote are the difference between
@@ -9,8 +9,8 @@
 //! without comparing two machines' clocks; this machine's sessions come from its own records; a
 //! change whose view is here and that no record names is `tracked: false`, never idle, and one
 //! whose view is elsewhere is `unknown`; a summary that is too large, not JSON, or (under a
-//! registry) not signed by the agent it names lists no sessions. And the `Stop` refusal (ruling
-//! R7): a stop over uncheckpointed edits is refused once. And the hook notices (ruling R6): a
+//! registry) not signed by the agent it names lists no sessions. And the `Stop` refusal:
+//! a stop over uncheckpointed edits is refused once. And the hook notices: a
 //! refused or failed operation of the session's change is one line at its agent's next
 //! `step.end` or `turn.start`, read from the logs this repository holds, and never
 //! again; past the budget a notice is counted in the row, not emitted, and `bay status --since` lists
@@ -135,7 +135,7 @@ fn a_shell_write_is_recorded_from_the_view() {
     assert_eq!(line["event"], "post_tool_batch", "{line}");
     assert_eq!(line["change"], id.as_str(), "{line}");
     assert_eq!(wrote(&line), ["src/a.rs", "src/shell.rs"], "{line}");
-    // No CLAUDE_ENV_FILE in the hook's environment (ruling R2): the session is linked to the
+    // No CLAUDE_ENV_FILE in the hook's environment: the session is linked to the
     // view's change only, never to a guessed actor session.
     assert_eq!(line["actor_link"], "unbound", "{line}");
     // The kept status ids are the hook's own state, not record fields: a line does not grow
@@ -156,7 +156,7 @@ fn a_shell_write_is_recorded_from_the_view() {
     std::fs::write(view.join("src/a.rs"), "fn a() {}\n").unwrap();
     std::fs::remove_file(view.join("src/new.rs")).unwrap();
     // The view still holds uncheckpointed edits, so this is the stop the product sends after
-    // bay refused the first one (ruling R7).
+    // bay refused the first one.
     let mut stop = fixture("09-Stop.json", "s-g23", &view);
     stop["stop_hook_active"] = Value::from(true);
     assert_eq!(hook(&test_box, &view, "turn.end", &stop), Some(0));
@@ -180,7 +180,7 @@ fn a_teammate_idle_is_recorded_as_idle() {
 
 #[test]
 fn an_unprobed_event_has_no_behaviour() {
-    // Ruling R16: no recorded payload, no behaviour. `WorktreeCreate` is not yet probed, so bay
+    // No recorded payload, no behaviour. `WorktreeCreate` is not yet probed, so bay
     // installs no entry for it, and a `bay hook` an older install left is silent and records
     // nothing.
     let test_box = TestBox::new();
@@ -375,7 +375,7 @@ fn a_file_name_that_is_not_utf8_does_not_stop_the_record() {
 
 #[test]
 fn a_session_start_with_an_env_file_binds_the_session() {
-    // Ruling R2: where the product hands session-start a `CLAUDE_ENV_FILE`, bay writes
+    // Where the product hands session-start a `CLAUDE_ENV_FILE`, bay writes
     // `BAY_SESSION` into it, and `BAY_ACTOR` when the environment named one (G602), so the
     // session's own bay commands act as this session; its record says the link is bound.
     let test_box = TestBox::new();
@@ -574,7 +574,7 @@ fn three_sessions_on_two_machines_are_in_the_fleet_map() {
         );
     }
     // This machine's rows carry their last files written from the local record; another
-    // machine's summary carries no file lists (ruling R-A2-1), so its list is unknown, never
+    // machine's summary carries no file lists, so its list is unknown, never
     // empty.
     let a1_row = entry(&result, "session", "s-a1").unwrap();
     assert_eq!(a1_row["wrote"], serde_json::json!(["src/w.rs"]), "{a1_row}");
@@ -1015,7 +1015,7 @@ fn under_a_registry_only_a_summary_its_agent_signed_lists_sessions() {
 
 #[test]
 fn a_stop_over_uncheckpointed_edits_is_refused_once() {
-    // Ruling R7: the session's first stop over edits no checkpoint records is refused, with the
+    // The session's first stop over edits no checkpoint records is refused, with the
     // two commands that record them; the product's second stop (`stop_hook_active`) is allowed,
     // and the session is idle with its edits still uncheckpointed.
     let test_box = TestBox::new();
@@ -1128,7 +1128,7 @@ impl StopView {
 
 #[test]
 fn the_same_edits_are_refused_once_and_new_edits_again() {
-    // Ruling R7's "once" is bay's own guard as well: the recordings show `stop_hook_active` only
+    // The "once" is bay's own guard as well: the recordings show `stop_hook_active` only
     // as false, so a product that sends false again must not loop the session. The same edits
     // are refused once; an edit made after the refusal is new and is refused once more.
     let at = StopView::new("s-once");
@@ -1353,7 +1353,7 @@ impl NoticeView {
     }
 }
 
-/// The notice text of a hook's stdout: its `additionalContext` (`DESIGN` § 11).
+/// The notice text of a hook's stdout: its `additionalContext`.
 fn context(out: &str, event: &str) -> String {
     let output: Value = serde_json::from_str(out).unwrap_or_else(|_| panic!("no notice: {out:?}"));
     assert_eq!(
@@ -1468,7 +1468,7 @@ fn a_refusal_a_remote_executor_logged_is_a_notice_once_the_log_is_fetched() {
 
 #[test]
 fn notices_beyond_the_budget_are_counted_not_emitted_and_stay_on_watch() {
-    // Ruling R6: 2048 bytes per session per hour by default, `[hooks] notice_budget_bytes`.
+    // 2048 bytes per session per hour by default, `[hooks] notice_budget_bytes`.
     let at = NoticeView::new("s-budget", true);
     at.refused_land();
     let (out, _) = at.post_tool();
@@ -1565,7 +1565,7 @@ fn a_log_entry_anyone_wrote_reaches_the_agent_only_in_bays_own_words() {
 
 #[test]
 fn a_session_of_the_changes_actor_outside_its_view_is_told_and_no_other_actor_is() {
-    // INTERFACES § 2: a refusal is delivered to the change's actor, through a live session's
+    // A refusal is delivered to the change's actor, through a live session's
     // hook notice, wherever in the repository that session runs.
     let at = NoticeView::new("s-view", false);
     let run = |name: &str, event: &str, session: &str, actor: Option<&str>| {

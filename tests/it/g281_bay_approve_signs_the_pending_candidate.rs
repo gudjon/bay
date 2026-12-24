@@ -1,4 +1,4 @@
-//! G281: `bay approve <change>` signs the pending candidate (owner ruling 2026-10-21).
+//! G281: `bay approve <change>` signs the pending candidate.
 //!
 //! One command gives a person's yes or no. `bay approve <change>` writes this machine's
 //! approver's signed `approval` record, `pass`, or `product_failure` with `--reject`, for every

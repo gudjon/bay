@@ -1,4 +1,4 @@
-//! G1240 (a fleet finding, 2026-12-17). A red post check was named fixed by the next generation
+//! G1240 (seen 2026-12-17). A red post check was named fixed by the next generation
 //! of an intent whose last landing was one of the red's own names: `bay start` gives the new
 //! change that landing in its `Supersedes:` (G293), and a `Supersedes:` that named one of a
 //! red's own names made its landing the fix, though it changed no file on the check's paths.

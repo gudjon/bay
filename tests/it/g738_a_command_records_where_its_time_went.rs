@@ -5,16 +5,16 @@
 //! command run in a view records in the store it shares. G893: the line also says what the
 //! command wrote: how it chose its output, and its bytes on stdout and stderr. G1001 (a reader,
 //! 2026-11-30: how stale each status read was could be read only by joining saved answers to
-//! sweep times): the line also carries the answer's `stale_s`. G1015 (BACKLOG 436: 17 of 23
+//! sweep times): the line also carries the answer's `stale_s`. G1015 (17 of 23
 //! status lines a day named no age, each a `bay status --all`): the fleet map names its age as
-//! `fetch_age_s`, and its line carries that as `stale_s`. BACKLOG 434 part B (a reading,
+//! `fetch_age_s`, and its line carries that as `stale_s`. (A reading,
 //! 2026-12-02: a merged `bay merge` made p50 10 fetches, and no line said which refs they read):
 //! the line names its network Git time by command and the ref families each call named
-//! (`network_by_refs`). BACKLOG 447 (cache tiers, each over 99 % hits; no tier was counted): the
+//! (`network_by_refs`). The
 //! line also names that time by the tier each call went to (`network_by_tier`): `origin` when its
 //! store's bay origin served it, `direct` when it went to the store's own remote, and
 //! `origin-down` when it was sent to an origin that never answered (G894's test reads that one).
-//! G1042 (BACKLOG 445; a reading, 2026-12-04: a push through an origin in `through` mode took
+//! G1042 (a reading, 2026-12-04: a push through an origin in `through` mode took
 //! about 10 s, and nothing said whether the origin's judgement or its forward took the time): a
 //! push an origin judges leaves one line in the origin's own `bay/spent`, whose `parts` name its
 //! judgement (`judge_ms`) and its forward to the hosted remote (`forward_ms`).
@@ -93,7 +93,7 @@ fn a_status_and_a_start_in_a_view_each_record_one_line_in_the_store() {
             );
             assert!(call[1].is_u64() && call[2].as_u64() > Some(0), "{line}");
         }
-        // BACKLOG 447: a store with no origin sends every call to its own remote
+        // A store with no origin sends every call to its own remote
         assert_eq!(tier(line, "origin"), 0, "{line}");
         assert_eq!(tier(line, "origin-down"), 0, "{line}");
     }
@@ -114,7 +114,7 @@ fn a_status_and_a_start_in_a_view_each_record_one_line_in_the_store() {
     assert!(new.iter().any(|line| tier(line, "direct") > 0), "{new:#?}");
 }
 
-/// BACKLOG 447: how many network calls the line `line` counts under `name`.
+/// How many network calls the line `line` counts under `name`.
 pub fn tier(line: &Value, name: &str) -> u64 {
     line["network_by_tier"]
         .as_array()
@@ -128,7 +128,7 @@ pub fn tier(line: &Value, name: &str) -> u64 {
         .sum()
 }
 
-/// BACKLOG 447: a store whose origin serves it counts the calls the origin served.
+/// A store whose origin serves it counts the calls the origin served.
 #[cfg(unix)]
 #[test]
 fn a_line_counts_the_calls_its_origin_served() {

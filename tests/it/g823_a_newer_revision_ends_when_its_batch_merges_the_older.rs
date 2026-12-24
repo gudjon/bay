@@ -1,4 +1,4 @@
-//! G823 (a fleet finding, 2026-11-20: a batch merged a member's checked revision while its
+//! G823 (seen 2026-11-20: a batch merged a member's checked revision while its
 //! author's newer revision of the same change waited with no place in line; status said it waited
 //! its turn, and nothing told the author that the newer edits were not on main). When an
 //! operation of a change merges, every other operation of that change still under way ends

@@ -1,7 +1,7 @@
 //! G921 (plan S4, CL-1: at 50,000 changes the remote held 150,000 live refs, a chain, a request
 //! and markers for every change ever made, and each listing paid for all of them). When retention
 //! cuts a merged or abandoned change, its runner moves every ref the change leaves into the shard
-//! index (`DESIGN` § 10a, ruling R11): its chain and its request each as a record of their target,
+//! index: its chain and its request each as a record of their target,
 //! the record file it holds and its step log, and a merged change's markers as before. The change
 //! leaves no ref, and `status` and `start` still answer for it from its shard; a store that held
 //! its chain lets it go once it reads the shard.

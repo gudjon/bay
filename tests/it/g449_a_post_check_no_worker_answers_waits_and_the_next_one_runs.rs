@@ -1,4 +1,4 @@
-//! G449 (BACKLOG 117, a fleet finding, 2026-10-28). A post check that no worker answers waits,
+//! G449 (seen 2026-10-28). A post check that no worker answers waits,
 //! and the next post check runs.
 //!
 //! The one runner that served the post environments ran one post check a pass, the one it ran

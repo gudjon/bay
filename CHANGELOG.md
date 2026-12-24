@@ -2,6 +2,10 @@
 
 ## 0.7.172
 
+- A change whose work another change already merged leaves the line at once, so the changes behind it merge.
+- Such a change can be taken up again with `bay start`: bay's hook refused that. Upgrade your bay hosts first.
+- A fetch brings only the records that changed, so a runner in a large partial clone uses less CPU.
+- The README is half as long. The quick start copies the three files in `examples/first-check`.
 - With a local origin, bay reads a record from it when the hosted remote does not hold it yet.
 - `bay start --paths "a b"` with several paths in one pair of quotes is refused and shows the right form.
 - A deploy tool can name the paths a place installs, so `bay status --waits` counts no other change there.

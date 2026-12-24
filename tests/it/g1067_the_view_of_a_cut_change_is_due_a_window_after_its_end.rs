@@ -1,4 +1,4 @@
-//! G1067 (a fleet finding, 2026-12-06: after 0.7.82, 8 of the 11 views of ended changes left in
+//! G1067 (seen 2026-12-06: after 0.7.82, 8 of the 11 views of ended changes left in
 //! one store were of landed changes, each kept until a retention window after its chain's
 //! retention cut). A runner cuts a chain a retention window after its change ended, and a start
 //! took the cut's own time as the end, so a view that holds work was saved and freed two windows

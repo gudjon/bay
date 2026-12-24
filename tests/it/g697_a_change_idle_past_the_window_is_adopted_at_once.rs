@@ -1,4 +1,4 @@
-//! G697 (a fleet finding, 2026-11-11: taking over 38 changes whose actors were gone for days
+//! G697 (seen 2026-11-11: taking over 38 changes whose actors were gone for days
 //! took about four minutes each). An adoption watches the change for the takeover window, so
 //! that a working actor keeps its change. A change whose chain was last written longer than the
 //! window ago, with no heartbeat of its actor naming it within the window, already shows its

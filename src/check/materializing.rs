@@ -1,5 +1,4 @@
-//! A check sees what its `paths` names of the candidate, within its `materialize_timeout_s`
-//! (rulings of 2026-10-19 on materialization at scale; plan wave 2, W4).
+//! A check sees what its `paths` names of the candidate, within its `materialize_timeout_s`.
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;

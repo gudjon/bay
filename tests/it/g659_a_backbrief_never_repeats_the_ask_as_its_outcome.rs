@@ -1,4 +1,4 @@
-//! G659 (a fleet finding, 2026-11-05: a reply to a rejected ask read as agreeing to it). A
+//! G659 (seen 2026-11-05: a reply to a rejected ask read as agreeing to it). A
 //! backbrief with no `--outcome` wrote the talk's own ask as its outcome, so a reply that said
 //! only a status appeared to restate what was asked. Now its outcome is the status word.
 //!

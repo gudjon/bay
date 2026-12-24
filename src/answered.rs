@@ -1,4 +1,4 @@
-//! G835 (a fleet finding, 2026-11-21: a store read of the line took about 1.1 s on a store of
+//! G835 (seen 2026-11-21: a store read of the line took about 1.1 s on a store of
 //! 10,331 changes, where one of the release before G830 took 70 ms: to pass over the merge
 //! requests already answered, it read the record of every change). Whether a merge request
 //! still waits for a runner is read from the record at its change's chain head, and that record

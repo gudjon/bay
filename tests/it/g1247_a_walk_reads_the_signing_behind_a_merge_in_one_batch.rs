@@ -1,4 +1,4 @@
-//! G1247 (a fleet finding, 2026-12-18: one `bay status` on a repository whose promotion
+//! G1247 (seen 2026-12-18: one `bay status` on a repository whose promotion
 //! target's line holds 12 merges pushed outside bay read the policy at the parent of each of the
 //! 1,478 commits behind them one by one, 2,956 reads, about 3 s). A walk judges the commits behind
 //! a merge in one batch: one read names the policy at every landing's parent, the walk reads none

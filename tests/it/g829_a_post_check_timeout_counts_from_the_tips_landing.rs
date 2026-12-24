@@ -1,4 +1,4 @@
-//! G829 (a fleet finding, 2026-11-20: a check last answered 14 min before a new tip landed ran on
+//! G829 (seen 2026-11-20: a check last answered 14 min before a new tip landed ran on
 //! the tip on both runners of its environment, 4 min after it landed, under a 15 min timeout).
 //! G822 lets a runner that does not own a post check run it once the check's timeout has passed
 //! without an answer, and counted that time from the check's newest answer alone. It counts from

@@ -1,4 +1,4 @@
-//! G943 (BACKLOG 358, a load measurement, 2026-11-27: two runners landed batches on a red main
+//! G943 (a load measurement, 2026-11-27: two runners landed batches on a red main
 //! (G938); the bisect named the culprit 450 s after the red, and no runner ever undid it). Two
 //! causes, one test each:
 //!

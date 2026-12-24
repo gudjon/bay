@@ -1,4 +1,4 @@
-//! G1079 (BACKLOG 505 item 6): the sweep of a tailing origin. A client older than the relay
+//! G1079: the sweep of a tailing origin. A client older than the relay
 //! ([`super::relayed`]) reads no `[origin]`: it writes bay's refs to the hosted remote alone. In
 //! `tail` and `mirror` mode the tail sends the origin's refs and reads the hosted remote only
 //! when it refuses one, so it never saw a ref that only the hosted remote moved: a change such a
@@ -19,15 +19,16 @@
 //! ([`super::Tail::send_refs`]).
 //!
 //! G1116: a create of a name its shard records ([`crate::compact`]) is none, as the origin's hook
-//! judges a push (§ 10a: a compacted name is never created again). At the target its shard
+//! judges a push (a compacted name is never created again). At the target its shard
 //! records the hosted remote only lists it again: the tail state takes that value, so the tail
 //! deletes it there; at another target it is a stray. And a sweep leaves a ref whose hosted value
 //! is the one the tail's own write replaced there less than [`super::LISTING_LAG`] before: the
 //! listing is older than that write, which the hosted remote took.
 //!
 //! G1099: in `mirror` mode the sweep also reads the hosted trunk:
-//! a value there that only another writer put goes to the trunk's intake ([`super::intake`]). As a sweep in `through` mode does, the origin takes the
-//! hosted value as the hosted remote holds it: its hook judged no write that never reached it.
+//! a value there that only another writer put goes to the trunk's intake ([`super::intake`]). As a
+//! sweep in `through` mode does, the origin takes the hosted value as the hosted remote holds it:
+//! its hook judged no write that never reached it.
 //!
 //! G1192: in `main` mode the hosted remote keeps none of bay's records, so the sweep judges a
 //! write there against the origin's value, not against the one the tail last saw there

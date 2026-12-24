@@ -5,9 +5,10 @@
 //! else. A file in the executor's `HOME`, in a temporary directory outside the repository, the
 //! box's global Git config and the repository's own `.git/config` are all absent, while the
 //! candidate's files are there. The check's scratch is under the executor's `HOME`
-//! (`check::scratch_root`), so `HOME` holds one entry there, `.local`, the path to it. The network is denied unless the check's `[[check]]` entry says
-//! `network = true`; that entry is judged at the base, so a candidate that adds it to its own
-//! policy does not get the network (the G26 property).
+//! (`check::scratch_root`), so `HOME` holds one entry there, `.local`, the path to it. The network
+//! is denied unless the check's `[[check]]` entry says `network = true`; that entry is judged at
+//! the base, so a candidate that adds it to its own policy does not get the network (the G26
+//! property).
 //!
 //! Each case needs the check sandbox. On a machine without one it is skipped, unless
 //! `BAY_REQUIRE_SANDBOX` is set, which the gate sets where `bwrap` is present: then it fails.

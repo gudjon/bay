@@ -21,9 +21,9 @@
 //!   remote's main. `bay host serve` sends bay's refs to the hosted remote after the origin
 //!   takes them, except the refs that say what is live on a machine now, and mirrors the hosted
 //!   remote's branches into the origin. G1178: a runner's presence goes too, at most once every
-//!   [`PRESENCE_TAIL`], so a clone that reads the hosted remote sees the runners that serve. G1079: each sweep it also takes into the origin a create
-//!   or a fast-forward of bay's refs that another writer made on the hosted remote alone, and
-//!   keeps any other such write apart ([`adopted`]).
+//!   [`PRESENCE_TAIL`], so a clone that reads the hosted remote sees the runners that serve. G1079:
+//!   each sweep it also takes into the origin a create or a fast-forward of bay's refs that another
+//!   writer made on the hosted remote alone, and keeps any other such write apart ([`adopted`]).
 //!
 //! - `mirror` (G1003): the origin is the authority for its trunk too, so no landing waits on the
 //!   hosted remote. The hook sends only the refs that are neither bay's nor the trunk. `bay host
@@ -51,7 +51,7 @@
 //! hosted remote for [`trunk::QUIET_KEY`]; it mirrors again from the pass after its config names
 //! another mode.
 //!
-//! BACKLOG 290: an origin whose config says `tail` tails from the serve pass that wrote
+//! An origin whose config says `tail` tails from the serve pass that wrote
 //! [`names::ORIGIN_TAILS`] to the hosted remote and then its first tail state.
 //! A peer whose origin does not answer reads that ref on the hosted remote: while it is absent,
 //! the peer's calls go to the hosted remote instead, since an origin that works through it holds
@@ -60,7 +60,7 @@
 //! until a person removes the state file: the hosted remote can lag the origin then, and taking
 //! the hosted remote's values would undo writes.
 //!
-//! G1073 (BACKLOG 505): in every mode `bay host serve` also serves the relay ([`crate::relay`]):
+//! G1073: in every mode `bay host serve` also serves the relay ([`crate::relay`]):
 //! a machine that cannot reach the origin writes its push to the hosted remote as a request, the
 //! origin applies it to itself as it takes any push, and answers it on the hosted remote once the
 //! hosted remote holds what it wrote ([`relayed`]).
@@ -117,7 +117,7 @@ const AGAIN_WAITS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(
 const TAIL_BATCH: usize = 200;
 /// How long the tail leaves a ref the hosted remote refused for a reason other than a move.
 const REFUSED_BACKOFF: Duration = Duration::from_secs(600);
-/// G1116 (a fleet finding, 2026-12-10: seconds after tail passes the hosted remote took whole,
+/// G1116 (seen 2026-12-10: seconds after tail passes the hosted remote took whole,
 /// its listing still showed the values those passes replaced, so a sweep took 69 refs they had
 /// deleted, compacted ones among them, as creates, and named 62 refs they had moved strays): how
 /// long a sweep leaves a ref whose hosted value is the one the tail's own write replaced there.
@@ -136,7 +136,7 @@ const OWNED: [&str; 2] = [names::BAY, names::NOTES];
 /// Owned refs the origin keeps to itself: they say what is live on a machine now, or (G1028)
 /// how far the hosted remote lags the origin.
 const LOCAL: [&str; 3] = [names::LEASE, names::LIVE, names::ORIGIN_LAG];
-/// G1178 (a fleet finding, 2026-12-14: a clone that read bay from the hosted remote listed every
+/// G1178 (seen 2026-12-14: a clone that read bay from the hosted remote listed every
 /// runner retired, its last pass three days before, while four served): how often at most the
 /// tail sends the runners' presence ([`current`]). A runner at the default cadence is live for
 /// a minute after its pass ([`crate::presence::live_window_s`]), so a reader there sees it live.
@@ -232,7 +232,7 @@ pub fn upstream(git: &Git, dir: &Path) -> Result<Option<Upstream>, String> {
             ));
         }
     };
-    // BACKLOG 290: an origin tails only once its tail state is written, after its hosted remote
+    // An origin tails only once its tail state is written, after its hosted remote
     // said so ([`enter_tail`]); until then it works through, whatever its config says.
     // G1003: an origin mirrors once [`enter_mirror`] wrote its mark, and only while it tails.
     // G1192: one that mirrors works in `main` mode once [`trunk::enter`] wrote its own mark.
@@ -354,7 +354,7 @@ fn hold_presence(due: &mut Vec<Update>, sent: Option<Instant>, now: Instant) {
     }
 }
 
-/// BACKLOG 445 (a fleet reading, 2026-12-03: an origin in `through` mode mirrored 19,537 strays
+/// (Seen 2026-12-03: an origin in `through` mode mirrored 19,537 strays
 /// in a day and named no writer, so a move of one runner to the origin could not be graded on its
 /// own): where the stray `name` sits. A runner's own refs, its journal under [`names::LOG`] and
 /// its presence under [`names::EXECUTOR`], name the runner; any other ref names its namespace.
@@ -465,7 +465,7 @@ pub fn forward(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(
 /// Whether an origin whose hosted remote is `upstream` sends a pushed ref `name` to it before it
 /// takes the push ([`forward`]); `trunk` is its trunk ref in `mirror` and `main` mode.
 fn sends(upstream: &Upstream, trunk: Option<&str>, name: &str) -> bool {
-    // G1073 (BACKLOG 505 R4): an answer of the relay goes to the hosted remote only once the
+    // G1073: an answer of the relay goes to the hosted remote only once the
     // refs it answers are there (`crate::relay`).
     !names::relay_name(name)
         && match upstream.mode {
@@ -492,7 +492,7 @@ pub fn sends_any(git: &Git, dir: &Path, names: &[&str]) -> Result<bool, String> 
         .any(|name| sends(&upstream, trunk.as_deref(), name)))
 }
 
-/// G1069 (a fleet finding, 2026-12-06: from 12-05 19:37Z to 12-06 04:11Z, about 20 compaction
+/// G1069 (seen 2026-12-06: from 12-05 19:37Z to 12-06 04:11Z, about 20 compaction
 /// pushes forwarded to the hosted remote came back refused, each with its shard commits refused
 /// as `missing necessary objects` while the hosted remote took every delete of the same atomic
 /// push; the next try read those deletes as stale, the origin took the hosted remote's values,
@@ -743,7 +743,7 @@ impl Pushed {
                 .all(|(_, why)| unchecked(why) || collateral(why))
     }
 
-    /// G1054 (a fleet reading, 2026-12-04 20:15Z: a `bay start` through an origin in `through`
+    /// G1054 (seen 2026-12-04 20:15Z: a `bay start` through an origin in `through`
     /// mode failed with rc 20, since the hosted remote refused its refs as `failed` and said
     /// nothing more; the same start 53 s later was taken): whether the hosted remote took no ref
     /// and refused each one as `failed`, with no words of its own. No ref names a cause, so the
@@ -929,7 +929,7 @@ struct Mirrored {
     deleted: usize,
     /// Of those, refs of bay's own: another writer wrote them to the hosted remote.
     strays: usize,
-    /// BACKLOG 445: the strays by where they sit ([`stray_kind`]).
+    /// The strays by where they sit ([`stray_kind`]).
     strays_by: BTreeMap<String, usize>,
     /// Refs left as they were: a write moved them first.
     left: usize,
@@ -940,7 +940,7 @@ struct Mirrored {
 /// Takes into the origin the hosted remote's value of each ref under `scope` that `wanted`
 /// selects, where the two differ, by compare-and-swap on the origin's value read before the
 /// hosted remote is listed. A ref the hosted remote holds as a push forwarding now sends it is
-/// left to that push: its own update would fail if this one came first. BACKLOG 296: a ref a
+/// left to that push: its own update would fail if this one came first. A ref a
 /// push forwards with another value is taken, since the hosted remote refuses that push: two
 /// runners that reserved one place, refused for a third writer's, each left it to the other.
 fn mirror(
@@ -1096,7 +1096,7 @@ fn write_state(path: &Path, state: &BTreeMap<String, String>) -> Result<(), Stri
         .map_err(|error| format!("bay origin: cannot write the tail state: {error}"))
 }
 
-/// G1073 (BACKLOG 505 R2): keeps in the origin each of `values`, which another writer put over a
+/// G1073: keeps in the origin each of `values`, which another writer put over a
 /// bay ref on the hosted remote, at [`names::ORIGIN_STRAY`]`<oid>`. The fetch asks for them by id,
 /// as [`mirror`] does. Nothing under that prefix is sent: it is outside [`OWNED`].
 ///
@@ -1123,7 +1123,7 @@ fn quarantine(git: &Git, url: &str, values: &BTreeSet<&str>) -> Result<(), Strin
     Ok(())
 }
 
-/// G1089 (a fleet reading, 2026-12-08: 14 of a day's 52 strays on one origin were values its own
+/// G1089 (seen 2026-12-08: 14 of a day's 52 strays on one origin were values its own
 /// ref held, so 14 of its 38 kept values held nothing the origin lacked): whether `there`, the
 /// hosted remote's value of a ref, is a STRAY against `mine`, the origin's. A value `mine` holds,
 /// the same commit or an ancestor of it, is none: a push whose answer did not come took it, or the
@@ -1140,7 +1140,7 @@ fn is_stray(git: &Git, there: Option<&String>, mine: Option<&String>) -> bool {
 
 /// Takes into `state` the hosted value (`hosted`) of each of `moved`, refs the hosted remote
 /// holds at another value than the tail last saw there, so the tail sends the origin's value
-/// over it. G1073 (BACKLOG 505 R2): first the origin keeps the value of each STRAY among them
+/// over it. G1073: first the origin keeps the value of each STRAY among them
 /// ([`is_stray`], [`quarantine`]) and says it, so the origin's value loses nothing.
 ///
 /// # Errors
@@ -1202,7 +1202,7 @@ struct Tailed {
     /// Refs another writer had moved on the hosted remote: the origin's value goes next pass,
     /// except the trunk's in `mirror` mode, which is never written over.
     strays: usize,
-    /// G1073 (BACKLOG 505 R2): values of those strays the origin keeps at
+    /// G1073: values of those strays the origin keeps at
     /// [`names::ORIGIN_STRAY`]`<oid>` before the origin's value goes over them.
     quarantined: usize,
     /// Refs the hosted remote refused for another reason, left for [`REFUSED_BACKOFF`].
@@ -1432,7 +1432,7 @@ impl Tail {
             }
             return Ok(Tailed::default());
         }
-        // BACKLOG 290: the first tail state is [`enter_tail`]'s, written after the hosted
+        // The first tail state is [`enter_tail`]'s, written after the hosted
         // remote said the origin tails.
         let Some(mut state) = kept else {
             return Err(
@@ -1905,7 +1905,7 @@ fn differences(
         .collect()
 }
 
-/// BACKLOG 290: makes the origin at `dir` tail. It writes [`names::ORIGIN_TAILS`] to the hosted
+/// Makes the origin at `dir` tail. It writes [`names::ORIGIN_TAILS`] to the hosted
 /// remote at `url` first, then the first tail state: what the hosted remote holds of each ref
 /// the tail sends. A push's hook reads the mode as it runs, so the origin takes no push in
 /// `tail` mode before the hosted remote says that it tails.
@@ -2005,7 +2005,7 @@ fn commit_of(
         .map_err(|error| error.message())
 }
 
-/// G1073 (BACKLOG 505 R3): keeps [`names::RELAY_SERVED`] on the hosted remote at `url` as `relay`
+/// G1073: keeps [`names::RELAY_SERVED`] on the hosted remote at `url` as `relay`
 /// says (`crate::relay::on`): created when it is missing, removed when the relay is off.
 /// `written` or `removed` when this call changed it, `None` when it already stood so.
 ///
@@ -2083,7 +2083,7 @@ fn enter_mirror(git: &Git, dir: &Path, url: &str, trunk: &str) -> Result<(), Str
         .map_err(|error| format!("bay origin: cannot write {MIRROR}: {error}"))
 }
 
-/// BACKLOG 290: removes [`names::ORIGIN_TAILS`] from the hosted remote at `url` once the origin
+/// Removes [`names::ORIGIN_TAILS`] from the hosted remote at `url` once the origin
 /// works through it again, its one writer.
 fn unmark(git: &Git, url: &str) -> Result<(), String> {
     let delete = format!(":{}", names::ORIGIN_TAILS);
@@ -2112,7 +2112,7 @@ pub fn serve(path: &Path, once: bool) -> BayResult {
 struct Pass {
     mirrored: Option<Mirrored>,
     tailed: Option<Tailed>,
-    /// BACKLOG 290: `written` or `removed`, when the pass wrote or removed
+    /// `written` or `removed`, when the pass wrote or removed
     /// [`names::ORIGIN_TAILS`] on the hosted remote.
     tails_mark: Option<&'static str>,
     /// G1073: `written` or `removed`, when the pass wrote or removed [`names::RELAY_SERVED`].
@@ -2353,7 +2353,7 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
         Err(why) => crate::stderr_line!("bay origin: the update hook stays: {why}"),
     }
     match serve_any_object(&git) {
-        Ok(true) => crate::stderr_line!("bay origin: serves any object it holds by its id (G1021)"),
+        Ok(true) => crate::stderr_line!("bay origin: serves any object it holds by its id"),
         Ok(false) => {}
         Err(why) => crate::stderr_line!("bay origin: {ANY_WANT} stays unset: {why}"),
     }
@@ -2369,10 +2369,7 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
         // directory's return it begins again as a new serve would.
         if !once && !path.exists() {
             if gone.is_none() {
-                crate::stderr_line!(
-                    "bay origin: {} is gone: serve waits for it (G1205)",
-                    path.display()
-                );
+                crate::stderr_line!("bay origin: {} is gone: serve waits for it", path.display());
                 gone = Some(Instant::now());
             }
             binary.between_passes();
@@ -2381,7 +2378,7 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
         }
         if let Some(since) = gone.take() {
             crate::stderr_line!(
-                "bay origin: {} is back after {} s: serve begins again (G1205)",
+                "bay origin: {} is back after {} s: serve begins again",
                 path.display(),
                 since.elapsed().as_secs()
             );
@@ -2390,7 +2387,7 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
                 .unwrap_or(UNIX_EPOCH);
             for lock in locks_from_before(path, went) {
                 crate::stderr_line!(
-                    "bay origin: {} is from before the directory went away: a ref write that ran then left it, and git takes no ref write it covers until it is removed, once no git runs here (G1206)",
+                    "bay origin: {} is from before the directory went away: a ref write that ran then left it, and git takes no ref write it covers until it is removed, once no git runs here",
                     lock.display()
                 );
             }
@@ -2427,7 +2424,7 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
     }
 }
 
-/// G1073 (BACKLOG 505 R3): every serve, in any mode, says on its hosted remote whether it applies
+/// G1073: every serve, in any mode, says on its hosted remote whether it applies
 /// relay requests, so the machines that cannot reach it write through it before it tails. A round
 /// that could not say it says it the next round. G1154: what the hosted remote's address answered
 /// when the call reached no host there.
@@ -2525,7 +2522,7 @@ fn serve_round(
     let elapsed = |at: Option<Instant>, every: Duration| {
         once || at.is_none_or(|at| now.duration_since(at) >= every)
     };
-    // G1073 (BACKLOG 505 R5): the relay's requests go before the tail, so it sends what they
+    // G1073: the relay's requests go before the tail, so it sends what they
     // wrote, and their answers after it. A relay that fails leaves the mirror its turn.
     let mut relaying = None;
     if relay && unreached.is_none() && elapsed(due.relay, seconds(git, POLL_KEY, 5)) {
@@ -2597,7 +2594,7 @@ fn serve_round(
         )?;
         let marked = swept.marked;
         pass.mirrored = Some(swept);
-        // BACKLOG 290: an origin that works through again says so to the peers of its fleet.
+        // An origin that works through again says so to the peers of its fleet.
         if marked {
             unmark(git, &upstream.url)?;
             pass.tails_mark = Some("removed");
@@ -2827,7 +2824,7 @@ mod tests {
         let aaaa = "aaaa".to_owned();
         assert!(forwarding(&busy, "refs/bay/changes/a", Some(&aaaa)));
         assert!(forwarding(&busy, "refs/heads/main", None));
-        // BACKLOG 296: a value no push sends is not left to a push.
+        // A value no push sends is not left to a push.
         assert!(!forwarding(
             &busy,
             "refs/bay/changes/a",

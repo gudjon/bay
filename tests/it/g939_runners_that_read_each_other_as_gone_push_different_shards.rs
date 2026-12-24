@@ -1,7 +1,7 @@
-//! G939 (BACKLOG 353, a fleet finding, 2026-11-27: over its ref budget for 35 minutes, a store's
+//! G939 (seen 2026-11-27: over its ref budget for 35 minutes, a store's
 //! runners lost 17 compaction pushes to each other's lease. Each took the shard of its rank among
 //! the runners it read live, and a runner whose pass outlasted its presence read as gone to the
-//! other, so both counted one rank). BACKLOG 397: a runner owns the shards where its weight is the
+//! other, so both counted one rank). A runner owns the shards where its weight is the
 //! highest among the runners whose presence the remote lists, live or not, and a runner whose last
 //! push ended inside its hold moves only its own shards, so which runners it reads live never
 //! sends two runners to one shard: two runners that each read the other as gone pass at once while

@@ -1,4 +1,4 @@
-//! Claims within one tree (`DESIGN` § 11c, "Two sessions in one tree"; G101).
+//! Claims within one tree ("Two sessions in one tree"; G101).
 //!
 //! Every change has its own isolated view, so a write in one view never touches another's
 //! bytes. Two live sessions can still run in one tree: the main checkout, or a second session
@@ -10,7 +10,7 @@
 //! A session claims each path its step wrote (`PostToolBatch`, from the step's edit-tool targets
 //! and, in a view, the files the step wrote), unless another live session of the tree holds it,
 //! and each step moves the deadline of all its claims in that tree to the takeover window from
-//! now. The session's own stop (not a refused one, ruling R7) and its end release them. A
+//! now. The session's own stop (not a refused one) and its end release them. A
 //! subagent keeps its parent's session id, so it works under its parent's claims and claims for
 //! its parent.
 //!
@@ -19,7 +19,7 @@
 //! target's tree's, and its paths are relative to that tree. A claims file that cannot be read
 //! holds nothing, but never silently: claims are a best-effort guard against two writers of one
 //! file, and a corrupt file must not stop every write in the tree, so the write is allowed with
-//! a `COVERAGE_UNKNOWN` notice that the session's row records (ruling R5). The next claim
+//! a `COVERAGE_UNKNOWN` notice that the session's row records. The next claim
 //! replaces the file.
 
 use std::io::Read as _;
@@ -225,7 +225,7 @@ fn holds(claim: &Claim, session: Option<&str>, now: u64) -> bool {
     Some(claim.session.as_str()) != session && claim.deadline_s > now
 }
 
-/// A write the claims could not judge: the claims file of its tree cannot be read (ruling R5:
+/// A write the claims could not judge: the claims file of its tree cannot be read (
 /// allowed with a `COVERAGE_UNKNOWN` notice, recorded).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unreadable {
@@ -289,7 +289,7 @@ impl Judge {
 ///
 /// # Errors
 ///
-/// That claims file cannot be read, so the write is not judged (ruling R5).
+/// That claims file cannot be read, so the write is not judged.
 pub fn held(
     cwd: &Path,
     file: &Path,
@@ -308,7 +308,7 @@ pub fn held(
 /// names: each of its words (also in a shell's `-c` script, `crate::deny::words`), without a
 /// redirection's operator (`>file`, `2>>file`) or an option's name (`--out=file`), taken as a
 /// path relative to `cwd`. Best effort: bay never evaluates a shell, so an expansion, a glob or a
-/// `cd` before the write is not followed (`DESIGN` § 11c). A live claim on any word wins over a
+/// `cd` before the write is not followed. A live claim on any word wins over a
 /// claims file that cannot be read.
 ///
 /// # Errors
@@ -488,7 +488,7 @@ mod tests {
         assert_eq!(path_word(">"), None);
     }
 
-    /// `DESIGN` § 11c: `PreToolUse` reads the claims file in under 10 ms and does not fetch. The
+    /// `PreToolUse` reads the claims file in under 10 ms and does not fetch. The
     /// judgement is file-system calls only; here, of a tree that holds many claims.
     #[test]
     fn a_judgement_reads_the_claims_file_in_under_ten_ms() {

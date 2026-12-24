@@ -1,4 +1,4 @@
-//! G757 (owner, 2026-11-16: a panel shows the head's check against the line's typical check
+//! G757 (seen 2026-11-16: a panel shows the head's check against the line's typical check
 //! time, and an operation's `elapsed_s` counts from its request, not from when a runner took
 //! it). An operation a runner holds names `claimed_s`, the seconds since that runner claimed it,
 //! read from the claim's commit; one no runner holds names none.

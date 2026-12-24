@@ -20,7 +20,7 @@
 //! `if on_remote {` branch that fetches the remote's tip (make it `if false {` and the fourth
 //! case fails: the stale local branch is taken in, with `source` `local`).
 //!
-//! 0.5.3 (fleet findings, 2026-10-25): a local branch of the name that holds commits the
+//! 0.5.3 (seen 2026-10-25): a local branch of the name that holds commits the
 //! remote's lacks (a local rebase) is never dropped silently: the start fails, naming both
 //! (guard: the `merge-base --is-ancestor` test in `resolve_from`). `bay start <CHANGE> --from
 //! <ref>` replaces that change's draft with the branch's net change on the newest trunk, so a
@@ -499,7 +499,7 @@ fn merge_from_takes_a_branch_in_and_merges_it_in_one_step() {
     assert!(record.contains("\"outside\""), "{record}");
 }
 
-/// A fleet finding (2026-10-26): a refresh onto a moved main (`bay start <change>`) keeps the
+/// Seen (2026-10-26): a refresh onto a moved main (`bay start <change>`) keeps the
 /// draft's own message and author; it used to write "resume onto trunk" over them.
 #[test]
 fn a_refresh_onto_a_moved_main_keeps_the_drafts_message_and_author() {

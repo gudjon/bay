@@ -1,4 +1,4 @@
-//! G312 (owner ruling 2026-10-22): bay grows only on purpose: a complexity budget.
+//! G312: bay grows only on purpose: a complexity budget.
 //!
 //! bay's passion is to feel simple while it is powerful underneath, and simplicity erodes one
 //! reasonable addition at a time. So the surface a person or an agent must learn is counted
@@ -24,7 +24,7 @@ use support::TestBox;
 ///
 /// - 0.2.15: the counts bay had when the budget began.
 /// - G317, one reason (`BAY_BELOW_FLOOR`), folded into `TOOL_BELOW_FLOOR` in 0.3.0; G317 itself
-///   is removed in 0.3.1 (owner ruling: no project floor), with no count of its own left.
+///   is removed in 0.3.1 (decision: no project floor), with no count of its own left.
 /// - 0.3.0, one name per idea (G325): `watch` is `status --since` (one read command), and
 ///   `approve --reject` is `reject` (the person's two words); `start --resume`, `land
 ///   --abandon`, `status --stranded` and `status --heads --prune` are gone, each covered by the
@@ -32,18 +32,18 @@ use support::TestBox;
 ///   its floor, an absent tool, a refused talk), and a lane change's checks end `ok`, so its
 ///   refusal is gone.
 /// - 0.3.2, two flags (`enrol --remove`, `--reason`): removing a key was a hand-built, registry
-///   signed Git commit; now it is one command that records why (owner ruling 2026-10-22).
+///   signed Git commit; now it is one command that records why.
 /// - 0.4.0, two commands fewer: `host init` is `host` (one word for the one step), and the
 ///   agent hook `bay hook`, which `bay install` writes and no one types, is hidden from `--help`.
-/// - 0.4.3, two commands (`assets`, `assets held`, BACKLOG 62): each store walked main's history
+/// - 0.4.3, two commands (`assets`, `assets held`): each store walked main's history
 ///   and judged the hold globs itself before a purge; now bay answers in one place.
-/// - 0.5.4, one flag (`install --approver`, owner ruling 2026-10-25): a person who approves set
+/// - 0.5.4, one flag (`install --approver`): a person who approves set
 ///   up two keys, three config lines and two enrolments by hand, seven steps a non-technical
 ///   person got wrong; now it is one run that reads its result back from the remote.
-/// - 0.5.8, one flag (`merge --from`, a fleet finding 2026-10-26): a branch made outside bay
+/// - 0.5.8, one flag (`merge --from`, seen 2026-10-26): a branch made outside bay
 ///   (ten dependency-bot PRs) took `start --from`, then copying its change id into `merge`; now
 ///   it is one command, so no PR has to be merged around bay.
-/// - 0.5.8, one flag (`abandon --why`, a fleet finding 2026-10-26): an audit of abandoned work
+/// - 0.5.8, one flag (`abandon --why`, seen 2026-10-26): an audit of abandoned work
 ///   asked each seat why it gave a change up; now the reason is in the signed request.
 /// - 0.6.0, one flag (`talk --show`, T6): a talk and its replies were read with `git show` and
 ///   `git log -p` on its ref, which every notice had to spell out; now it is one bay command.
@@ -75,7 +75,7 @@ use support::TestBox;
 ///   far from its hosted remote sent every push and read of bay's refs there, about 2.7 s a push;
 ///   now `bay host <path> --upstream <url>` makes an origin near it, `bay host serve` keeps the
 ///   two current, and `--once` runs one pass whose result a check reads.
-/// - 0.7.32, two flags (`merge --expedite <why>`, `undo --expedite <why>`, BACKLOG 326): a hotfix
+/// - 0.7.32, two flags (`merge --expedite <why>`, `undo --expedite <why>`): a hotfix
 ///   on a green main waited behind the whole line (repairs go first only on a red main, and a
 ///   hold stops every other change); now it runs next, alone, logged with its reason, inside a
 ///   daily budget. One flag takes the reason, so an expedite with no reason cannot be asked.
@@ -138,11 +138,11 @@ const COMMANDS: usize = 40;
 const FLAGS: usize = 122;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
-/// - 0.4.0, one reason (`LOCK_NOT_HELD`, BACKLOG 57): an edit of a file that never merges,
+/// - 0.4.0, one reason (`LOCK_NOT_HELD`): an edit of a file that never merges,
 ///   made around its lock, reached the merge and lost someone's work there; it is refused first.
-/// - 0.4.0, one reason (`ASSET_MISSING`, BACKLOG 49): a merge could name bytes no store held,
+/// - 0.4.0, one reason (`ASSET_MISSING`): a merge could name bytes no store held,
 ///   and every later clone and check found the file gone; it is refused first.
-/// - 0.4.1, one reason (`UNDOES_MERGED`, BACKLOG 64 F1): a change written from an older copy of a
+/// - 0.4.1, one reason (`UNDOES_MERGED`): a change written from an older copy of a
 ///   file merged cleanly and took another agent's merged work off main; it is refused first.
 /// - 0.5.4, one reason (`BRANCH_DIVERGED`, the 0.5.3 acceptance finding): a `--from` branch
 ///   rebased here came back as a bare failure with no next step; now it is a refusal that names
@@ -154,10 +154,10 @@ const FLAGS: usize = 122;
 /// - 0.6.119, one reason (`PRODUCER_SHARED`, G807): a runner started under a live runner's
 ///   producer name ran each check it took, up to 16 minutes, before its evidence collided; it is
 ///   refused at start, naming the other runner.
-/// - 0.7.8, one reason (`BOX_BUSY`, BACKLOG 280): an operator who saw runners start checks on a
+/// - 0.7.8, one reason (`BOX_BUSY`): an operator who saw runners start checks on a
 ///   machine already at load1 30 stopped them by hand; now the machine sets its limits once, and
 ///   its runner waits below them and says why.
-/// - 0.7.32, one reason (`EXPEDITE_REFUSED`, BACKLOG 326): an expedite bay cannot grant leaves the
+/// - 0.7.32, one reason (`EXPEDITE_REFUSED`): an expedite bay cannot grant leaves the
 ///   change in line as a plain arrival, and the agent must know it did not go first.
 /// - 0.7.72, one reason (`CHECK_READ_PATH_REFUSED`, G1002): a runner whose read path covered the
 ///   checks' scratch failed every check in 0 s for 98 minutes while doctor read green; now doctor

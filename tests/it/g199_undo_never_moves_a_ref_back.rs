@@ -1,6 +1,6 @@
 //! G199. Undo never moves a ref back.
 //!
-//! `bay undo` is a compensating change (ruling R10): trunk only moves forward, by a revert
+//! `bay undo` is a compensating change: trunk only moves forward, by a revert
 //! commit on top of the trunk it finds, and no ref bay touches goes to an ancestor of the value
 //! it held. Here trunk moves on the remote while the undo's candidate waits just before its
 //! publishing push: the push is never forced, so the moved trunk is kept, the undo lands on top

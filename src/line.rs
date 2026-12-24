@@ -42,7 +42,7 @@ pub fn queue(dir: &Path, from_store: bool) -> BayResult {
     };
     let mut result = match read(&repo, from_store) {
         Ok(mut detail) => {
-            // G837 (a fleet finding, 2026-11-21: a panel that read the line from the store every
+            // G837 (seen 2026-11-21: a panel that read the line from the store every
             // 15 s found its copy 106 s old, as only a status read swept the store): a store read
             // past its last sweep's window starts the sweep once it has read, and leaves it
             // running, as a store read of `bay status` does (G710); `sweep` says so, and is null
@@ -62,7 +62,7 @@ pub fn queue(dir: &Path, from_store: bool) -> BayResult {
     result
 }
 
-/// The `bay.queue/1` document of the line as the remote holds it now. G756 (owner,
+/// The `bay.queue/1` document of the line as the remote holds it now. G756 (seen
 /// 2026-11-16: a panel waited 23 s for the line while bay's own status answered in 0.03 s):
 /// `from_store` reads this machine's copy of the line and of its changes, with no call to the
 /// remote, and says so in `from_store`; how old that copy is, `freshness` names.
@@ -126,7 +126,7 @@ fn read(repo: &Repo, from_store: bool) -> Result<Value, String> {
         .iter()
         .map(|place| place.entry.change.as_str())
         .collect();
-    // G830 (a fleet finding, 2026-11-20: a panel read of the line said "Nothing waits" while six
+    // G830 (seen 2026-11-20: a panel read of the line said "Nothing waits" while six
     // changes had waited for a runner up to 64 min): a store read takes the arrivals from this
     // store's copy of the remote's merge requests, as its last sweep left them, and none when no
     // sweep ever ran here.
@@ -162,7 +162,7 @@ fn read(repo: &Repo, from_store: bool) -> Result<Value, String> {
         "places": rows,
         "arriving": arriving,
         "taken": taken,
-        // G831 (a fleet finding, 2026-11-21: a panel could not tell a store read that lists the
+        // G831 (seen 2026-11-21: a panel could not tell a store read that lists the
         // arrivals from one of an older bay that lists none, and a store no sweep ever ran in
         // said "Nothing waits"): whether `arriving` was read at all.
         "arrivals_listed": !from_store || swept.is_some(),
@@ -386,7 +386,7 @@ fn op_of<'a>(record: &'a ChangeRecord, request: &str) -> Option<&'a Operation> {
 /// of its chain. An abandoned change may be adopted and asked again, so only the remote's record
 /// says that one waits for nothing.
 ///
-/// G692 (a fleet finding, 2026-11-10: `bay queue` said the line's longest wait was 1,414 minutes,
+/// G692 (seen 2026-11-10: `bay queue` said the line's longest wait was 1,414 minutes,
 /// for a later revision of a change that had merged; no runner runs one, as its change has ended):
 /// a change with a published operation waits for nothing either, whatever its state says.
 fn waits(record: &ChangeRecord, request: &str) -> Option<bool> {
@@ -444,7 +444,7 @@ fn records(repo: &Repo, ids: &[String]) -> Vec<ChangeRecord> {
         .collect()
 }
 
-/// G853 (a fleet finding, 2026-11-22: `bay queue` said "Nothing waits to be added to main." for
+/// G853 (seen 2026-11-22: `bay queue` said "Nothing waits to be added to main." for
 /// 17 minutes while a runner checked a change it had taken off an empty line): the changes a
 /// runner checks under its lease with no place in the line, oldest request first, as this store's
 /// copy of the leases names them. A live read fetched them with the line; a store read has them as
@@ -516,7 +516,7 @@ fn taken(repo: &Repo, placed: &BTreeSet<&str>, now: u64, unread: &mut Vec<Value>
                 "state": op.state,
                 // G845: the operations its check covers, its own first; null while it plans.
                 "checks": lease.batch,
-                // BACKLOG 431 (b): the step of a red batch's search its check is; null for none.
+                // The step of a red batch's search its check is; null for none.
                 "bisect": lease.bisect,
                 "beat_at": crate::clock::rfc3339_of(beat),
                 "requested_at": at.map(crate::clock::rfc3339_of),
@@ -557,7 +557,7 @@ fn row(place: usize, at: &Place, record: Option<&ChangeRecord>, now: u64) -> Val
 }
 
 /// The longest wait of the line, in seconds: of its places, its arrivals and the changes runners
-/// took with no place. G776 (a fleet finding, 2026-11-17: the line read "the longest has waited
+/// took with no place. G776 (seen 2026-11-17: the line read "the longest has waited
 /// 171 minutes" while no place had waited 12): a change held until another merges (`--after`)
 /// waits for that change, not for the line, so its wait is not the line's.
 fn oldest(places: &[Place], arriving: &[Value], taken: &[Value], now: u64) -> Option<u64> {

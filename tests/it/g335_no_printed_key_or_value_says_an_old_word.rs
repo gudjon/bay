@@ -1,4 +1,4 @@
-//! G335 (owner ruling 2026-10-23): no key and no state, class or event a result prints says an
+//! G335: no key and no state, class or event a result prints says an
 //! old word.
 //!
 //! 0.3.0 renamed the ideas; 0.3.5 renames what results still printed with the old words:

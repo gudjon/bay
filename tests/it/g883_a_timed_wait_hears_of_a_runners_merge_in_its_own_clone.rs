@@ -1,4 +1,4 @@
-//! G883 (a fleet finding, 2026-11-24: a `bay merge --wait=3600` still watched six minutes after
+//! G883 (seen 2026-11-24: a `bay merge --wait=3600` still watched six minutes after
 //! a runner on another machine merged its change, and ended only at its own limit). A timed wait
 //! whose change a runner claims and merges in its own clone reads the change's chain from the
 //! remote once a heartbeat, and answers `merged` soon after the runner merges it, with no other

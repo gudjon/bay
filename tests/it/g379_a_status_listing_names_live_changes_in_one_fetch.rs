@@ -1,4 +1,4 @@
-//! G379 (owner, 2026-10-25: "the case with 'bay status' responding to many MB of JSON is not
+//! G379 (seen 2026-10-25: "the case with 'bay status' responding to many MB of JSON is not
 //! agentic friendly"; the patch part, ruled "patch first, then 0.6.0"). A status listing names
 //! the live changes, in one fetch.
 //!
@@ -96,7 +96,7 @@ fn a_listing_names_only_live_changes_and_fetches_once() {
     assert_eq!(named["detail"]["changes"][0]["state"], "merged", "{named}");
 }
 
-/// A fleet finding (2026-10-26: a listing of 146 live changes ran to megabytes, and an agent reads
+/// Seen (2026-10-26: a listing of 146 live changes ran to megabytes, and an agent reads
 /// it whole): a listing describes at most 20 changes, the reader's own first, and names the rest
 /// with how to read one.
 #[test]
@@ -121,7 +121,7 @@ fn a_listing_describes_at_most_twenty_changes_and_names_the_rest() {
     );
 }
 
-/// A fleet finding (2026-10-26: one status on a shared box took five minutes and 80 KB, for an
+/// Seen (2026-10-26: one status on a shared box took five minutes and 80 KB, for an
 /// agent that wanted a few hundred tokens): a listing describes the reader's own changes, and
 /// counts and names everyone else's.
 #[test]

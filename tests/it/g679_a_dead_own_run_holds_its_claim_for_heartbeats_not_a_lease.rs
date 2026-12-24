@@ -1,4 +1,4 @@
-//! G679 (a fleet finding, 2026-11-08: twice in one hour a change's own `bay merge` claimed its
+//! G679 (seen 2026-11-08: twice in one hour a change's own `bay merge` claimed its
 //! operation, recorded its check and stopped; both runners watched the dead claim for the full
 //! 450 s lease and ran nothing else). A claim held by a change's own run, on a clone that is no
 //! runner (bay's default runner name), is taken over once its chain is quiet for six

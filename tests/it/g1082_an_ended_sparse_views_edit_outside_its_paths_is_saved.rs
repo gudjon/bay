@@ -1,4 +1,4 @@
-//! G1082 (BACKLOG 513, a fleet finding, 2026-12-06: the view of an abandoned change stayed 23
+//! G1082 (seen 2026-12-06: the view of an abandoned change stayed 23
 //! days after its end). The view was sparse, and its one edit was to a file outside its sparse
 //! paths. Cleanup's save stages the view's files through an index of bay's own, and `add`
 //! without `--sparse` left that file out, so the save's read-back found it differing and the

@@ -1,4 +1,4 @@
-//! G158. A hung or failing hook lets the call through within its deadline (owner ruling
+//! G158. A hung or failing hook lets the call through within its deadline (decision
 //! 2026-11-20, Code Mode: "fail open and never hang").
 //!
 //! In Code Mode a pre-tool hook that fails or does not finish refuses the call, which stops the

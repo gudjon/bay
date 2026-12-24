@@ -1,5 +1,4 @@
-//! G51. A talk is superseded only by its sender, and answers do not conflict silently (`DESIGN`
-//! § 11c; rulings T1 and T2 in `plans/wave2.md`).
+//! G51. A talk is superseded only by its sender, and answers do not conflict silently.
 //!
 //! Built so far: a supersede by a third actor is refused (`TALK_REFUSED`), by that
 //! actor's bay and by the host; the original sender's supersede is accepted, and the recipient's

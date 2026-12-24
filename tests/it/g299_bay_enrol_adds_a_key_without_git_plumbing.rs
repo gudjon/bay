@@ -1,4 +1,4 @@
-//! G299: `bay enrol` adds a key without Git plumbing (owner ruling 2026-10-21).
+//! G299: `bay enrol` adds a key without Git plumbing.
 //!
 //! `bay enrol <class> <name> <public-key-file>` adds one key to the key registry. It reads the
 //! registry as the remote holds it, appends the key's line to its class file, keeps every other

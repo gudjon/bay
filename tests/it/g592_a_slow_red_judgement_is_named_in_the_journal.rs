@@ -1,4 +1,4 @@
-//! G592 (a fleet finding, 2026-10-30: two heads' `red` steps took 2209 s and 2213 s side by
+//! G592 (seen 2026-10-30: two heads' `red` steps took 2209 s and 2213 s side by
 //! side, where the step's p50 is 3 s, and no record said whether the judgement of main's red
 //! took the time). A judgement of main's red that takes `SLOW_RED_S` or more is named in the
 //! journal: the change, its seconds, the landings it read and how (in full or from the last

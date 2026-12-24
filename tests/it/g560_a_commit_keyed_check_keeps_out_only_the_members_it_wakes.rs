@@ -1,5 +1,5 @@
 //! G560. A pre-merge check keyed by its commit keeps out of a batch only the members whose diff
-//! wakes it (BACKLOG 131).
+//! wakes it.
 //!
 //! Such a check's record answers one commit, and a batch lands commits that check never saw,
 //! so until 0.6.1 one such check kept every batch off, whatever its `when_paths` (a fleet

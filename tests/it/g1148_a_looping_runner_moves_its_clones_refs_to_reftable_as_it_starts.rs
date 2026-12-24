@@ -1,4 +1,4 @@
-//! G1148 (BACKLOG 425; card AC 2, "every bay store runs reftable"; a fleet census, 2026-12-12:
+//! G1148 (card AC 2, "every bay store runs reftable"; a fleet census, 2026-12-12:
 //! fourteen runner clones held their refs as files). Git moves a store's refs with `git refs
 //! migrate` but blocks no write while it runs, so a looping runner moves its own clone's refs to
 //! reftable as it starts, while no other bay process works in the clone (G1194), and lands on it.

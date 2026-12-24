@@ -1,4 +1,4 @@
-//! G1110 (a fleet finding, 2026-12-10: one remote held 739 claims of abandoned changes whose
+//! G1110 (seen 2026-12-10: one remote held 739 claims of abandoned changes whose
 //! chains had moved into their shards, half its intent claims, and more each day, as a claim moved
 //! only with a landed claim). When retention cuts an abandoned change, its runner moves its claim
 //! into its shard, and its chain on a later pass, as a store reads a change from its chain; a claim

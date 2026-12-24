@@ -1,4 +1,4 @@
-//! G610 (a fleet finding, 2026-10-31: under `[policy] signing = "approvals"` each `bay status`
+//! G610 (seen 2026-10-31: under `[policy] signing = "approvals"` each `bay status`
 //! read the policy at the parent of each of 49 landings apart, to judge each one landed through
 //! bay, about 2 s). A status reads those policies in one batch, each distinct text once, and
 //! still counts every landing through bay. Four landings cost no more single policy reads than
@@ -10,9 +10,9 @@
 //!
 //! Guards to mutate: in `src/unattributed.rs` `scan`, judge each landing alone
 //! (`published.contains(commit)` back to `is_publication` of the entry), and the single reads
-//! grow with the landings (G1248: they did not grow in the count this file made before); in `src/policy.rs`
-//! `signing_stated_many`, keep `Signing::All` for each batched text, and the landings no longer
-//! count through bay.
+//! grow with the landings (G1248: they did not grow in the count this file made before); in
+//! `src/policy.rs` `signing_stated_many`, keep `Signing::All` for each batched text, and the
+//! landings no longer count through bay.
 
 // Each landing runs a shell check adapter, so these run on Unix only.
 #![cfg(unix)]

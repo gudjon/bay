@@ -1,4 +1,4 @@
-//! G745 (a fleet finding, 2026-11-15: after `bay abandon`, its own actor's `bay start` of the same
+//! G745 (seen 2026-11-15: after `bay abandon`, its own actor's `bay start` of the same
 //! intent answered ready with the change still abandoned, and the same start released its view as
 //! an ended change's, so the folder it named was gone). A start of a change by its own actor
 //! reopens it when it was abandoned, as an adoption does: the change is open again and its view

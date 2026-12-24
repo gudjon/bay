@@ -1,4 +1,4 @@
-//! G416 (fleet findings, 2026-10-27: a refresh's new base was recorded only in a chain bay then
+//! G416 (seen 2026-10-27: a refresh's new base was recorded only in a chain bay then
 //! set aside, and a seat merged main into its view by hand; in both, the change's draft against
 //! its recorded base carried other changes' files, it was refused for files it never touched,
 //! and every refresh conflicted). A view that stands on a newer main than its change records is

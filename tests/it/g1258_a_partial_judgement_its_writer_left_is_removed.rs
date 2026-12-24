@@ -1,4 +1,4 @@
-//! G1258 (a fleet finding, 2026-12-21: 16 partial judgements of up to 0.8 MB, each of a status
+//! G1258 (seen 2026-12-21: 16 partial judgements of up to 0.8 MB, each of a status
 //! stopped while it wrote, stood in one store for weeks): the next judgement saved removes each
 //! one an hour old, and leaves a younger one, which its writer may still rename.
 //!

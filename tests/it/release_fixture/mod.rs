@@ -413,7 +413,7 @@ impl Fixture {
             .env("GIT_CONFIG_NOSYSTEM", "1"));
         std::fs::create_dir_all(repo.join(".bay")).unwrap();
         std::fs::write(repo.join(".bay/config.toml"), config).unwrap();
-        // bay reads the config committed at the trunk tracking ref (ruling: config location):
+        // bay reads the config committed at the trunk tracking ref:
         // commit it and name that ref the remote's default branch, as a clone of it would.
         let git = |args: &[&str]| {
             run(Command::new("git")

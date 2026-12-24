@@ -1,4 +1,4 @@
-//! G1166 (BACKLOG 523). A peer origin takes main over while the origin that holds it is down.
+//! G1166. A peer origin takes main over while the origin that holds it is down.
 //!
 //! Two origins of one hosted remote name each other (`bay.peer`) and the URL their clients reach
 //! them at (`bay.originUrl`). An epoch on the hosted remote (`refs/bay-origin/epoch`) names the

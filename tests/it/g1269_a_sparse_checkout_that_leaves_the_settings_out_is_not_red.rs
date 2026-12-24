@@ -1,5 +1,4 @@
-//! G1269: a sparse checkout that leaves the settings file out is not red (a fleet finding,
-//! 2026-12-22).
+//! G1269: a sparse checkout that leaves the settings file out is not red (seen 2026-12-22).
 //!
 //! A runner's clone checked out `/.bay/` alone, so the tracked `.claude/settings.json` was not on
 //! its disk. Doctor read `HOOKS_MISSING` there and said to run bay install, which would write an

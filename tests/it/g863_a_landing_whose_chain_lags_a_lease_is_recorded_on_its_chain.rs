@@ -1,4 +1,4 @@
-//! G863 (a fleet finding, 2026-11-22: a batch member's chain still said `checked` 3.7 h after its
+//! G863 (seen 2026-11-22: a batch member's chain still said `checked` 3.7 h after its
 //! landing, and two runners visited it about once a minute each, about 320 visits, each answered
 //! landed with nothing written): a landing whose chain still says checked a lease after the line
 //! released its place `published` is one its landing runner will not record. The looping runner

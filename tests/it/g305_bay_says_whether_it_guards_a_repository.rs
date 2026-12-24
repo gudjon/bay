@@ -1,4 +1,4 @@
-//! G305 (owner ruling 2026-10-21, red only on evidence): bay says whether it guards a
+//! G305 (decided 2026-10-21, red only on evidence): bay says whether it guards a
 //! repository, and doctor is red when the trunk is changed around it.
 //!
 //! With no agent adapter declared (`[agent] product`), bay's hook never judges an agent's Git

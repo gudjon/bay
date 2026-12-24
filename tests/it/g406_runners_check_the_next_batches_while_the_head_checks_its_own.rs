@@ -1,4 +1,4 @@
-//! G406 (owner, 2026-10-27: "go for speculative batch pipelining"; a fleet finding the same
+//! G406 (seen 2026-10-27: "go for speculative batch pipelining"; seen in use the same
 //! night: one batch was checked at a time while runners spent about half their time
 //! pre-checking single entries the batch would check again). While the head checks its batch,
 //! a runner that does not hold it checks the next batch, the one the head of the line behind

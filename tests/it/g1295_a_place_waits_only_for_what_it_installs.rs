@@ -1,4 +1,4 @@
-//! G1295 (a fleet finding, 2026-12-23: 487 of the 839 merges that waited for one machine changed
+//! G1295 (seen 2026-12-23: 487 of the 839 merges that waited for one machine changed
 //! only documents, which no machine installs): a deploy tool names what its place installs, as
 //! `paths` in the body of its `running` record, and `bay status --waits` counts a merge that
 //! changed none of them under `elsewhere`.

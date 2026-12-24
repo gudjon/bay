@@ -1,4 +1,4 @@
-//! G605 (a fleet finding, 2026-10-31: one `bay status` on a busy repository fetched nine times
+//! G605 (seen 2026-10-31: one `bay status` on a busy repository fetched nine times
 //! one after another, 16.5 s of its 42 s). When a status cannot sweep the remote in one fetch
 //! (G615; here a git that refuses `fetch --dry-run`), then after the trunk fetch it fetches each
 //! set of refs that no other of its fetches writes at the same time: the receipts' sync and the

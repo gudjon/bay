@@ -1,4 +1,4 @@
-//! G791 (owner ruling 2026-11-19, "hold passers on long checks"; fleet findings: overnight 21 of
+//! G791 (decided 2026-11-19, "hold passers on long checks"; seen in use: overnight 21 of
 //! 207 landings were checked again because main moved, nearly all 10-minute heads checked two to
 //! four times while changes that passed them landed; the next morning an 18-minute head ran
 //! three times while 13 changes waited). Once the line's head has been checked for the hold

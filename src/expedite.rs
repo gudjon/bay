@@ -1,4 +1,4 @@
-//! BACKLOG 326: an expedite. An agent asks for one change to run next, right behind the running
+//! An expedite. An agent asks for one change to run next, right behind the running
 //! head (`bay merge --expedite <why>`). The ask rides in the change's agent-signed request; a
 //! runner grants it as a queue place ranked right behind that head (`crate::queue::Grant`), within
 //! the repository's limits: `[expedite] per_day` grants a UTC day, whoever asks, and one live at a

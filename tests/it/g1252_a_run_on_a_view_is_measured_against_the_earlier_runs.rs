@@ -1,4 +1,4 @@
-//! G1252 (S7, the reuse measure; the owner's ruling of 2026-12-21): after each run of a check on
+//! G1252 (S7, the reuse measure; decided 2026-12-21): after each run of a check on
 //! a view whose view did not fail, bay compares the run's read set with the candidates of the
 //! check's earlier runs on the clone, and writes `bay: check <id> on <commit> reuse measure …`.
 //! It decides nothing. A check the box runs on a view (`bay.viewRun`) is measured after its run;

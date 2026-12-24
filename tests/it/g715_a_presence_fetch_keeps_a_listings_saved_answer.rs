@@ -1,7 +1,8 @@
 //! G715 (a measurement, 2026-11-14: on a store whose agent sessions each fetch the fleet's
 //! presence at a turn's start, no listing was ever served its saved answer). A presence ref that
-//! moves, or a presence directory pruned away and made again, keeps a listing's saved answer (G714): whether a runner was seen lately is judged against
-//! the clock, and a saved answer is never older than two minutes. Any other ref still ends it.
+//! moves, or a presence directory pruned away and made again, keeps a listing's saved answer
+//! (G714): whether a runner was seen lately is judged against the clock, and a saved answer is
+//! never older than two minutes. Any other ref still ends it.
 //!
 //! Guard to mutate: in `src/saved.rs` `stamp`, the `held` stamp of `refs/bay/` (stamp it by its
 //! time, and a presence directory made again ends the saved answer).

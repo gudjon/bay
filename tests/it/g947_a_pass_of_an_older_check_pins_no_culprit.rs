@@ -1,10 +1,10 @@
-//! G947 (a fleet finding, 2026-11-27: a merge added a unit to a post check, its own run passed
+//! G947 (seen 2026-11-27: a merge added a unit to a post check, its own run passed
 //! under the old check, and the next merge, a change to one document, was named the culprit of
 //! the new unit's failure and undone). A post run judges a landing with its first parent's check
 //! (G91), so the run of a landing that changes the check is a run of the old check. A pass there
 //! says nothing of the new check: the landing above it that fails is no culprit, and the landing
 //! that changed the check owns the red (`suspect.check_changed`), as one that adds a check does
-//! (G584). The run of no change on it (BACKLOG 348) judges it with the new check; a failure there
+//! (G584). The run of no change on it judges it with the new check; a failure there
 //! makes the red the check's own.
 //!
 //! The post check `suite` fails every tree while its adapter file `scripts/suite-mode` says
@@ -15,7 +15,7 @@
 //! the culprit), or always `Some` (G919: a flaky landing that passed the red's units is no longer
 //! its pass, and the red names no culprit).
 //!
-//! G1051 (a fleet finding, 2026-12-04: the merge that changed a check was told it was where the
+//! G1051 (seen 2026-12-04: the merge that changed a check was told it was where the
 //! check was first seen failing, and the merge on its paths after it, which added the failing
 //! test, was told nothing): `grow` is told it changed the check, with `next`'s landing, and
 //! `next` is told it is the one merge on the check's paths since the check changed. Guard to

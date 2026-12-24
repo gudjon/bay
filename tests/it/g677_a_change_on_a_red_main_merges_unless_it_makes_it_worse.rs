@@ -1,4 +1,4 @@
-//! G677 (owner ruling 2026-11-07, "merge unless worse": in one day a red post check held 31 changes
+//! G677 (decided 2026-11-07, "merge unless worse": in one day a red post check held 31 changes
 //! for 19 hours in all, more than every refusal together). A change on the paths of a red post
 //! check no longer waits for main: that check runs on the change before it merges, judged against
 //! main as a `baseline = "base"` check is, and only a failure main does not have refuses it.

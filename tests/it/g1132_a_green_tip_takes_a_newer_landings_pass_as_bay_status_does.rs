@@ -1,4 +1,4 @@
-//! G1132 (a fleet finding, 2026-12-11: `bay status --green-tip` named no tip for an hour while
+//! G1132 (seen 2026-12-11: `bay status --green-tip` named no tip for an hour while
 //! `bay status` showed every post check of a landing in its window passed): a runner runs a post
 //! check on main's newest tip, and that run answers every landing since the check's previous run
 //! (G439). The green-tip read now takes that answer as `bay status` does: a landing that requires

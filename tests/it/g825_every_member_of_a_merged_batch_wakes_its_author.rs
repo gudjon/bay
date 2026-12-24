@@ -1,4 +1,4 @@
-//! G825 (a fleet finding, 2026-11-20). A runner that merged a batch woke only the author of the
+//! G825 (seen 2026-11-20). A runner that merged a batch woke only the author of the
 //! batch's head (G307). Each other member's merge went into the runner's journal and nothing
 //! more, so an author who had submitted and left heard of their change's merge only by asking.
 //! Each member of a merged batch now wakes its author once, as a change that merges alone does.

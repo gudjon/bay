@@ -1,4 +1,4 @@
-//! G1166 (BACKLOG 523): a peer origin. Two origins of one hosted remote, each on its own machine,
+//! G1166: a peer origin. Two origins of one hosted remote, each on its own machine,
 //! so the fleet still lands while one machine is down. One holds the authority at a time and
 //! works as any origin does ([`super`]); the other copies it.
 //!
@@ -6,8 +6,8 @@
 //! names its number and the URL of the origin that holds it (that origin's `bay.originUrl`).
 //! Only `bay host takeover` gives it to an origin, with a new number, by compare-and-swap on the
 //! value it read, so two origins that take over at once cannot both hold it. The holder marks it
-//! `alone` and clears that in place, by compare-and-swap with the same number (G1167b, [`sync`]). An origin with a peer (`bay.peer`) reads
-//! the epoch every poll (`bay.pollS`):
+//! `alone` and clears that in place, by compare-and-swap with the same number (G1167b, [`sync`]).
+//! An origin with a peer (`bay.peer`) reads the epoch every poll (`bay.pollS`):
 //!
 //! - The holder serves. It keeps its tail state at [`names::ORIGIN_TAILED`], so its peer knows
 //!   what the hosted remote held of each ref. A holder whose last read of the epoch is older than
@@ -30,14 +30,14 @@
 //! `bay host takeover` makes an origin the holder ([`takeover`]). It refuses while the holder
 //! answers (`PEER_ANSWERS`), and while its copy may lack a landing (`PEER_COPY_STALE`): it never
 //! copied, or the epoch says its holder took one alone (G1167b), or, under an epoch written before
-//! G1167b, the copy is older than `bay.lagRedS`; unless `--accept-loss` says to lose it. It moves the epoch, waits out the
-//! old holder's fence and one poll more, so the old holder sends and takes no more, takes from
-//! the hosted remote each of bay's refs the old holder sent after the copy ([`reconcile`]), and
-//! tails from there. While it still takes no push, it moves its trunk to the hosted remote's when
-//! that holds it (G1181, [`catch_up`]): the old holder's tail sent what it took after the copy,
-//! so the first landing here goes on it and not beside it. Else its tail reads the trunk as the
-//! old holder last said it sent it, so a hosted trunk past that goes through [`super::intake`],
-//! as one another writer moved does.
+//! G1167b, the copy is older than `bay.lagRedS`; unless `--accept-loss` says to lose it. It moves
+//! the epoch, waits out the old holder's fence and one poll more, so the old holder sends and takes
+//! no more, takes from the hosted remote each of bay's refs the old holder sent after the copy
+//! ([`reconcile`]), and tails from there. While it still takes no push, it moves its trunk to the
+//! hosted remote's when that holds it (G1181, [`catch_up`]): the old holder's tail sent what it
+//! took after the copy, so the first landing here goes on it and not beside it. Else its tail reads
+//! the trunk as the old holder last said it sent it, so a hosted trunk past that goes through
+//! [`super::intake`], as one another writer moved does.
 //!
 //! `bay host handover` hands the authority to the peer while both answer ([`handover()`]): the
 //! holder admits no new push ([`admit`]), waits for each in flight, sends its peer every ref that
@@ -1271,7 +1271,7 @@ fn run_takeover(path: &Path, accept_loss: bool) -> Result<BayResult, String> {
     Ok(BayResult::ok(detail))
 }
 
-/// G1181 (BACKLOG 523, red-team): moves this origin's trunk to the hosted remote's at `url` when
+/// G1181 (red-team): moves this origin's trunk to the hosted remote's at `url` when
 /// that holds it, by compare-and-swap. The old holder's tail sent the hosted remote what it took
 /// after this origin's last copy, a landing it took alone among it. The takeover runs this while
 /// the origin takes no push, so its first landing goes on that. A hosted trunk that does not hold

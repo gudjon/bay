@@ -1,4 +1,4 @@
-//! G391 (F13; a fleet finding, 2026-10-26: a runner hung 19 minutes holding the queue head while
+//! G391 (F13; seen 2026-10-26: a runner hung 19 minutes holding the queue head while
 //! the other runner was busy pre-checking): a runner takes a head whose holder stopped, between
 //! two of its own operations, not at its next pass's start.
 //!

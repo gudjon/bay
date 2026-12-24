@@ -1,4 +1,4 @@
-//! G620 (a fleet finding, 2026-11-01: at load 100 to 155 a sweep of a hosted remote took about
+//! G620 (seen 2026-11-01: at load 100 to 155 a sweep of a hosted remote took about
 //! 34 s, so its window, 15 s from its start, had closed before it ended, and every read swept
 //! again). A sweep's window counts from its end, and it is twice as long as the sweep took, from
 //! 15 s to 60 s. Read with the window a release build has (no `BAY_TEST_SWEPT_S`);

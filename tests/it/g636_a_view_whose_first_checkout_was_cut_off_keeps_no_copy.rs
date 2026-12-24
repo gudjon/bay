@@ -1,4 +1,4 @@
-//! G636 (a fleet finding, 2026-11-02): a full view's first checkout was cut off before git wrote
+//! G636 (seen 2026-11-02): a full view's first checkout was cut off before git wrote
 //! its index, so git read every file of the view as untracked. `bay start <change>`, the repair
 //! for a half-made view, then moved the whole view aside as unsaved work (44,795 files), and
 //! made it again. A view with no index is judged against its commit: a file it holds as that

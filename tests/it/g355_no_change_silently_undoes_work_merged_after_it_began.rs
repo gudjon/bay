@@ -1,4 +1,4 @@
-//! G355 (owner ruling 2026-10-24, BACKLOG 64 F1): no change silently undoes work merged after it
+//! G355: no change silently undoes work merged after it
 //! began.
 //!
 //! A fleet lost hours to a merge that put back an older copy of a file: an agent brought in main,

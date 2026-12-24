@@ -1,4 +1,4 @@
-//! G407 (a fleet finding, 2026-10-27): runner passes ran one and a half to two hours, and a
+//! G407 (seen 2026-10-27): runner passes ran one and a half to two hours, and a
 //! change submitted after a pass began was seen by no runner until it ended (35 changes sat
 //! unplaced), while post checks, which run after a pass's operations, waited as long. Past its
 //! bound a pass starts no new operation; the next pass reads every chain again.

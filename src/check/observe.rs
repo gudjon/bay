@@ -1,4 +1,4 @@
-//! Observed reads (items 1 and 2, owner ruling 2026-10-25): what a check with
+//! Observed reads (items 1 and 2): what a check with
 //! `footprint = "observed"` read and listed in its tree, so its record is reused only on a tree
 //! that holds the same bytes there, with no read set declared by hand.
 //!

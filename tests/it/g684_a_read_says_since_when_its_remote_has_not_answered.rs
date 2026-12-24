@@ -1,4 +1,4 @@
-//! G684 (a fleet finding, 2026-11-09: a box that could not reach its remote for two hours read,
+//! G684 (seen 2026-11-09: a box that could not reach its remote for two hours read,
 //! on every `bay status`, that a newer fetch was still running and to read again shortly). A
 //! stale read of a store whose last sweep could not ask the remote says so: its `stale_read`
 //! warning names since when (`unreached.since`) and why (`unreached.why`), and its sentence says

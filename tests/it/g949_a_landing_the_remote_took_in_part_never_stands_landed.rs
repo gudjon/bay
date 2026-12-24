@@ -1,4 +1,4 @@
-//! G949 (a fleet finding, 2026-11-27: GitHub refused a landing's push for main, `missing
+//! G949 (seen 2026-11-27: GitHub refused a landing's push for main, `missing
 //! necessary objects`, and took the chain and the terminal record that rode in the same atomic
 //! push. `bay status` read the change merged, main never held it, and its author landed the
 //! work again as a new change).

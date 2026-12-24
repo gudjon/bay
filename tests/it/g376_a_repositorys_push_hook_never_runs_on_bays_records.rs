@@ -1,4 +1,4 @@
-//! G376 (a fleet finding, 2026-10-25: `bay start` failed with "push … exceeded 30s" and
+//! G376 (seen 2026-10-25: `bay start` failed with "push … exceeded 30s" and
 //! "sort: write failed: Broken pipe"). A repository's push hook never runs on bay's records.
 //!
 //! A repository's `pre-push` hook guards its branches. bay pushes its own records (changes,

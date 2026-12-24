@@ -1,4 +1,4 @@
-//! Marker and record compaction (`DESIGN` § 10a ref-growth budget; ruling R11).
+//! Marker and record compaction (ref-growth budget;).
 //!
 //! A change leaves refs for the life of the repository: its chain (`refs/bay/changes/<id>`), its
 //! latest request (`refs/bay/requests/<id>`), its claim (`refs/bay/intent/<hash>/<gen>`) and, once
@@ -17,13 +17,13 @@
 //! A push moves at most [`sized`] names, on a runner's pass that ran no operation: whole shards in
 //! an order of the runner's own name ([`order`]), first those it owns among the runners the remote
 //! lists ([`owned`]), so a push's cost stays near [`TARGET`] and two runners seldom race one shard.
-//! BACKLOG 397: a store holds its push until the shards it owns fill a batch, or [`hold`] after its
-//! last push, so a push carries more than the names of one landing. Under the default budget, none, every cut change
-//! moves: the refs the remote holds are those of the retention window, and a store drops its copy
-//! of a ref moved elsewhere ([`forget`]). S4: over a budget, the budget is the window: a pass also
-//! cuts the oldest ended changes the remote has no room for ([`to_cut`]). G1034: a talk closed for
-//! longer than its window moves too, its record holding its entries as well
-//! ([`crate::talk::compact`]); under no budget only on a pass that also moves a cut change.
+//! A store holds its push until the shards it owns fill a batch, or [`hold`] after its
+//! last push, so a push carries more than the names of one landing. Under the default budget, none,
+//! every cut change moves: the refs the remote holds are those of the retention window, and a store
+//! drops its copy of a ref moved elsewhere ([`forget`]). S4: over a budget, the budget is the
+//! window: a pass also cuts the oldest ended changes the remote has no room for ([`to_cut`]).
+//! G1034: a talk closed for longer than its window moves too, its record holding its entries as
+//! well ([`crate::talk::compact`]); under no budget only on a pass that also moves a cut change.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -37,27 +37,27 @@ use crate::repo::Repo;
 use crate::signing::Signer;
 
 pub const INDEX_PREFIX: &str = crate::names::LANDED_INDEX;
-/// The default ref-growth budget (§ 10a): none, so every change retention cut moves into its
+/// The default ref-growth budget: none, so every change retention cut moves into its
 /// shard, the refs the remote holds are those of the retention window, and no change is cut
 /// before the window ends.
 pub const DEFAULT_BUDGET: u64 = 0;
 
 /// The most names one compaction push moves, so the host's judgement of it stays bounded.
 pub const PUSH_MAX: usize = 4096;
-/// The name × remote-ref matches one compaction push may cost its git client (BACKLOG 332: a
+/// The name × remote-ref matches one compaction push may cost its git client (a
 /// lowered budget put six runners on one push of 4,096 names against 60,000 remote refs; each git
 /// client ran a full core until the push bound stopped it, and no name moved). Git matches each
 /// explicit name, and each lease, against every ref the remote lists, about 1 µs a match; the push
-/// holds one lease, its shard's (BACKLOG 336), so n names cost about 1 µs × n × the remote's refs.
+/// holds one lease, its shard's, so n names cost about 1 µs × n × the remote's refs.
 const PUSH_PAIRS: usize = 2_000_000;
 /// The fewest names a compaction push moves, however many refs the remote holds.
 const PUSH_MIN: usize = 16;
-/// BACKLOG 334, 336: the time a compaction push aims at. A host that forwards each push upstream,
+/// The time a compaction push aims at. A host that forwards each push upstream,
 /// on a busy box, spent about 9 s a push and 0.5–0.7 s a name at 59,000 refs, far from the bench
 /// model behind [`PUSH_PAIRS`]; a constant cannot know the topology or the load, and the times of
 /// the last pushes can ([`sized`]).
 const TARGET: std::time::Duration = std::time::Duration::from_secs(15);
-/// BACKLOG 336: the pushes a store keeps the names and time of, to part a push's fixed cost from
+/// The pushes a store keeps the names and time of, to part a push's fixed cost from
 /// its cost a name.
 const KEPT: usize = 4;
 /// The names a store's first compaction push moves, before it has timed one.
@@ -65,16 +65,16 @@ const FIRST: usize = 4;
 /// G695: how long a count of the remote's bay refs under the budget stands at most, so a pass
 /// lists them at most this often while the remote stays under it ([`counted`]).
 const COUNTED_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
-/// BACKLOG 336 (a fleet finding, 2026-11-26: a push timed at another hour's load, 21.5 s, kept
+/// (Seen 2026-11-26: a push timed at another hour's load, 21.5 s, kept
 /// one runner's batches at one to four names until three more pushes replaced it): how long a
 /// push's time stands in the fit ([`pushes`]).
 const PUSH_STANDS: std::time::Duration = std::time::Duration::from_secs(3600);
-/// BACKLOG 366 (a fleet finding, 2026-11-27: a hosted remote listed a chain ref it could not lock,
+/// (Seen 2026-11-27: a hosted remote listed a chain ref it could not lock,
 /// "cannot lock ref '<name>': unable to resolve reference", and one runner pushed the same atomic
 /// compaction 85 times in 5 h, so no other name of its shard moved): how long a name the host
 /// refused to lock stays out of this store's compaction pushes ([`refused`]).
 const REFUSED_STANDS: std::time::Duration = std::time::Duration::from_hours(24);
-/// BACKLOG 397 (a fleet finding, 2026-11-28: 357 compaction pushes in 3 h on two runners moved
+/// (Seen 2026-11-28: 357 compaction pushes in 3 h on two runners moved
 /// 574 names, 1.6 a push): how long after its last push a store waits for the shards it owns to
 /// fill a batch before it pushes what it holds.
 const HOLD: std::time::Duration = std::time::Duration::from_mins(10);
@@ -515,13 +515,13 @@ pub fn logs(git: &Git, targets: &[String]) -> Result<HashMap<String, String>, St
         .collect()
 }
 
-/// Whether `record` ended its change and retention cut its chain, so its refs move (§ 10a): it
+/// Whether `record` ended its change and retention cut its chain, so its refs move: it
 /// landed, or (G1173) it ended unlanded ([`ends_unlanded`]).
 pub(crate) fn moves(record: &ChangeRecord) -> bool {
     record.retention_cut && (record.state == ChangeState::Landed || ends_unlanded(record.state))
 }
 
-/// G1173 (a fleet finding, 2026-12-13: 19 changes that ended with no effect held their refs on one
+/// G1173 (seen 2026-12-13: 19 changes that ended with no effect held their refs on one
 /// remote for weeks, as no retention cut took them): whether `state` ends a change with no landing
 /// that retention cuts, abandoned or with no effect (G213). Its claim moves with it, once the
 /// commit the claim names is its own.
@@ -566,7 +566,7 @@ fn movable_talks(
 
 /// The refs of the changes in `cut` the remote lists that may move now by the listing alone: a
 /// chain only once the remote holds no other ref of its change, and only at the head its record
-/// was read at (a chain that moved on since waits for a pass that reads it again). BACKLOG 397: an
+/// was read at (a chain that moved on since waits for a pass that reads it again). An
 /// upper bound of [`candidates`], read before this store reads its shards.
 fn listed_movable(cut: &[&HeldChain], remote: &HashMap<String, String>) -> Vec<String> {
     let mut names = Vec::new();
@@ -660,7 +660,7 @@ fn candidates(
         if recorded.contains_key(&landed) {
             names.push((claim, target));
         } else if holders.iter().any(|(named, _, _)| *named == claim) {
-            // G1173 (a fleet finding, 2026-12-13: on one remote 159 cut chains of landed changes
+            // G1173 (seen 2026-12-13: on one remote 159 cut chains of landed changes
             // waited on claims whose landed claims a push before G1069 lost): it moves as the
             // claim of a change that ended unlanded does.
             by_commit.push((claim, target));
@@ -702,7 +702,7 @@ fn candidates(
 /// records: none while this store holds no such commit (G1112).
 type Unlanded = (String, String, Option<String>);
 
-/// G1110 (a fleet finding, 2026-12-10: one remote held 739 claims of abandoned changes whose
+/// G1110 (seen 2026-12-10: one remote held 739 claims of abandoned changes whose
 /// chains had moved into their shards, half its intent claims, and more each day, as a claim
 /// moved only with a landed claim): the claims the remote lists with no landed claim and that no
 /// change of `chains` holds, each with its target and the change the commit it names records,
@@ -837,9 +837,9 @@ fn read_unlanded(
 
 /// G1110: the claims of `unlanded` ([`read_unlanded`]) that may move now, with their targets:
 /// each whose change this store's copy of its chain's shard keeps as ended unlanded (G1173),
-/// cut by retention and holding that claim, as the host judges it (`crate::hook`). Its chain moved before it, so
-/// no pass of its change moves it ([`candidates`]). One listing of the shard tips and two batch
-/// reads.
+/// cut by retention and holding that claim, as the host judges it (`crate::hook`). Its chain moved
+/// before it, so no pass of its change moves it ([`candidates`]). One listing of the shard tips and
+/// two batch reads.
 fn orphaned(
     git: &Git,
     unlanded: &[(String, String, String)],
@@ -952,7 +952,7 @@ impl Strays {
     }
 }
 
-/// G1114 (a fleet finding, 2026-12-10: one remote listed 6 markers and 5 requests of changes whose
+/// G1114 (seen 2026-12-10: one remote listed 6 markers and 5 requests of changes whose
 /// chains had moved into their shards, each at the target its shard records, and no pass moved
 /// them): the requests and markers `remote` lists, with their targets, of changes whose chain it
 /// no longer lists and none of `chains` is. A change's refs move with its cut chain
@@ -1011,7 +1011,7 @@ fn loose_movable(git: &Git, loose: Vec<(String, String)>) -> Result<Vec<(String,
 /// A claim or a landed claim the remote lists, its target, and the change that held it (G1117).
 type Claimed = (String, String, String);
 
-/// G1117 (a fleet finding, 2026-12-10: one remote listed 6 landed claims and 4 claims of landed
+/// G1117 (seen 2026-12-10: one remote listed 6 landed claims and 4 claims of landed
 /// changes whose chains had moved into their shards, each at the target its shard records, and no
 /// pass moved them): the landed claims and claims of [`landed_of`], read from the listing and the
 /// publications this store holds. A change's claims move with its cut chain ([`candidates`]), and
@@ -1223,7 +1223,7 @@ fn forgotten(git: &Git, held: &[(String, String)]) -> Result<HashSet<String>, St
     Ok(gone)
 }
 
-/// G963 (a fleet finding, 2026-11-28: two runners of one repository pushed an empty shard commit
+/// G963 (seen 2026-11-28: two runners of one repository pushed an empty shard commit
 /// about every 40 s, 1,366 pushes, each into a shard that already recorded the name it moved): the
 /// names of `lacking` (a chain here the remote does not hold, and its target here, each in a
 /// shard the remote holds) that the remote's shard records, [`forget`]ed here after one fetch of
@@ -1271,7 +1271,7 @@ pub fn batch(remote_refs: usize) -> usize {
 }
 
 /// The names the next compaction push moves, from `pushes`, the names and the time of this
-/// store's last compaction pushes, oldest first (BACKLOG 334, 336): [`FIRST`] before any; half
+/// store's last compaction pushes, oldest first: [`FIRST`] before any; half
 /// the last after a push over twice [`TARGET`]; else as many as the fitted `cost` says take [`TARGET`].
 /// A push over the target never grows the next, and one under it at most doubles it, so one push
 /// never runs past twice the target. Always at least one, at most [`batch`] of the remote's refs.
@@ -1305,7 +1305,7 @@ pub fn sized(pushes: &[(usize, std::time::Duration)], remote_refs: usize) -> usi
     next.clamp(1, batch(remote_refs))
 }
 
-/// BACKLOG 336: a push's fixed cost and its cost a name, fitted by least squares to `pushes`
+/// A push's fixed cost and its cost a name, fitted by least squares to `pushes`
 /// (names, time): a host that forwards each push upstream spent about 9 s a push whatever its
 /// names, so a rate a name charged that cost to every name and shrank each push to one or two.
 /// The fixed cost is at most the quickest push, and a name costs at least 1 µs. None when the
@@ -1336,8 +1336,8 @@ fn cost(
     ))
 }
 
-/// A compaction push a store timed (BACKLOG 334): the names it moved, how long it took, when it
-/// ended, in Unix seconds, and the refs the remote listed then (BACKLOG 397; 0 in a line written
+/// A compaction push a store timed: the names it moved, how long it took, when it
+/// ended, in Unix seconds, and the refs the remote listed then (0 in a line written
 /// before it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Timed {
@@ -1411,7 +1411,7 @@ fn keep(
     }
 }
 
-/// BACKLOG 397: how long after its last compaction push a store holds the next, unless the shards
+/// How long after its last compaction push a store holds the next, unless the shards
 /// it owns fill a batch ([`run`]). `BAY_TEST_COMPACTION_HOLD_S` sets it in a test build.
 fn hold() -> std::time::Duration {
     if crate::version::TEST_HOOKS
@@ -1424,14 +1424,14 @@ fn hold() -> std::time::Duration {
     HOLD
 }
 
-/// BACKLOG 397: whether a store's hold is over at `now`: no push of `kept` stands, or the last
+/// Whether a store's hold is over at `now`: no push of `kept` stands, or the last
 /// of them ended [`hold`] or more before.
 fn lifted(kept: &[Timed], now: u64) -> bool {
     kept.last()
         .is_none_or(|last| now.saturating_sub(last.ended) >= hold().as_secs())
 }
 
-/// BACKLOG 366: the names `record` holds that the host refused to lock less than
+/// The names `record` holds that the host refused to lock less than
 /// [`REFUSED_STANDS`] before `now`, each with the time it was refused.
 pub(crate) fn refused(record: &std::path::Path, now: u64) -> BTreeMap<String, u64> {
     std::fs::read_to_string(record)
@@ -1445,7 +1445,7 @@ pub(crate) fn refused(record: &std::path::Path, now: u64) -> BTreeMap<String, u6
         .collect()
 }
 
-/// BACKLOG 366: the names of `moved` that `refusal`, a refused push's message, says the host
+/// The names of `moved` that `refusal`, a refused push's message, says the host
 /// could not lock. A relaying origin repeats the hosted remote's words, so one test reads both.
 fn unlockable<'m>(refusal: &str, moved: &'m [(String, String)]) -> Vec<&'m str> {
     moved
@@ -1455,7 +1455,7 @@ fn unlockable<'m>(refusal: &str, moved: &'m [(String, String)]) -> Vec<&'m str> 
         .collect()
 }
 
-/// BACKLOG 366: adds `names`, refused at `now`, to `record`, which keeps those that still stand.
+/// Adds `names`, refused at `now`, to `record`, which keeps those that still stand.
 pub(crate) fn refuse(record: &std::path::Path, names: &[&str], now: u64) {
     let mut kept = refused(record, now);
     for name in names {
@@ -1489,7 +1489,7 @@ pub struct Pushed {
     pub left_out: Vec<String>,
 }
 
-/// G995 (BACKLOG 416, a fleet finding, 2026-11-30: a runner drained and disabled the day before
+/// G995 (seen 2026-11-30: a runner drained and disabled the day before
 /// kept 28 of its store's 256 shards, which the live runners took last): the presence refs of
 /// `remote` whose runner last passed [`crate::presence::RETIRED_AFTER_S`] or more before `now`
 /// ([`crate::presence::retired`]), read from this store's copy of their records. Runners can
@@ -1528,7 +1528,7 @@ fn retired_presences(git: &Git, remote: &HashMap<String, String>, now: u64) -> H
         .collect()
 }
 
-/// The runners `remote` lists, `me` among them, each by its presence ref. G995 (BACKLOG 416): a
+/// The runners `remote` lists, `me` among them, each by its presence ref. G995: a
 /// presence a day past its runner's last pass owns no shard.
 fn listed_runners<'a>(git: &Git, remote: &'a HashMap<String, String>, me: &'a str) -> Vec<&'a str> {
     let retired = retired_presences(git, remote, crate::presence::reader_now());
@@ -1547,7 +1547,7 @@ pub(crate) fn owned_by(git: &Git, remote: &HashMap<String, String>, me: &str) ->
     owned(me, &listed_runners(git, remote, me))
 }
 
-/// G1083 (BACKLOG 514): the shards `me`, a runner's presence ref, owns among the runners whose
+/// G1083: the shards `me`, a runner's presence ref, owns among the runners whose
 /// presence this store holds, as its pass fetched them ([`owned_by`]). A store that cannot list
 /// them reads `me` alone, which owns every shard.
 pub(crate) fn owned_here(git: &Git, me: &str) -> [bool; 256] {
@@ -1572,7 +1572,7 @@ pub fn chain_owned(owned: &[bool; 256], id: &str) -> bool {
     owned[usize::from(shard(&format!("{CHANGES}{id}")))]
 }
 
-/// BACKLOG 397: the runners whose presence refs `refs` names, and `me` (a presence ref too),
+/// The runners whose presence refs `refs` names, and `me` (a presence ref too),
 /// whose first pass may not have pushed its own yet.
 fn runners<'a>(refs: impl Iterator<Item = &'a str>, me: &'a str) -> Vec<&'a str> {
     let mut runners: Vec<&str> = refs
@@ -1584,7 +1584,7 @@ fn runners<'a>(refs: impl Iterator<Item = &'a str>, me: &'a str) -> Vec<&'a str>
     runners
 }
 
-/// BACKLOG 397: the runner of `runners` that owns `shard`, and its [`weight`] there: the
+/// The runner of `runners` that owns `shard`, and its [`weight`] there: the
 /// highest (rendezvous hashing). Runners that list the same runners give every shard one owner,
 /// whichever of them they read live. A presence stays listed once its runner is gone for good;
 /// a day after its last pass it is retired and listed no more ([`retired_presences`], G995).
@@ -1595,7 +1595,7 @@ fn owner<'a>(runners: &[&'a str], shard: u8) -> Option<(&'a str, [u8; 32])> {
         .max_by_key(|(_, weight)| *weight)
 }
 
-/// BACKLOG 397: the shards `me` owns among `runners` ([`owner`]), by shard number.
+/// The shards `me` owns among `runners` ([`owner`]), by shard number.
 fn owned(me: &str, runners: &[&str]) -> [bool; 256] {
     let mut owned = [false; 256];
     for (shard, mine) in (0..=u8::MAX).zip(owned.iter_mut()) {
@@ -1609,13 +1609,13 @@ fn owned(me: &str, runners: &[&str]) -> [bool; 256] {
 /// highest first; then the others, each by the weight of its owner, lowest first, so a push that
 /// runs past its own shards takes those their owners take last. Each runner lists its own shards,
 /// from the records it holds, so a place in the list sent two runners to one shard when their
-/// lists differed (BACKLOG 339: 11 of 145 pushes refused on the shard's lease); in an order of its
-/// own, a shard keeps its place whatever else a list holds. BACKLOG 353 (a fleet finding,
-/// 2026-11-27: 17 compaction pushes in 35 minutes refused, as two runners took one shard): a shard
-/// was the runner's whose rank among the runners it read live was the shard modulo their count,
-/// and a runner whose pass outlasted its presence read as gone to the other, so both counted one
-/// rank. Ownership reads the presence refs the remote lists, never which of them are live; only
-/// those a day past their last pass are not runners (G995).
+/// lists differed (11 of 145 pushes refused on the shard's lease); in an order of its
+/// own, a shard keeps its place whatever else a list holds. (Seen 2026-11-27: 17 compaction pushes
+/// in 35 minutes refused, as two runners took one shard): a shard was the runner's whose rank among
+/// the runners it read live was the shard modulo their count, and a runner whose pass outlasted its
+/// presence read as gone to the other, so both counted one rank. Ownership reads the presence refs
+/// the remote lists, never which of them are live; only those a day past their last pass are not
+/// runners (G995).
 #[must_use]
 pub fn order(shards: &[u8], me: &str, runners: &[&str]) -> Vec<u8> {
     let mut order = shards.to_vec();
@@ -1657,7 +1657,7 @@ fn remote_bay_refs(repo: &Repo) -> Result<HashMap<String, String>, String> {
         .collect())
 }
 
-/// G695, BACKLOG 333: whether the count `marker` records stands for a store that holds `chains`
+/// G695: whether the count `marker` records stands for a store that holds `chains`
 /// chains now: it found the remote's bay refs under `budget`, the budget in force now, less than
 /// [`COUNTED_EVERY`] ago, and the chains the store took since, at the refs a chain it held then,
 /// would not fill the room the count left under the budget (S4: at a landing every three seconds,
@@ -1694,7 +1694,7 @@ pub(crate) fn state_file(repo: &Repo, name: &str) -> Option<std::path::PathBuf> 
         .map(|common| std::path::Path::new(&common).join("bay").join(name))
 }
 
-/// The remote's bay refs as a pass listed them, more than the budget (§ 10a): what the pass's
+/// The remote's bay refs as a pass listed them, more than the budget: what the pass's
 /// compaction ([`run`]) and its budget's cut ([`to_cut`]) read.
 #[derive(Debug)]
 pub struct Over {
@@ -1709,7 +1709,7 @@ impl Over {
     }
 }
 
-/// BACKLOG 397: whether a store's compaction holds this pass ([`run`]) by what the store holds
+/// Whether a store's compaction holds this pass ([`run`]) by what the store holds
 /// alone, so that a store with no budget lists nothing: its last push ended less than [`hold`]
 /// before, and the names its cut changes leave to move, every shard's, fill no batch of the size
 /// the pushes it kept set at the refs the last one listed. An upper bound of what [`run`] counts:
@@ -1736,7 +1736,7 @@ fn waits(repo: &Repo, chains: &[HeldChain]) -> bool {
     names < sized(&timed(&kept), listed)
 }
 
-/// G695 (a fleet finding, 2026-11-10: every runner pass listed 30,000 refs, 2.3 MB and 1.7 s, to
+/// G695 (seen 2026-11-10: every runner pass listed 30,000 refs, 2.3 MB and 1.7 s, to
 /// learn the remote was under a budget of 100,000): the remote's bay refs, when it holds more than
 /// the budget; `None` under it. Under the budget, the count stands while [`counted`] says so, and
 /// a pass lists nothing; over it, each pass counts again until the refs are moved. A store with
@@ -1750,7 +1750,7 @@ pub fn over(repo: &Repo, chains: &[HeldChain]) -> Result<Option<Over>, String> {
     let cut = chains
         .iter()
         .any(|held| held.record.id == held.id && moves(&held.record));
-    // BACKLOG 397: under no budget the listing serves only the compaction, so none while it holds.
+    // Under no budget the listing serves only the compaction, so none while it holds.
     if budget == 0 && (!cut || waits(repo, chains)) {
         return Ok(None);
     }
@@ -1871,18 +1871,18 @@ fn settle_held(
 /// [`crate::talk::compact::movable`]), and the claims abandoned changes left when their chains
 /// moved (G1110, [`orphaned`]), into their shard indexes, at most [`sized`] names in one
 /// atomic push that appends each shard it moves under a lease on its tip and deletes each moved
-/// ref. BACKLOG 397 (a fleet finding, 2026-11-28: 357 compaction pushes in 3 h on two runners
+/// ref. (Seen 2026-11-28: 357 compaction pushes in 3 h on two runners
 /// moved 574 names, 1.6 a push, as one landing's names fall in as many shards and a push moved
 /// one shard): a push takes whole shards in this runner's [`order`] (`me`, its presence ref),
 /// the shards it [`owned`] first, until the batch is full. A store pushes only when the names of
 /// the shards it owns fill a batch, and then moves only those; or once its last push ended
 /// [`hold`] before, or none stands, and then moves other runners' shards too. The push's names
-/// and time, its appends included, are kept for the next ones to size themselves by (BACKLOG 334,
-/// 336). G921: each of those refs this store holds that the remote no longer does, and that its
-/// shard records at the target here, goes from this store first ([`forget`]), so the chains a
-/// runner holds stay the live ones and the window's. Returns the push; none when nothing moves.
+/// and time, its appends included, are kept for the next ones to size themselves by. G921: each of
+/// those refs this store holds that the remote no longer does, and that its shard records at the
+/// target here, goes from this store first ([`forget`]), so the chains a runner holds stay the live
+/// ones and the window's. Returns the push; none when nothing moves.
 ///
-/// A delete carries no lease of its own (BACKLOG 336: a lease is one more match against every
+/// A delete carries no lease of its own (a lease is one more match against every
 /// remote ref, a name): the push sends the target the remote listed as the ref's old value, and
 /// the host's hook takes a delete only when the shard this push appends records that same target
 /// (`crate::hook`), or already records it (G966: a ref listed again after its compaction, which
@@ -1945,7 +1945,7 @@ pub fn run(
     fetch_claims(repo, (cut.as_slice(), strays.unlanded.as_slice()), remote)?;
     let orphans = strays.movable(&repo.git, remote)?;
     let stored = settle_held(&repo.git, &names, remote)?;
-    // BACKLOG 366: a name the host could not lock stays where it is, and its shard moves on.
+    // A name the host could not lock stays where it is, and its shard moves on.
     let movable = candidates(&repo.git, &cut, remote, &stored)?
         .into_iter()
         .chain(talks)
@@ -2101,7 +2101,7 @@ fn fresh_of<'a>(
 
 /// Whether a push was refused only because another runner moved one of its shards first: each
 /// rejected ref says `stale info`, or that the atomic push fell with it, and at least one says
-/// the first (a fleet finding, 2026-12-24: two runners race about twice an hour, and each loss
+/// the first (seen 2026-12-24: two runners race about twice an hour, and each loss
 /// printed ten lines of Git errors).
 fn lost_race(refusal: &str) -> bool {
     let mut rejected = refusal
@@ -2114,7 +2114,7 @@ fn lost_race(refusal: &str) -> bool {
             .all(|line| line.ends_with("(stale info)") || line.ends_with("(atomic push failed)"))
 }
 
-/// What a refused compaction push of `moved` that took `took` says. BACKLOG 366: each name the
+/// What a refused compaction push of `moved` that took `took` says. Each name the
 /// host could not lock goes into `refusals`, so the next pushes leave it out.
 fn refused_push(
     refusal: &str,
@@ -2150,7 +2150,7 @@ fn refused_push(
     said
 }
 
-/// G966 (BACKLOG 385): the names of `moved` the shard commit `parent` does not record at the
+/// G966: the names of `moved` the shard commit `parent` does not record at the
 /// target the remote lists. A name it records there is a ref listed again after its compaction:
 /// the push only deletes it and appends no record again, so no shard commit has its parent's
 /// tree, and a push of only such names moves no shard.
@@ -2290,7 +2290,7 @@ struct Appendix {
 /// A shard commit for each of `shards`, in order, on its parent, whose tree is the parent's plus
 /// the shard's entries at their [`path`]s: a marker's target as a blob, a chain's or a request's
 /// record as a tree of its target, its record file and its step log (G921). Written through an
-/// index of its own (G923); signed when a signer is given. BACKLOG 397: the step logs, the record
+/// index of its own (G923); signed when a signer is given. The step logs, the record
 /// files and the blobs of every shard are read and written once for the push. G1063: a name whose
 /// record this store cannot write ([`unwritable`]) is left out, and its shard takes the rest.
 fn append(git: &Git, signer: Option<&Signer>, shards: &[Shard<'_>]) -> Result<Appendix, String> {
@@ -2372,7 +2372,7 @@ fn append(git: &Git, signer: Option<&Signer>, shards: &[Shard<'_>]) -> Result<Ap
     Ok(Appendix { commits, left_out })
 }
 
-/// G1063 (BACKLOG 492, a fleet finding, 2026-12-05: from 06:07Z every compaction pass of the two
+/// G1063 (seen 2026-12-05: from 06:07Z every compaction pass of the two
 /// runner stores of one machine failed at `write-tree`, `could not fetch <blob> from promisor
 /// remote`, about 250 an hour, so neither moved a ref): the names of `entries` whose record this
 /// store cannot write, each with why. A blob-less store fetches a talk's tip with no blob (G1034),
@@ -2824,7 +2824,7 @@ mod tests {
         assert_eq!(target_of("refs%2Fbay%2Fchanges%2Fabcdefgh"), None);
     }
 
-    /// BACKLOG 332: a push's names fall as the remote's refs grow, so its cost on the git client
+    /// A push's names fall as the remote's refs grow, so its cost on the git client
     /// (about 1 µs a name for each remote ref) stays near two seconds.
     #[test]
     fn a_push_costs_at_most_its_pairs() {
@@ -2835,9 +2835,9 @@ mod tests {
         assert_eq!(batch(10_000_000), PUSH_MIN);
     }
 
-    /// BACKLOG 353: a runner takes the shards in an order of its own: the shard it takes first
+    /// A runner takes the shards in an order of its own: the shard it takes first
     /// from every shard is the one it takes first from any list that holds it, whatever else the
-    /// list holds (BACKLOG 339: two runners' lists differ), and once that shard is gone it takes the
+    /// list holds (two runners' lists differ), and once that shard is gone it takes the
     /// next in its order.
     #[test]
     fn a_runner_takes_the_shards_in_an_order_of_its_own() {
@@ -2856,9 +2856,9 @@ mod tests {
         assert_eq!(order(&[], me, &alone), Vec::<u8>::new());
     }
 
-    /// BACKLOG 353: runners of different names seldom take one shard first; no rank and no view
+    /// Runners of different names seldom take one shard first; no rank and no view
     /// of the live runners sends two to one. Of 64 runners over every shard, each reading only
-    /// itself, about one pair in 256 meets: here at most one in 64. BACKLOG 397: runners that list
+    /// itself, about one pair in 256 meets: here at most one in 64. Runners that list
     /// each other and own a shard never do (one that owns none takes another's last).
     #[test]
     fn runners_of_different_names_seldom_take_one_shard() {
@@ -2892,7 +2892,7 @@ mod tests {
         assert_eq!(met(&together), 0, "{together:?}");
     }
 
-    /// BACKLOG 397: the runners the remote lists own every shard, each shard one of them, whichever
+    /// The runners the remote lists own every shard, each shard one of them, whichever
     /// of them asks; a runner whose presence the remote does not list yet counts itself, and a ref
     /// that is no presence is no runner. A runner takes its own shards first, highest first, then
     /// the others' in the order their owners take them, from the last.
@@ -2946,7 +2946,7 @@ mod tests {
         );
     }
 
-    /// BACKLOG 397: a store's hold lasts [`HOLD`] from the end of its last push that stands, and
+    /// A store's hold lasts [`HOLD`] from the end of its last push that stands, and
     /// none holds with no push standing.
     #[test]
     fn a_hold_ends_its_time_after_the_last_push() {
@@ -2964,7 +2964,7 @@ mod tests {
         assert!(lifted(&[push(now - 60), push(now - hold)], now));
     }
 
-    /// BACKLOG 334: a push of one size is sized by its time: the first moves FIRST names; a push
+    /// A push of one size is sized by its time: the first moves FIRST names; a push
     /// under the target grows the next towards it, at most twice, and by one at the least; a push
     /// over the target shrinks the next, and one over twice the target halves it; never none,
     /// never past the bound of the remote's refs.
@@ -2990,7 +2990,7 @@ mod tests {
         );
     }
 
-    /// BACKLOG 336 (about 9 s a push and 0.6 s a name into a host that forwards each push upstream
+    /// (About 9 s a push and 0.6 s a name into a host that forwards each push upstream
     /// shrank each push to one to four names): a push's fixed cost is not charged a name. The fit aims
     /// the next push at the target; a push over the target never grows the next.
     #[test]
@@ -3042,7 +3042,7 @@ mod tests {
             (read.len(), read[0].names, read[0].took),
             (1, 12, Duration::from_millis(8500))
         );
-        assert_eq!(read[0].listed, 0, "a line written before BACKLOG 397");
+        assert_eq!(read[0].listed, 0, "a line an older bay wrote");
         std::fs::write(&record, format!("12 8500 {now} 61000\n")).unwrap();
         assert_eq!(pushes(&record, now)[0].listed, 61_000);
         std::fs::write(&record, "12 8500\n").unwrap();
@@ -3059,7 +3059,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// BACKLOG 366: a name the host could not lock is read from the refusal, a relayed one too,
+    /// A name the host could not lock is read from the refusal, a relayed one too,
     /// and stands out of the pushes for a day; a name the refusal does not name is not held out.
     #[test]
     fn a_name_the_host_could_not_lock_stands_out_for_a_day() {
@@ -3138,7 +3138,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// BACKLOG 336 (a fleet finding, 2026-11-26: a record that held a push timed at another hour's
+    /// (Seen 2026-11-26: a record that held a push timed at another hour's
     /// load, 21.5 s, kept one runner's batches at one to four names): a push that ended an hour ago
     /// or more leaves the fit, so the next push is sized by the pushes of this hour alone.
     #[test]

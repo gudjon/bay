@@ -1,4 +1,4 @@
-//! G986 (BACKLOG 407): a read-only look at one commit.
+//! G986: a read-only look at one commit.
 //!
 //! A grade, a review or a reading of main at a named commit needs that commit's files and
 //! nothing more: no change, no draft and no place in the actor's limit of live changes. `bay

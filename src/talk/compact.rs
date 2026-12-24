@@ -1,4 +1,4 @@
-//! G1034 (BACKLOG 468): the closed talks a compaction pass moves into their shards
+//! G1034: the closed talks a compaction pass moves into their shards
 //! (`crate::compact`).
 //!
 //! No seat deletes a talk, and a closed talk takes no entry and no successor, so before G1034 each
@@ -106,7 +106,7 @@ fn parse(text: &str) -> BTreeMap<String, Seen> {
         .collect()
 }
 
-/// G1074 (BACKLOG 506): the open talks the state file `seen_file` holds at the tips `remote`
+/// G1074: the open talks the state file `seen_file` holds at the tips `remote`
 /// lists whose last entry is `lapse` or more before `now` (`super::lapse::lapsed`, with no
 /// reply time read yet), oldest first: each name, its tip and that entry's time.
 pub(crate) fn quiet(

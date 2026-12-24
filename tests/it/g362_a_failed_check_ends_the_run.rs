@@ -1,4 +1,4 @@
-//! G362 (owner ruling 2026-10-25, "yes, fix these": cheap checks first). A failed check ends the
+//! G362 (decided 2026-10-25, "yes, fix these": cheap checks first). A failed check ends the
 //! run.
 //!
 //! A check whose last run is a `product_failure` ends the candidate's run: no check after it in

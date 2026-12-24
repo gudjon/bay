@@ -1,4 +1,4 @@
-//! G1199 (a fleet finding, 2026-12-16: a runner whose binary was replaced took a queue head's
+//! G1199 (seen 2026-12-16: a runner whose binary was replaced took a queue head's
 //! 35-minute batch between two of its operations, and moved to the new release only after it):
 //! a runner that is leaving takes no head between its operations.
 //!

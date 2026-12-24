@@ -1,4 +1,4 @@
-//! G750 (a fleet finding, 2026-11-16: two runners on one box visited each of 41 changes waiting
+//! G750 (seen 2026-11-16: two runners on one box visited each of 41 changes waiting
 //! in line every pass, each visit 16 to 40 s of fetches, a push and a hundred local reads,
 //! while the head checked for 86 minutes, and every visit answered `QUEUED` as the last had;
 //! the box ran at load 100). A looping runner visits a change waiting in line once, and again

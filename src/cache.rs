@@ -1,4 +1,4 @@
-//! G1187 (BACKLOG 447, "cache tiers, each with more than 99 % hits"; plan row S5): how often each
+//! G1187: how often each
 //! cache tier bay keeps answered a lookup itself. A process counts three tiers as it uses them,
 //! and its line in `bay/spent` carries the counts as `cache`, `{"<tier>": [hits, misses]}`
 //! (only the tiers it used):
@@ -37,7 +37,7 @@ pub const OBJECTS: &str = "objects";
 /// A unit of a check with `reuse = "units"` ([`crate::check`]'s `reuse`).
 pub const UNITS: &str = "units";
 
-/// The share of its lookups each tier is to answer (BACKLOG 447).
+/// The share of its lookups each tier is to answer.
 const TARGET: f64 = 0.99;
 
 /// The fewest lookups in the window on which a tier's share is judged.

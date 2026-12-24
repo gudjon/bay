@@ -1,4 +1,4 @@
-//! G1069 (BACKLOG 498, a fleet finding, 2026-12-06: from 12-05 19:37Z to 12-06 04:11Z, about 20
+//! G1069 (seen 2026-12-06: from 12-05 19:37Z to 12-06 04:11Z, about 20
 //! compaction pushes an origin in `through` mode forwarded came back refused, each with its shard
 //! commits refused as `missing necessary objects` while the hosted remote took every delete of the
 //! same atomic push; the next try read the deletes as stale, the origin took the hosted remote's

@@ -1,4 +1,4 @@
-//! Large files outside Git (BACKLOG 49 phase 1, owner ruling 2026-10-21): `[plugin.assets]`.
+//! Large files outside Git: `[plugin.assets]`.
 //!
 //! With `[plugin.assets] command` and `over_limit = "offload"` in `.bay/config.toml`, a new file
 //! over the policy's `[limits] max_file_mib` never enters Git: `bay save` in the main checkout,
@@ -25,7 +25,7 @@
 //! anything is made (unknown is never a pass). The saved file stays in the work tree, and the
 //! clone's own `info/exclude` names it, so Git leaves it alone there.
 //!
-//! New bytes at a path the manifest already names (BACKLOG 295) are an edit no `git status`
+//! New bytes at a path the manifest already names are an edit no `git status`
 //! lists, since Git neither tracks the file nor shows it. The same saves and freezes put them
 //! and replace the path's line ([`moved_in`]). A per-folder record of what bay last saw
 //! (`known`) keeps that to a hash of the files whose stat moved. A pinned file that a view held
@@ -60,13 +60,13 @@ pub const MANIFEST: &str = ".bay-assets";
 /// How long one plugin call may take when `[plugin.assets] timeout_s` is not set.
 pub const DEFAULT_TIMEOUT_S: u64 = 300;
 
-/// `[assets]` in `.bay/policy.toml` (BACKLOG 49, owner ruling 2026-10-24): per-path retention.
+/// `[assets]` in `.bay/policy.toml`: per-path retention.
 /// `keep = [{ paths = "renders/", days = 30 }]` says the store may purge the bytes of a file
 /// under `paths` once `days` have passed since it was saved (the address stays, so history and
 /// its signatures stay whole). bay validates the line; the store reads it from main's policy and
 /// applies it. bay never purges.
 ///
-/// `hold = ["matters/acme/"]` (BACKLOG 62, owner ruling 2026-10-24) is a retention rule that
+/// `hold = ["matters/acme/"]` is a retention rule that
 /// refuses a purge: a file ever saved under a held path is never purged while the hold stands,
 /// whatever `keep` says. Bytes are stored by content, so one identity may sit under several
 /// paths, and a file deleted or renamed since stays held: any manifest line in main's history
@@ -139,7 +139,7 @@ pub struct Held {
     pub commit: String,
 }
 
-/// Whether the object `id` is held at `main` (BACKLOG 62): the policy at `main` holds a path
+/// Whether the object `id` is held at `main`: the policy at `main` holds a path
 /// that any manifest line of `main`'s history ever named `id` under. An invalid policy still
 /// holds what its text names (`crate::policy::assets_at`): a typo never lifts a hold.
 ///
@@ -595,7 +595,7 @@ pub fn fill(
         Cache::of(git)
     };
     let mut filled = Filled::default();
-    // BACKLOG 295: each file written here holds its line's bytes (`get` hashed them), so the
+    // Each file written here holds its line's bytes (`get` hashed them), so the
     // folder's record learns it and the next freeze does not hash it again (`moved_in`).
     let mut known = known::Known::of(root);
     let lacked: Vec<&Entry> = wanted
@@ -635,7 +635,7 @@ pub fn fill(
     Ok(filled)
 }
 
-/// G1275 (a fleet finding, 2026-12-22: a runner's 201 copies came of age together, and the next
+/// G1275 (seen 2026-12-22: a runner's 201 copies came of age together, and the next
 /// three checks fetched them one after another, about 2 s each, so each check's tree took 300 to
 /// 400 s): how many files [`fill`] places at once. Most of a `get` is a wait for the store.
 const AT_ONCE: usize = 8;
@@ -762,7 +762,7 @@ fn fresh_for(hex: &str) -> Duration {
 /// of the tree does not remove the copies the next whole tree asks the store about (G1275).
 const CACHE_KEPT: Duration = Duration::from_hours(48);
 
-/// G912 (a fleet finding, 2026-11-25: one project's runners fetched its 97 offloaded files
+/// G912 (seen 2026-11-25: one project's runners fetched its 97 offloaded files
 /// through the plugin for every check, about 2 s a file, so each check began 168 to 177 s after
 /// its runner took it): the bytes a `get` brought back, kept in the store's common directory
 /// under their hash, `<common dir>/bay/assets/cache/<hex>`, so the next tree on the box takes
@@ -864,12 +864,12 @@ fn younger(place: &Path, than: Duration) -> bool {
         .is_some_and(|age| age < than)
 }
 
-/// Durability before a merge (BACKLOG 49, owner ruling 2026-10-24): the manifest lines `tree`
+/// Durability before a merge: the manifest lines `tree`
 /// adds to `trunk`'s whose bytes the store does not hold, asked with `exists`, through the
-/// plugin of `repo`'s config, its program as `trunk` holds it (G884, a fleet finding,
-/// 2026-11-24: a runner whose clone's work tree held an older copy, one that asked a store the
-/// project had left, blocked a change whose bytes main's store held). A tree that adds lines
-/// while the config names no plugin holds none of them.
+/// plugin of `repo`'s config, its program as `trunk` holds it (G884, seen 2026-11-24: a runner
+/// whose clone's work tree held an older copy, one that asked a store the project had left, blocked
+/// a change whose bytes main's store held). A tree that adds lines while the config names no plugin
+/// holds none of them.
 ///
 /// # Errors
 ///
@@ -1046,9 +1046,9 @@ pub fn fill_check(
             began.elapsed().as_secs_f64()
         );
     }
-    // A purged file (a takedown) is left out of the check's tree, its line kept in `.bay-assets`
-    // (owner ruling 2026-10-24): one purge never blocks every later merge. A change's own new
-    // files are never among them: the store must hold them before it merges (`exists`).
+    // A purged file (a takedown) is left out of the check's tree, its line kept in `.bay-assets`:
+    // one purge never blocks every later merge. A change's own new files are never among them: the
+    // store must hold them before it merges (`exists`).
     let filled = filled?;
     for path in filled.written {
         let file = tree_dir.join(&path);
@@ -1100,7 +1100,7 @@ pub fn configured<'a>(
 
 /// Which new files the plugin stores: those over the limit (`over_limit = "offload"` with
 /// `[limits] max_file_mib`), and those of a kind main's `.gitattributes` marks `bay-offload`,
-/// whatever their size (BACKLOG 62, 65): the class of a path has one home, judged at main.
+/// whatever their size: the class of a path has one home, judged at main.
 #[derive(Clone)]
 pub struct Rule<'a> {
     pub limit_bytes: Option<u64>,
@@ -1184,7 +1184,7 @@ pub fn offload_view(repo: &Repo, view: &Path) -> Result<Vec<String>, String> {
     Ok(done.entries.into_iter().map(|entry| entry.path).collect())
 }
 
-/// BACKLOG 295 (a fleet finding, 2026-11-25: a change that wrote new bytes over four pinned
+/// (Seen 2026-11-25: a change that wrote new bytes over four pinned
 /// files merged with their old lines, and the store never got the new bytes): the pinned files
 /// in the folder at `root` whose bytes are no longer those of their manifest line, each with
 /// the identity and size of its bytes now. Git neither tracks such a file nor lists it (the
@@ -1252,7 +1252,7 @@ pub fn moved_in(repo: &Repo, root: &Path) -> Result<Vec<Entry>, String> {
     Ok(moved)
 }
 
-/// BACKLOG 384 (a peer's finding, 2026-11-28: a change that deleted three offloaded files
+/// (A peer's finding, 2026-11-28: a change that deleted three offloaded files
 /// merged with their lines, as Git tracks none of them and no status names the delete): the
 /// pinned paths whose file is gone from the view at `root` while the folder's record ([`known`])
 /// holds the bytes of their line, so bay wrote or read those bytes there. A file the folder

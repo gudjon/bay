@@ -1,4 +1,4 @@
-//! G1099 (BACKLOG 423). An origin that mirrors takes in a commit another writer put on the hosted
+//! G1099. An origin that mirrors takes in a commit another writer put on the hosted
 //! trunk, when that loses nothing, so the hosted remote takes the trunk again.
 //!
 //! In `mirror` mode the origin is the authority for its trunk. A writer that reads no origin can

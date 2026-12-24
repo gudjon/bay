@@ -8,15 +8,16 @@
 //! as (`bay.producerName`, when it names one: G807), its bay and Git versions, the
 //! check environments the box serves (`bay.checkEnvironment`), the time the pass began, the
 //! longest gap it leaves between two writes while idle (`cadence_s`), the operation whose lease
-//! it holds as it writes, if any (`holding`, G1029), and the live queue depth it saw. Under a key registry it is
-//! signed by the executor key, and the host hook takes it only from the executor it is named for.
+//! it holds as it writes, if any (`holding`, G1029), and the live queue depth it saw. Under a key
+//! registry it is signed by the executor key, and the host hook takes it only from the executor it
+//! is named for.
 //!
 //! A looping executor writes it at most once per heartbeat (`[runner] heartbeat_s`). A write
 //! costs a fixed number of git spawns (one config read, four plumbing calls, one push) whatever
 //! the queue or the history holds, and a pass within a heartbeat of the last write spawns none.
 //! The write is best effort: a failure never stops the executor, and its outcome is kept in
 //! `<git-common-dir>/bay/presence-push.json`, which `bay doctor --role runner` shows. A pass
-//! writes it on a thread of its own and goes on at once (BACKLOG 277): one write at a time.
+//! writes it on a thread of its own and goes on at once: one write at a time.
 //!
 //! A reader judges a presence by its age: the larger of its age on the reader's clock since the
 //! fetch that first brought it, and its own time against the reader's clock. So a presence first
@@ -52,7 +53,7 @@ pub const PRESENCE_FILE: &str = "presence.json";
 pub const PRESENCE_MAX_BYTES: u64 = 4 * 1024;
 /// How many of its own cadences a presence may miss before it is stale.
 const STALE_CADENCES: u64 = 3;
-/// G995 (BACKLOG 416, a fleet finding, 2026-11-30: a runner drained and disabled the day before
+/// G995 (seen 2026-11-30: a runner drained and disabled the day before
 /// kept its presence on the remote, and with it 28 of its store's 256 compaction shards, which the
 /// live runners took last): how long after its own last pass a presence reads as retired, a day,
 /// far over any pass, hold or takeover window. A runner gone for good leaves its presence until it
@@ -109,7 +110,7 @@ pub struct Beat {
     watched: BTreeSet<String>,
     /// The last write's outcome, for `--once`'s detail.
     pub outcome: Option<Value>,
-    /// BACKLOG 277: the write [`Self::publish_beside`] started, until its outcome is taken.
+    /// The write [`Self::publish_beside`] started, until its outcome is taken.
     beside: Option<JoinHandle<Value>>,
 }
 
@@ -140,7 +141,7 @@ impl Beat {
     /// check, and the freed runner, which had not read that yet, took it too. A piece that starts
     /// or ends now makes a write due: the pass that starts it writes beside it, and one that ends
     /// ends the wait between passes ([`Self::owes_an_end`]). G860 still holds: no write on a
-    /// piece's own path, and one write at a time, beside the pass (BACKLOG 277); and a piece that
+    /// piece's own path, and one write at a time, beside the pass; and a piece that
     /// starts where no other runner plans post work ([`Self::watched`]) makes no write due, so a
     /// runner alone in its environments pushes its presence once a heartbeat, as before.
     #[must_use]
@@ -260,7 +261,7 @@ impl Beat {
             outcome: None,
             beside: None,
         };
-        // BACKLOG 277: a write the pass started beside it ends on this thread, never on the path
+        // A write the pass started beside it ends on this thread, never on the path
         // of `work`; the thread beats after it. 277b: one that outlasts `work` is left beside the
         // runner, so the pass ends with its work and the next beat or [`Self::settle`] takes it.
         // G984: the thread ends when `work` panics too, so a panic never leaves this executor's
@@ -322,7 +323,7 @@ impl Beat {
         self.outcome = Some(written(repo, &keys, &record));
     }
 
-    /// BACKLOG 277 (a fleet measurement, 2026-11-24: an idle pass pushed its presence on its
+    /// (A fleet measurement, 2026-11-24: an idle pass pushed its presence on its
     /// own path, 4.8 to 6.1 s of a pass of about 15 s): as [`Self::publish`], but the write and
     /// its push run on a thread of their own, so the pass goes on at once. While one runs, none
     /// starts. The next beat takes its outcome ([`Self::during`], [`Self::meanwhile`]), or
@@ -409,7 +410,7 @@ fn named(holding: &str, visit: bool) -> Option<&str> {
     (!visit || crate::lease::holds(holding)).then_some(holding)
 }
 
-/// BACKLOG 277b: waits for the write `started` while `done` is unset, and takes its outcome
+/// Waits for the write `started` while `done` is unset, and takes its outcome
 /// into `outcome`. False when `done` came first: the write still runs and stays in `started`.
 fn ended_before(
     started: &mut Option<JoinHandle<Value>>,
@@ -441,7 +442,7 @@ fn written(repo: &Repo, keys: &Keys, record: &Value) -> Value {
     kept
 }
 
-/// G1193 (a fleet reading, 2026-12-15: the presence of a runner last seen on 2026-11-27 was still
+/// G1193 (seen 2026-12-15: the presence of a runner last seen on 2026-11-27 was still
 /// on the remote, and a delete by hand on an origin came back from its hosted remote): at most
 /// once every [`DROP_EVERY_S`], deletes on the remote each presence of another runner that this
 /// store holds and that is [`dropped`], by compare-and-swap on the value this store read, so a
@@ -657,8 +658,7 @@ pub fn serving_off(git: &Git, off: &[String], environments: &[String]) -> Option
 /// presence this store holds, other than `me` (a presence ref), stays live and serves every one
 /// of `environments` (one that declares none serves every one); `None` when none is live now.
 /// Live is strict: beaten within three of its cadences and half a minute, so a runner that
-/// stopped never holds a head for the hour its presence takes to read stale (a fleet finding,
-/// 2026-10-26).
+/// stopped never holds a head for the hour its presence takes to read stale (seen 2026-10-26).
 #[must_use]
 pub fn serving_until(git: &Git, me: &str, environments: &[String]) -> Option<u64> {
     let listed = git
@@ -1116,7 +1116,7 @@ pub fn no_live_executor(repo: &Repo, queued: usize) -> Option<Value> {
     }))
 }
 
-/// A fleet finding (2026-10-25): an `unserved_environment` warning when operations are queued
+/// Seen (2026-10-25): an `unserved_environment` warning when operations are queued
 /// and live runners answer, but no live runner serves an environment a check of the policy at
 /// `trunk` runs in. Those checks answer `unavailable` until a box declares it
 /// (`bay.checkEnvironment`). A live runner that declares nothing serves every environment.
@@ -1184,7 +1184,7 @@ pub fn runner_warnings(repo: &Repo, queued: usize, trunk: &str) -> Vec<Value> {
         .collect()
 }
 
-/// G586 (a fleet finding, 2026-10-30: three environments were served by one box's runner, and
+/// G586 (seen 2026-10-30: three environments were served by one box's runner, and
 /// each stop of that box stopped their checks, with nothing said). A `single_machine_environment`
 /// warning when operations are queued, live runners answer from two or more machines, and the
 /// runners that serve an environment a check of the policy at `trunk` runs in are all on one
@@ -1361,7 +1361,7 @@ mod tests {
         assert!(super::retired(&record, at + week - 1));
     }
 
-    /// BACKLOG 277b: work that ends during a slow write does not wait for it; the write stays
+    /// Work that ends during a slow write does not wait for it; the write stays
     /// to be taken later, and one that ended is taken at once.
     #[test]
     fn a_write_that_outlasts_the_work_is_left_running_and_taken_later() {

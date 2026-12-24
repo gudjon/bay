@@ -1,4 +1,4 @@
-//! G1114 (a fleet finding, 2026-12-10: one remote listed 6 markers and 5 requests of changes whose
+//! G1114 (seen 2026-12-10: one remote listed 6 markers and 5 requests of changes whose
 //! chains had moved into their shards, each at the target its shard records, and 8 leases of
 //! changes cut 15 to 21 days before, and no pass moved them). A store moves a change's refs with
 //! its cut chain, and no store holds that chain once it moved. A runner now also moves a request
@@ -9,9 +9,9 @@
 //!
 //! Guards to mutate: in `src/compact.rs` `strays`, `loose` left empty: the request and the
 //! marker stay; in `loose_movable`, the recorded-target filter dropped: a request at a target its
-//! shard does not record is taken, and the second case fails; in `src/executor.rs` `pass`, `release_ended` left out:
-//! the lease stays; in `src/lease.rs` `ended_leases`, the record check dropped: the lease of a
-//! change no shard keeps goes.
+//! shard does not record is taken, and the second case fails; in `src/executor.rs` `pass`,
+//! `release_ended` left out: the lease stays; in `src/lease.rs` `ended_leases`, the record check
+//! dropped: the lease of a change no shard keeps goes.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]

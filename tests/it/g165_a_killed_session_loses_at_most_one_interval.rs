@@ -1,7 +1,6 @@
-//! G165. A killed session loses at most one interval (`plans/wave2.md` G165; `DESIGN` § 4,
-//! § 11a).
+//! G165. A killed session loses at most one interval.
 //!
-//! Ruling R7's stop refusal covers only a clean stop: a session that is killed never stops. So
+//! The stop refusal covers only a clean stop: a session that is killed never stops. So
 //! the agent hook checkpoints the view of the session's change at the session's `SessionEnd`,
 //! and at any hook event `[hooks] checkpoint_idle_s` (default 600) after the session's last
 //! checkpoint, and pushes the checkpoint like any other (`bay start`'s checkpoint,

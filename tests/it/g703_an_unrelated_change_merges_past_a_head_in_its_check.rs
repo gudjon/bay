@@ -1,4 +1,4 @@
-//! G703 (owner ruling 2026-11-12; a fleet finding the same day: changes to notes waited 213 to
+//! G703 (decided 2026-11-12; seen in use the same day: changes to notes waited 213 to
 //! 395 s behind a code change's check that never read them). A change whose files lie outside
 //! what the checks of every live change ahead of it read runs from its own place: it is checked
 //! and merges while the head's check still runs. The head then lands on the new main on its

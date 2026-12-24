@@ -3,7 +3,7 @@
 Recorded on 2026-10-18 from headless `codex exec` runs in throwaway
 repositories, redacted (no machine paths, session, turn or agent ids, prompts, assistant text or
 encrypted payloads).
-Input for a `bay hook codex` adapter (`DESIGN` § 11, § 11a).
+Input for the Codex hook adapter.
 
 - `-main`: an `apply_patch` add, a shell write, and a shell command denied by a hook (exit 2).
 - `-subagent`: a delegated agent (`collaborationspawn_agent`), with `SubagentStart`/`SubagentStop`

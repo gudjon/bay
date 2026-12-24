@@ -1,5 +1,5 @@
 //! Test boxes: a temp HOME, a global Git config that holds only the box's choice of no check
-//! sandbox (ruling R14), and a `PATH` whose `git` and `claude` the test controls. Every other
+//! sandbox, and a `PATH` whose `git` and `claude` the test controls. Every other
 //! git operation runs the real git.
 
 #![allow(dead_code)]
@@ -77,7 +77,7 @@ impl TestBox {
         std::fs::create_dir_all(&fakebin).unwrap();
         std::fs::create_dir_all(&home).unwrap();
         let global_config = root.path().join("global.gitconfig");
-        // The box's choice to run checks with no sandbox where it has none (ruling R14), so
+        // The box's choice to run checks with no sandbox where it has none, so
         // the suite runs on a machine without one; a sandbox case clears it.
         std::fs::write(&global_config, BOX_CONFIG).unwrap();
         let out = StdCommand::new("sh")
@@ -145,7 +145,7 @@ impl TestBox {
     }
 
     /// Hides this machine's check sandbox from bay: a `bwrap` on `PATH` that fails its probe,
-    /// so a check finds no sandbox (ruling R14). On Linux only; macOS's `sandbox-exec` is at a
+    /// so a check finds no sandbox. On Linux only; macOS's `sandbox-exec` is at a
     /// fixed path.
     pub fn no_sandbox(&self) {
         write_executable(&self.fakebin.join("bwrap"), "#!/bin/sh\nexit 1\n");
@@ -162,7 +162,7 @@ impl TestBox {
     }
 
     /// Sets or clears this box's choice to run checks with no sandbox, the global Git config
-    /// `bay.runnerSandbox = none` (ruling R14). A new test box has made that choice, so a
+    /// `bay.runnerSandbox = none`. A new test box has made that choice, so a
     /// machine without a sandbox still runs the suite's checks.
     pub fn choose_unsandboxed(&self, chosen: bool) {
         let mut cmd = self.git(self.path());
@@ -288,7 +288,8 @@ impl TestBox {
             .env("BAY_TEST_SERVE_STALE_S", "0")
             // A read waits for its sweep: only G619 reads past a deadline.
             .env("BAY_TEST_STATUS_DEADLINE_S", "600")
-            // A compaction pass pushes what it may: only the tests of BACKLOG 397 hold a batch.
+            // A compaction pass pushes what it may: only the tests of the compaction batch hold a
+            // batch.
             .env("BAY_TEST_COMPACTION_HOLD_S", "0")
             // The host's user-namespace restriction never reaches a test: see `userns_restricted`.
             .env(
@@ -406,7 +407,7 @@ impl TestBox {
     }
 
     /// Adds `origin` at `url` to `repo` and, as a clone would, names its default branch
-    /// `main`: the bootstrap bay finds the trunk by (ruling: config location).
+    /// `main`: the bootstrap bay finds the trunk by.
     pub fn add_origin(&self, repo: &Path, url: &Path) {
         self.git_ok(repo, &["remote", "add", "origin", url.to_str().unwrap()]);
         self.git_ok(
@@ -438,7 +439,7 @@ impl TestBox {
                 dir.to_str().unwrap(),
             ],
         );
-        // bay never runs on a default config (ruling: config location): every work
+        // bay never runs on a default config: every work
         // repository starts with a minimal one, which the first seed commits to trunk, where
         // bay reads it.
         Self::bay_config(&dir, MINIMAL_CONFIG);
@@ -446,8 +447,8 @@ impl TestBox {
     }
 
     /// Commits `text` as `.bay/config.toml` on the remote's trunk, on top of its tip (or as its
-    /// first commit), and fetches it: bay reads the config only there (ruling: config
-    /// location). The work tree and its index stay as they are.
+    /// first commit), and fetches it: bay reads the config only there.
+    /// The work tree and its index stay as they are.
     pub fn commit_config(&self, repo: &Path, text: &str) -> String {
         let _ = self
             .git(repo)
@@ -720,8 +721,8 @@ impl TestBox {
 
     /// A clone of `bare` at `<root>/<name>`, through Git's transport as a clone on another machine
     /// is. A local clone copies `bare`'s object files one by one, and a push taken meanwhile
-    /// removes the files it received in (its quarantine) after the clone listed them (BACKLOG
-    /// 351), so a clone made while a runner pushes failed. It brings only what the refs reach.
+    /// removes the files it received in (its quarantine) after the clone listed them, so a clone
+    /// made while a runner pushes failed. It brings only what the refs reach.
     pub fn clone_of(&self, bare: &Path, name: &str) -> PathBuf {
         let dir = self.path().join(name);
         self.git_ok(

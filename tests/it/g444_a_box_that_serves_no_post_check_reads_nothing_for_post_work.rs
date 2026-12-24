@@ -5,7 +5,7 @@
 //! on main's tip and the culprit finding): each judged main's red over the whole window, and only then
 //! skipped every post check whose environment the box does not serve. On a fleet where one runner
 //! serves the post checks, the three that serve none spent 140-166 s of every pass there
-//! (2026-10-28, BACKLOG 113), and a newly submitted change waited for that pass to end. Now a box
+//! (2026-10-28), and a newly submitted change waited for that pass to end. Now a box
 //! that serves no post check's environment judges nothing there.
 //!
 //! The post work was also the only reader of the post records on such a box: a head's red gate

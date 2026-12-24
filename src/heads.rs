@@ -28,10 +28,10 @@
 //! from local refs only, so one view shows every head (G302).
 //!
 //! `bay prune` deletes; `bay status --branches` alone never does (G302). Both go through the same
-//! `heads`. `bay prune` deletes the `landed` branches proven by `ancestor` or `patch`, and nothing else: never the
-//! trunk, a target, a lane ref, a stale or a unique branch, and never one landed by
-//! `change` alone (a branch can carry a landed change's `Change-Id` and still hold edits that
-//! never landed). For each branch it deletes, in this order:
+//! `heads`. `bay prune` deletes the `landed` branches proven by `ancestor` or `patch`, and nothing
+//! else: never the trunk, a target, a lane ref, a stale or a unique branch, and never one landed by
+//! `change` alone (a branch can carry a landed change's `Change-Id` and still hold edits that never
+//! landed). For each branch it deletes, in this order:
 //!
 //! 1. it archives the tip on the remote, so the remote's gc keeps its objects: the local ref
 //!    `refs/bay/archive/heads/<name>` is set to the tip and pushed under an expect-absent lease

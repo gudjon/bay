@@ -1,7 +1,7 @@
 //! G39. A blocked shell command does not run.
 //!
 //! What this file tests is bay's half: `bay hook tool.before` receives each shape on the deny list
-//! (`DESIGN` § 11) and returns the product's deny exit (exit 2 for Claude Code, the exit of a
+//! and returns the product's deny exit (exit 2 for Claude Code, the exit of a
 //! stale write), also when the shape is wrapped in `bash -c`, `sh -c`, `env`, `xargs`, `sudo`,
 //! `command` or `exec`, or in a shell wrapper inside another. It returns the allow exit for a
 //! push of `refs/bay/changes/<id>` and for ordinary commands, wrapped or not. That the product

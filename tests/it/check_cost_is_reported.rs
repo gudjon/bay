@@ -1,4 +1,4 @@
-//! Check-cost reporting (`ROADMAP` § 2 increment 3, § 3; `INTERFACES` § 3).
+//! Check-cost reporting.
 //!
 //! A unit's `seconds` from the adapter's result is kept in the signed evidence record, beside
 //! the wall time bay measured around the adapter run; `bay status` sums both per operation and

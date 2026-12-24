@@ -16,11 +16,11 @@
 //! (pushed only once the search ends, the whole batch's record is lost with a runner stopped
 //! mid-search).
 //!
-//! BACKLOG 431 (a fleet reading, 2026-12-02: a search of four checks ran over an hour and no line
+//! (Seen 2026-12-02: a search of four checks ran over an hour and no line
 //! named the red or a prefix, so the runner read as a dead check): the runner's journal names
 //! each prefix as it starts, and its verdict with what the search does next.
 //!
-//! BACKLOG 431 (b): while a check is a step of the search, the holder's lease names that step, and
+//! While a check is a step of the search, the holder's lease names that step, and
 //! a status of the head from another clone says where the search stands: the batch that failed,
 //! the prefix checked now, the steps done and the most checks left. The whole batch's own check is
 //! no step. Guards to mutate: in `src/publish.rs` `bisect_batch`, give `names_batch` no step (the
@@ -137,7 +137,7 @@ fn a_red_batch_lands_its_first_passing_prefix_at_once() {
         "{requests:?}"
     );
     // AND the journal names each prefix as it starts, and its verdict with the search's next
-    // step (BACKLOG 431)
+    // step
     for words in [
         "checks the first 6 of 6",
         "failed; next: the first 3",

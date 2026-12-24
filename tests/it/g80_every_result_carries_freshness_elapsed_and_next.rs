@@ -1,4 +1,4 @@
-//! G80: every result says which trunk it reflects (`INTERFACES` § 1).
+//! G80: every result says which trunk it reflects.
 //!
 //! `start`, `land` and `undo` fetch trunk, and their results carry `freshness`: the trunk tip
 //! the answer reflects and when this command fetched it, as `status` already does.

@@ -1,4 +1,4 @@
-//! G1086 (a fleet reading, 2026-12-06: a runner checked an operation for 27 minutes after its
+//! G1086 (seen 2026-12-06: a runner checked an operation for 27 minutes after its
 //! author asked again and another runner took the new request; it built the old one again when
 //! main moved, and learned only at its record's write that the chain had moved). A runner whose
 //! beat finds that the remote's chain ended the operation it checks (its author asked again)

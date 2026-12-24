@@ -1,5 +1,5 @@
 //! G251: an update never waits for a running executor, and the executor moves to the new
-//! version between operations (owner ruling 2026-10-20).
+//! version between operations.
 //!
 //! While `bay runner run` holds an operation, `bay update` installs at once: the release is
 //! kept as its version's own file under `$XDG_DATA_HOME/bay/versions/`, and one rename points

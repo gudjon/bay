@@ -1,4 +1,4 @@
-//! G662 (owner, 2026-11-05: which lane should a piece of work go in, and how do we know
+//! G662 (seen 2026-11-05: which lane should a piece of work go in, and how do we know
 //! beforehand?). To learn whether a check would hold some paths, an agent had to open a change or
 //! read the policy by hand. `bay start <intent> --paths <paths> --dry-run` says, from the policy on
 //! main and the live changes: `detail.pre_merge` and `detail.overlaps`, and it writes nothing.

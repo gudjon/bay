@@ -1,4 +1,4 @@
-//! G47: a talk with no ack or no backbrief stays visible (`DESIGN` § 11c, "What status shows").
+//! G47: a talk with no ack or no backbrief stays visible ("What status shows").
 //!
 //! `bay status` lists each open talk the actor sent or must answer: who owes the reply, the age
 //! from `sent`, the ack's age, and its standing. Before the recipient accepts it the sender sees

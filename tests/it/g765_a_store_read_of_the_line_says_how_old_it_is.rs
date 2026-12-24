@@ -1,4 +1,4 @@
-//! G765 (a fleet finding, 2026-11-16: a panel showed "0 in line" from `bay queue --deadline 0` on a
+//! G765 (seen 2026-11-16: a panel showed "0 in line" from `bay queue --deadline 0` on a
 //! machine whose copy of the line was two hours old, 15 places against 23 live, and nothing said
 //! how old; no sweep fetched the line). A store read of the line names its age (`age_s`: since
 //! this store last fetched the line; null when it never did), and the status sweep brings the line

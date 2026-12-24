@@ -1,4 +1,4 @@
-//! BACKLOG 326 (G916): `bay merge --expedite <why>` puts a change next, right behind the head
+//! `bay merge --expedite <why>` puts a change next, right behind the head
 //! that runs now, past the changes that wait behind it, within the repository's `[expedite]`
 //! limits. A runner grants it, and its place says so. An ask bay cannot grant leaves the change in
 //! line as a plain arrival, and the result says why (`EXPEDITE_REFUSED`).

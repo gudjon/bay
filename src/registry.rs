@@ -1,10 +1,10 @@
-//! The key registry (`DESIGN` § 10a, Registry encoding).
+//! The key registry (Registry encoding).
 //!
 //! `refs/bay/registry` is an append-only chain whose tree holds one OpenSSH `allowed_signers`
 //! file per key class: `agent`, `executor`, `producer`, `reviewer`, `approver`, `registry`. The
 //! class is the file: a verification names the file of the class it requires, so a key only in
 //! the agent file never verifies as an executor, a `review` record verifies only against the
-//! reviewer file (ruled 2026-10-19, rulings-open-questions.md Q12), and an `approval` record only
+//! reviewer file, and an `approval` record only
 //! against the approver file (G245). A public key appears in exactly one file, each line has
 //! exactly one principal, and options or `cert-authority` lines are refused. A reviewer or an
 //! approver name is neither a producer name (they all write `refs/notes/bay/evidence/<name>`)
@@ -13,7 +13,7 @@
 //! it appends one key to its class file, checks the new files by these rules, signs the new
 //! version with this machine's registry key and pushes it.
 //!
-//! A key leaves its class file through `bay enrol --remove` (owner ruling 2026-10-22), which
+//! A key leaves its class file through `bay enrol --remove`, which
 //! records the removal in the tree's `removed` file, one line each: `<class> <name> <reason>
 //! <time> <key type> <key>`. The reason is `rotated` or `revoked`. A rotated key's records made
 //! before its removal still verify, judged at their signing time ([`Registry::class_file_at`]);
@@ -39,7 +39,7 @@ pub const REGISTRY_REF: &str = crate::names::REGISTRY;
 /// The registry tree's file of removed keys.
 pub const REMOVED_FILE: &str = "removed";
 
-/// Why a key was removed (owner ruling 2026-10-22).
+/// Why a key was removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Removed {
     /// Replaced in the ordinary course: its records made before the removal still verify.
@@ -189,7 +189,7 @@ impl KeyClass {
     }
 }
 
-/// The runner class's file before 0.4.0 (owner ruling 2026-10-23, BACKLOG 53): a registry
+/// The runner class's file before 0.4.0: a registry
 /// stored with it is read as the runner class, and the next enrol rewrites it as `runner`.
 pub const OLD_RUNNER_FILE: &str = "executor";
 
@@ -586,7 +586,7 @@ impl Registry {
     }
 
     /// The registry version `named`, when it is on this registry's chain: this version or one of
-    /// its ancestors (§ 10a). `None` for any other id, a commit this repository lacks, or one
+    /// its ancestors. `None` for any other id, a commit this repository lacks, or one
     /// off the chain, so a forged registry commit is never a version anything is judged under.
     ///
     /// # Errors
@@ -633,8 +633,8 @@ impl Registry {
     }
 
     /// Class file `class` for a record signed at `at` (RFC 3339): the keys enrolled now, and the
-    /// keys rotated out after `at`, which were enrolled when it was signed (owner ruling
-    /// 2026-10-22). A revoked key is in neither. Written next to [`Self::class_file`].
+    /// keys rotated out after `at`, which were enrolled when it was signed. A revoked key is in
+    /// neither. Written next to [`Self::class_file`].
     ///
     /// # Errors
     ///
@@ -678,8 +678,8 @@ impl Registry {
     }
 
     /// This version without the keys `current` revokes: what a record signed under this older
-    /// version is judged against now, so a revoked key verifies under no version (owner ruling
-    /// 2026-10-22). This version itself when `current` revokes none of its keys.
+    /// version is judged against now, so a revoked key verifies under no version. This version
+    /// itself when `current` revokes none of its keys.
     #[must_use]
     pub fn without_revoked(&self, current: &Self) -> Self {
         let revoked: Vec<&str> = current
@@ -748,7 +748,7 @@ impl Registry {
     }
 
     /// Whether `class`'s file enrols `principal` with this public key. Keys are compared by
-    /// key type and key blob, never by line (§ 10a).
+    /// key type and key blob, never by line.
     #[must_use]
     pub fn holds(&self, class: KeyClass, principal: &str, key_type: &str, blob: &str) -> bool {
         self.files[&class].lines().any(|line| {
@@ -798,7 +798,7 @@ pub fn signing_mode(git: &Git) -> Result<Signing, String> {
     })
 }
 
-/// The `[talk]` table at the accepted base (owner ruling 2026-10-25): with no base there is no
+/// The `[talk]` table at the accepted base: with no base there is no
 /// policy, so talk is off.
 ///
 /// # Errors

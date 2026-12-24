@@ -1,4 +1,4 @@
-//! G821 (a fleet finding, 2026-11-19: of 409 runs of one post check in a day, 35 were bisect
+//! G821 (seen 2026-11-19: of 409 runs of one post check in a day, 35 were bisect
 //! steps, and its adapter could not tell them from runs on main's tip). A check request names its
 //! run in `turn`: `"post"` for a post check's run on main's tip, `"bisect"` for a step of a red's
 //! bisection, `"warm"` for a warm run, as `"head"` and `"ahead"` name a queued change's runs.

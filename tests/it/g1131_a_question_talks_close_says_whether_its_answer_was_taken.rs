@@ -1,4 +1,4 @@
-//! G1131 (BACKLOG 522 item 2, a fleet laptop 2026-12-11: a question talk's close could not say
+//! G1131 (a fleet laptop 2026-12-11: a question talk's close could not say
 //! what became of its answer). The `ended` close of a question talk says whether the question
 //! tool took the talk's answer: `taken` true, or `taken` false and the `reason`, `ANSWER_LATE`
 //! (an answer came after the tool's wait ended) or `NO_ANSWER` (G358). The host refuses an ended

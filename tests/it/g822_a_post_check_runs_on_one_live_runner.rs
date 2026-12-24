@@ -1,4 +1,4 @@
-//! G822 (a fleet finding, 2026-11-19: three runners served one environment, and each ran every
+//! G822 (seen 2026-11-19: three runners served one environment, and each ran every
 //! post check on each tip it found unanswered; 23.0 of 49.1 post runner-hours in a day were second
 //! and third runs of one check on one tip, started before the first run had answered). Of the live
 //! runners that serve a post check's environment (and that the check's producers name, where it

@@ -6,8 +6,8 @@
 //! third push of the same refs landed. The record kept only the first 160 characters of the
 //! push's command line, which names thirty refs and more, so the host's reason was lost; and
 //! the yield said "main moved" although main had not moved. Now a refused batch push is pushed
-//! again as built while main stands still (BACKLOG 83), its record names the host's own lines
-//! (BACKLOG 81), and its yield names the refusal (BACKLOG 82). G865: the push that carries the
+//! again as built while main stands still, its record names the host's own lines,
+//! and its yield names the refusal. G865: the push that carries the
 //! batch's records is its first push.
 //!
 //! The guards to mutate: the re-push loop in `land_batch` (`src/publish.rs`; the batch is

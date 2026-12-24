@@ -1,4 +1,4 @@
-//! G817 (a fleet finding, 2026-11-20: a change needed checks in two environments, each live
+//! G817 (seen 2026-11-20: a change needed checks in two environments, each live
 //! runner served one of them and none served both, and it waited 2.6 hours while its author was
 //! told it was being checked, with nothing to do). A runner takes a change that waits for a
 //! worker only when its box serves every environment the change waits for. When no live runner

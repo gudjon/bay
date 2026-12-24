@@ -1,5 +1,4 @@
-//! A runner's lease on the operation it holds, `refs/bay/lease/<change>` (G787; owner ruling
-//! 2026-11-18, "own lease ref").
+//! A runner's lease on the operation it holds, `refs/bay/lease/<change>` (G787, "own lease ref").
 //!
 //! A holder renews its lease while a check runs: at most once a heartbeat (`[runner] heartbeat_s`),
 //! and only when its record changed or its last beat is `crate::publish::beat_every` old (G856). Each
@@ -10,7 +9,7 @@
 //! change, the operation, the epoch of its claim and its holder. The beat's time is the commit's.
 //! Each beat is pushed alone, by compare-and-swap on the lease the holder last saw, so a holder
 //! taken over never writes over its successor's lease. The history moves only on real state, and
-//! the claims stay on it: a takeover is still one compare-and-swap of the history (§ 9a).
+//! the claims stay on it: a takeover is still one compare-and-swap of the history.
 //!
 //! A reader honours a lease only while it is the current holder's: the history names its
 //! operation, at its epoch, held by its holder ([`Lease::holds`]). Any other lease is an old one,
@@ -23,14 +22,14 @@
 //! once its change ended and its chain moved into its shard no claim comes, and a runner's idle
 //! pass releases it ([`ended_leases`]).
 //!
-//! G845 (a fleet finding, 2026-11-21: a head was checked alone for 954 s while nine changes
+//! G845 (seen 2026-11-21: a head was checked alone for 954 s while nine changes
 //! joined the line behind it, and the line's other runner checked nothing): a holder's lease also
 //! names the operations its check covers, its own first, and its own alone when it checks alone
 //! ([`Holding::checks`]). A runner that does not hold the head plans the next batch on the main
 //! that batch predicts ([`batch_of`]), not on a batch the head would form from the line as it
 //! stands now. A lease from a holder before G845 names none, and is read as before.
 //!
-//! BACKLOG 437 (a fleet finding, 2026-12-02: a runner restarted while it checked the line's head;
+//! (Seen 2026-12-02: a runner restarted while it checked the line's head;
 //! its new process honoured the lease its dead one had left, as every other runner did, and the
 //! head stood 7.5 minutes on a dead holder until the 450 s lease lapsed): a lease also names its
 //! holder's process ([`process`]), and a runner takes over at once a claim its own earlier
@@ -90,16 +89,16 @@ pub struct Lease {
     /// checks alone. `None` until it decides, and from a holder before G845.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch: Option<Vec<String>>,
-    /// BACKLOG 437: the holder's process ([`process`]). `None` from a holder before 437.
+    /// The holder's process ([`process`]). `None` from a holder before 437.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<String>,
-    /// BACKLOG 431 (b): the step of a red batch's search that the holder's check is. `None` when
+    /// The step of a red batch's search that the holder's check is. `None` when
     /// its check is no such step, and from a holder before 431.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bisect: Option<Search>,
 }
 
-/// BACKLOG 431 (b; a fleet reading, 2026-12-02: a head's batch of 11 went red and its search ran
+/// (B; seen 2026-12-02: a head's batch of 11 went red and its search ran
 /// four checks of 15-17 min each, and no read named the search, so a peer read the head as a dead
 /// check): where a holder's search of a red batch stands while it checks one prefix.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,7 +145,7 @@ impl Lease {
     }
 }
 
-/// BACKLOG 437: this process as a lease names it, `<boot>/<pid>.<nanos>`: the running kernel's boot
+/// This process as a lease names it, `<boot>/<pid>.<nanos>`: the running kernel's boot
 /// id, the process id, and the Unix time, in nanoseconds, it first named itself, which a runner does
 /// as it starts (`crate::executor::run`). A process that execs a new binary names itself again. A
 /// system with no boot id (no `/proc`) names `<pid>.<nanos>`.
@@ -168,10 +167,10 @@ pub fn process() -> &'static str {
 /// The running kernel's boot id: one value per machine and boot.
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 
-/// BACKLOG 437: whether `op`'s current holder, by this store's lease of `change`, is an ended
+/// Whether `op`'s current holder, by this store's lease of `change`, is an ended
 /// process of runner `me`: the lease holds `op` for `me` and names a process that ended
 /// ([`ended`]). This process takes such a claim over at once, and a takeover costs a repeated
-/// check, never a second landing (§ 9a). A live process under the same runner name keeps its
+/// check, never a second landing. A live process under the same runner name keeps its
 /// claim: two processes may serve one name, and each would otherwise take the other's head
 /// in turn (G1024). A change's own run is never judged so: every clone that is no runner shares
 /// bay's default name. A lease that names no process (a holder before 437), or one this machine
@@ -255,7 +254,7 @@ pub fn batch_of(git: &Git, change: &str, op: &Operation) -> Option<Vec<String>> 
         .filter(|members| members.first() == Some(&op.op_id))
 }
 
-/// BACKLOG 431 (b): the step of a red batch's search that `op`'s current holder checks now, as
+/// The step of a red batch's search that `op`'s current holder checks now, as
 /// its lease of `change` names it in this store. `None` when this store holds no lease of that
 /// holder, or its check is no such step (or the holder is before 431).
 #[must_use]
@@ -267,7 +266,7 @@ pub fn bisect_of(git: &Git, change: &str, op: &Operation) -> Option<Search> {
         .bisect
 }
 
-/// What a watcher of `change`'s holder sees move (§ 9a): the history's `head` and the lease, as
+/// What a watcher of `change`'s holder sees move: the history's `head` and the lease, as
 /// this store holds them. Either one moving shows the holder alive.
 #[must_use]
 pub fn watched(git: &Git, change: &str, head: &str) -> String {
@@ -302,7 +301,7 @@ fn fetch(repo: &Repo, change: &str) {
     ]);
 }
 
-/// G1029 (BACKLOG 463; a fleet finding, 2026-12-03: a runner's presence named the first
+/// G1029 (seen 2026-12-03: a runner's presence named the first
 /// operation of the line that waited, one another runner held or none did, so a reader counted
 /// a runner busy on the head while it ran nothing): the operations this process holds a lease
 /// on now, one entry a holding, from its claim until a later holder takes it, a push releases
@@ -382,7 +381,7 @@ impl Holding {
     }
 
     /// G845: this holder's check covers `members` (operation ids, its own first), and its next
-    /// beat says so ([`batch_of`]); BACKLOG 431 (b): with `bisect`, the step of a red batch's
+    /// beat says so ([`batch_of`]); with `bisect`, the step of a red batch's
     /// search that check is ([`bisect_of`]). A record that would pass [`LEASE_MAX_BYTES`] names
     /// no step; if it is still too long, it names the step and no batch.
     pub fn checks(&mut self, members: Vec<String>, bisect: Option<Search>) {
@@ -410,7 +409,7 @@ impl Holding {
     /// One beat: a new lease commit, pushed alone by compare-and-swap on the lease this store
     /// holds. A lease of a later holder there means this holder was taken over: it beats no
     /// more. A push the remote refused brings the remote's lease, for the next beat to judge.
-    /// Best effort: a holder that lost its claim learns it from the history (§ 9a). G856: only a
+    /// Best effort: a holder that lost its claim learns it from the history. G856: only a
     /// beat that is due goes out ([`Self::due`]).
     pub fn beat(&mut self, repo: &Repo, signer: Option<&Signer>, every: Duration) {
         if self.taken || self.released || !self.due(every) {
@@ -512,7 +511,7 @@ impl Holding {
             .map_err(|error| error.message())
     }
 
-    /// BACKLOG 431 (b): the search this holder's check was a step of ended, and its next beat
+    /// The search this holder's check was a step of ended, and its next beat
     /// names none.
     pub fn searched(&mut self) {
         if self.lease.bisect.take().is_some() {
@@ -583,7 +582,7 @@ impl Drop for Holding {
     }
 }
 
-/// G1114 (a fleet finding, 2026-12-10: one remote listed 8 leases of changes that had landed 15
+/// G1114 (seen 2026-12-10: one remote listed 8 leases of changes that had landed 15
 /// to 21 days before and whose chains had moved into their shards, each left by a holder whose
 /// visit ended with no release): the leases `remote` lists, each with its target, of changes whose
 /// chain it no longer lists, in the shards `me`, a runner's presence ref, owns
@@ -682,7 +681,7 @@ mod tests {
         assert_eq!(holding.lease.batch, None);
     }
 
-    /// BACKLOG 431 (b): a holder names the step of a red batch's search with its batch. A record
+    /// A holder names the step of a red batch's search with its batch. A record
     /// too long for both keeps the batch and drops the step; one too long for the batch keeps the
     /// step. The search's end clears the step, and its next beat is due.
     #[test]

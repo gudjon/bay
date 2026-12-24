@@ -1,4 +1,4 @@
-//! The one way bay runs an adapter (`INTERFACES` § 3a, § 4, § 7; G291): the notify, wake,
+//! The one way bay runs an adapter: the notify, wake,
 //! runtime, hold and prune adapters, the executor's `submit`, an input provider and a check.
 //!
 //! - [`command`] builds an adapter named in the config, a program path relative to a work tree
@@ -25,7 +25,7 @@ thread_local! {
     static CHILD_CPU: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
-/// S5 (plan row S5, "CPU per landing"): the CPU seconds, user and system, of the processes
+/// The CPU seconds, user and system, of the processes
 /// [`bounded_until`] ran on this thread so far. A caller reads it before and after a run on the
 /// thread that runs it, and the difference is that run's. `None` off Linux.
 #[must_use]
@@ -186,7 +186,7 @@ pub fn repo_programs_refused() -> Option<String> {
 
 /// An adapter named in the config at trunk, as trunk holds it: its program is materialized
 /// from the trunk tip into a scratch directory of its own, removed when this is dropped, and
-/// the command runs there (a fleet finding, 2026-10-26: 0 of 102 wakes reached a seat, since
+/// the command runs there (seen 2026-10-26: 0 of 102 wakes reached a seat, since
 /// every runner looked the connector up in its own checkout, sparse and at an old commit, which
 /// lacked it). A program named by an absolute path runs as named, with no copy.
 pub struct AtTrunk {
@@ -537,7 +537,7 @@ thread_local! {
     static ENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// G988 (a fleet finding, 2026-11-29: a store's notes fetch ran out of time on each pass and was
+/// G988 (seen 2026-11-29: a store's notes fetch ran out of time on each pass and was
 /// killed, but the `index-pack` it had started was not; each finished a pack no ref named, and
 /// the store grew by about 6 GB an hour): ends `child` and every process it started, and waits
 /// for `child`. On Unix the tree is stopped first, a parent before its children, so no process

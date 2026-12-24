@@ -1,4 +1,4 @@
-//! G797 (owner ruling 2026-11-19, "keep place, bounded"; a fleet finding the same day: on a
+//! G797 (decided 2026-11-19, "keep place, bounded"; seen in use the same day: on a
 //! shared test box a check not started within 120 s was answered `unavailable`, and its change
 //! went to the back of the line). When a runner's worker answers `unavailable`, the change keeps
 //! its place in line while another live runner serves its environment, and that runner takes it

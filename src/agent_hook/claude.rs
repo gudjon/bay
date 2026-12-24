@@ -1,5 +1,5 @@
 //! Claude Code's payloads (`tests/fixtures/claude-code-2.1.302`): the fields the shared event
-//! handling reads, as the recordings show them (ruling R16).
+//! handling reads, as the recordings show them.
 //!
 //! An edit tool's target is `tool_input.file_path`, the field fixture 03 shows. A post-tool
 //! step's edit targets are in a `PostToolBatch`'s `tool_calls` (fixture 08), or in a
@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::Event;
 
-/// The edit tools whose target `tool.before` judges (§ 11a's `PreToolUse` row).
+/// The edit tools whose target `tool.before` judges (the `PreToolUse` row).
 pub(super) const EDIT_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
 
 /// The targets `tool` names when it is an edit tool, as the payload gives them: absolute, or

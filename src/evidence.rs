@@ -1,4 +1,4 @@
-//! Evidence records and their notes (`DESIGN` § 5, § 7; `INTERFACES` § 6).
+//! Evidence records and their notes.
 //!
 //! Each producer writes only `refs/notes/bay/evidence/<producer>`. A note sits on the result
 //! **tree** and holds a JSON list of records. A reader takes the union over every producer
@@ -21,7 +21,7 @@ pub const KIND_CHECK: &str = "check";
 /// combines into the check's verdict on that tree, so a tree that lands again is checked whole.
 pub const KIND_BASE: &str = "base";
 /// The kind of an outside review record. It verifies only against the reviewer class file, and
-/// it never combines into a verdict (ruled 2026-10-19, rulings-open-questions.md Q12).
+/// it never combines into a verdict.
 pub const KIND_REVIEW: &str = "review";
 /// The kind of a person's yes or no on one exact candidate tree (G245): the only kind an
 /// approval check combines from. It verifies only against the approver class file, so no
@@ -128,7 +128,7 @@ pub struct Producer {
 pub struct Unit {
     pub id: String,
     pub verdict: Verdict,
-    /// The unit's own time as the adapter reported it (`INTERFACES` § 3). Absent when the
+    /// The unit's own time as the adapter reported it. Absent when the
     /// adapter sent none, and on records written before the field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<f64>,
@@ -149,7 +149,7 @@ pub struct Unit {
 /// before.
 pub const BASELINE: &str = "baseline";
 
-/// S5 (BACKLOG 447): the record field of a check with `reuse = "units"` that holds the key its
+/// S5: the record field of a check with `reuse = "units"` that holds the key its
 /// adapter gave each group of units it ran or reused: `{<prefix>: <64 lower-case hex>}`. A group
 /// is every unit whose id starts with its prefix. Kept in [`EvidenceRecord::unknown`], so it is
 /// signed as written and a record without it reads as before.
@@ -171,7 +171,7 @@ pub const REMOTE_CPU: &str = "remote_cpu_s";
 /// the run `infra_failure`; bay never cuts it.
 pub const REASON_MAX_BYTES: usize = 2048;
 
-/// BACKLOG 409: the record field that holds the units that passed with nothing more to say, in a
+/// The record field that holds the units that passed with nothing more to say, in a
 /// smaller form than `units`: `{"ids": {<prefix>: [<rest>, ...]}, "seconds": <their sum>}`. Each
 /// id is its prefix and then its rest ([`unit_id_parts`]); `seconds` is absent when none of them
 /// had a time. Kept in [`EvidenceRecord::unknown`], so it is signed as written and a record
@@ -179,11 +179,11 @@ pub const REASON_MAX_BYTES: usize = 2048;
 /// finding, 2026-11-29: one failing record held 13,334 units, 2.26 MB), and every store fetches it.
 pub const PASSED: &str = "passed";
 
-/// A record with more units than this keeps its plain passing units in [`PASSED`] (BACKLOG 409).
+/// A record with more units than this keeps its plain passing units in [`PASSED`].
 pub const COMPACT_ABOVE: usize = 256;
 
 /// The slowest plain passing units that stay in `units` with their own times when a record is
-/// made smaller (BACKLOG 409): what a reader of the slow units needs.
+/// made smaller: what a reader of the slow units needs.
 pub const SLOWEST_KEPT: usize = 32;
 
 /// A unit id as [`PASSED`] groups it: the prefix up to and including its last `::`, else up to
@@ -220,7 +220,7 @@ pub struct EvidenceRecord {
     pub id: String,
     pub kind: String,
     pub subject: Subject,
-    /// What the check read besides the subject (`INTERFACES` § 6): `{"fixtures": [...]}`.
+    /// What the check read besides the subject: `{"fixtures": [...]}`.
     /// Absent when it named none, and on records written before the field existed. Kept as
     /// read, whatever its shape: it is signed, and a shape this version cannot read makes
     /// only this record unreusable ([`EvidenceRecord::fixtures`]), never the note unreadable.
@@ -230,8 +230,8 @@ pub struct EvidenceRecord {
     pub check: CheckId,
     pub policy_revision: u64,
     pub manifest_digest: String,
-    /// How the policy at the accepted base reached trunk: `bay` or `outside_bay`
-    /// (`INTERFACES` § 6). Absent only on records written before the field existed.
+    /// How the policy at the accepted base reached trunk: `bay` or `outside_bay`.
+    /// Absent only on records written before the field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy_provenance: Option<String>,
     pub producer: Producer,
@@ -240,21 +240,21 @@ pub struct EvidenceRecord {
     /// Why the verdict is not `pass`, when it is not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
-    /// The units the check ran. BACKLOG 409: on a record with more than [`COMPACT_ABOVE`] units,
+    /// The units the check ran. On a record with more than [`COMPACT_ABOVE`] units,
     /// the plain passing ones past the slowest [`SLOWEST_KEPT`] are in [`PASSED`] instead; read
     /// [`EvidenceRecord::ran`], [`EvidenceRecord::unit_count`] and
     /// [`EvidenceRecord::unit_seconds`] for all of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub units: Vec<Unit>,
     /// `declared_empty` when the check passed on an empty selection under an explicit
-    /// `expected_minimum = 0` (`INTERFACES` § 7): a coverage gap (G30), never tested code.
+    /// `expected_minimum = 0`: a coverage gap (G30), never tested code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection: Option<String>,
     /// The sandbox the check ran in: `sandbox-exec`, `bwrap`, or `none`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<String>,
-    /// Worker wall time of this check in seconds, measured by bay around the adapter run
-    /// (`ROADMAP` § 3). Absent on records written before the field existed.
+    /// Worker wall time of this check in seconds, measured by bay around the adapter run.
+    /// Absent on records written before the field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<f64>,
     /// S5: the CPU seconds, user and system, of the adapter's processes in this check, measured
@@ -302,8 +302,8 @@ impl EvidenceRecord {
             .collect()
     }
 
-    /// The artifact digests the record names (`INTERFACES` § 6 `artifacts`), each a string
-    /// `sha256:<64 hex>` or an object whose `digest` is one (the § 3 shape). `artifacts` stays
+    /// The artifact digests the record names (`artifacts`), each a string
+    /// `sha256:<64 hex>` or an object whose `digest` is one. `artifacts` stays
     /// in `unknown` as written, so it signs over the bytes its producer wrote. `None` when the
     /// field is absent or empty, or when any entry is not a digest: a list bay cannot read whole
     /// names nothing.
@@ -355,7 +355,7 @@ impl EvidenceRecord {
         }
     }
 
-    /// BACKLOG 409: moves the plain passing units (a pass with no reason and no field this
+    /// Moves the plain passing units (a pass with no reason and no field this
     /// version does not know) into [`PASSED`], all but the slowest [`SLOWEST_KEPT`], when the
     /// record has more than [`COMPACT_ABOVE`] units. Every other unit stays in `units` as it was.
     /// Call it before the record is signed; a record that already holds [`PASSED`] is left as is.
@@ -420,7 +420,7 @@ impl EvidenceRecord {
     }
 
     /// Every unit of the record with its verdict: those in `units`, then the passing units
-    /// kept in [`PASSED`] (BACKLOG 409), each id made again from its prefix and its rest. S5
+    /// kept in [`PASSED`], each id made again from its prefix and its rest. S5
     /// reads the groups a record offers from it (`crate::check`).
     #[must_use]
     pub fn unit_verdicts(&self) -> Vec<(String, Verdict)> {
@@ -459,7 +459,7 @@ impl EvidenceRecord {
     }
 
     /// Whether unit `id` ran in this record: in `units`, whatever its verdict, or among the
-    /// passing units kept in [`PASSED`] (BACKLOG 409).
+    /// passing units kept in [`PASSED`].
     #[must_use]
     pub fn ran(&self, id: &str) -> bool {
         self.units.iter().any(|unit| unit.id == id) || self.kept_passing(id)
@@ -468,7 +468,7 @@ impl EvidenceRecord {
     /// G1202: whether unit `id` passed in this record: in `units` with a pass, or among the
     /// passing units kept in [`PASSED`].
     ///
-    /// G1279 (a fleet finding, 2026-12-22: a type error, or a lint's finding, is a unit only while
+    /// G1279 (seen 2026-12-22: a type error, or a lint's finding, is a unit only while
     /// it fails, so no run ever listed it with a pass; a red of one read back past 249 merges, and
     /// each run a bisect made was no pass either): or the run was asked the unit, found it gone
     /// ([`crate::check::GONE`]) and passed. A run that failed says nothing of a unit it names
@@ -490,7 +490,7 @@ impl EvidenceRecord {
             .is_some_and(|gone| gone.iter().any(|named| named.as_str() == Some(id)))
     }
 
-    /// Whether unit `id` is among the passing units kept in [`PASSED`] (BACKLOG 409).
+    /// Whether unit `id` is among the passing units kept in [`PASSED`].
     fn kept_passing(&self, id: &str) -> bool {
         self.passed_groups().any(|(prefix, rests)| {
             id.strip_prefix(prefix)
@@ -575,7 +575,7 @@ impl EvidenceRecord {
     /// Whether the record verifies under `registry` against the one class file its kind names
     /// (Q12): a `review` against the reviewer file, every other kind against the producer file.
     /// It is judged at its signing time, `at`: a key rotated out since still verifies it, and a
-    /// revoked one never does (owner ruling 2026-10-22).
+    /// revoked one never does.
     ///
     /// # Errors
     ///
@@ -747,7 +747,7 @@ pub fn append(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<(), 
         ));
     }
     records.push(record.clone());
-    // BACKLOG 409: compact, one line. Every store fetches every note, and pretty printing added
+    // Compact, one line. Every store fetches every note, and pretty printing added
     // about a fifth to each. A record is signed over its canonical JSON, never over the note's
     // text, so a note an older bay wrote pretty reads the same.
     let mut text = serde_json::to_string(&records).map_err(|error| error.to_string())?;
@@ -834,7 +834,7 @@ pub fn records_for(git: &Git, tree: &str) -> Result<Vec<EvidenceRecord>, String>
 }
 
 /// [`records_for`] of each of `trees`, in their order: one `for-each-ref` and one
-/// `cat-file --batch` for them all, never two processes a tree (a fleet finding, 2026-10-29: a
+/// `cat-file --batch` for them all, never two processes a tree (seen 2026-10-29: a
 /// red window of 99 landings read the evidence refs 99 times).
 ///
 /// # Errors
@@ -1088,7 +1088,7 @@ fn holds(text: &[u8], bytes: &[u8]) -> bool {
     }
 }
 
-/// G623 (BACKLOG 174): `cat-file --batch` answers `missing` both where a notes tree holds no
+/// G623: `cat-file --batch` answers `missing` both where a notes tree holds no
 /// note and where it holds one whose blob the store lacks, so a lost note read as "no
 /// records" on the batch path, where `notes show` says `bad object` (G104b). Each producer
 /// `cat-file` found no note for is asked again with one `git diff-tree -r --stdin` of its notes
@@ -1177,7 +1177,7 @@ fn lost_note(
     }))
 }
 
-/// G607 (a fleet finding, 2026-10-31: a records read asked each producer's note at all 20
+/// G607 (seen 2026-10-31: a records read asked each producer's note at all 20
 /// fanouts a notes tree may hold it, 260 names a tree on a box with 13 producers, about 20 ms
 /// a tree of every status, landing and red judgement): how many fanout directories of each of
 /// `trees` each producer's notes tree holds, `fanouts[tree][producer]`. A level is asked with
@@ -1293,7 +1293,7 @@ fn next_reply<'a>(
 
 /// The records that count, as every reader counts them (landing, promotion, status, the hook):
 /// with a registry, only those signed under their producer's name by a key of the class their
-/// kind needs (§ 7, Q12); without one, bay runs unsigned and every record counts but an
+/// kind needs (Q12); without one, bay runs unsigned and every record counts but an
 /// `approval`, which no key can prove (G245).
 ///
 /// # Errors
@@ -1349,7 +1349,7 @@ pub fn signed_kind(registry: &Registry, kind: &str) -> bool {
 }
 
 /// Each record with how it stands: with a registry, verified or unverifiable against the class
-/// file its kind names (§ 7, Q12); without one, every record is unsigned but an `approval`,
+/// file its kind names (Q12); without one, every record is unsigned but an `approval`,
 /// which is unverifiable: an unsigned yes proves nobody said it (G245). Under `signing =
 /// "approvals"` (N-21) only an `approval` record is judged against its class file, and every
 /// other record is unsigned, as without a registry.
@@ -1394,17 +1394,17 @@ pub fn tagged(
 }
 
 /// What a record made by another operation must match to stand for a new run of a check
-/// (`DESIGN` § 7 Reuse, G7). The manifest digest, the check and, for a commit-keyed check, the
+/// (Reuse, G7). The manifest digest, the check and, for a commit-keyed check, the
 /// commit are matched by [`combine`].
 pub struct ReuseKey<'a> {
     /// The candidate's tree.
     pub tree: &'a str,
     /// The tree of the trunk commit the candidate was merged onto. The adapter is given the
-    /// paths the candidate changes against it (`changed_paths`, `INTERFACES` § 3) and may judge
+    /// paths the candidate changes against it (`changed_paths`) and may judge
     /// by them, so a verdict made on another base is never reused.
     pub base_tree: &'a str,
     pub policy_revision: u64,
-    /// `bay` or `outside_bay` (`INTERFACES` § 6): a pass under an `outside_bay` policy is never
+    /// `bay` or `outside_bay`: a pass under an `outside_bay` policy is never
     /// read as one under a policy bay checked.
     pub policy_provenance: &'a str,
     /// The fixtures the check's policy entry names.
@@ -1463,7 +1463,7 @@ impl Key<'_> {
     }
 }
 
-/// Combines records per check id and environment (`DESIGN` § 7): `pass` needs a
+/// Combines records per check id and environment: `pass` needs a
 /// `pass` and no `product_failure`; a `product_failure` beside a `pass` is flaky; `unknown`
 /// and `infra_failure` never cancel a `pass`. Records made under another manifest do not count.
 /// Only records that hold under the check's `key` count: a failure on one commit of a check
@@ -1588,7 +1588,7 @@ pub fn answer(
     }
 }
 
-/// BACKLOG 340: the units that did not pass in the `product_failure` records of `check` that
+/// The units that did not pass in the `product_failure` records of `check` that
 /// [`combine`] reads, sorted, each once; `None` when one of those records names no such unit (a
 /// failure of the whole run, or of its baseline), so its failure cannot be placed in a unit.
 #[must_use]
@@ -1756,7 +1756,7 @@ mod tests {
         CheckId::new("tests", environment)
     }
 
-    /// BACKLOG 340: `record` with `units`, each an id and its verdict.
+    /// `record` with `units`, each an id and its verdict.
     /// G1294: a record carried onto another candidate ran nothing there, so it keeps no CPU of
     /// another machine either.
     #[test]
@@ -2077,7 +2077,7 @@ mod tests {
         assert_eq!(payload, signed);
     }
 
-    /// BACKLOG 409: a record of a big suite keeps its plain passing units in `passed`, all but
+    /// A record of a big suite keeps its plain passing units in `passed`, all but
     /// the slowest, and still answers for each unit, its count and its time; every unit that
     /// failed or says more stays whole.
     #[test]
@@ -2159,7 +2159,7 @@ mod tests {
         assert_eq!(again, read, "a record made small is left as is");
     }
 
-    /// BACKLOG 409: a record of up to [`COMPACT_ABOVE`] units keeps every unit as it was.
+    /// A record of up to [`COMPACT_ABOVE`] units keeps every unit as it was.
     #[test]
     fn a_small_record_keeps_every_unit_whole() {
         let ids: Vec<String> = (0..COMPACT_ABOVE).map(|at| format!("t{at}")).collect();
@@ -2325,7 +2325,7 @@ mod tests {
         assert_eq!(read, [Vec::new(), vec![passed, failed]]);
     }
 
-    /// BACKLOG 409: a note is one line of compact JSON, and a note an older bay wrote pretty
+    /// A note is one line of compact JSON, and a note an older bay wrote pretty
     /// still reads.
     ///
     /// Mutant: `append` writes `to_string_pretty` (the note spans lines).

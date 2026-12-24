@@ -1,4 +1,4 @@
-//! G1083 (BACKLOG 514; a fleet finding, 2026-12-06: each runner of one remote made every due
+//! G1083 (seen 2026-12-06: each runner of one remote made every due
 //! retention cut, and the host refused the push of the runner that came second, about 32 a day on
 //! one store). A runner's pass makes the cuts of the changes whose chains are in the shards it owns
 //! among the runners whose presence the remote lists, so of two runners each due cut is made by

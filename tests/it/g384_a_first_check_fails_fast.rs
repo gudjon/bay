@@ -1,4 +1,4 @@
-//! G384 (a fleet finding, 2026-10-25: half the night's refused changes failed a check that takes
+//! G384 (seen 2026-10-25: half the night's refused changes failed a check that takes
 //! seconds, yet paid for every slow check, which started beside it). A first check fails fast.
 //!
 //! A check with `first = true` runs before every other check of the run, even with

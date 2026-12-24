@@ -1,4 +1,4 @@
-//! Item 325 (a fleet finding, 2026-11-25: one `bay status`, in a process whose environment named
+//! Item 325 (seen 2026-11-25: one `bay status`, in a process whose environment named
 //! another object directory with the store's own as its alternate, wrote 18 refs into a shared
 //! store; their 150 objects went to that directory, which was then removed, and every fetch of
 //! the store failed on them). A bay command that is not a hook judging a push runs Git outside any

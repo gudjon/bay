@@ -1,6 +1,6 @@
 //! G38. Undo and session start.
 //!
-//! `bay undo <change>` (`DESIGN` § 4, `INTERFACES` § 1, ruling R10) opens a new change on the
+//! `bay undo <change>` opens a new change on the
 //! intent `undo of <Change-Id>` whose tree reverts the landed commit onto current trunk, and lands
 //! it through the normal publication: trunk's first-parent history before it is unchanged, the
 //! publication carries `Reverts: <Change-Id>`, and the undone intent's claims are untouched. An
@@ -10,9 +10,9 @@
 //! cannot be read is a failure, never `CHANGE_NOT_MERGED`; an undo whose effect is already gone
 //! from trunk opens no change and says there is nothing to undo.
 //!
-//! The session-start case (ruling 8a moves it into increment 1): `bay hook session.start` prints
+//! The session-start case: `bay hook session.start` prints
 //! the compact state of the view's change every time, also when nothing changed, and the open
-//! refusal an outcome left on it, with what to do next (`DESIGN` § 11, `INTERFACES` § 2); a later
+//! refusal an outcome left on it, with what to do next; a later
 //! session of the same actor is told of its open refusals wherever it starts; the hook reads the
 //! local cache only.
 
@@ -93,7 +93,7 @@ fn session_start_prints_the_changes_state_every_time() {
 
 #[test]
 fn session_start_reads_the_local_cache_and_fetches_nothing() {
-    // DESIGN § 11: hook latency is a measured interface, and a local cache is allowed when its
+    // Hook latency is a measured interface, and a local cache is allowed when its
     // synchronization point is shown. The hook does not fetch the remote trunk.
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
@@ -175,7 +175,7 @@ fn a_landed_change_has_no_open_refusal() {
 
 #[test]
 fn a_refusal_reaches_a_later_session_of_the_same_actor_outside_the_view() {
-    // INTERFACES § 2: a refusal reached after the agent left goes "to a later session of the
+    // A refusal reached after the agent left goes "to a later session of the
     // same actor at `SessionStart`", wherever that session starts.
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");

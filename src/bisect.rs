@@ -7,23 +7,23 @@
 //! `[runner] bisect_post = true` in `.bay/config.toml` at trunk, an executor pass narrows it:
 //!
 //! - Only a red check whose range holds more than one landing, with a pass below it (in the
-//!   `[red] window`, or past it down to `[red] reach`, B5) or a base not run yet (BACKLOG 348),
+//!   `[red] window`, or past it down to `[red] reach`) or a base not run yet,
 //!   on a box that serves the check's environment (`bay.checkEnvironment`), and only when the
 //!   check's `producers` list, if any, names this box's producer.
-//! - BACKLOG 348 (a load-run finding: a post check failed on its first runs, after the merge that
+//! - (A load-run finding: a post check failed on its first runs, after the merge that
 //!   broke it, so its range had no good end, and no culprit or undo came): a range with no pass
 //!   below it is run once on its base, its oldest landing (the one that added the check, or the
 //!   oldest read), as a change of nothing on it under that landing's own policy. A pass there is
 //!   the range's good end, and the next pass bisects above it. A failure there makes the red the
 //!   check's own (`crate::red`): no merge is bisected or named.
-//! - G627 (fleet findings, 2026-11-02: a canary merge and a card merge were each named the
+//! - G627 (seen 2026-11-02: a canary merge and a card merge were each named the
 //!   culprit of a flaky test on one failing record): a range of one landing whose culprit stands
 //!   on fewer than two records of the check in its tree takes the rerun at the suspect too, so
 //!   a flaky first failure is found before it holds the line.
 //! - It runs the check on the range's midpoint landing, first parent, through the same adapter
 //!   and sandbox path as every check (`crate::check::run_all`): the policy and adapter at the
 //!   landing's first parent, the landing's own tree, every path required. Each run is ordinary
-//!   post evidence, signed by this box's producer key outside the sandbox (`DESIGN` § 7) and
+//!   post evidence, signed by this box's producer key outside the sandbox and
 //!   pushed on its notes ref; its body carries `bisect`, the range it was run for.
 //! - A failure keeps the older half, a pass the newer one. Anything else is no verdict, and no
 //!   pass runs that landing again: the next step runs the landing nearest the midpoint that this
@@ -42,7 +42,7 @@
 //!   keeps the landings up to it, and the highest pass below that failure the landings above
 //!   it; a pass above a failure of the same round decides nothing. At most ⌈log_{k+1}(n)⌉
 //!   rounds, then the rerun at the suspect. k = 1 is the bisection above, one probe a round.
-//! - G1147 (BACKLOG 402, a fleet finding, 2026-12-12: a merge changed every check's adapter, the
+//! - G1147 (seen 2026-12-12: a merge changed every check's adapter, the
 //!   new check failed on it, and the red called itself the check's own, while the merge that
 //!   broke the code sat below it): when the new check failed on the merge that changed it and
 //!   merges lie between it and the old check's pass (`crate::red`, `old_unrun`), the old check
@@ -250,7 +250,7 @@ impl Fresh {
         }
     }
 
-    /// G932 (a fleet finding, 2026-11-27: a runner ran a post check of 640-700 s on every tip its
+    /// G932 (seen 2026-11-27: a runner ran a post check of 640-700 s on every tip its
     /// owner ran it on too): the runners' presences that read live, judged as the plan's fetch
     /// brought them. A stage judges its checks up to a minute after that
     /// fetch, by when every peer's last beat in it read stale, so the runner elected itself to
@@ -324,7 +324,7 @@ fn post_checks<'a>(
         .collect()
 }
 
-/// BACKLOG 113 (G444): whether this box serves the environment of at least one post check of
+/// Whether this box serves the environment of at least one post check of
 /// the policy at `commit`. A box that serves none judges nothing for post work.
 pub(crate) fn serves_post_work(git: &Git, commit: &str) -> bool {
     match crate::policy::load_at(git, commit) {
@@ -359,7 +359,7 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
         return Ok((Vec::new(), Vec::new()));
     };
     let served = check::Served::read(git);
-    // BACKLOG 113 (a fleet finding, 2026-10-28: runners that serve no post check's environment
+    // (Seen 2026-10-28: runners that serve no post check's environment
     // spent 140-166 s of every pass here, fetching evidence and judging main in full, and a new
     // change waited for that pass to end before any runner visited it): a box that can run none
     // of the policy's post checks, or whose every such environment runs a piece, reads nothing.
@@ -373,13 +373,13 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
     let registry = Registry::current(git)?;
     let tree = tree_of(git, &tip)?;
     let writer = Writer::of(git, &keys, registry.as_ref())?;
-    // A fleet finding (2026-10-28: a scripts check stayed red for three hours after both of its
+    // Seen (2026-10-28: a scripts check stayed red for three hours after both of its
     // causes were fixed in files off its paths, and every change on its paths waited on it): a
     // red check runs again on each new tip, first (after a check starved for half the red
     // window, G582), even when nothing on its paths changed, so a fix that landed anywhere can
     // clear it.
     //
-    // E39 (a fleet finding, 2026-10-29: once a fix named a Python check's owner, its next post runs
+    // E39 (seen 2026-10-29: once a fix named a Python check's owner, its next post runs
     // asked about one landing alone and named no failed unit, so five known failing units went
     // unrun): a check whose fix waits for its run (`pending_fix`) is asked what a red check is
     // asked, so the run that answers the fix runs the failing units.
@@ -460,7 +460,7 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
         {
             continue;
         }
-        // BACKLOG 117: a check no worker answered here lately waits, and this pass runs the
+        // A check no worker answered here lately waits, and this pass runs the
         // next one; a red check waits less (G573).
         if waits_for_a_worker(repo, &id, red_of(entry).is_some()).is_some() {
             continue;
@@ -502,19 +502,19 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
 /// What a post run of `id` on `tip` is asked: the landing it asks what changed since, and the
 /// units a red check runs again. `last` is where this box last ran it ([`last_runs`]).
 ///
-/// G439 (a fleet finding, 2026-10-28): a post run on the tip was asked about the tip's last
+/// G439 (seen 2026-10-28): a post run on the tip was asked about the tip's last
 /// landing alone, so a check whose adapter picks its tests by changed paths ran nothing
 /// ("collected 0 of 1") unless that one landing touched them. It is asked what changed since
 /// this box last answered it; with no answer here, the whole span.
 ///
-/// G495 (a fleet finding, 2026-10-29: once red, a Python check answered "collected 0 of 1" on
+/// G495 (seen 2026-10-29: once red, a Python check answered "collected 0 of 1" on
 /// four tips in a row, so it could never pass again): a red check's last record is the previous
 /// tip, often a run that collected nothing, so the range was one landing and an adapter that
 /// picks its tests by changed paths ran none of the failing ones. A red check is asked what
 /// changed since its newest pass before the failure, a range that holds the paths that chose
 /// the failing tests; with no pass in the window, the whole span.
 ///
-/// G629 (a fleet finding, 2026-11-02: after its red, a Python check ran 2,073 units on each new
+/// G629 (seen 2026-11-02: after its red, a Python check ran 2,073 units on each new
 /// tip, in 627-645 s, because the culprit's paths stayed in every tip's range and picked a whole
 /// service): a red check whose newest failing run was asked its failed units again and answered
 /// each one is asked what changed since that run's landing. That run already tested the range
@@ -550,7 +550,7 @@ fn asked(
     Ok((since, failing))
 }
 
-/// BACKLOG 401 (a fleet finding, 2026-11-29: to move a check to a new runner, its owners wanted
+/// (Seen 2026-11-29: to move a check to a new runner, its owners wanted
 /// one pass from that runner first, and no act gave "this check, this tip, this runner, once":
 /// the post election (G822) gave the check to the old runner on every tip while it was live, and
 /// G625 left a tip one producer answered to it). The post check `check` on `tip` (main's tip
@@ -603,7 +603,7 @@ pub fn named(repo: &Repo, check: &str, tip: Option<&str>) -> Result<Piece, Strin
             declared.join(", ")
         ));
     };
-    // G1071 (BACKLOG 501, a fleet finding, 2026-12-06: a named run from a seat's shell, which
+    // G1071 (seen 2026-12-06: a named run from a seat's shell, which
     // lacks the variables the runner's service sets, ran the check without them and wrote an
     // infrastructure failure for the tip): a variable the check declares in `env` that this
     // process does not set refuses the run before it reads anything, so no record is written.
@@ -696,7 +696,7 @@ fn in_turn<'a>(
     Vec<&'a crate::policy::CheckEntry>,
     std::collections::HashMap<(String, String), LastRun>,
 ) {
-    // A fleet finding (2026-10-27, 0.5.29): with one post check a pass and main moving every few
+    // Seen (2026-10-27, 0.5.29): with one post check a pass and main moving every few
     // minutes, each new tip began again at the policy's first post check, and the later ones never
     // ran. The checks no landing in the red window answers (`crate::red`'s pending) go first.
     let pending: Vec<(String, String)> = crate::red::judged(git, tip, registry)
@@ -708,12 +708,12 @@ fn in_turn<'a>(
                 .collect()
         })
         .unwrap_or_default();
-    // G433 (a fleet finding, 2026-10-28): a check that only ever answers `unknown` stays pending,
+    // G433 (seen 2026-10-28): a check that only ever answers `unknown` stays pending,
     // so it went first on every tip, and a check in the policy's tail (a Python check, fifth on its
     // box) ran on no tip for eight hours. The check this box ran longest ago goes first; ties
     // keep the rule above.
     let ran = last_runs(trust, line, &entries);
-    // G582 (a fleet finding, 2026-10-30: with one runner for its environment and red Python check
+    // G582 (seen 2026-10-30: with one runner for its environment and red Python check
     // runs of ~30 min, a scripts check ran on no tip for 49 merges and passed the red window, so a
     // failure there could no longer be ranged): a red check goes first on each new tip, and one
     // piece an environment a pass, so the other checks of its environment starved. A check this
@@ -748,7 +748,7 @@ fn post_request(rerun: Vec<String>, tip: &str) -> (Value, Vec<String>) {
     (body, rerun)
 }
 
-/// G1061 (a fleet finding, 2026-12-05: a check's unit existed only while it failed. After its
+/// G1061 (seen 2026-12-05: a check's unit existed only while it failed. After its
 /// fix landed, each post run was asked that unit again and what changed since the failure; the
 /// adapter named the unit gone and ran nothing, so each run was `unknown`, and the red stood on
 /// every tip whose landings changed none of the check's paths): whether a run of `id` on a
@@ -785,13 +785,13 @@ struct Failing {
     answered_rerun: bool,
 }
 
-/// G540 (a fleet finding, 2026-10-29: a scripts check failed on 3 units, and every later post run
+/// G540 (seen 2026-10-29: a scripts check failed on 3 units, and every later post run
 /// asked its adapter only about the files changed since, which no test read, so the red stood):
 /// the units that failed in `red`'s newest failing record of `id`, read from the records the red
 /// judgement counts at its newest failing landing, and whether that record answered the units
 /// its own run was asked again (G629). Empty when that record names no failing unit.
 ///
-/// G1045 (a fleet finding, 2026-12-04: the newest failing landing of a red held one record, the
+/// G1045 (seen 2026-12-04: the newest failing landing of a red held one record, the
 /// run before its merge, judged against its base. Its own verdict was a pass, and on main a
 /// failure (G677). The next change on the check's paths was asked none of the red's units. Its
 /// changed-only run passed on paths that no failing unit read, and that pass cleared the red
@@ -1114,7 +1114,7 @@ struct LastRun {
     answered: Option<usize>,
 }
 
-/// G822 (a fleet finding, 2026-11-19: three runners served one environment, and each ran each
+/// G822 (seen 2026-11-19: three runners served one environment, and each ran each
 /// post check on the same tip within seconds of the others, before any had recorded the answer
 /// [`answered_elsewhere`] reads; in a day, 23.0 of 49.1 post runner-hours were second and third
 /// runs of one check on one tip): the other live runner that runs `entry` on main's tip, if one
@@ -1130,18 +1130,18 @@ struct LastRun {
 /// say) leaves it to the others after that long. With no answer there, since a landing there that
 /// wakes the check (`overdue`, G1019).
 ///
-/// G829 (a fleet finding, 2026-11-20: a check last answered 14 min before a new tip landed ran
+/// G829 (seen 2026-11-20: a check last answered 14 min before a new tip landed ran
 /// on the tip on both runners of its environment, 4 min after it landed, under a 15 min timeout):
 /// the timeout counted from the check's newest answer alone, so once that answer was older than
 /// the timeout when a runner came to the tip, every runner ran the check there. It counts from
 /// the tip's landing too, the first moment the check's owner could run it on the tip.
 ///
-/// G1019 (BACKLOG 441, a fleet finding, 2026-12-02: a post check that wakes on its own paths had
+/// G1019 (seen 2026-12-02: a post check that wakes on its own paths had
 /// no answer on main's newest 64 landings, so both runners of its environment ran it on one tip,
 /// 587 s each, 4 s apart): with no answer there, the check goes to its owner too, until a landing
 /// that wakes it is as old as its timeout ([`overdue`], read only when the owner is another).
 ///
-/// G1176 (a fleet finding, 2026-12-14: 64 landings after a periodic check's last answer, a
+/// G1176 (seen 2026-12-14: 64 landings after a periodic check's last answer, a
 /// second runner of its environment ran it on a new tip while its owner had run it 2,228 s on an
 /// older one; the second run found the first run's tree held and answered nothing): with no
 /// answer on main's newest landings, [`overdue`] handed the check on even while its owner ran it.
@@ -1223,7 +1223,7 @@ fn overdue(
 /// any, the one whose name weighs most with it ([`weight`]). G857 elects the runner that
 /// bisects a red of the check by it too ([`bisected_by`]).
 ///
-/// G981 (BACKLOG 405, a fleet finding, 2026-11-29: a runner ran a post check for 2,683 s, and
+/// G981 (seen 2026-11-29: a runner ran a post check for 2,683 s, and
 /// a sibling check of its environment, elected to it, wrote no record for 110 min while the
 /// other runner of the environment ran nothing there): a presence names the post pieces its
 /// runner runs ([`crate::presence::Posting`]). A runner that runs `entry` now keeps it; a runner
@@ -1294,7 +1294,7 @@ const TIMED_RUNS: usize = 3;
 /// unnamed runner that read itself slow left the check to runners that left it to its name. A
 /// slow runner's records leave the line as main moves, and then it stands and is timed again.
 ///
-/// G1270 (a fleet finding, 2026-12-22: the names gave a post check to a machine that reached its
+/// G1270 (seen 2026-12-22: the names gave a post check to a machine that reached its
 /// 300 s timeout on 16 runs in a row, while another machine passed it in 76 s; that one never had
 /// the runs to be compared, since the first kept the check): a runner whose newest run of the
 /// check reached the timeout with no answer is slow too, whatever the others' times.
@@ -1452,7 +1452,7 @@ fn could_not_run(record: &EvidenceRecord) -> bool {
     }
 }
 
-/// G1091 (BACKLOG 398, a fleet finding, 2026-11-28: a runner with no node kit ran a post check on
+/// G1091 (seen 2026-11-28: a runner with no node kit ran a post check on
 /// main's tip, and every unit was an `infra_failure`; that record counted as the check's last
 /// run, so the run on the next tip was asked only what changed after that tip, and an adapter
 /// that picks its units by changed paths never ran the units of the tip that tested nothing):
@@ -1464,7 +1464,7 @@ fn answers(record: &EvidenceRecord) -> bool {
     matches!(record.verdict, Verdict::Pass | Verdict::ProductFailure)
 }
 
-/// G951 (a fleet finding, 2026-11-27): on one machine, a post check had a unit that could not
+/// G951 (seen 2026-11-27): on one machine, a post check had a unit that could not
 /// load a native addon. That unit was an `infra_failure` on every run, and the check passed on
 /// the other machines. The election ([`owner_of`]) gave the check to a runner on that machine,
 /// so the other runners left the check to it, and main stayed without an answer for hours.
@@ -1573,7 +1573,7 @@ pub(crate) fn rendezvous(check: &str, environment: &str, runner: &str) -> u64 {
     u64::from_be_bytes(first)
 }
 
-/// G625 (E87, a fleet finding, 2026-11-01: two runner boxes served one environment, and each
+/// G625 (E87, seen 2026-11-01: two runner boxes served one environment, and each
 /// ran every post check on each tip: 62 runs on 46 tips in three hours, no verdict different,
 /// 36 of them after the other box had recorded its answer): the checks of `entries` that another
 /// producer's `records` on `commit`'s tree already answer, as the red judgment counts them (the
@@ -1630,7 +1630,7 @@ fn span_start(git: &Git, tip: &str) -> Result<String, String> {
         .ok_or_else(|| format!("{tip} has no history"))
 }
 
-/// Items 1 and 2: the runner warms results on main's tip (`[runner] warm`). After its queue's
+/// The runner warms results on main's tip (`[runner] warm`). After its queue's
 /// work, each pre check with `footprint = "observed"` in the policy at main's newest tip runs
 /// once on that tip as a candidate of no change (the tip, on the tip, under its own policy),
 /// on a box that serves its environment, when this box holds no record of it there yet. A
@@ -1720,7 +1720,7 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
     }
     let git = &repo.git;
     let trunk = fresh.tip(repo)?;
-    // BACKLOG 113: a box that can run none of the policy's post checks finds no culprit, so it
+    // A box that can run none of the policy's post checks finds no culprit, so it
     // judges nothing for them.
     let policy = match crate::policy::load_at(git, &trunk) {
         Ok(Some(policy)) => policy,
@@ -1766,7 +1766,7 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
             &CheckId::new(&red.check, &red.environment),
         )?
         .units;
-        // BACKLOG 402: a newest failure that changed the check was a run of the old check, so the
+        // A newest failure that changed the check was a run of the old check, so the
         // new check runs on it first, whatever the range is.
         let new_check = red.changed_check
             && !red.new_check_failed
@@ -1902,8 +1902,8 @@ fn culprits(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<
     Ok((rows, pieces))
 }
 
-/// BACKLOG 348: whether this box ran `red`'s check on `base` `under` a policy already: under its
-/// own, the base of a range with no pass, or (BACKLOG 402) a newest failure that changed the
+/// Whether this box ran `red`'s check on `base` `under` a policy already: under its
+/// own, the base of a range with no pass, or a newest failure that changed the
 /// check; under its first parent's (G1147), the merge that changed the check, whose new check
 /// failed there. Its run there decided nothing (an infra failure, say), or the range would have a
 /// good end, be the check's own or be answered, so it is not run again, as a bisect step that
@@ -1944,7 +1944,7 @@ fn ran_on(
     )
 }
 
-/// G857 (a fleet finding, 2026-11-22: two runners that served one environment each ran the same
+/// G857 (seen 2026-11-22: two runners that served one environment each ran the same
 /// bisect runs of a red post check, about 40 % of its bisect runs in an afternoon): the other live
 /// runner that bisects `red` (its `suspect` range), if one does, so `me` does not. It is the
 /// runner that runs the check on main's tip ([`owner_of`], G822), so one red is bisected on one
@@ -2072,7 +2072,7 @@ impl Writer {
     }
 }
 
-/// G1138 (a fleet finding, 2026-12-11: a red post check's range had no pass, the run on its base
+/// G1138 (seen 2026-12-11: a red post check's range had no pass, the run on its base
 /// asked no unit, the adapter picked units by the changed paths of a run that changed none, ran
 /// none and decided nothing, and the bisect never ran again): whether `record` answers a red that
 /// failed the units `asked`. It does when the red named none, when it ran each of them, or when its
@@ -2093,7 +2093,7 @@ fn asked_or_ran(record: &EvidenceRecord, asked: &[String]) -> bool {
         })
 }
 
-/// G1020 (a fleet finding, 2026-12-02: a red post check's bisect ran one landing of twelve, the
+/// G1020 (seen 2026-12-02: a red post check's bisect ran one landing of twelve, the
 /// run decided nothing, and the bisect stopped; the red stood with no culprit, so no undo came,
 /// and each pass started the same bisect again, which ran nothing): the landings of `range`,
 /// oldest first, that a bisect round runs next, the newest already known to fail. With one slot
@@ -2415,7 +2415,7 @@ fn at_pass(
     }))
 }
 
-/// The outcomes of [`once`] on the base of a range with no pass (BACKLOG 348): a pass, and a
+/// The outcomes of [`once`] on the base of a range with no pass: a pass, and a
 /// failure.
 const ON_BASE: (&str, &str) = ("base_passed", "base_failed");
 
@@ -2434,7 +2434,7 @@ fn read_past(suspect: &Suspect) -> Option<&Mark> {
         .then_some(mark)
 }
 
-/// The outcomes of [`once`] on a newest failure that changed the check (BACKLOG 402).
+/// The outcomes of [`once`] on a newest failure that changed the check.
 const NEW_CHECK: (&str, &str) = ("new_check_passed", "new_check_failed");
 
 /// The outcomes of [`once`] of the old check on the merge that changed it, whose new check
@@ -2451,22 +2451,22 @@ fn old_check_undecided(change: &Mark) -> String {
 }
 
 /// The one run of `red`'s check (`id`) on `mark` `under` a policy, named by `outcomes` (a
-/// pass, a failure): as a change of nothing on it under its own policy (BACKLOG 348 and 402), or
+/// pass, a failure): as a change of nothing on it under its own policy (and 402), or
 /// as a bisect step under its first parent's (G1147).
 ///
-/// BACKLOG 348 ([`ON_BASE`]): `mark` is the oldest landing of a range with no pass; the
+/// `mark` is the oldest landing of a range with no pass; the
 /// landing that added the check has no first parent whose policy lists it. A pass makes it the
 /// range's good end, and the next pass bisects above it; a failure at the landing that added the
 /// check, or at main's first landing, makes the red the check's own, and one at the oldest
 /// landing read, with main going on below it, makes the judgement read on past it
 /// (`crate::red`, G944).
 ///
-/// BACKLOG 402 ([`NEW_CHECK`]): `mark` is the newest failure, a merge that changed the check,
+/// `mark` is the newest failure, a merge that changed the check,
 /// whose post run judged it with the old check (G91). A pass answers the check there, and the red
 /// clears with no other merge; a failure is the new check's own, and the red names it.
 ///
-/// G1147 ([`OLD_CHECK`]): `mark` is the merge that changed the check, where the new check failed
-/// (BACKLOG 348), with merges between it and the old check's pass. A failure there is the old
+/// G1147 ([`OLD_CHECK`]): `mark` is the merge that changed the check, where the new check failed,
+/// with merges between it and the old check's pass. A failure there is the old
 /// check's, so the range moves below the change and the next pass bisects it; a pass leaves the
 /// red with the change (`crate::red`).
 fn once(
@@ -2504,13 +2504,13 @@ fn once(
 }
 
 /// How long at most a check that no worker answered on this box waits before this box tries it
-/// again (BACKLOG 117, a fleet finding, 2026-10-28: the one post runner waited 383-400 s on each of
+/// again (seen 2026-10-28: the one post runner waited 383-400 s on each of
 /// eight worker tickets that never started, and wrote no record, so the same check came first
 /// in every pass and its other post checks were silent for two hours). A record of the check
 /// ends the wait.
 const UNAVAILABLE_WAIT: std::time::Duration = std::time::Duration::from_hours(1);
 
-/// How long at least such a check waits (G633, a fleet finding, 2026-11-02: one try that ended
+/// How long at least such a check waits (G633, seen 2026-11-02: one try that ended
 /// unanswered after 12 s held a post check for the whole hour). Between the two, it waits
 /// [`UNAVAILABLE_COST_FACTOR`] times what its try cost, so tries no worker answers take at most a
 /// tenth of the box's time. It is longer than [`HOLDING_UNAVAILABLE_WAIT`], the wait `run_at`
@@ -2521,7 +2521,7 @@ const UNAVAILABLE_FLOOR: std::time::Duration = std::time::Duration::from_mins(10
 const UNAVAILABLE_COST_FACTOR: u64 = 10;
 
 /// How long a check that holds changes waits instead: a red check, or one whose fix waits for its
-/// run (G573, a fleet finding, 2026-10-29: a scripts check's fix waited for its run, one worker did
+/// run (G573, seen 2026-10-29: a scripts check's fix waited for its run, one worker did
 /// not answer it, and ten changes on its paths waited the whole hour for the next try). Each
 /// other post check of its environment still gets the passes in between.
 const HOLDING_UNAVAILABLE_WAIT: std::time::Duration = std::time::Duration::from_mins(5);
@@ -2619,7 +2619,7 @@ enum Under {
     /// The landing's first parent's, as its post check is (G91): a post run and a bisect step.
     FirstParent,
     /// The landing's own, as a change of nothing on it: a warm run on the tip, and the run on the
-    /// base of a red's range (BACKLOG 348), whose first parent's policy may not list the check.
+    /// base of a red's range, whose first parent's policy may not list the check.
     Itself,
 }
 
@@ -2679,7 +2679,7 @@ fn run_at(
     let changed = check::changed_paths(git, since.unwrap_or(&base), commit)?;
     let run = writer.records(git, &tree, id)? + 1;
     let short = commit.get(..12).unwrap_or(commit);
-    // A fleet finding (2026-10-27): the id named no check, so the second post check on a tip
+    // Seen (2026-10-27): the id named no check, so the second post check on a tip
     // took the first one's evidence id, its record was refused as a second record under one id,
     // and every later post check of that tip never ran: four of five were silent for 22 hours.
     // #123: two checks of one id in two environments run side by side on one tip, so the id,
@@ -2733,13 +2733,13 @@ fn run_at(
             ));
             record.unknown.insert(APART.to_owned(), apart);
         }
-        // The producer signs outside the check's sandbox, after reading its output (§ 7).
+        // The producer signs outside the check's sandbox, after reading its output.
         if let Some(signer) = &writer.signer {
             record.sign(&signer.key)?;
         }
         evidence::append(git, &writer.name, record)
     };
-    // S5 (BACKLOG 447): a post run on main's tip is offered groups of units from the newest
+    // S5: a post run on main's tip is offered groups of units from the newest
     // record of a check with `reuse = "units"` on the landing's first parent or on the tip it
     // last ran on (`since`); a bisect step and a warm run judge their commit whole.
     let reusable = if field == "post" && only.checks.iter().any(|entry| entry.reuse.is_some()) {
@@ -2776,7 +2776,7 @@ fn run_at(
             id: &candidate_id,
             policy_provenance: crate::policy::Provenance::Bay,
             inputs: &[],
-            // G821 (a fleet finding, 2026-11-19): an adapter that picks tests by changed paths
+            // G821 (seen 2026-11-19): an adapter that picks tests by changed paths
             // keeps its whole suite for a bisect step, whose range is not the one it judges.
             turn: Some(field),
             rerun,
@@ -2813,7 +2813,7 @@ fn run_at(
 
 /// What `ran` answered for `id`, or for its units `asked`, in `took`: its verdict, its record
 /// pushed; or why it gave none. A check no worker answers is noted with what its try cost, so this
-/// box waits before it tries it again (BACKLOG 117, G633).
+/// box waits before it tries it again.
 fn answered(
     repo: &Repo,
     writer: &Writer,
@@ -2850,7 +2850,7 @@ fn answered(
 /// retry that passed), a `product_failure` alone a failure, a `pass` alone a pass, and a run
 /// that neither passed nor failed its last record's verdict.
 ///
-/// G1256 (a fleet finding, 2026-12-21: a bisect step whose run failed another unit and passed the
+/// G1256 (seen 2026-12-21: a bisect step whose run failed another unit and passed the
 /// red's was read as a failure of the red, so the bisect went on in the older half and named a
 /// merge that broke nothing of it): a run that asked units answers for them alone. A failure of
 /// other units is no failure of them ([`fails`]): it is a pass when a record passed each one, and

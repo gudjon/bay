@@ -1,5 +1,5 @@
 //! Wall-clock timestamps for records (`2026-10-17T19:30:02Z`). Elapsed budgets use the
-//! monotonic clock instead (`DESIGN` § 9a).
+//! monotonic clock instead.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

@@ -1,4 +1,4 @@
-//! G762 (owner, 2026-11-16: "is this an antipattern?", a store of 7.4 GB in 624 packs, up from
+//! G762 (seen 2026-11-16: "is this an antipattern?", a store of 7.4 GB in 624 packs, up from
 //! 117 a day before). bay fetches its records far more often than a person, and each fetch that
 //! brings more than a few objects writes a pack; its fetches start no auto maintenance (G685: a
 //! detached repack per fetch once ran 556 git processes on one box), and a scheduled incremental
@@ -8,8 +8,8 @@
 //! Past [`PACK_LIMIT`] packs, the runner's pass and the status sweep start one
 //! `git repack -d --geometric=2 --write-midx`: it merges only the small packs, so it stays cheap
 //! and keeps the count near the logarithm of the store's size. One starts at most every
-//! [`EVERY_S`] per store (a stamp in `bay/repack.stamp`), detached and at the lowest priority, never in a
-//! command's path; it keeps every object.
+//! [`EVERY_S`] per store (a stamp in `bay/repack.stamp`), detached and at the lowest priority,
+//! never in a command's path; it keeps every object.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -215,7 +215,7 @@ fn start(args: &[&str]) {
     }
 }
 
-/// G1080 (BACKLOG 511, a fleet finding, 2026-12-06: a runner held one `git` zombie for ten
+/// G1080 (seen 2026-12-06: a runner held one `git` zombie for ten
 /// days): on Unix, `cmd` behind a shell that starts it in the background and exits at once;
 /// elsewhere `cmd` itself. A runner moves to a new binary in place, under the same pid
 /// (`executor::reexec`), and the new binary never waits for the old one's children, so a
@@ -232,7 +232,7 @@ fn orphaned(cmd: Command) -> Command {
     sh
 }
 
-/// BACKLOG 440 (a fleet finding, 2026-12-02: a geometric repack at nice 10 took 161 % CPU for
+/// (Seen 2026-12-02: a geometric repack at nice 10 took 161 % CPU for
 /// 15 s on a box whose own work was in a measured window, load 54): the command [`start`] runs.
 /// On Unix `nice -n 19`, and with `ionice` on the system the idle I/O class too (`ionice -c3`),
 /// so a compaction takes only the time the box leaves over; elsewhere bare `git`.
@@ -260,7 +260,7 @@ fn ionice() -> bool {
 
 #[cfg(test)]
 mod tests {
-    /// BACKLOG 440: a compaction starts at nice 19, in the idle I/O class where the system has one.
+    /// A compaction starts at nice 19, in the idle I/O class where the system has one.
     #[test]
     fn a_compaction_starts_at_the_lowest_priority() {
         let argv = |ionice: bool| {
@@ -280,7 +280,7 @@ mod tests {
         }
     }
 
-    /// G1080 (BACKLOG 511): a compaction is never this process's child, so no move to a new
+    /// G1080: a compaction is never this process's child, so no move to a new
     /// binary in place leaves it a zombie.
     #[cfg(target_os = "linux")]
     #[test]

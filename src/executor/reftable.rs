@@ -1,4 +1,4 @@
-//! G1148 (BACKLOG 425; card AC 2, "every bay store runs reftable"; a fleet census, 2026-12-12:
+//! G1148 (card AC 2, "every bay store runs reftable"; a fleet census, 2026-12-12:
 //! fourteen runner clones on five machines held their refs as files, while the origins they push
 //! to ran reftable). On files a multi-ref update is not one atomic write, and every fetch into
 //! the clone reads each loose ref and the whole `packed-refs` file. Git moves a store with

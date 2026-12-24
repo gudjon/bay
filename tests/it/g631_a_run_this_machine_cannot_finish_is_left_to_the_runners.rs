@@ -1,4 +1,4 @@
-//! G631 (BACKLOG 214 and 216, fleet findings, 2026-11-02). A change's own run (`bay merge
+//! G631 (and 216, seen 2026-11-02). A change's own run (`bay merge
 //! --wait`) that this machine cannot finish leaves the operation to the runners at once and
 //! writes no refusal:
 //!

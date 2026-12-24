@@ -1,4 +1,4 @@
-//! G994 (a fleet finding, 2026-11-30: another actor's `bay abandon` of a change whose actor was
+//! G994 (seen 2026-11-30: another actor's `bay abandon` of a change whose actor was
 //! gone was refused, its receipt was written on the change's chain, and the `bay start <change>
 //! --adopt` after it watched the whole takeover window, saying nothing, until the caller's
 //! timeout ended it). A receipt says that a command failed: it is no work of the change's actor,

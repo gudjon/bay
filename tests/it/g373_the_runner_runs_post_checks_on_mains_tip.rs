@@ -1,4 +1,4 @@
-//! G373 (a fleet finding, 2026-10-25: a lint suite moved after merge would run nowhere). The
+//! G373 (seen 2026-10-25: a lint suite moved after merge would run nowhere). The
 //! runner runs post checks on main's tip.
 //!
 //! With `[runner] post = true`, after its queue's work the runner runs each post check
@@ -105,7 +105,7 @@ fn a_red_tip_is_found_and_its_culprit_named_with_no_outside_producer() {
     assert_eq!(red[0]["culprit"]["change"], breaking.as_str(), "{red}");
 }
 
-/// A fleet finding (2026-10-27): every post check on a tip took one evidence id, so the second
+/// Seen (2026-10-27): every post check on a tip took one evidence id, so the second
 /// one's record was refused and no post check after the first ever ran (four of five silent for
 /// 22 hours). Two post checks on one tip both run, each with its own record, one a pass.
 #[test]
@@ -130,7 +130,7 @@ fn every_post_check_on_a_tip_runs_not_only_the_first() {
     test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
     land(&test_box, &repo, "src/l0.rs");
     // A pass runs one post check, so the line is never held behind them; the next pass runs
-    // the next (a fleet finding, 2026-10-27: five in one pass held the head 40 minutes).
+    // the next (seen 2026-10-27: five in one pass held the head 40 minutes).
     let mut checks = Vec::new();
     for _ in 0..2 {
         let ran = pass(&test_box, &repo);
@@ -146,7 +146,7 @@ fn every_post_check_on_a_tip_runs_not_only_the_first() {
     assert_eq!(checks, ["suite", "lint"]);
 }
 
-/// A fleet finding (2026-10-27, 0.5.28): post work ran only within the pass bound, and with a
+/// Seen (2026-10-27, 0.5.28): post work ran only within the pass bound, and with a
 /// deep queue every pass reached it, so no post check ran at all. A pass past its bound still
 /// runs its one post check.
 #[test]
@@ -181,7 +181,7 @@ fn a_pass_past_its_bound_still_runs_one_post_check() {
     assert_eq!(post[0]["verdict"], "pass", "{post}");
 }
 
-/// A fleet finding (2026-10-27, 0.5.29): with one post check a pass and main moving every few
+/// Seen (2026-10-27, 0.5.29): with one post check a pass and main moving every few
 /// minutes, each new tip began again at the policy's first post check, so the later ones never
 /// ran. A post check no landing answers goes before one answered a landing ago.
 #[test]
@@ -221,7 +221,7 @@ fn a_post_check_nothing_answered_goes_before_one_answered_on_an_older_tip() {
     assert_eq!(ran_second.as_deref(), Some("lint"), "{second:?}");
 }
 
-/// G433 (a fleet finding, 2026-10-28): a post check that only ever answers `unknown` stays
+/// G433 (seen 2026-10-28): a post check that only ever answers `unknown` stays
 /// pending, so it went first on every new tip and the checks after it in the policy never ran
 /// (a Python check, fifth on its box, ran on no tip for eight hours). The check this box ran
 /// longest ago goes first, so each runs in turn.

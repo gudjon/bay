@@ -4,9 +4,8 @@ For contributors and coding agents working in this repository. Read `README.md` 
 https://getbay.io/docs: they describe what bay does today, page by page. Every docs page also reads as
 markdown (add `.md` to its address).
 
-Code and tests cite bay's design by name and section, as in `DESIGN` § 6. The design itself is not
-published; when a comment and the public docs disagree, the code and its tests are the truth. A new comment
-gives its reason in its own words, so a reader needs no private note to follow it. A commit title says what
+When a comment and the docs disagree, the code and its tests are the truth. A comment gives its reason in its
+own words, and cites nothing that a reader of this repository cannot open. A commit title says what
 changes for a user, in plain words and with no internal number.
 
 ## Build and test
@@ -28,9 +27,8 @@ A promise is done when its failure test passes in bay's gate, and the pass is on
 
 - A new promise comes with a failure test.
 - That test must first fail for a real reason: mutate the guard it protects, and watch it fail.
-- Maintainers run `scripts/gate.sh`. It runs fmt, clippy and both test formats on the exact tree of
-  `HEAD`, records each pass as evidence, then pushes. `scripts/gate.sh --verify <commit>` checks a record.
-- There is no hosted CI. A pull request reaches `main` through a maintainer's gate run.
+- A maintainer runs the gate, and there is no hosted CI: see
+  [How code reaches `main`](CONTRIBUTING.md#how-code-reaches-main).
 - Never force-push `main`.
 
 ## Pace

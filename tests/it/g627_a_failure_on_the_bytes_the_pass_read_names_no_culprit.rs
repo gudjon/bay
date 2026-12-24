@@ -1,4 +1,4 @@
-//! G627 (fleet findings, 2026-11-02: a canary merge and a card merge were each named the
+//! G627 (seen 2026-11-02: a canary merge and a card merge were each named the
 //! culprit of a flaky test's failure). A post check with a footprint reads only its read set.
 //! When the same check judged the pass and the first failure right above it, and the read set
 //! holds the same bytes in both trees, the check answered two ways on one input: that merge is

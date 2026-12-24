@@ -1,4 +1,4 @@
-//! G1270 (a fleet finding, 2026-12-22: the runners' names gave a post check to a machine that
+//! G1270 (seen 2026-12-22: the runners' names gave a post check to a machine that
 //! reached its 300 s timeout on 16 runs in a row, while another machine passed it in 76 s). A
 //! runner whose newest run of a post check reached the timeout leaves the check to another live
 //! runner, though that one has no run to compare, and runs it when no other runner is live.

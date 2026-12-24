@@ -1,5 +1,5 @@
-//! The coordination cache `tool.before` judges a write against (`DESIGN` § 11, § 11a's
-//! `PreToolUse` row; `INTERFACES` § 7 `[hooks]`; rulings R4, R5).
+//! The coordination cache `tool.before` judges a write against (the
+//! `PreToolUse` row).
 //!
 //! `<git-common-dir>/bay/coord.json` is written by a bay command that is not a hook, after it
 //! fetched trunk (`start`, `start --resume`, `land`, `status`, `undo`, and `executor run` after
@@ -9,7 +9,7 @@
 //! run; only when the cache is unreadable or does not list the change does it read that
 //! change's record (one local Git read) to learn whether any input could cover the write.
 //!
-//! What a write is judged by (ruling R4): an input covers the non-historical consumer paths its
+//! What a write is judged by: an input covers the non-historical consumer paths its
 //! provider listed, or the change's declared paths when it listed none, or the whole tree when
 //! the change declares none. Claims never refuse a write. A write the cache shows covered by an
 //! input trunk requires a version of that the change has not observed is refused with
@@ -17,7 +17,7 @@
 //! no validated candidate yet (`INPUT_CHANGED`) refuses no write: the repair is an edit, and
 //! refusing it would deadlock (G8); land still refuses the unvalidated candidate. A cache older
 //! than `[hooks] cache_max_age_s`, or one that cannot say, gives a write to a declared input a
-//! `COVERAGE_UNKNOWN` notice and allows it (ruling R5): never a silent allow, never a guess.
+//! `COVERAGE_UNKNOWN` notice and allows it: never a silent allow, never a guess.
 //! So does a config bay cannot read, and an edit tool whose payload names no `file_path` while
 //! a stale or unanswered input could cover it.
 //! This cache is not the shared cache (`NAMES`), and bay's own operations still check
@@ -194,7 +194,7 @@ fn whole_or(declared: &[String]) -> Vec<String> {
     }
 }
 
-/// Ruling R4: the provider's non-historical consumer paths when it lists consumers, else the
+/// The provider's non-historical consumer paths when it lists consumers, else the
 /// change's declared paths. A historical consumer never blocks work, so it covers nothing.
 fn input_of(judgement: &Judgement, declared: &[String]) -> CoordInput {
     let covers = if judgement.consumers.is_empty() {
@@ -219,7 +219,7 @@ fn input_of(judgement: &Judgement, declared: &[String]) -> CoordInput {
 /// What `tool.before` answers for one write.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// Silent (§ 11a: "otherwise silent").
+    /// Silent ("otherwise silent").
     Allow,
     /// Exit 2 with this one line (`INPUT_UNOBSERVED`).
     Refuse {
@@ -227,13 +227,13 @@ pub enum Verdict {
         line: String,
         detail: Value,
     },
-    /// Allowed, with this `additionalContext` (`COVERAGE_UNKNOWN`, ruling R5).
+    /// Allowed, with this `additionalContext` (`COVERAGE_UNKNOWN`).
     Notice { text: String, detail: Value },
 }
 
 /// Judges an edit tool's write at `now`, from the cache only. `file` is the tool's target
 /// (absolute, or relative to `cwd`), or `None` when its payload names none. The repository and
-/// view that hold the target judge it, wherever the session runs (ruling R-B3-3).
+/// view that hold the target judge it, wherever the session runs.
 #[must_use]
 pub fn judge(cwd: &Path, file: Option<&Path>, now: SystemTime) -> Verdict {
     let target = file.and_then(|file| resolve(&cwd.join(file)));
@@ -422,7 +422,7 @@ fn judge_change(
 }
 
 /// The `COVERAGE_UNKNOWN` notice: the write is allowed, and the agent is told why bay could not
-/// judge it (ruling R5).
+/// judge it.
 fn unknown(
     id: Option<&str>,
     path: Option<&str>,

@@ -1,4 +1,4 @@
-//! G563 (a fleet finding, 2026-10-29: `refs/bay/changes/hvvrfutj-r` held a copy of
+//! G563 (seen 2026-10-29: `refs/bay/changes/hvvrfutj-r` held a copy of
 //! `hvvrfutj`'s chain, made outside bay. The copy said `ready`, so it took one of its actor's live
 //! places for four days after `hvvrfutj` was abandoned, and `bay abandon hvvrfutj-r` wrote to
 //! `hvvrfutj` and failed with "the change chain moved").

@@ -1,4 +1,4 @@
-//! G1218 (owner, 2026-12-17: is bay measuring the right figures, and how does the industry keep
+//! G1218 (seen 2026-12-17: is bay measuring the right figures, and how does the industry keep
 //! them): the flow of work as OpenTelemetry metrics, written by `bay status --otlp`.
 //!
 //! The document is one OTLP/JSON `ExportMetricsServiceRequest` (opentelemetry-proto

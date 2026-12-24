@@ -1,4 +1,4 @@
-//! G1065 (BACKLOG 449; S7 step 2, the virtual checkouts design of 2026-12-04): a box that names
+//! G1065 (S7 step 2, the virtual checkouts design of 2026-12-04): a box that names
 //! a check in `bay.viewShadow` runs it a second time after each real run, on a view of the
 //! candidate that bay serves from the store (`bay virtual-tree`, G1053), and writes one line
 //! that compares the two runs: verdicts, units, times, how long the view took to be ready and

@@ -1,4 +1,4 @@
-//! G915 (a fleet finding, 2026-11-25: a runner's check gave no answer in 0.3 s on its machine,
+//! G915 (seen 2026-11-25: a runner's check gave no answer in 0.3 s on its machine,
 //! and the change was blocked `CHECK_UNKNOWN` on a quiet main: bay asks such a change again only
 //! when main moves, and its author's unchanged `bay merge` is refused). A runner's pass whose
 //! check gives no answer on its machine hands the operation to another live runner that serves

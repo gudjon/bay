@@ -1,8 +1,8 @@
-//! Throughput: more landings per check slot, never a weaker verdict (owner ruling
-//! 2026-10-20 on a 130-agent trunk; NEW-2, NEW-10 and batching with bisection; BACKLOG 3).
+//! Throughput: more landings per check slot, never a weaker verdict (decision
+//! 2026-10-20 on a 130-agent trunk; NEW-2, NEW-10 and batching with bisection).
 //!
 //! One queue checks only its head, one check after another, so check slots, not merges, set a
-//! trunk's ceiling (`DESIGN` § 6: about 120 landings a day for a 12-minute check). Three levers
+//! trunk's ceiling (about 120 landings a day for a 12-minute check). Three levers
 //! raise it. Each is off by default behind a key of `[runner]` in `.bay/config.toml`, and each
 //! is a rule of evidence reuse, never a new verdict: a lever turns `[policy] evidence_reuse` on
 //! unless the policy gives it another value (0.3.0, `Config::evidence_reuse`), and every one
@@ -17,7 +17,7 @@
 //!   widenings are each the policy's to declare: a carried record (below) holds for a tree only
 //!   where the check's policy entry says its verdict depends on nothing outside its read set,
 //!   and a batch member before the last stands on its batch tip's evidence, the atomic group
-//!   `DESIGN` § 6 already allows, under a config that sets `batch`.
+//!   the merge order already allows, under a config that sets `batch`.
 //! - **Unknown is never pass.** A prediction that misses, a footprint that differs, a stamp
 //!   bay cannot compute, a record of a shape it cannot read: each only means the evidence does
 //!   not match, and the check runs.
@@ -30,7 +30,7 @@
 //!
 //! # Pre-checks (NEW-2 `ahead`, NEW-10 `footprint_lanes`)
 //!
-//! An executor that reaches a queued operation it may not run (`DESIGN` § 6: while a queue is
+//! An executor that reaches a queued operation it may not run (while a queue is
 //! live only the head runs) checks it now, ahead of its turn, instead of only holding its
 //! place. Nothing is published, no attempt is recorded and no ownership is taken; the run's
 //! records go to this executor's producer ref, and the operation's chain lists the check under
@@ -46,14 +46,14 @@
 //!   each other in the same way down to the trunk tip, and no revision descends from either; so
 //!   a revision's merge bases with either are its merge bases with the trunk tip, and every
 //!   later entry merges onto them to the same tree. A predicted base can therefore be built
-//!   before the head's own candidate exists, and checked while the head is checked. An entry ahead that conflicts or whose work is already
-//!   on the base is predicted not to land and is skipped; one that changes the policy or an
-//!   adapter path stops the prediction, since what follows it is judged by another policy.
-//!   When the entry becomes head and trunk is what was predicted, its real merge is the same
-//!   tree on the same base tree, and exact-inputs reuse (G7) lands it with no adapter run. When
-//!   the prediction misses (an entry ahead failed, conflicted or was replaced), the record is
-//!   about another tree or base and is ignored: up to N entries of work are wasted, never
-//!   trusted.
+//!   before the head's own candidate exists, and checked while the head is checked. An entry ahead
+//!   that conflicts or whose work is already on the base is predicted not to land and is skipped;
+//!   one that changes the policy or an adapter path stops the prediction, since what follows it is
+//!   judged by another policy. When the entry becomes head and trunk is what was predicted, its
+//!   real merge is the same tree on the same base tree, and exact-inputs reuse (G7) lands it with
+//!   no adapter run. When the prediction misses (an entry ahead failed, conflicted or was
+//!   replaced), the record is about another tree or base and is ignored: up to N entries of work
+//!   are wasted, never trusted.
 //! - **The tip** (`[runner] footprint_lanes = true`, an entry beyond `ahead`). An entry
 //!   whose footprint is disjoint from every live entry's ahead of it is checked on the current
 //!   tip. Its exact tree will not be the one it lands with, so only footprint-keyed evidence
@@ -91,7 +91,7 @@
 //! which is G1 broken. `footprint = true` is judged at the base like every policy field and
 //! enters the definition digest, so a candidate can neither grant it to itself nor reuse
 //! records made before it was declared. It is the "narrow only where a check provider accounts
-//! for its dependencies" of `DESIGN` § 7, stated by the policy owner per check. A check keyed by
+//! for its dependencies", stated by the policy owner per check. A check keyed by
 //! commit is never carried.
 //!
 //! # Queue order
@@ -101,7 +101,7 @@
 //! every entry ahead do not read (G552, G703). A place that conflicts with an entry ahead always
 //! waits for it. What a pass may cost the head bounds it: a head under a long check, or one main
 //! moved under before, is passed only by a change that costs it no check (G791, G1292), and
-//! three refused pushes end every pass, so the livelock and deadline arguments of § 6 hold.
+//! three refused pushes end every pass, so the livelock and deadline arguments of the queue hold.
 //!
 //! # Batching with bisection (`[runner] batch = { min, max, max_failure_rate }`)
 //!
@@ -120,7 +120,7 @@
 //! commit with its own trailers, parented on the member before it, plus `Bay-Batch: <id> <i>/<k>`;
 //! trunk moves once, from its tip to the last member; each member's landed marker, intent
 //! marker and queue release move with it. Trunk never points at a member before the last, and
-//! the batch lands or fails together, which is the atomic group of `DESIGN` § 6 ("a tested
+//! the batch lands or fails together, which is the atomic group ("a tested
 //! combined tree does not prove each member"). The host hook admits a `Bay-Batch` commit only
 //! as part of a whole batch in one push, under a config at its base that sets `batch`, judging
 //! the tip's evidence by the policy at the batch's base over the batch's whole diff; every other
@@ -174,7 +174,7 @@ pub struct Queued {
     /// The trunk commit and candidate of a checked attempt the operation would publish.
     pub checked: Option<(String, String)>,
     /// The base trees its pre-checks found a product failure on: on such a base it will not
-    /// land, so a prediction and a batch pass over it (a fleet finding, 2026-10-26: a member
+    /// land, so a prediction and a batch pass over it (seen 2026-10-26: a member
     /// whose pre-check had failed went into a batch, turned it red and cost a bisection, and
     /// every pre-check behind it ran on a base that counted it as landed).
     pub fails_on: Vec<String>,
@@ -183,14 +183,14 @@ pub struct Queued {
     /// G867: the runner that runs the operation now (`Running` or `Checked`, and not waiting for
     /// a worker), as its chain here names it.
     pub holder: Option<String>,
-    /// BACKLOG 326: its place is an expedite's (`crate::expedite`): it runs alone, so a batch
+    /// Its place is an expedite's (`crate::expedite`): it runs alone, so a batch
     /// ends before it.
     pub expedite: bool,
     /// G960: the machines whose run of its check gave no answer there (G811, G950).
     pub unable: Vec<String>,
 }
 
-/// G960 (BACKLOG 372; found 2026-11-28 while fixing G954): a place whose check `machine` could
+/// G960 (found 2026-11-28 while fixing G954): a place whose check `machine` could
 /// not run (G811, G950) joins no batch a runner on `machine` checks. There, its unit's
 /// `infra_failure` turned the whole batch `unknown`. It is passed over and runs at its own turn,
 /// where a runner on another machine takes it (G954).
@@ -822,7 +822,7 @@ pub fn read_digest(git: &Git, tree: &str, read: &[String]) -> Result<String, Str
     crate::canonical::digest(&json!(entries))
 }
 
-/// Items 1 and 2: the observed footprint of a check that read the files `read` and listed the
+/// The observed footprint of a check that read the files `read` and listed the
 /// directories `listed` (paths relative to the tree, `""` for its root, [`crate::check::observe`]):
 /// each read file with its blob id, each listed directory with the hash of its sorted entry
 /// names, and the digest of both, and of the names beside and above each read file (G1207), in
@@ -1208,7 +1208,7 @@ pub fn carried_approvals(
     Ok(out)
 }
 
-/// G638 (a fleet finding, 2026-11-03: a policy repair waited for its approver's waiver of a
+/// G638 (seen 2026-11-03: a policy repair waited for its approver's waiver of a
 /// check that gave no clear answer, while main moved on; each new main rebuilt it into a
 /// candidate the waiver did not name, so no waiver could ever land it): a waiver carries onto
 /// a candidate the change rebuilt on a newer main when it would show the approver nothing new.
@@ -1461,7 +1461,7 @@ pub fn plan_batch(
     // R7 (2026-10-27): why the batch ended, recorded with it, so a measured window can say
     // which rule kept batches small.
     let mut stopped = "end_of_line";
-    // G588 (a fleet finding, 2026-10-30: "stopped: policy" named no entry, and the seats could
+    // G588 (seen 2026-10-30: "stopped: policy" named no entry, and the seats could
     // not tell which change ended the batches): the change an entry's rule ended the batch at.
     let mut stopped_at: Option<String> = None;
     for queued in std::iter::once(head).chain(behind) {
@@ -1472,7 +1472,7 @@ pub fn plan_batch(
         if !members.is_empty() && !queued.live {
             continue;
         }
-        // BACKLOG 326: an expedite runs alone, next: the batch ends before it, never past it.
+        // An expedite runs alone, next: the batch ends before it, never past it.
         if !members.is_empty() && queued.expedite {
             stopped = "expedite";
             stopped_at = Some(queued.change.clone());
@@ -1524,7 +1524,7 @@ pub fn plan_batch(
                 break;
             }
         };
-        // G560 (a fleet finding, 2026-10-29: one pre-merge check keyed by its commit kept every
+        // G560 (seen 2026-10-29: one pre-merge check keyed by its commit kept every
         // batch off, whatever its when_paths): a member whose diff wakes such a check is passed
         // over and left for its own turn, where it runs alone; a head that wakes one forms no
         // batch.
@@ -1594,7 +1594,7 @@ pub struct Bisect {
     size: usize,
     passed: usize,
     failed: Option<usize>,
-    /// BACKLOG 431 (b): the prefixes judged so far.
+    /// The prefixes judged so far.
     done: usize,
 }
 
@@ -1629,13 +1629,13 @@ impl Bisect {
         }
     }
 
-    /// BACKLOG 431 (b): the prefixes judged so far, each one checked or one that failed before.
+    /// The prefixes judged so far, each one checked or one that failed before.
     #[must_use]
     pub const fn done(&self) -> usize {
         self.done
     }
 
-    /// BACKLOG 431 (b): the most checks the search may still run, the next one included: a
+    /// The most checks the search may still run, the next one included: a
     /// prefix that fails halves the next one, and the first that passes ends the search. With n
     /// the next prefix, that is the bit length of n. 0 once the search ended.
     #[must_use]
@@ -1667,7 +1667,7 @@ impl Bisect {
         }
     }
 
-    /// BACKLOG 431 (a fleet reading, 2026-12-02: a head's batch of 11 went red and its search
+    /// (Seen 2026-12-02: a head's batch of 11 went red and its search
     /// ran four checks of 15-17 min each, over an hour in all, and no line named the red or a
     /// prefix; a peer read the quiet runner as a dead check): what the search does next, or how
     /// it ended, for the runner's line after each prefix.
@@ -2027,7 +2027,7 @@ mod tests {
         assert_eq!(seqs, [1, 3]);
     }
 
-    /// A fleet finding (2026-10-26): an entry whose pre-check failed on its predicted base went
+    /// Seen (2026-10-26): an entry whose pre-check failed on its predicted base went
     /// into the batch, turned it red and cost a bisection, and the pre-checks behind it ran on a
     /// base that counted it as landed. On that base it is passed over: the batch and the
     /// prediction go on without it.
@@ -2250,7 +2250,7 @@ mod tests {
         }
     }
 
-    /// BACKLOG 431 (b): before each prefix the search counts the prefixes it judged and the most
+    /// Before each prefix the search counts the prefixes it judged and the most
     /// checks it may still run, this one included. The most is never short of what runs, and a
     /// head that fails takes all of it.
     #[test]
@@ -2283,7 +2283,7 @@ mod tests {
         );
     }
 
-    /// BACKLOG 431: after each prefix the runner's line says what the search does next, and at
+    /// After each prefix the runner's line says what the search does next, and at
     /// its end what passed and which member fails, when the search narrowed to one.
     #[test]
     fn a_bisection_says_its_next_step_and_how_it_ended() {

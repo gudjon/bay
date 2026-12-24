@@ -1,11 +1,10 @@
-//! G47b: a talk shows in the fleet map and in `bay status --since` (`DESIGN` § 11a, § 11c; `INTERFACES`
-//! § 5, § 5a).
+//! G47b: a talk shows in the fleet map and in `bay status --since`.
 //!
 //! `bay status --all` lists every open talk the local cache holds, as `bay status` lists them:
 //! who owes the reply, the ages and the standing. Each session entry counts the open talks its
 //! actor owes (`owes_talks`) and is owed (`owed_talks`), and a talk's sender is an actor the map
-//! knows. `bay status --since` from a cursor lists `talk_arrived` once when a talk to its actor arrives,
-//! and `talk_closed` once when that talk closes; a watch from the cursor it returned lists
+//! knows. `bay status --since` from a cursor lists `talk_arrived` once when a talk to its actor
+//! arrives, and `talk_closed` once when that talk closes; a watch from the cursor it returned lists
 //! neither again.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.

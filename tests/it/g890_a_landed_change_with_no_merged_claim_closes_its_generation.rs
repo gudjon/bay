@@ -1,4 +1,4 @@
-//! G890 (a fleet finding, 2026-11-24: 12 landed changes had their landed marker and no merged
+//! G890 (seen 2026-11-24: 12 landed changes had their landed marker and no merged
 //! claim; a start of each intent answered `CHANGE_ALREADY_MERGED`, and the same start with
 //! `--new` answered `CHANGE_SUPERSEDED`, so the intent could open no further generation). A
 //! change whose record reads landed and whose landed marker the remote holds closes its

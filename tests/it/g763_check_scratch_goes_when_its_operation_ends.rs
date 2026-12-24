@@ -1,4 +1,4 @@
-//! G763 (owner, 2026-11-16: "it's a real issue how much disk space Bay actually needs"; one box
+//! G763 (seen 2026-11-16: "it's a real issue how much disk space Bay actually needs"; one box
 //! held 41 GB of check scratch, one tree of 14 GB, all of operations that had ended, some in a
 //! store agents' views share, which no runner passes over). A check scratch directory of an
 //! operation that ended goes at the next status sweep, whatever its age; one of an operation under

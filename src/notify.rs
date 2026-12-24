@@ -1,4 +1,4 @@
-//! The notify adapter (`INTERFACES` § 4, `DESIGN` § 9; ruling R6): `[plugin.notify] command` in
+//! The notify adapter: `[plugin.notify] command` in
 //! `.bay/config.toml`, called once after each event is written, with the event's JSON on
 //! stdin. Exit 0 means delivered. The event carries its id so the adapter can deduplicate;
 //! bay cannot make another system exactly-once.

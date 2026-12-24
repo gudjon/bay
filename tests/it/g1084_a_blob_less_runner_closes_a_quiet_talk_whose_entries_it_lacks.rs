@@ -1,4 +1,4 @@
-//! G1084 (BACKLOG 515, a fleet finding, 2026-12-07: from 2026-12-06 17:59Z each lapse pass of the
+//! G1084 (seen 2026-12-07: from 2026-12-06 17:59Z each lapse pass of the
 //! two runner stores of one machine failed at `git mktree`, `entry '0001-ack.json' object <blob>
 //! is unavailable`, so no quiet talk closed). A runner's store is blob-less: a lapse pass (G1074)
 //! fetched a quiet talk's tip with its body and backbriefs alone, and a close's tree lists every

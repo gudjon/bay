@@ -1,4 +1,4 @@
-//! G1076 (BACKLOG 508; a fleet finding, 2026-12-06: `bay start <intent>` took over another
+//! G1076 (seen 2026-12-06: `bay start <intent>` took over another
 //! actor's change once its chain was quiet for the takeover window, while that actor's view on
 //! the same machine held a commit its chain did not record yet). Work a view holds and no
 //! checkpoint records is no part of the chain's quiet: a start without `--adopt` leaves such a

@@ -1,4 +1,4 @@
-//! G383 (owner ruling 2026-10-25: "bay setup for a non-technical person must be ONE command";
+//! G383 (decided 2026-10-25: "bay setup for a non-technical person must be ONE command";
 //! the night's real attempt pasted seven lines, and its registry never reached the remote). A
 //! person becomes an approver in one command.
 //!

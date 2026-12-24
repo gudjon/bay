@@ -1,4 +1,4 @@
-//! G846 (a fleet finding, 2026-11-21: a code change passed a head on notes that no check of the
+//! G846 (seen 2026-11-21: a code change passed a head on notes that no check of the
 //! code change reads, but the head's runner checked it in a batch of nine that held code changes
 //! behind the passer; the passer's landing stopped that batch's 18-minute check, which ran again,
 //! and the next head was passed the same way). A change runs from its own place past a head only

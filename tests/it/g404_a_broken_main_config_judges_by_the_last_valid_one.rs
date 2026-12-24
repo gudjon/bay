@@ -1,4 +1,4 @@
-//! G404 (B2 for the config; a fleet finding, 2026-10-26: `ahead = 32` merged to main by hand
+//! G404 (B2 for the config; seen 2026-10-26: `ahead = 32` merged to main by hand
 //! refused every bay command on every box for eight minutes, and the runners gave back the
 //! queue's places, until a person merged the fix around bay). While the config on main does not
 //! load, bay judges by the newest one on main's first-parent line that does: a change still

@@ -1,6 +1,6 @@
 //! G50. A corrupt or unsigned download never replaces the binary.
 //!
-//! `DESIGN` (the binary's lifecycle, `bay update`); `INTERFACES` § 2. The release is a local
+//! (The binary's lifecycle, `bay update`). The release is a local
 //! fixture under a `file://` base (`BAY_TEST_RELEASE_URL`), signed by a throwaway key
 //! (`BAY_TEST_RELEASE_KEY`). The bay under test is a copy, so the swap replaces the copy and
 //! never the build. The real release key is never used.

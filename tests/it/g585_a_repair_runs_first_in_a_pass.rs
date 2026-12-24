@@ -1,4 +1,4 @@
-//! G585 (a fleet finding, 2026-10-30: a red main's repair, placed behind twenty changes, waited
+//! G585 (seen 2026-10-30: a red main's repair, placed behind twenty changes, waited
 //! 14 minutes, since each pass ran out its bound before it reached the repair's place). A pass
 //! takes a change that names one it fixes, reverts or supersedes before every other change, so
 //! the repair of a red main runs in the first pass that sees it.

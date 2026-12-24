@@ -1,4 +1,4 @@
-//! G971 (BACKLOG 388, a measurement, 2026-11-28: a listing status built its listing twice at once,
+//! G971 (a measurement, 2026-11-28: a listing status built its listing twice at once,
 //! in the read and in the sweep it started, about 40 of its 95 Git calls, and the read's save never
 //! held, as it was stamped before the sweep recorded itself). A listing that took its sweep's
 //! answer saves its own listing, stamped after the sweep, and the sweep builds none. A sweep whose

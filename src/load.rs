@@ -1,4 +1,4 @@
-//! The box's check-start load limits (BACKLOG 280; an operator's ask, 2026-11-24: two
+//! The box's check-start load limits (an operator's ask, 2026-11-24: two
 //! runners' checks started beside another job on a box at load1 30.5 and CPU some avg10 41 %, and
 //! that job's own load watch stopped it). Git config `bay.checkStartLoad1` and
 //! `bay.checkStartCpuSome`, global or for one clone, like `bay.minFreeMiB`: while the box's
@@ -19,7 +19,7 @@
 //! outside the range of the repository's own key) leaves the repository's value in force, and
 //! `bay doctor` names it: a cap never stops a runner.
 //!
-//! G946 (a fleet finding, 2026-11-27: a box's two runners waited 189 times in a day for CPU some
+//! G946 (seen 2026-11-27: a box's two runners waited 189 times in a day for CPU some
 //! of 20 %, read at 17.6 % for the box while the job it protects stalled 0.7 %): the box's own
 //! checks raised the pressure that held them. Git config `bay.checkStartCpuCgroup`, global or
 //! for one clone, any number of values, names the cgroups the box protects, each a cgroup v2 path

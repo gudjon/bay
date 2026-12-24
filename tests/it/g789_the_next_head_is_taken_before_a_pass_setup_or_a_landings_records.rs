@@ -9,7 +9,7 @@
 //!   changes in line for conflicts.
 //! - A runner that lands takes the next head before it probes the line for conflicts, and its
 //!   landing's record and terminal record ride in its landing's own push (G864).
-//! - BACKLOG 277 (a fleet measurement, 2026-11-24: an idle pass pushed its presence on its own
+//! - (A measurement, 2026-11-24: an idle pass pushed its presence on its own
 //!   path, 4.8 to 6.1 s of a pass of about 15 s): a pass pushes its presence on a thread of its
 //!   own, and `--once` still reports the push.
 //! - 277b (a fleet measurement, 2026-11-25: the pass's post work waited for that push to end,
@@ -461,7 +461,7 @@ fn a_runner_goes_on_while_a_slow_presence_push_runs() {
     }
 }
 
-/// BACKLOG 277: a pass pushes its presence beside it, never on its own thread, and `--once`
+/// A pass pushes its presence beside it, never on its own thread, and `--once`
 /// waits for the push before it reports it.
 #[test]
 fn a_pass_pushes_its_presence_beside_it_and_once_reports_the_push() {

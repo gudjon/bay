@@ -1,4 +1,4 @@
-//! G1200 (a fleet finding, 2026-12-16: a forge promoted `staging` by rebase pull requests, so no
+//! G1200 (seen 2026-12-16: a forge promoted `staging` by rebase pull requests, so no
 //! commit of it was on `dev`, and bay named no commit promotable and every copy as drift): a
 //! forge's pull request into a target, merged by a rebase or a merge commit, writes a new commit
 //! with a source commit's tree. bay's records are keyed by tree, so the new commit is judged at

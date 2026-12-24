@@ -1,4 +1,4 @@
-//! G1255 (step 4 of the owner's ruling of 2026-12-21: "Each clone borrows from one store on the
+//! G1255 (step 4 of decided 2026-12-21: "Each clone borrows from one store on the
 //! machine ... a cleanup in the shared store must never delete objects that another clone still
 //! needs"): `bay objects join` makes a clone borrow from the machine's object store and delete
 //! its own copies; `bay objects prune` deletes there only what no clone reaches as `git gc` in

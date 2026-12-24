@@ -1,4 +1,4 @@
-//! G1117 (a fleet finding, 2026-12-10: one remote listed 6 landed claims and 4 claims of landed
+//! G1117 (seen 2026-12-10: one remote listed 6 landed claims and 4 claims of landed
 //! changes whose chains had moved into their shards, each at the target its shard records, after
 //! its sweep took them back, and no pass moved them). A store moves a change's claims with its cut
 //! chain, and no store holds that chain once it moved. A runner now also moves a landed claim the

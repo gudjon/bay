@@ -1,4 +1,4 @@
-//! G8. Invalidation stops stale work and permits repair (`DESIGN` § 3.1, § 8).
+//! G8. Invalidation stops stale work and permits repair.
 //!
 //! A change declares a named input with `bay start --input <kind>:<name>`; the policy at the
 //! accepted base names its provider in an `[[input]]` entry. When trunk's version of the input
@@ -10,11 +10,11 @@
 //! historical consumer never blocks. A change cannot supply its own provider. A provider that
 //! gives no version is a coverage gap, never a clear answer. The stale inputs of a change are
 //! read from local data only. The `tool.before` hook refuses a write that a stale input covers,
-//! from the coordination cache a fetching command left (rulings R4, R5): a claim never refuses
+//! from the coordination cache a fetching command left: a claim never refuses
 //! a write, an old cache allows with `COVERAGE_UNKNOWN`, and with the hooks removed land still
 //! refuses the same change (G23's hook clauses). A notice (`bay status --since`, a hook event) changes
 //! none of a change's versions, and a read in a view whose base is behind trunk never counts as
-//! observing: only `start --resume` writes `observed_versions` (ruling R3).
+//! observing: only `start --resume` writes `observed_versions`.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -144,7 +144,7 @@ fn start_records_the_declared_input_and_the_version_it_observed() {
         ],
     );
     let record: serde_json::Value = serde_json::from_str(&record).unwrap();
-    // 0.4.0 (BACKLOG 53 D): one schema, a named input an optional field of it; a bay before
+    // 0.4.0: one schema, a named input an optional field of it; a bay before
     // 0.4.0 refuses a `/1` record with a named input instead of dropping it on a rewrite.
     assert_eq!(record["schema"], "bay.change/1", "{record}");
     assert_eq!(
@@ -545,7 +545,7 @@ fn a_provider_runs_in_the_check_sandbox() {
     assert_eq!(shown["inputs"][0]["observed"], "v17", "{shown}");
 }
 
-/// Ruling R14: on a machine with no check sandbox a provider runs only by the box's own choice,
+/// On a machine with no check sandbox a provider runs only by the box's own choice,
 /// `git config --global bay.runnerSandbox none`. The sandbox is hidden by a failing `bwrap`
 /// on `PATH`, so this runs on Linux.
 #[cfg(target_os = "linux")]
@@ -762,7 +762,7 @@ fn age_cache(test_box: &TestBox, repo: &Path, secs: u64) {
 }
 
 /// The committed `.bay/config.toml` with `[hooks] <hooks>` in place of any earlier `[hooks]`,
-/// committed to trunk, where bay reads it (ruling: config location).
+/// committed to trunk, where bay reads it.
 fn hooks_config(test_box: &TestBox, repo: &Path, hooks: &str) {
     let committed = test_box.git_ok(repo, &["show", "refs/remotes/origin/main:.bay/config.toml"]);
     let base = committed.split("\n[hooks]\n").next().unwrap_or_default();
@@ -1247,7 +1247,7 @@ fn a_read_from_a_stale_view_never_counts_as_observed() {
     assert_ne!(after["reason"], "INPUT_UNOBSERVED", "{after}");
 }
 
-/// G1227 (a fleet finding, 2026-12-17: a provider that reads six paths of a 3.2 GB tree of 55207
+/// G1227 (seen 2026-12-17: a provider that reads six paths of a 3.2 GB tree of 55207
 /// files was given all of it, at each start that declares its input): an entry's `paths` is all
 /// of the tree its provider sees, and an empty list makes the policy invalid.
 #[test]

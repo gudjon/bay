@@ -1,4 +1,4 @@
-//! G873 (BACKLOG 253 b; a token-economy measurement, 2026-11-23: seats read `bay status` again
+//! G873 (b; a token-economy measurement, 2026-11-23: seats read `bay status` again
 //! and again to learn whether their change merged, and each read costs a turn): the operations a
 //! session left queued, so its idle wait (`bay hook talk-wait`, an asynchronous Stop hook) wakes
 //! it once with each one's outcome.
@@ -10,7 +10,7 @@
 //! command names no session and leaves none.
 //!
 //! The wait reads its actor's markers: its own session's, and those of a session no longer live
-//! on this machine (BACKLOG 64 F2, as notices do), so a seat that restarts hears what the session
+//! on this machine (as notices do), so a seat that restarts hears what the session
 //! before it left. It fetches their chains in one round trip and gives one line for each
 //! operation that ended: merged, once main holds its commit (G875: a record alone does not prove a
 //! landing); no merge needed; or refused, failed or superseded, with its reason. A refusal that
@@ -22,14 +22,14 @@
 //! G1052: so is one whose change neither the remote nor this store holds any more. Retention
 //! removes a change's ref once the change has ended, and its marker is removed untold.
 //!
-//! G1041 (BACKLOG 450): where the repository sets `[view] refresh_on_conflict`, the line of a
+//! G1041: where the repository sets `[view] refresh_on_conflict`, the line of a
 //! `MERGE_CONFLICT` refusal is followed by the refresh the agent would run next. The wait runs
 //! `bay start <change>` itself when its session is idle and the change's view here is this actor's,
 //! and a second line says that main is in the view and which paths hold the conflict markers. The
 //! refresh stops before the view moves when a write reached the view since its checkpoint, or the
 //! session started a turn, and the line says why (`crate::start::refresh_for_wait`).
 //!
-//! A line is bay's own words, as a notice is (ruling R13): the change and operation ids, a reason
+//! A line is bay's own words, as a notice is: the change and operation ids, a reason
 //! code bay knows, and a commit id; never text from the record.
 
 use std::fmt::Write as _;
@@ -249,7 +249,7 @@ fn ended(repo: &Repo, chain: &Chain, change: &str, op: &str, gone: bool) -> End 
         },
         _ if later => End::Passed,
         OpState::NoEffect => End::Told(no_merge_line(change, op)),
-        // G880 (BACKLOG 213, 238): an older state left on an ended change's operation is no work.
+        // G880: an older state left on an ended change's operation is no work.
         // A batch landed the change, and the operation's record still reads `admitted`: it is
         // merged once main holds one of its attempts' commits, and is no more to wait for.
         _ if record.ended() && !operation.state.is_terminal() => match record.state {
@@ -287,7 +287,7 @@ fn ended(repo: &Repo, chain: &Chain, change: &str, op: &str, gone: bool) -> End 
 /// Why the wait's refresh stopped when its session started a turn (G1041).
 const TURN_STARTED: &str = "the session started a turn";
 
-/// G1041 (BACKLOG 450, plan S8): after the line of a `MERGE_CONFLICT` refusal of `change`, the
+/// G1041 (plan S8): after the line of a `MERGE_CONFLICT` refusal of `change`, the
 /// refresh the agent would run next, `bay start <change>`, run by the wait itself when the
 /// repository sets `[view] refresh_on_conflict`, the wait's `session` is idle and the change's
 /// view here is `actor`'s. Empty when the key is off or a guard does not hold: then the refusal's

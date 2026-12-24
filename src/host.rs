@@ -1,13 +1,14 @@
-//! A bay-hosted trunk (`DESIGN` § 10a): `bay host` and the host hook.
+//! A bay-hosted trunk: `bay host` and the host hook.
 //!
 //! The host is a bare repository on the reftable backend (atomic, crash-safe multi-ref
 //! transactions). Its `refs/heads/<trunk>` is append-only, enforced by an `update` hook defined
 //! in configuration (Git ≥ 2.54) that refuses a non-fast-forward, a deletion or a recreation of
 //! trunk only. Below that floor Git ignores the hook, so `bay host` refuses with
-//! `TOOL_BELOW_FLOOR` and creates nothing. `refs/bay/*` and `refs/notes/bay/*` stay rewritable so retention cuts work; the
-//! repository-wide `receive.denyNonFastForwards` / `receive.denyDeletes` are not used.
+//! `TOOL_BELOW_FLOOR` and creates nothing. `refs/bay/*` and `refs/notes/bay/*` stay rewritable so
+//! retention cuts work; the repository-wide `receive.denyNonFastForwards` / `receive.denyDeletes`
+//! are not used.
 //!
-//! Ref-prefix scoping by key class and the publication checks are kickstart item 19c.
+//! Ref-prefix scoping by key class and the publication checks are not here.
 
 use std::path::Path;
 
@@ -27,7 +28,7 @@ pub const SCOPE_HOOK: &str = "bay-scope";
 /// The host's trunk branch name, read by the hook.
 pub const TRUNK_KEY: &str = "bay.main";
 
-/// The branch this host serves, whatever its name (`main`, `dev`, `master`; BACKLOG 55):
+/// The branch this host serves, whatever its name (`main`, `dev`, `master`):
 /// git config `bay.main`, else the branch the host's `HEAD` names, which `bay host` sets
 /// to it, else `main`. A host made before `bay.main` (with `bay.trunk`) is still guarded on its
 /// own branch: `HEAD` names it. G975: `bay.main` is read from the config snapshot
@@ -181,7 +182,7 @@ pub fn hook_binary(command: &str) -> Option<(std::path::PathBuf, &str)> {
 pub fn judge_push(git: &Git, dir: &Path, input: &str) -> Result<(), String> {
     // G1166: an origin with a peer takes a push only while it holds the epoch.
     crate::origin::peer::judge(git, dir)?;
-    // G1073 (BACKLOG 505 R4): on an origin, only its own serve writes relay names and marks.
+    // G1073: on an origin, only its own serve writes relay names and marks.
     crate::relay::judge_names(git, dir, input)
         .and_then(|()| judge_trunk(git, input))
         .and_then(|()| crate::hook::pre_receive(git, input))
@@ -293,7 +294,7 @@ fn append_only(git: &Git, refname: &str, old: &str, new: &str) -> Result<Option<
 pub const HOOK_TIMEOUT_KEY: &str = "bay.hookTimeoutS";
 
 /// Judges a push within the host's time bound. A judgement that runs past it refuses the push
-/// with `HOOK_TIMEOUT`; the publisher retries the same candidate (`INTERFACES` § 2).
+/// with `HOOK_TIMEOUT`; the publisher retries the same candidate.
 fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
     // G1167b: a holder's copy of a push it judged is taken as it is, by the follower of its epoch.
     if let Some(code) = copy_taken(git, dir) {
@@ -307,7 +308,7 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
             .unwrap_or(30),
     );
     let slow = test_slow_push(git, dir, &input);
-    // G1055 (BACKLOG 485; a relay, 2026-12-04: a box asked why the origin refused 3 of its pushes,
+    // G1055 (a relay, 2026-12-04: a box asked why the origin refused 3 of its pushes,
     // and the origin had sent the hosted remote's answer to the pusher only): the line of a
     // refused push also keeps the first line of the refusal and the refs the push sent.
     let refs: Vec<String> = input
@@ -352,7 +353,7 @@ fn pre_receive_bounded(git: &Git, dir: &Path, input: String) -> u8 {
         };
         let _ = done.send((judged, judge, forward));
     });
-    // G1042 (BACKLOG 445; a reading, 2026-12-04: through an origin in `through` mode a seat's push
+    // G1042 (a reading, 2026-12-04: through an origin in `through` mode a seat's push
     // of two ref families took about 10 s and one of one family about 5 s, and nothing said
     // whether the origin's judgement or its forward to the hosted remote took the time): the push
     // leaves one line in the host's own `bay/spent`, with each part's time.

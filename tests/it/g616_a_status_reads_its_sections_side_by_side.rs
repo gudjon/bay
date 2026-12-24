@@ -1,4 +1,4 @@
-//! G616 (a fleet finding, 2026-10-31: after its one round trip a `bay status` spent about 6 s
+//! G616 (seen 2026-10-31: after its one round trip a `bay status` spent about 6 s
 //! reading this store, one section after the one before). Each section of a status only reads the
 //! store, so the sections run beside each other. Read from the trace a test build writes when
 //! `BAY_TEST_GIT_TRACE` names a file (G171): with each `git log` slowed, the logs of several

@@ -1,4 +1,4 @@
-//! G1293 (a fleet finding, 2026-12-23): `bay start --paths "a b c"`, one pair of quotes round
+//! G1293 (seen 2026-12-23): `bay start --paths "a b c"`, one pair of quotes round
 //! three paths, was taken as one path with spaces in it, with no word. The change declared a path
 //! main does not hold, and its view held none of the three.
 //!

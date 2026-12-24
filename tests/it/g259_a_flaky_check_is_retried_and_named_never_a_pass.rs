@@ -2,12 +2,12 @@
 //!
 //! `retry_on_failure = N` in a `[[check]]` runs a check that answers `product_failure` again on
 //! the identical tree, up to N times. Every run is its own record on the tree, so a failure and
-//! a later pass combine to `flaky` (`DESIGN` § 7), never to `pass`. The landing proceeds only
+//! a later pass combine to `flaky`, never to `pass`. The landing proceeds only
 //! when the entry says `allow_flaky = true`, and then the land result names the check under
 //! `coverage_gaps` with every run; otherwise it is refused `CHECK_FLAKY`, as before. Without
 //! `retry_on_failure` a failure runs once. `bay status` counts each check's flaky landings over
 //! the window under `detail.flakes`, and lists each quarantine with its `owner`, its age and
-//! whether it is overdue. An overdue quarantine stays in force (`DESIGN` § 7: an end never
+//! whether it is overdue. An overdue quarantine stays in force (an end never
 //! changes a judgement by itself).
 
 // Each case runs a check adapter (a shell script), so these run on Unix only.
@@ -231,7 +231,7 @@ fn an_overdue_quarantine_stays_in_force_and_status_names_its_owner_and_age() {
     let trunk = test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
     let (_, view) = test_box.start_and_edit(&repo);
     let (code, landed) = result_json(test_box.bay(&view).args(["merge", "--wait"]));
-    // DESIGN § 7: a quarantine past its end stays in force until a policy change removes it.
+    // A quarantine past its end stays in force until a policy change removes it.
     assert_eq!(code, 0, "{landed}");
     assert_ne!(test_box.git_bare(&remote, &["rev-parse", "main"]), trunk);
     let gap = landed["detail"]["coverage_gaps"]

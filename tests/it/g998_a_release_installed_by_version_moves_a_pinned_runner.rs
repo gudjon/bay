@@ -1,4 +1,4 @@
-//! G998 (BACKLOG 417): a release installed by `bay update --version` moves a pinned runner.
+//! G998: a release installed by `bay update --version` moves a pinned runner.
 //!
 //! A pinned box runs a newer version only when it is the newest release the box recorded
 //! (G996). Only a check of the release list recorded one: `bay update --version V` downloaded

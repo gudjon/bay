@@ -1,4 +1,4 @@
-//! G919 (BACKLOG 340, a fleet finding, 2026-11-26: a merge that changed one file of a red
+//! G919 (seen 2026-11-26: a merge that changed one file of a red
 //! check's read set, flaky there on a timing test, unpinned a culprit whose five runs all failed
 //! clippy, so the auto-undo never came). A landing that answers a red post check `flaky` is that
 //! red's pass when no run there failed a unit the red's failing landings failed: the units the red

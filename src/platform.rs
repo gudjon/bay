@@ -1,7 +1,7 @@
-//! What differs between Unix and Windows where bay starts a process or names a path (`BACKLOG`
-//! Launch requirements, plan W1). On Unix each of these is what bay did before it built for
-//! Windows: the home directory is `$HOME`, a program is found by the system's own lookup, and a
-//! detached process leads a process group of its own.
+//! What differs between Unix and Windows where bay starts a process or names a path (Launch
+//! requirements, plan W1). On Unix each of these is what bay did before it built for Windows: the
+//! home directory is `$HOME`, a program is found by the system's own lookup, and a detached process
+//! leads a process group of its own.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -111,7 +111,7 @@ pub fn detach_windows(cmd: &mut Command) {
 }
 
 /// Waits for `child` on a thread of its own, so a long-running parent keeps no exited child
-/// (G575, a fleet finding, 2026-10-29: a runner held 32 zombies, one for each hourly
+/// (G575, seen 2026-10-29: a runner held 32 zombies, one for each hourly
 /// `bay update` it started). A short-lived parent exits first and leaves the child to init.
 pub fn reap(mut child: Child) {
     std::thread::spawn(move || {

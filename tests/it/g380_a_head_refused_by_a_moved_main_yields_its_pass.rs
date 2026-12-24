@@ -1,4 +1,4 @@
-//! G380 (a fleet finding, 2026-10-25: on a main that others pushed to every few minutes, one
+//! G380 (seen 2026-10-25: on a main that others pushed to every few minutes, one
 //! queue head rebuilt twelve times in one runner pass, and no other change was given a queue
 //! place for an hour). A head refused by a moved main yields its pass.
 //!
@@ -131,7 +131,7 @@ fn without_a_batch_the_head_still_gives_the_pass_back() {
     assert!(ids.iter().all(|id| landed.contains(id)), "{landed:?}");
 }
 
-/// A fleet finding (2026-10-26): a yielded head waited twenty minutes, nobody holding it, while
+/// Seen (2026-10-26): a yielded head waited twenty minutes, nobody holding it, while
 /// every runner pre-checked changes behind it until its pass ended. A head nobody holds is run
 /// again between a runner's operations, in the same pass.
 ///
@@ -161,7 +161,7 @@ fn a_yielded_head_runs_again_within_the_same_pass() {
     );
 }
 
-/// G553 (a fleet finding, 2026-10-29: twelve changes were released "after a fault" two to seven
+/// G553 (seen 2026-10-29: twelve changes were released "after a fault" two to seven
 /// times each in 90 minutes, and their records did not say why). A batch member given back when
 /// main moved under the batch says so in its change's record.
 ///

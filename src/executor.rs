@@ -1,5 +1,4 @@
-//! `bay runner run`: the supervised local executor (`DESIGN` § 9a,
-//! `INTERFACES` § 3a).
+//! `bay runner run`: the supervised local executor.
 //!
 //! It fetches the change chains from the remote and drives every queued operation to a stated
 //! outcome: published, or blocked with a precise repair. The agent that submitted need not be
@@ -9,13 +8,13 @@
 //! The contract's actions map onto bay: `submit` is the request in the change chain (and, with
 //! `[runner] command`, a call to that adapter); `inspect` is `bay status`; `resume` is running
 //! the operation again from the chain, which never repeats a persisted candidate; `cancel` is a
-//! newer revision (kickstart item 19b); `complete` is the evidence notes. The ownership claim
+//! newer revision; `complete` is the evidence notes. The ownership claim
 //! with epochs is item 16; leases and takeover are item 19a.
 //!
 //! For as long as it runs, the executor names itself in a box-local file: `executor.lock.d/<pid>`
 //! in bay's state directory, holding its pid and its version, one per executor, which only its
 //! owner removes, so two executors on one box never free each other's. `bay update` never waits
-//! for it (owner ruling 2026-10-20): it keeps every version a live pid's file names, and the
+//! for it: it keeps every version a live pid's file names, and the
 //! executor starts every child `bay` from its own version's kept file
 //! (`crate::update::pin_own_binary`), so an operation that began on one version ends on it.
 //! Between operations, an executor whose binary changed since it started moves to the new one:
@@ -81,11 +80,11 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
     );
     // Named before it pins its binary, so an update between the two keeps this version's file.
     let _presence = Presence::hold();
-    // BACKLOG 437: the process names itself as it starts, so its leases name it, and a lease its
+    // The process names itself as it starts, so its leases name it, and a lease its
     // earlier process left reads as that process's (`crate::lease::earlier_process`).
     let _ = crate::lease::process();
     crate::update::pin_own_binary();
-    // The supervisor's own sightings of queue heads, on its monotonic clock (§ 6).
+    // The supervisor's own sightings of queue heads, on its monotonic clock.
     let mut heads: HashMap<u64, HeadSighting> = HashMap::new();
     let mut binary = Binary::now();
     // A looping executor moves to a new binary between operations; `--once` finishes its pass.
@@ -104,7 +103,7 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
     let mut ref_format = (!once && !drain.holds())
         .then(|| reftable::migrate(dir))
         .flatten();
-    // BACKLOG 157: the waits on a change nobody submitted, visited again once it moves.
+    // The waits on a change nobody submitted, visited again once it moves.
     let mut parked = Parked::default();
     // G683: whether a failed pass is tried again, once a looping runner has made one.
     let mut retries = false;
@@ -121,7 +120,7 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
         drain.hold(interval);
     }
     loop {
-        // Each pass reads the config at the trunk tip it fetched (ruling: config location),
+        // Each pass reads the config at the trunk tip it fetched,
         // so a config that landed since the last pass governs this one.
         let repo = match open_pass(dir, &mut started) {
             Ok(repo) => repo,
@@ -133,16 +132,16 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
                 None => continue,
             },
         };
-        // A fleet finding (2026-10-26): a runner is the one bay that runs for days, so it asks
+        // Seen (2026-10-26): a runner is the one bay that runs for days, so it asks
         // for a new release itself, at most hourly and in the background, like any command.
         if !once {
             crate::update::auto();
         }
         // A release that could not be pushed never stops the supervisor, which every queued
-        // operation depends on: it is reported and tried again on the next pass (§ 6, § 9a).
+        // operation depends on: it is reported and tried again on the next pass.
         let mut seen = Seen::default();
         let unreleased = deadlines(&repo, &mut heads, &mut seen).err();
-        // A fleet finding (2026-10-26): a release the remote refused was reported only by
+        // Seen (2026-10-26): a release the remote refused was reported only by
         // `--once`, so a looping runner held a dead head for hours without a word.
         if let Some(why) = unreleased.as_ref().filter(|_| !once) {
             crate::stderr_line!("bay runner: a queue place could not be released: {why}");
@@ -242,7 +241,7 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
     }
 }
 
-/// G807 (a fleet finding, 2026-11-20: a second runner started under another live runner's
+/// G807 (seen 2026-11-20: a second runner started under another live runner's
 /// `bay.producerName`, and in 100 minutes claimed eleven heads, each released after a fault only
 /// when its evidence push collided with the other's, two of them after a full 16-minute check): a
 /// runner whose producer a live presence names under another runner name is refused before its
@@ -252,7 +251,7 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
 /// at once, before either read the other, one goes on.
 /// Opens the repository for a pass, fetched; `started` once a pass may run. The first pass's
 /// opening fetch also brings the presences (G775), so it asks the remote nothing more.
-/// BACKLOG 401: `bay runner run --once --check <id> [--tip <rev>]`: one post check on one tip,
+/// `bay runner run --once --check <id> [--tip <rev>]`: one post check on one tip,
 /// run once by this clone's runner as its producer, outside the post election
 /// ([`crate::bisect::named`]). It runs beside a looping runner of the clone, which goes on.
 #[must_use]
@@ -341,7 +340,7 @@ fn wait_for_line(
     }
 }
 
-/// G683 (a fleet finding, 2026-11-09: a runner stopped on one reset connection): the result a
+/// G683 (seen 2026-11-09: a runner stopped on one reset connection): the result a
 /// failed pass ends the runner with, or `None` when it `retries`: a looping runner that has made
 /// a pass says why this one failed and tries again after `interval`. A runner whose first pass
 /// fails stops, as its setup is what is wrong; so does one whose repository at `dir` is gone,
@@ -368,7 +367,7 @@ fn repository_gone(dir: &Path) -> bool {
         || dir.join("HEAD").is_file())
 }
 
-/// The executor's Git floor (`GIT-FEATURES` § 1, G68): below it the executor refuses with
+/// The executor's Git floor (G68): below it the executor refuses with
 /// `TOOL_BELOW_FLOOR` before it fetches or claims anything. `line` is what `git --version`
 /// printed; a Git that cannot report its version is left to the first Git call, which fails
 /// with its own message.
@@ -488,7 +487,7 @@ struct Binary {
     path: Option<PathBuf>,
     stamp: Option<(u64, Option<std::time::SystemTime>, u64)>,
     /// The file a pin kept this runner off, asked about again each pass: a pin that changes
-    /// later moves the runner then (a fleet finding, 2026-10-26: runners told once stayed on an
+    /// later moves the runner then (seen 2026-10-26: runners told once stayed on an
     /// old release after their pin moved past it).
     held: Option<(u64, Option<std::time::SystemTime>, u64)>,
 }
@@ -734,7 +733,7 @@ struct HeadSighting {
     moved: Instant,
 }
 
-/// G740 (a fleet finding, 2026-11-15: a passing head was released mid-publish twice, 31
+/// G740 (seen 2026-11-15: a passing head was released mid-publish twice, 31
 /// minutes after a runner first saw it as head, while its owner beat its lease every few
 /// seconds through an 812 s batch check at load 70; the line stood still for 80 minutes):
 /// whether a head past its progress deadline is released. Past the deadline its chain is watched:
@@ -806,11 +805,11 @@ fn deadlines(
     Ok(())
 }
 
-/// The head always releases (§ 6): a head whose operation already reached an outcome
+/// The head always releases: a head whose operation already reached an outcome
 /// (published, blocked, failed or superseded) is never run again, so it would hold the queue
 /// for good. Such a head is a second reservation of an operation that two executors queued at
 /// once, or one whose release a crash lost. A change that the retention cut closed keeps no
-/// operations, and an expired op id is never run again (§ 5, § 9a), so its place is finished
+/// operations, and an expired op id is never run again, so its place is finished
 /// too and is released with the change's state. Returns the release reason, the operation's
 /// outcome, or `None` while the operation can still run (or its chain cannot be read).
 fn finished_head(repo: &Repo, head: &crate::queue::Entry, seen: &mut Seen) -> Option<String> {
@@ -840,7 +839,7 @@ fn finished(record: &ChangeRecord, head: &crate::queue::Entry) -> Option<String>
 }
 
 /// The newer live operation of `record` that `op_id` was superseded by, when there is one: its
-/// place passes to it, never released (the trust-agents ruling, 2026-10-26: a revision made at
+/// place passes to it, never released (2026-10-26: a revision made at
 /// the head kept no place and joined behind 120 changes).
 pub(crate) fn successor(record: &ChangeRecord, op_id: &str) -> Option<String> {
     let op = record.operations.iter().find(|op| op.op_id == op_id)?;
@@ -873,7 +872,7 @@ fn pass_on_or_release(
 
 /// The journal words for one piece of post work, or a pass's planned rows of one kind: each
 /// post check run, as `post <check> on <tip>: <verdict>`; each bisect, as `bisect <check>:
-/// <outcome>`, or why it did not run (BACKLOG 348); else the work by its kind, and its fault.
+/// <outcome>`, or why it did not run; else the work by its kind, and its fault.
 fn post_line(done: &Value) -> String {
     if let Some(rows) = done.get("bisect").and_then(Value::as_array) {
         let runs: Vec<String> = rows.iter().map(bisect_words).collect();
@@ -889,7 +888,7 @@ fn post_line(done: &Value) -> String {
                     .chars()
                     .take(10)
                     .collect();
-                // A fleet finding (2026-10-28): a post check that was not run read "?", and
+                // Seen (2026-10-28): a post check that was not run read "?", and
                 // its reason was only in the pass's result, which a looping runner never prints.
                 let verdict = row["verdict"].as_str().map_or_else(
                     || {
@@ -978,14 +977,14 @@ fn word(state: impl serde::Serialize) -> Option<String> {
 ///
 /// S1: while an operation or the post work runs, the beat's thread places in line each change
 /// submitted since the pass read the chains ([`Arrivals`]); the pass's own visits come in the
-/// order above, and a change that waits on a red main keeps its place there (BACKLOG 119).
+/// order above, and a change that waits on a red main keeps its place there.
 ///
 /// N-7: after the queue's work, the targets with `advance = true` are fast-forwarded to their
 /// newest promotable commit (`crate::target::advance`); each move goes to `advanced`.
 ///
 /// #123: after the queue's work, [`post_pass`] collects the post pieces that ended and starts
 /// the next ones in `post`; once the runner is leaving it starts none, and the pass stops
-/// between operations only when no piece runs. BACKLOG 358: between its visits, once every
+/// between operations only when no piece runs. Between its visits, once every
 /// [`RED_EVERY`], it also tells and undoes main's reds and starts the post pieces that are due
 /// ([`between`]).
 #[allow(clippy::too_many_lines)]
@@ -1011,13 +1010,13 @@ fn pass(
     {
         repo.read_at(crate::repo::Shared::Queue, at);
     }
-    // BACKLOG 113 (a review, 2026-10-28): a head's red gate judges main from this box's copy of
+    // A head's red gate judges main from this box's copy of
     // the post records. Only the post work fetched them, at a pass's end, so a box that runs no
     // post check judged a red main green and landed on it. The pass reads them before any visit.
     repo.fetch_evidence(&Keys::load(&repo.git));
     let began = std::time::Instant::now();
     let bound = pass_bound();
-    // BACKLOG 358: when the pass last did its red work and planned its post pieces ([`between`]).
+    // When the pass last did its red work and planned its post pieces ([`between`]).
     let mut red_beat = Instant::now();
     let chain = Chain::new(&repo.git);
     let mut ran = Vec::new();
@@ -1084,7 +1083,7 @@ fn pass(
     crate::packs::bound(&repo.common_dir);
     // G289, G294: never forced; a chain ahead of the remote keeps its work, one apart from it
     // is set aside.
-    // G434 (a fleet finding, 2026-10-28): fourteen submitted changes no pass could read went
+    // G434 (seen 2026-10-28): fourteen submitted changes no pass could read went
     // unnamed for hours, the fetch's error dropped. Each is named in the journal with Git's words.
     let mut unread = HashSet::new();
     for (change, why) in repo.fetch_chains().map_err(|error| error.message())? {
@@ -1121,7 +1120,7 @@ fn pass(
     };
     sweep_ended(repo, &queue, &records);
     let depth = live_depth(&queue);
-    // BACKLOG 277: the pass goes on while its presence is pushed. G1029 (BACKLOG 463): it names
+    // The pass goes on while its presence is pushed. G1029: it names
     // no operation, as a pass holds no lease as it begins; a visit's beats name the one it holds
     // ([`crate::presence::Beat::during`]).
     beat.publish_beside(shared, None, depth);
@@ -1147,7 +1146,7 @@ fn pass(
             .iter()
             // A change that names one it fixes, reverts or supersedes is always reached: it may
             // be the repair of a red main, which runs ahead of the line (`queue_gate`).
-            // A fleet finding (2026-10-27): an abandoned change's older operation was still
+            // Seen (2026-10-27): an abandoned change's older operation was still
             // queued and run hours later. No operation of an ended change runs.
             .filter(|_| !record.ended())
             // G750, G814: a waiting change, a repair as any other, is visited again once what
@@ -1160,7 +1159,7 @@ fn pass(
         if queued.is_empty() {
             continue;
         }
-        // A fleet finding (2026-10-27): passes ran one and a half to two hours, and a change
+        // Seen (2026-10-27): passes ran one and a half to two hours, and a change
         // submitted after a pass began was seen by no runner until it ended, while post checks,
         // which run after the loop, waited as long. Past its bound a pass starts no operation:
         // the next pass reads every chain again, the unplaced first.
@@ -1200,7 +1199,7 @@ fn pass(
             // next pass's start an hour later. G789: its visit begins with the take's reads.
             let took = Instant::now();
             // G801: nor one this runner just left to another runner, while that one is live.
-            // G1199 (a fleet finding, 2026-12-16: a runner whose binary was replaced took a head's
+            // G1199 (seen 2026-12-16: a runner whose binary was replaced took a head's
             // 35-minute batch here, and moved to the new release only after it): nor by a runner
             // that is leaving, which stops at the loop's next turn; another runner takes the head.
             if !(leaving(watch) && post.idle())
@@ -1213,7 +1212,7 @@ fn pass(
                 let landed = rows.first().is_some_and(|row| row["decision"] == "merged");
                 record_rows(repo, rows, (&mut ran, &mut taken, parked));
                 taken.insert(head_op);
-                // G1048 (BACKLOG 479; a release gate, 2026-12-04: a check ahead of its turn gave
+                // G1048 (a release gate, 2026-12-04: a check ahead of its turn gave
                 // way to the head, this runner landed that head, and the change behind it waited
                 // out the runner's whole interval): the operation whose check gave way to the
                 // head just landed is visited again now, once. Only a landing leads to it, so it
@@ -1246,7 +1245,7 @@ fn pass(
             }
         }
     }
-    // BACKLOG 332: marker compaction pushes only on a pass that ran no operation over an empty
+    // Marker compaction pushes only on a pass that ran no operation over an empty
     // line, so its push never delays a landing. S4: such a pass alone counts the remote's bay
     // refs against the budget; over it, the pass prunes the queue's finished places, moves cut
     // refs, and cuts the oldest ended changes the remote has no room for.
@@ -1276,7 +1275,7 @@ fn pass(
         budget_cut =
             crate::compact::to_cut(over, &chains, &closed.within, &closed.due, || owed(repo));
     }
-    // G1075 (BACKLOG 507): an idle pass frees this clone's views of changes that ended a day
+    // G1075: an idle pass frees this clone's views of changes that ended a day
     // ago, where no start may come to free them.
     if idle {
         ran.extend(free_views(repo));
@@ -1285,10 +1284,10 @@ fn pass(
         ran.extend(crate::idle_abandon::sweep(repo, &chains));
     }
     ran.extend(recovered.take());
-    // BACKLOG 280: a box at or above a check-start load limit starts no post piece.
+    // A box at or above a check-start load limit starts no post piece.
     let plans = !leaving(watch) && !box_busy(shared);
     ran.extend(post_pass(shared, post, plans, (beat, depth, &mut arrivals)));
-    // A fleet finding (2026-10-27): a retention cut costs a fetch of its chain, and one that
+    // Seen (2026-10-27): a retention cut costs a fetch of its chain, and one that
     // does not happen leaves the chain due again; read inside the loop, hundreds of closed chains
     // kept a runner silent for minutes ahead of every change sorted after them, nothing admitted.
     // Cuts come after the queue's work and its post checks, while the pass is within its bound.
@@ -1300,7 +1299,7 @@ fn pass(
     let budget = budget_cut
         .iter()
         .map(|id| (id.as_str(), publish::Cut::Budget));
-    // G1083 (BACKLOG 514; a fleet finding, 2026-12-06: each runner of one remote made every due
+    // G1083 (seen 2026-12-06: each runner of one remote made every due
     // cut, and the host refused the push of the runner that came second, about 32 a day on one
     // store): a pass makes the cuts of the changes whose chains are in the shards its runner owns
     // (`crate::compact::owned_here`), as its compaction moves those shards' names. A runner a day
@@ -1328,7 +1327,7 @@ fn pass(
             }
         }
     }
-    // BACKLOG 469: an idle pass ends as landed a live change main already holds, which no visit
+    // An idle pass ends as landed a live change main already holds, which no visit
     // ends, at most [`ENDS_A_PASS`] of them.
     let merged = records
         .iter()
@@ -1381,7 +1380,7 @@ fn pass(
     Ok(ran)
 }
 
-/// BACKLOG 469: how many changes on main whose records stayed live one idle pass ends as landed
+/// How many changes on main whose records stayed live one idle pass ends as landed
 /// ([`publish::end_merged`]): each costs a scan of main since its base.
 const ENDS_A_PASS: usize = 4;
 
@@ -1472,14 +1471,14 @@ fn keeps_its_turn(repo: &Repo, local: &[HeldChain]) -> bool {
 /// the environments no running piece holds, and starts each on its own thread; `--once` then
 /// waits for them.
 ///
-/// A fleet finding (2026-10-27): once every post check ran, a pass ran all five one after
+/// Seen (2026-10-27): once every post check ran, a pass ran all five one after
 /// another, minutes each, and the next pass, which publishes the head, waited behind them;
 /// nothing landed for 40 minutes. A pass that holds the head does none (`holds_the_head`), and
-/// one environment runs one piece at a time. #123 (a fleet finding, 2026-10-29): one piece a
+/// one environment runs one piece at a time. #123 (seen 2026-10-29): one piece a
 /// pass, on the pass's own thread, made each environment's post checks wait for every other's,
 /// and every pass wait for the post check: now no pass waits for a piece.
 ///
-/// G423 (a fleet finding, 2026-10-28): a post check runs for minutes, and its runner wrote no
+/// G423 (seen 2026-10-28): a post check runs for minutes, and its runner wrote no
 /// presence meanwhile, so the others read it as gone and took work only it serves, which then
 /// waited out a lease. It beats once a heartbeat while it plans and while `--once` waits; a
 /// looping runner's passes beat as they go on.
@@ -1517,7 +1516,7 @@ fn post_started(
         let plan = beat.meanwhile(repo, "post", depth, &mut placing, || {
             crate::bisect::plan(repo, &busy)
         });
-        // E21: post work writes its own journal line, as an operation does. BACKLOG 348: a
+        // E21: post work writes its own journal line, as an operation does. A
         // planned row that says what it said the pass before is not written again.
         let took = began.elapsed().as_secs();
         for line in post.fresh_lines(&plan.rows) {
@@ -1545,7 +1544,7 @@ fn post_started(
     rows
 }
 
-/// BACKLOG 358 (a load measurement, 2026-11-27: two runners landed batches on a red main, each
+/// (A load measurement, 2026-11-27: two runners landed batches on a red main, each
 /// pass took heads for its whole bound, and the work a pass did once after them waited as long:
 /// the red's bisection began 295 s after the red, and its culprit was never undone). Between
 /// its visits, once every [`RED_EVERY`], a pass reads the post records again, tells and undoes
@@ -1570,7 +1569,7 @@ fn between(
     )));
 }
 
-/// BACKLOG 280: whether this box is at or above a check-start load limit it sets, or its limits
+/// Whether this box is at or above a check-start load limit it sets, or its limits
 /// or load cannot be read (`crate::load`): a pass then starts no post piece. The journal names the
 /// wait at most once a minute.
 fn box_busy(repo: &Repo) -> bool {
@@ -1677,12 +1676,12 @@ const STALE_SCRATCH: Duration = Duration::from_hours(6);
 
 /// Removes each check scratch directory of this repository that nothing has touched for
 /// [`STALE_SCRATCH`]: a check that returns removes its own, so these are what a killed or
-/// re-executed process left (a fleet finding, 2026-10-27: 17 GB on one box's runners). A
+/// re-executed process left (seen 2026-10-27: 17 GB on one box's runners). A
 /// directory a running check writes to is newer than that, and is kept. Both roots are swept:
 /// the scratch root ([`check::scratch_root`]) and `<common-dir>/bay/check/`, where a bay before
 /// 0.5.42 made its checks' trees.
 ///
-/// G763 (owner, 2026-11-16: "it's a real issue how much disk space Bay actually needs"; one box
+/// G763 (seen 2026-11-16: "it's a real issue how much disk space Bay actually needs"; one box
 /// held 41 GB of check scratch, one tree of 14 GB, every one older than two hours): a directory
 /// named for an operation (`<change>.<n>.<attempt>`, or `…-own` for a check run in a view) whose
 /// operation or change has ended, as this store's chain reads, is removed at once, whatever its
@@ -1744,14 +1743,14 @@ fn scratch_of_ended(chain: &Chain, name: &str) -> bool {
 /// How long a half-written pack may stand untouched before a pass removes it.
 const STALE_TMP_PACK: Duration = Duration::from_hours(24);
 
-/// BACKLOG 150 (a fleet finding, 2026-10-30: 244 such files, 591 MB, in one runner's clone):
+/// (Seen 2026-10-30: 244 such files, 591 MB, in one runner's clone):
 /// removes each `objects/pack/tmp_*` file of this repository that nothing has touched for
 /// [`STALE_TMP_PACK`]. Git's index-pack writes a fetched or pushed pack there first and renames
 /// it when it ends; on a failed fetch, or one stopped at its time bound by any signal, it leaves
 /// the file (measured: SIGTERM or SIGKILL, to the child or its group, each left one), and only
 /// `git prune` removes it, after two weeks. A pack a fetch writes now is newer, and is kept.
 ///
-/// G1274 (a fleet finding, 2026-12-22: 54 whole copies of one history, 17 GB, in one clone): a
+/// G1274 (seen 2026-12-22: 54 whole copies of one history, 17 GB, in one clone): a
 /// fetch or push stopped after its pack is whole, and before its refs are, leaves the pack's
 /// `.keep` file, and no repack ever merges a pack that has one. The same rule removes that file
 /// ([`is_fetch_keep`]), never its pack: the next compaction ([`crate::packs::bound`]) merges it.
@@ -1790,14 +1789,14 @@ pub(crate) fn tmp_pack_is_stale(entry: &std::fs::DirEntry) -> bool {
         .is_some_and(|age| age >= STALE_TMP_PACK)
 }
 
-/// BACKLOG 157 (a fleet finding, 2026-10-30: 39% of one runner's journal lines): an operation
+/// (Seen 2026-10-30: 39% of one runner's journal lines): an operation
 /// that waits on a change nobody submitted was visited every pass, each visit a read of the
 /// remote, though only that change moving can free it. The waits a runner saw, across its
 /// passes, by operation id: its change's chain head and that of each change it waits on, at the
 /// visit. A pass visits it again only once one of them moved. Held in the runner's memory only:
 /// after a restart each is visited once.
 ///
-/// G750 (a fleet finding, 2026-11-16: two runners on one box visited each of 41 changes waiting
+/// G750 (seen 2026-11-16: two runners on one box visited each of 41 changes waiting
 /// in line every pass, each visit 16 to 40 s of fetches, a push and a hundred local reads,
 /// while the head checked for 86 minutes, and each visit answered `QUEUED` as the last had):
 /// an operation answered `QUEUED` is parked too, with the queue's head operation and main's
@@ -1932,8 +1931,8 @@ const STAND_KEPT: Duration = Duration::from_secs(600);
 
 impl Parked {
     /// Keeps only the waits whose every chain holds, in `chains`, the head it held at the visit,
-    /// none of them one in `unread`, which this pass could not read from the remote. G967
-    /// (BACKLOG 386): an operation left to another runner is that runner's to step on, so its own
+    /// none of them one in `unread`, which this pass could not read from the remote. G967:
+    /// an operation left to another runner is that runner's to step on, so its own
     /// chain moves while it waits there; its wait holds while that chain holds the operation
     /// under way (`OpState::next`). A new draft is another operation.
     fn keep(&mut self, chains: &[HeldChain], unread: &HashSet<String>) {
@@ -2185,7 +2184,7 @@ fn serving_until(repo: &Repo, environments: &[String]) -> Option<Instant> {
 /// How long a pass starts operations before it ends and the next reads every chain again.
 const PASS_BOUND: Duration = Duration::from_secs(300);
 
-/// BACKLOG 358: how often a pass does its red work and starts its post pieces between its
+/// How often a pass does its red work and starts its post pieces between its
 /// visits ([`between`]).
 const RED_EVERY: Duration = Duration::from_secs(60);
 
@@ -2229,7 +2228,7 @@ fn op_line(op_id: &str, result: &BayResult) -> String {
     if let Some(waiting) = &result.waiting_for {
         line.push_str(" waiting for ");
         line.push_str(waiting);
-        // BACKLOG 291: a place in line names the head it waits behind, and who holds that head.
+        // A place in line names the head it waits behind, and who holds that head.
         if waiting == "queue"
             && let Some(detail) = result.detail.as_ref()
             && let (Some(place), Some(head)) =
@@ -2243,7 +2242,7 @@ fn op_line(op_id: &str, result: &BayResult) -> String {
             line.push(')');
         }
     }
-    // A fleet finding (2026-10-26): a head that failed said only "failed", and nobody could
+    // Seen (2026-10-26): a head that failed said only "failed", and nobody could
     // tell why. A failure names its cause, on the same one line.
     if result.decision == Decision::Failed
         && let Some(why) = result.detail.as_ref().and_then(|detail| {
@@ -2257,7 +2256,7 @@ fn op_line(op_id: &str, result: &BayResult) -> String {
         line.push_str(": ");
         line.extend(why.chars().take(400));
     }
-    // G945 (a fleet finding, 2026-11-27: one box's runners handed 20 claimed operations in a day
+    // G945 (seen 2026-11-27: one box's runners handed 20 claimed operations in a day
     // to other runners, each after up to 310 s of checks, and each line said only "waiting for
     // worker"): a wait for a worker names why, the adapter's answer or the cause of the hand-back,
     // or the environments this runner does not serve.
@@ -2282,7 +2281,7 @@ fn op_line(op_id: &str, result: &BayResult) -> String {
             line.extend(why.chars().take(400));
         }
     }
-    // BACKLOG 157, G604: a wait on a change that was never submitted, or that stopped, names it
+    // A wait on a change that was never submitted, or that stopped, names it
     // and who must act on it.
     if result.reason == Some(Reason::DependencyPending) {
         for dependency in crate::after::stalled(result.detail.as_ref()) {
@@ -2321,7 +2320,7 @@ fn run_op(
     let last = step.get();
     step.set("record");
     let result = receipted(repo, id, last, result).with_op(op_id.to_owned());
-    // BACKLOG 92: what the pass read before the landing is forgotten here ([`forget_if_moved`]),
+    // What the pass read before the landing is forgotten here ([`forget_if_moved`]),
     // so the abandoned-head check after it reads the queue afresh. G177, G789: main moved, so
     // the changes behind the new head hear of a conflict now, beside the next operation, never
     // ahead of it ([`Arrivals::step`]).
@@ -2329,7 +2328,7 @@ fn run_op(
         repo.forget_reads();
         arrivals.owed = true;
     }
-    // BACKLOG 280: a wait for the box's load is named at most once a minute.
+    // A wait for the box's load is named at most once a minute.
     if result.reason != Some(Reason::BoxBusy) || crate::load::say_now(op_id) {
         crate::stderr_line!(
             "bay runner: {}",
@@ -2349,7 +2348,7 @@ fn run_op(
 }
 
 /// `line`, a journal line of operation `op_id` of change `id`, naming the change by its intent
-/// too, after the operation id a reader's tools find first (owner ruling 2026-10-27).
+/// too, after the operation id a reader's tools find first.
 fn named(repo: &Repo, id: &str, op_id: &str, line: String) -> String {
     match crate::change::Chain::new(&repo.git).read(id) {
         Ok((_, record)) if !record.intent.reference.trim().is_empty() => {
@@ -2383,10 +2382,10 @@ fn journal_line(
 ) -> String {
     // One line per operation on stderr (a service's journal), so a stalled queue can be read
     // without the refs: what each pass did with each change, and why.
-    // A fleet finding (2026-10-27): batches landed every ten minutes on a check of under two,
+    // Seen (2026-10-27): batches landed every ten minutes on a check of under two,
     // and no record said where the rest went. Each line names how long its operation took.
     let line = named(repo, id, op_id, op_line(op_id, result));
-    // A fleet finding (2026-10-27): a merge took five to eight minutes on a loaded box, and the
+    // Seen (2026-10-27): a merge took five to eight minutes on a loaded box, and the
     // line did not say where; it names each step of a second or more.
     // G864: and each step's time talking to the remote, by command.
     let network = crate::git::take_step_times();
@@ -2461,7 +2460,7 @@ impl Arrivals {
     /// `chains`, this store's own as the last pass left them. Beside that head's operation the
     /// beat's thread does what the pass did before its visits: it probes the line for conflicts
     /// (G177); it places each operation of `chains` that holds no place, released from the line
-    /// or never placed, oldest first, none of them parked (BACKLOG 157, G750), as the pass's
+    /// or never placed, oldest first, none of them parked, as the pass's
     /// order put them before the head. The remote's new land requests it lists once a heartbeat,
     /// as ever (G680: one listing a pass).
     fn first(repo: &Repo, chains: &[HeldChain], parked: &Parked) -> Self {
@@ -2638,9 +2637,9 @@ fn place_arrival(repo: &Repo, change: &str, request: &str, holding: &str) -> Opt
 /// chain or its lease moved within that time (a live holder beats its lease while a check runs,
 /// G787).
 ///
-/// A head whose operation already ended is released here and now, never run (a fleet finding,
-/// 2026-10-26: a superseded operation of an abandoned change held the head for five hours, and
-/// each runner "took" it after every operation, ran nothing, and moved on).
+/// A head whose operation already ended is released here and now, never run (seen 2026-10-26: a
+/// superseded operation of an abandoned change held the head for five hours, and each runner "took"
+/// it after every operation, ran nothing, and moved on).
 fn abandoned_head(repo: &Repo, just: &str) -> Option<(String, String)> {
     // G438: the pass's shared reads, and the head's chain read once for all three questions.
     let head = Queue::read_shared(repo).ok()?.head()?.clone();
@@ -2659,7 +2658,7 @@ fn abandoned_head(repo: &Repo, just: &str) -> Option<(String, String)> {
         return None;
     }
     // A head nobody holds (one that yielded because main moved, or gave its claim back) is
-    // taken now, never left to a later pass (a fleet finding, 2026-10-26: a yielded head waited
+    // taken now, never left to a later pass (seen 2026-10-26: a yielded head waited
     // twenty minutes while all three runners pre-checked changes behind it). G797: so is one that
     // kept its place after another runner's worker answered `unavailable`: it holds no lease.
     let me = crate::signing::Keys::load(&repo.git).executor_name;
@@ -2762,12 +2761,12 @@ fn word_of_change(record: &ChangeRecord) -> String {
 }
 
 /// Orders a pass: queued changes first, in queue order, so one pass carries the queue as far as
-/// it can; the rest oldest first by their chain's last write (a fleet finding, 2026-10-25: in
+/// it can; the rest oldest first by their chain's last write (seen 2026-10-25: in
 /// change-id order a change whose id sorted last waited two hours). An operation released from
 /// the queue (while it waited for a worker, main's hold or a dependency, or after a refused
-/// publishing push), or never yet placed, goes first of all (fleet findings, 2026-10-26: such a
+/// publishing push), or never yet placed, goes first of all (seen 2026-10-26: such a
 /// change came last, after every pre-check, and rejoined an hour or more later); joining the
-/// line takes no check. G585 (a fleet finding, 2026-10-30: a red main's repair, placed behind
+/// line takes no check. G585 (seen 2026-10-30: a red main's repair, placed behind
 /// twenty changes, waited 14 minutes while each pass ran out its bound first): a change that
 /// names one it fixes, reverts or supersedes goes before all of them.
 fn in_pass_order(chains: &mut [crate::change::HeldChain], queue: &Queue) {
@@ -2784,7 +2783,7 @@ fn in_pass_order(chains: &mut [crate::change::HeldChain], queue: &Queue) {
     let rejoins = |held: &crate::change::HeldChain| {
         queue.of_change(&held.id).is_none() && held.record.operations.iter().any(runs)
     };
-    // G1136 (a fleet finding, 2026-12-11: on a laptop runner, a change that waited for an
+    // G1136 (seen 2026-12-11: on a laptop runner, a change that waited for an
     // approval nobody could give yet was built, checked and saved again on each move of main,
     // 16 to 30 s, before every change behind it): a change whose only work is a wait for a
     // person's approval holds no place either, but its visit after a moved main rebuilds its
@@ -2816,12 +2815,12 @@ fn in_pass_order(chains: &mut [crate::change::HeldChain], queue: &Queue) {
 /// Whether a pass runs `op`: it is neither terminal nor blocked, or, G284, it waits for a
 /// person's approval ([`publish::awaits_approval`]), which the pass asks again, so the approval
 /// lands it and nobody lands it a second time.
-/// Whether a pass has anything to do for operation `op` of change `id` (a fleet finding,
-/// 2026-10-26: a pass visited every one of 130 waiting changes, at several network round trips
-/// each, only to find each still waiting; a pass took twenty minutes, and a change with real
-/// work waited for it). An operation that holds a queue place beyond the head, the entries
-/// checked ahead of their turn and one batch, and only waits there, is left for a later pass:
-/// nothing can move it before the line reaches it. With footprint lanes on, every entry is.
+/// Whether a pass has anything to do for operation `op` of change `id` (seen 2026-10-26: a pass
+/// visited every one of 130 waiting changes, at several network round trips each, only to find each
+/// still waiting; a pass took twenty minutes, and a change with real work waited for it). An
+/// operation that holds a queue place beyond the head, the entries checked ahead of their turn and
+/// one batch, and only waits there, is left for a later pass: nothing can move it before the line
+/// reaches it. With footprint lanes on, every entry is.
 ///
 /// `freed` is how many places this pass has ended so far: each moves the line up by one.
 fn within_reach(repo: &Repo, queue: &Queue) -> impl Fn(&crate::change::Operation, usize) -> bool {
@@ -2908,7 +2907,7 @@ fn advance(repo: &Repo) -> Vec<Value> {
 /// G741: the longest a finished operation's queue pair is kept after its release.
 const QUEUE_KEPT_S: u64 = 3600;
 
-/// The pass's queue retention (§ 10a): the (reservation, release) pairs below the head of the
+/// The pass's queue retention: the (reservation, release) pairs below the head of the
 /// queue as this pass found it (`before`, read ahead of any release the pass made, so a place
 /// released in this pass stays for one pass more) whose operation the pass's chains show
 /// finished, released at least the retention window ago. `None` when nothing was removed; a
@@ -2926,7 +2925,7 @@ fn queue_retention(repo: &Repo, before: &Queue, chains: &[HeldChain], over: bool
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
-    // G741 (a fleet finding, 2026-11-15: a remote held 1,127 queue places and 1,126 releases,
+    // G741 (seen 2026-11-15: a remote held 1,127 queue places and 1,126 releases,
     // one place live, and listing them took 43 s): a finished operation's pair is kept at most
     // QUEUE_KEPT_S after its release, not the whole retention window. Nothing reads it later:
     // queue waits come from the terminal records, and a deadline count reads only places of
@@ -2966,9 +2965,9 @@ fn owed(repo: &Repo) -> Option<std::collections::BTreeSet<String>> {
     crate::red::owed(&repo.git, &trunk, registry.as_ref()).ok()
 }
 
-/// The pass's compaction (§ 10a ref-growth budget, `crate::compact`), `over` the budget, over the
+/// The pass's compaction (the ref-growth budget, `crate::compact`), `over` the budget, over the
 /// chains the pass read: whole shards in this runner's own order, its own first, once they fill a
-/// batch or its hold ends (BACKLOG 332, 353, 397).
+/// batch or its hold ends.
 /// `None` when nothing moved; a failure is reported and the next pass tries again.
 fn compaction(
     repo: &Repo,
@@ -2980,7 +2979,7 @@ fn compaction(
     match crate::compact::run(repo, (keys.executor.as_ref(), &me), chains, over) {
         Ok(None) => None,
         Ok(Some(pushed)) => {
-            // BACKLOG 334: a compaction push's time is the one reading of what it costs.
+            // A compaction push's time is the one reading of what it costs.
             // G966: a name its shard already recorded went with no record appended.
             let recorded = if pushed.recorded > 0 {
                 format!(" ({} of them already recorded there)", pushed.recorded)
@@ -3024,7 +3023,7 @@ fn compaction(
     }
 }
 
-/// G1074 (BACKLOG 506): after the pass's compaction, the quiet open talks of the shards this
+/// G1074: after the pass's compaction, the quiet open talks of the shards this
 /// runner owns close as `lapsed` (`crate::talk::lapse`), so a later pass moves them. `None`
 /// when none closed; a failure is reported and the next pass tries again. G1084: a talk whose
 /// close this store could not write is named in `left_out` and waits a day.
@@ -3086,7 +3085,7 @@ const FREE_VIEWS_EVERY_S: u64 = 3600;
 /// The state file that holds when this clone's runner last freed views.
 const VIEWS_FREED_FILE: &str = "views-freed";
 
-/// G1075 (BACKLOG 507; seen 2026-12-06: a runner's store kept the view of a change that ended
+/// G1075 (seen 2026-12-06: a runner's store kept the view of a change that ended
 /// seven weeks before, and Git migrates no store that has a work tree): this clone's views of
 /// changes that ended [`FREE_VIEWS_AFTER`] or more ago, and the day-old folders no view owns,
 /// freed as a start frees them (`crate::start::release_views`), at most once per
@@ -3144,9 +3143,9 @@ fn red_owners(repo: &Repo, records: &[ChangeRecord]) -> Vec<Value> {
 /// again. A small constant bounds the probe's cost per pass, and the design names none.
 const EARLY_PROBES: usize = 8;
 
-/// G177 (`DESIGN` § 6 step 2): each live queue entry behind the head, up to [`EARLY_PROBES`],
+/// G177: each live queue entry behind the head, up to [`EARLY_PROBES`],
 /// is test-merged onto the trunk tip this executor fetched with `git merge-tree --write-tree
-/// --quiet`, a clean or conflict answer that writes no objects (`GIT-FEATURES` § 2, Git 2.50,
+/// --quiet`, a clean or conflict answer that writes no objects (Git 2.50,
 /// the executor floor). Only an entry that conflicts is merged again by the publication merge,
 /// for its paths, and its operation records them in its chain, where `bay status` shows
 /// `MERGE_CONFLICT` early. The entry keeps its place: its own merge, once it is head, still
@@ -3346,7 +3345,7 @@ mod tests {
         );
     }
 
-    /// BACKLOG 348: a bisect row names its check and its outcome, or why it did not run, and a
+    /// A bisect row names its check and its outcome, or why it did not run, and a
     /// pass's planned rows are written once, until what they say changes.
     #[test]
     fn a_planned_bisect_row_says_why_once_until_it_changes() {
@@ -3390,7 +3389,7 @@ mod tests {
         );
     }
 
-    /// A fleet finding (2026-10-27): a change reopened after it merged kept a revision
+    /// Seen (2026-10-27): a change reopened after it merged kept a revision
     /// `submitted` that every runner retook each pass. A change with a published operation has
     /// ended, whatever its state says, so none of its operations runs and its place goes.
     #[test]
@@ -3404,7 +3403,7 @@ mod tests {
         assert!(reopened.ended(), "a published operation ends the change");
     }
 
-    /// BACKLOG 213 (a fleet finding, 2026-11-02: a change landed 10-28 with a later revision
+    /// (Seen 2026-11-02: a change landed 10-28 with a later revision
     /// still `admitted`, and three runners named that revision as the operation they held for
     /// five days). An ended change's operation waits for no executor, whatever state it was left
     /// in: no runner names it as held, and no session counts it as waiting.
@@ -3437,7 +3436,7 @@ mod tests {
         assert_eq!(crate::presence::waiting(&abandoned), 0);
     }
 
-    /// A fleet finding (2026-10-27): a runner that held a checked head ran five post checks
+    /// Seen (2026-10-27): a runner that held a checked head ran five post checks
     /// first and the head waited 40 minutes. A runner that holds the head's operation, running or
     /// checked, does no post-merge work; another runner's hold, or an ended one, does not stop it.
     #[test]
@@ -3455,7 +3454,7 @@ mod tests {
         assert!(!super::held_by(&op, "runner-a"), "a head nobody holds");
     }
 
-    /// A fleet finding (2026-10-27): an abandoned change's older operation was queued after the
+    /// Seen (2026-10-27): an abandoned change's older operation was queued after the
     /// abandon and run hours later. An ended change's operations never run, and its places go.
     #[test]
     fn an_ended_change_never_runs_whatever_its_operations_say() {
@@ -3477,7 +3476,7 @@ mod tests {
         );
     }
 
-    /// A fleet finding (2026-10-26): changes whose places were given back while main was held
+    /// Seen (2026-10-26): changes whose places were given back while main was held
     /// waited an hour after the hold ended, sorted behind every queued change's check. A change
     /// that waits with no place goes first, since joining the line takes no check.
     #[test]
@@ -3579,7 +3578,7 @@ mod tests {
         );
     }
 
-    /// BACKLOG 291: a place in line names its place, the head it waits behind and that head's
+    /// A place in line names its place, the head it waits behind and that head's
     /// holder; a head with no holder in this store is named alone, and the head itself names none.
     #[test]
     fn a_place_in_line_names_the_head_it_waits_behind_and_its_holder() {
@@ -3610,7 +3609,7 @@ mod tests {
         );
     }
 
-    /// BACKLOG 157: a wait on a change nobody submitted names it and its actor on its line.
+    /// A wait on a change nobody submitted names it and its actor on its line.
     #[test]
     fn a_wait_on_an_unsubmitted_change_names_it_and_its_actor() {
         let waiting = BayResult::refused(Decision::Queued, Reason::DependencyPending).with_detail(
@@ -3644,7 +3643,7 @@ mod tests {
         );
     }
 
-    /// BACKLOG 157: a parked wait stays parked only while every chain it read holds its head.
+    /// A parked wait stays parked only while every chain it read holds its head.
     #[test]
     fn a_parked_wait_is_visited_again_once_a_chain_it_read_moved() {
         let chains = |dependency: &str| {
@@ -3676,7 +3675,7 @@ mod tests {
         assert!(!gone.holds("w.1"), "its own chain is gone");
     }
 
-    /// G967 (BACKLOG 386): a wait left to another runner holds across a move of its own chain
+    /// G967: a wait left to another runner holds across a move of its own chain
     /// while the chain holds its operation under way; it ends once the operation ended, and a
     /// wait in line ends on any move.
     #[test]

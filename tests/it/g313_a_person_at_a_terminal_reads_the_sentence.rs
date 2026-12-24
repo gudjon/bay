@@ -1,4 +1,4 @@
-//! G313 (owner ruling 2026-10-22, research ch. 35 R5 and R6): a person at a terminal reads plain
+//! G313 (decided 2026-10-22): a person at a terminal reads plain
 //! words first; a program always reads the document.
 //!
 //! When stdout is a terminal and `--json` is not given, bay prints the result's plain sentence

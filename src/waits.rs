@@ -13,8 +13,8 @@
 //!   its last claim;
 //! - `to_main`: the rest of the time from the last claim to main (`final_s` less `check`).
 //!
-//! `to_running` is one row for each place that says what it runs. Deployment stays outside bay
-//! (`DESIGN` § 13): the tool that deploys writes a `running` record about the commit of main the
+//! `to_running` is one row for each place that says what it runs. Deployment stays outside bay:
+//! the tool that deploys writes a `running` record about the commit of main the
 //! place now runs, or needs nothing from (`bay evidence record --kind running --verdict pass
 //! --commit <commit> --environment <place>`), and one record covers every landing at or before
 //! that commit. So a tool whose place needs nothing from a landing records it only when no

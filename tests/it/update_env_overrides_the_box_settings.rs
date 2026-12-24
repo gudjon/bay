@@ -1,8 +1,8 @@
 //! A process's `BAY_UPDATE_VERSION` overrides the box's global Git config `bay.updateVersion`
-//! for that process; `--version` picks the target, and a pin is the oldest it may be. On a shared login every agent
-//! shares one global config, so its supervisor chooses for it in its environment. A set
-//! variable that is not a version is refused by name, never ignored. The fixture release is the
-//! one of G50.
+//! for that process; `--version` picks the target, and a pin is the oldest it may be. On a shared
+//! login every agent shares one global config, so its supervisor chooses for it in its environment.
+//! A set variable that is not a version is refused by name, never ignored. The fixture release is
+//! the one of G50.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]

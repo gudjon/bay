@@ -1,4 +1,4 @@
-//! G824 (a fleet finding, 2026-11-20). A `bay merge --wait` answered that bay could not finish,
+//! G824 (seen 2026-11-20). A `bay merge --wait` answered that bay could not finish,
 //! on a change a runner had merged: another session's `bay start` was removing the merged change's
 //! view while the wait read it a last time, and the view's journal was still there. A release now
 //! takes the view's lock first and leaves a view whose lock a merge holds. A merge takes the lock

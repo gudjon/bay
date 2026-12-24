@@ -1,4 +1,4 @@
-//! G902 (a fleet finding, 2026-11-25: a host answered a batch's push with a fault and kept trunk,
+//! G902 (seen 2026-11-25: a host answered a batch's push with a fault and kept trunk,
 //! the records and the first members' markers, but not the later members' landed and intent
 //! markers; 20 landings in three days had no landed marker, and a start of one's intent adopted
 //! the merged change while its `--new` answered `CHANGE_SUPERSEDED`). A change whose record reads

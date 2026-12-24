@@ -1,4 +1,4 @@
-//! G622 (a fleet finding, 2026-10-31: a check's fix was named the culprit of the red it fixed).
+//! G622 (seen 2026-10-31: a check's fix was named the culprit of the red it fixed).
 //! A post run judges a landing with its first parent's check (G91). A landing that changes the
 //! check itself, right above a pass, fails under the old check, and no run proves it the cause:
 //! its red names no culprit (`suspect.judged_old`), and its `say` says the next landing on the

@@ -1,9 +1,9 @@
-//! BACKLOG 332 (a fleet finding, 2026-11-26: every runner's compaction push named the same
+//! (Seen 2026-11-26: every runner's compaction push named the same
 //! markers, and a push costs its git client about 2 µs a name for each ref the remote holds, so
 //! one push of 4,096 names over 60,000 remote refs did not end inside its bound, and every runner
 //! raced it). Over its ref budget, a runner's idle pass moves at most a batch bound by that cost.
 //!
-//! BACKLOG 397 (a fleet finding, 2026-11-28: 357 compaction pushes in 3 h on two runners moved 574
+//! (Seen 2026-11-28: 357 compaction pushes in 3 h on two runners moved 574
 //! names, 1.6 a push, as one landing's names fall in as many shards and a push moved one shard): a
 //! push takes whole shards in its runner's order until its batch is full, the last perhaps in
 //! part, the shards the runner owns among the runners the remote lists first, and appends each
@@ -12,12 +12,12 @@
 //! Guards to mutate, in `src/compact.rs`: `order` answering the shards as listed; `run` taking
 //! one shard a push; `batch` answering `PUSH_MAX` (its unit test).
 //!
-//! BACKLOG 339 (a fleet finding, 2026-11-26: 11 of 145 compaction pushes lost their shard's lease,
-//! as runners whose lists differed took one place in them), and BACKLOG 353 (two runners that read
+//! (Seen 2026-11-26: 11 of 145 compaction pushes lost their shard's lease,
+//! as runners whose lists differed took one place in them), and (two runners that read
 //! each other as gone counted one rank among the live runners): a runner takes the shards in an
 //! order of its own name, whatever its list holds and whichever runners it reads live (G939).
 //!
-//! BACKLOG 334 (a fleet finding, 2026-11-26: at 59,000 remote refs a push of one shard's names
+//! (Seen 2026-11-26: at 59,000 remote refs a push of one shard's names
 //! still took longer than its bound): a push's batch is sized by the time the last one took, read
 //! from the runner's record. Guards: `sized` answering `FIRST` (a slow record does not shrink the
 //! batch); `run` writing no record (the record keeps the old push).
@@ -157,7 +157,7 @@ fn a_push_is_sized_by_the_time_the_last_one_took() {
     // WHEN the runner passes with no record
     let ran = pass(&test_box, &first);
     // THEN it pushes at most the first batch, and records the names it pushed, the time it took,
-    // when it ended and how many refs the remote listed (BACKLOG 397)
+    // when it ended and how many refs the remote listed
     let (taken, errors) = moved(&ran);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(batch_of(&ran), Some(4), "{ran}");
@@ -182,14 +182,14 @@ fn a_push_is_sized_by_the_time_the_last_one_took() {
     assert_eq!(batch_of(&ran), Some(1), "{ran}");
     assert_eq!(taken.len(), 1, "{ran}");
     // AND the record keeps the push before it, so the next can part a push's fixed cost from
-    // its cost a name (BACKLOG 336)
+    // its cost a name
     let kept = std::fs::read_to_string(&record).unwrap();
     let kept: Vec<&str> = kept.lines().collect();
     assert_eq!(kept.len(), 2, "{kept:?}");
     assert_eq!(
         kept[0],
         format!("{slow} 0"),
-        "a line before BACKLOG 397 listed none: {kept:?}"
+        "a line of an older bay listed none: {kept:?}"
     );
     assert!(kept[1].starts_with("1 "), "{kept:?}");
 }

@@ -1,7 +1,7 @@
-//! G633 (a fleet finding, 2026-11-02: a post check's try ended unanswered after 12 s, when its
+//! G633 (seen 2026-11-02: a post check's try ended unanswered after 12 s, when its
 //! adapter failed to ship the candidate to its worker, and the box waited the whole hour before
 //! it tried the check again). A post check no worker answers waits ten times what its try cost,
-//! from ten minutes to the hour (BACKLOG 117 kept the hour for a try that cost 383-400 s); a
+//! from ten minutes to the hour (kept the hour for a try that cost 383-400 s); a
 //! check that holds changes still waits five minutes (G573).
 //!
 //! `quiet` is not answered on a tip, at once or after 3 s. On the tip after it, with the floor and

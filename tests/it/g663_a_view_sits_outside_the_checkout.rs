@@ -1,4 +1,4 @@
-//! G663 (a fleet finding, 2026-11-05: installs in a sparse view succeeded and wrote to the main
+//! G663 (seen 2026-11-05: installs in a sparse view succeeded and wrote to the main
 //! checkout). A view lived at `<checkout>/.git/bay/views/<id>`, so a tool walking up its parents
 //! for a workspace file or a package reached the checkout, and agent products refused to edit a
 //! path under `.git`.

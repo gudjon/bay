@@ -1,4 +1,4 @@
-//! G680 (BACKLOG 92, a fleet finding, 2026-11-08: a runner's merge spent about 23 s of its 64 s
+//! G680 (seen 2026-11-08: a runner's merge spent about 23 s of its 64 s
 //! median in 20 fetches; merges after a pass's first made 15 to 24, as each head reused what
 //! the pass read since the landing before it, and then, by G438, read it all again before its
 //! claim). A pass that lands three changes makes at most 21 fetches: after a landing the queue
@@ -6,7 +6,7 @@
 //! head, the next head reads afresh once, never twice, and a claim that waited for no one keeps
 //! the main its visit read. G694: a visit reads again only what it reused, never what it fetched.
 //!
-//! G681 (BACKLOG 92, the same reading: 8 pushes a merge, about 3 s each). Its evidence notes go
+//! G681 (the same reading: 8 pushes a merge, about 3 s each). Its evidence notes go
 //! in the chain's push that names the candidate checked, atomically, and are not read back; an
 //! executor's log append pushes on its own tip and fetches only when the push is refused. So
 //! the pass makes at most 17 pushes and 2 listings.

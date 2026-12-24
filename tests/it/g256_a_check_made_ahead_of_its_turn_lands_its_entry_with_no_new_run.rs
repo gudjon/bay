@@ -202,7 +202,7 @@ fn no_entry_behind_a_head_that_changes_the_policy_is_checked_ahead() {
     }
 }
 
-/// A fleet finding (2026-10-26): a re-merge of a change that waits in line says where it
+/// Seen (2026-10-26): a re-merge of a change that waits in line says where it
 /// stands, never "adds it to main next" from 34th place, which its seat took for a refusal.
 #[test]
 fn a_queued_change_is_told_its_place_in_line() {

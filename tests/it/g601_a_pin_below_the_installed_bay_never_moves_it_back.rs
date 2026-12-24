@@ -1,4 +1,4 @@
-//! G601 (a fleet finding, 2026-10-31: five boxes kept `bay.updateVersion` at 0.5.35 or 0.5.44
+//! G601 (seen 2026-10-31: five boxes kept `bay.updateVersion` at 0.5.35 or 0.5.44
 //! while they ran 0.6.16 or 0.6.17). A pin is the oldest version a box runs (G393), so a pin
 //! below the installed bay holds nothing back, and it is never the target: with a release list
 //! that cannot be read, or a pin newer than every listed release but older than this bay,

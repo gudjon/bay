@@ -1,4 +1,4 @@
-//! The check adapter contract (`INTERFACES` § 3, § 7; `DESIGN` § 7).
+//! The check adapter contract.
 //!
 //! A check runs on a clean materialization of exactly the candidate, never an agent's view.
 //! The adapter paths come from the accepted base, materialized read-only outside the
@@ -27,7 +27,7 @@ pub struct Candidate<'a> {
     pub commit: &'a str,
     pub tree: &'a str,
     /// Where the adapter paths are materialized from: the accepted base, or the candidate itself
-    /// for its own new policy (§ 7).
+    /// for its own new policy.
     pub base: &'a str,
     pub base_tree: &'a str,
     /// The accepted base the candidate was merged onto, whose tree is `base_tree`: the
@@ -41,10 +41,10 @@ pub struct Candidate<'a> {
     pub changed_paths: &'a [String],
     /// `<op id>.<attempt>`.
     pub id: &'a str,
-    /// How the judging policy reached trunk (`INTERFACES` § 6).
+    /// How the judging policy reached trunk.
     pub policy_provenance: crate::policy::Provenance,
-    /// The version of each named input the candidate is checked under, `<kind>:<name>@<version>`
-    /// (`INTERFACES` § 3): the request's `inputs`.
+    /// The version of each named input the candidate is checked under, `<kind>:<name>@<version>`:
+    /// the request's `inputs`.
     pub inputs: &'a [String],
     /// Which run this is: `"head"` for the queue head's own run, `"ahead"` for a pre-check of an
     /// entry behind it (`crate::throughput`), so an adapter can give the head a worker first (a
@@ -74,7 +74,7 @@ pub struct Candidate<'a> {
     pub only: bool,
 }
 
-/// The change behind a candidate, as its check request names it (`INTERFACES` § 3).
+/// The change behind a candidate, as its check request names it.
 #[derive(Clone, Debug)]
 pub struct ChangeFacts {
     pub id: String,
@@ -153,7 +153,7 @@ fn messages(
 }
 
 /// What a request says beyond the candidate, the same for each check of one run: `base`, and,
-/// for a candidate that lands a change, `change` and `messages` (`INTERFACES` § 3).
+/// for a candidate that lands a change, `change` and `messages`.
 ///
 /// # Errors
 ///
@@ -187,7 +187,7 @@ fn about(
     Ok(about)
 }
 
-/// The read-only history of one check run with `inputs = ["history"]` (`INTERFACES` § 3): a
+/// The read-only history of one check run with `inputs = ["history"]`: a
 /// fresh bare repository in the run's scratch, whose `objects/info/alternates` names the
 /// repository's object directory, with refs at the base, the candidate and the change's
 /// revision. The adapter reads every object through it; what it writes there stays in the
@@ -349,7 +349,7 @@ pub fn changed_paths(git: &Git, base: &str, commit: &str) -> Result<Vec<String>,
 }
 
 /// [`changed_paths`] of each `(commit, base)`, in their order, both full object ids, read by
-/// one `git diff-tree --stdin`, never one process a pair (a fleet finding, 2026-10-29: a red
+/// one `git diff-tree --stdin`, never one process a pair (seen 2026-10-29: a red
 /// window of 99 landings was 99 of them).
 ///
 /// # Errors
@@ -405,7 +405,7 @@ pub fn changed_paths_many(git: &Git, pairs: &[(&str, &str)]) -> Result<Vec<Vec<S
     Ok(all)
 }
 
-/// What bounds one run of the checks. No default: the sandbox is always chosen (ruling R14).
+/// What bounds one run of the checks. No default: the sandbox is always chosen.
 pub struct Limits {
     /// The pre-publication execution budget.
     pub budget: Option<Duration>,
@@ -419,12 +419,12 @@ pub struct Limits {
     /// Directories the check may neither read nor write: the repository and every view in it.
     /// Its own scratch (the candidate and the adapter) is the only part of them it sees.
     pub hidden: Vec<PathBuf>,
-    /// The sandbox the checks run in, and why none runs when there is none (ruling R14).
+    /// The sandbox the checks run in, and why none runs when there is none.
     pub sandbox: Sandbox,
     /// N-3: what a check with `baseline = "base"` is judged against. `None` judges every check
     /// whole-green, as a run with no base to compare with does (the conformance kit, bisection).
     pub baseline: Option<Baseline>,
-    /// S5 (BACKLOG 447): the counted records a check with `reuse = "units"` is offered groups
+    /// S5: the counted records a check with `reuse = "units"` is offered groups
     /// of units from ([`reuse::offer`]): those on the candidate's base tree, and for a post run
     /// on main's tip those on the tip it last ran on. Empty for a run nothing is offered to.
     pub reusable: Vec<EvidenceRecord>,
@@ -524,7 +524,7 @@ pub fn repository_key(common_dir: &Path) -> String {
     digest[..16].to_owned()
 }
 
-/// What an adapter, a check's or an input provider's, may neither read nor write (§ 7): the
+/// What an adapter, a check's or an input provider's, may neither read nor write: the
 /// repository with every view in it, the other checks' scratch, and every key this machine
 /// holds, so code under test can never read a producer key or write a signed record.
 #[must_use]
@@ -611,17 +611,17 @@ pub fn apparmor_remedy_here() -> Option<String> {
     apparmor_remedy(Some(&bwrap), restricted.as_deref())
 }
 
-/// The box's choice to run checks with no sandbox (ruling R14): global Git config, never a
+/// The box's choice to run checks with no sandbox: global Git config, never a
 /// repository's, as the update pin is the box's. Its one value is `none`.
 pub const UNSANDBOXED_KEY: &str = "bay.runnerSandbox";
 
-/// Why a check does not run on a machine with no sandbox (ruling R14).
+/// Why a check does not run on a machine with no sandbox.
 pub const NO_SANDBOX: &str = "this machine has no check sandbox, so the check did not run; \
      to run checks without one, the box chooses it with git config --global \
      bay.runnerSandbox none (each record then says sandbox \"none\")";
 
 /// The sandbox checks run in on this machine, and, where there is none and the box has not
-/// chosen `bay.runnerSandbox = none`, why no check runs (ruling R14): a check never runs
+/// chosen `bay.runnerSandbox = none`, why no check runs: a check never runs
 /// unconfined unless the box chose that.
 #[derive(Clone, Debug)]
 pub struct Sandbox {
@@ -638,9 +638,9 @@ pub struct Sandbox {
     /// ([`pinned`]), and its record names the list ([`CHECK_CPUS`]). A box fact, as `read` is.
     /// `None` until [`Sandbox::of_box`] reads one.
     pub cpus: Option<String>,
-    /// G1271: the box's niceness for checks ([`NICE_KEY`]): each check starts with it ([`lowered`]), and
-    /// its record names it ([`CHECK_NICE`]). A box fact, as `cpus` is. `None` until [`Sandbox::of_box`]
-    /// reads one: the lowest priority.
+    /// G1271: the box's niceness for checks ([`NICE_KEY`]): each check starts with it
+    /// ([`lowered`]), and its record names it ([`CHECK_NICE`]). A box fact, as `cpus` is. `None`
+    /// until [`Sandbox::of_box`] reads one: the lowest priority.
     pub nice: Option<u8>,
     /// On macOS, the active developer directory's `usr`, whose programs the `/usr/bin` shims
     /// (`git`, `make`, `cc`, …) start ([`developer_tools`]): readable in the sandbox, and its
@@ -889,7 +889,7 @@ pub const CPUS_KEY: &str = "bay.checkCpus";
 /// ran on. Kept in [`EvidenceRecord::unknown`]; absent when the box sets none.
 pub const CHECK_CPUS: &str = "check_cpus";
 
-/// G1271 (a fleet finding, 2026-12-22: on a box whose other work also runs at niceness 19, a check
+/// G1271 (seen 2026-12-22: on a box whose other work also runs at niceness 19, a check
 /// got no more CPU than a background job, and one that took 6 minutes met its 15 minute limit):
 /// the box's niceness for checks, `0` to `19`, Git config, global or for one clone, read as
 /// [`CPUS_KEY`] is. Unset is [`LOWEST`]. The runner keeps its own.
@@ -1042,7 +1042,7 @@ fn pinned(cmd: Command, cpus: Option<&str>) -> Command {
     pinned
 }
 
-/// G1111 (a fleet finding, 2026-12-10: on a box whose job lanes share the runner host, three
+/// G1111 (seen 2026-12-10: on a box whose job lanes share the runner host, three
 /// runners' checks at nice 0 put load1 at 52 to 83 and the lane jobs waited): `cmd` started under
 /// `nice -n 19`, and `ionice -c3` (the idle I/O class) where the system has it, so the check and
 /// every process it starts take only the time the box's other work leaves. A priority is no wait:
@@ -1143,9 +1143,9 @@ pub fn box_chose_unsandboxed() -> Result<bool, String> {
     }
 }
 
-/// The box's declaration of the policy environments its executor serves (`DESIGN` § 7,
-/// `INTERFACES` § 7): Git config, one value per environment, global or for one clone, read in
-/// the clone that runs the operation. A repository never declares one.
+/// The box's declaration of the policy environments its executor serves: Git config, one value per
+/// environment, global or for one clone, read in the clone that runs the operation. A repository
+/// never declares one.
 pub const ENVIRONMENT_KEY: &str = "bay.checkEnvironment";
 
 /// The environments this box serves.
@@ -1208,13 +1208,13 @@ impl Served {
         }
     }
 
-    /// G1139 (a fleet finding, 2026-12-11: a seat's clone declared nothing, so it served every
+    /// G1139 (seen 2026-12-11: a seat's clone declared nothing, so it served every
     /// environment; before a merge it ran a red post check whose `env` names a worker's
     /// variables, set none of them, and the run ended `infra_failure` with no unit run): whether
     /// this box runs `entry`. A box that declares nothing runs a check only when this process sets
     /// every variable the check names in `env`; the other checks of its environment it runs all
     /// the same, and this one waits for a worker. A box that declares the environment runs it all
-    /// the same, and such a check ends `infra_failure` there (ruling 8b): the box said it sets
+    /// the same, and such a check ends `infra_failure` there: the box said it sets
     /// the environment up.
     #[must_use]
     pub fn runs(&self, entry: &CheckEntry) -> bool {
@@ -1266,8 +1266,8 @@ pub fn single_machine(git: &Git) -> Vec<String> {
 }
 
 /// The environments of `policy`'s checks required of a candidate that changes `changed`, outside
-/// `finished`, that this box does not run ([`Served::runs`]): sorted, each once. A pair with evidence already (a
-/// resume, or reuse) needs no worker.
+/// `finished`, that this box does not run ([`Served::runs`]): sorted, each once. A pair with
+/// evidence already (a resume, or reuse) needs no worker.
 #[must_use]
 pub fn unserved(
     policy: &Policy,
@@ -1384,7 +1384,7 @@ struct Plan {
     #[serde(default)]
     selected: u64,
     completed: u64,
-    /// `declared_empty` when the adapter's map selects nothing for this candidate (§ 7).
+    /// `declared_empty` when the adapter's map selects nothing for this candidate.
     #[serde(default)]
     selection: Option<String>,
     /// G540: the units of the request's `rerun` the adapter no longer has.
@@ -1392,7 +1392,7 @@ struct Plan {
     gone: Vec<String>,
 }
 
-/// The one recorded value of `plan.selection` (`INTERFACES` § 7).
+/// The one recorded value of `plan.selection`.
 pub const DECLARED_EMPTY: &str = "declared_empty";
 
 /// G628: past the reruns' own bounds, how long a post check's last rerun record may take to
@@ -1416,7 +1416,7 @@ struct Judged {
     /// unit pre-existing: what a check with `baseline = "base"` records when the base failed
     /// each of them too.
     excused: Option<Excused>,
-    /// Items 1 and 2: a check with `footprint = "observed"`, its observed footprint
+    /// A check with `footprint = "observed"`, its observed footprint
     /// ([`crate::throughput::observed_stamp`]), when bay could observe the run.
     observed: Option<serde_json::Value>,
     /// G540: the units of the request's `rerun` the result names in `plan.gone`.
@@ -1452,7 +1452,7 @@ impl Judged {
 
 /// What a run of the checks returns: the record of each check it ran, and, when the adapter
 /// answered that no worker could run a check, that check's environment and the adapter's
-/// reason. The run stops there and writes no record for that check (`INTERFACES` § 3).
+/// reason. The run stops there and writes no record for that check.
 pub struct Ran {
     pub records: Vec<EvidenceRecord>,
     pub unavailable: Option<(String, String)>,
@@ -1461,7 +1461,7 @@ pub struct Ran {
     pub stopped: bool,
 }
 
-/// The adapter's answer that it could not reach a worker for the check (`INTERFACES` § 3):
+/// The adapter's answer that it could not reach a worker for the check:
 /// `{"schema": "bay.check.result/1", "unavailable": "<reason>"}` with no `checks`. Any other
 /// result without `checks` is no such answer, and is judged as a result.
 fn unavailable_answer(output: &[u8]) -> Option<String> {
@@ -1493,11 +1493,11 @@ const PARALLEL_POLL: Duration = Duration::from_millis(50);
 
 /// Runs every required check of `policy` on `candidate` that is not in `finished`, hands each
 /// record to `keep` as soon as its check ends (so a finished unit survives a worker that dies
-/// in a later one, § 7), and returns the records of this run. A check the adapter answers
+/// in a later one), and returns the records of this run. A check the adapter answers
 /// `unavailable` for gets no record, and the run stops there: no worker answers for it.
 ///
 /// A check whose last run failed (`product_failure`, after its reruns and its judgement against
-/// the base) ends the run (owner ruling 2026-10-25, cheap checks first): no check after it in
+/// the base) ends the run (decided 2026-10-25, cheap checks first): no check after it in
 /// the policy's order starts, so a failing lint never pays for the tests behind it. In a
 /// parallel run, a later check already running finishes, but its record is never kept, so a
 /// parallel refusal names what a serial one names (N-17). The decision is already a refusal;
@@ -1531,7 +1531,7 @@ pub fn run_all(
     let mut records = Vec::new();
     // N-3: the base runs this run made, so a rerun of a check compares with the same record.
     let mut on_base: Vec<EvidenceRecord> = Vec::new();
-    // A quarantined check is not required (ruling 8c), a post-publication one runs after
+    // A quarantined check is not required, a post-publication one runs after
     // publication (G91), one whose paths the candidate does not change is not required of it
     // (G146), and an approval is answered by a person's record, never run (G245): none of them
     // runs here.
@@ -2035,7 +2035,7 @@ fn run_serial(
     Ok(None)
 }
 
-/// 0.6.6 (a fleet finding, 2026-10-30: a Python check and two TypeScript checks each turned
+/// 0.6.6 (seen 2026-10-30: a Python check and two TypeScript checks each turned
 /// main red on one flaky unit overnight, and each red held its paths for one full run, 9 to 12
 /// minutes): the candidate a check's `run`th run asks. A rerun after a failure that named its
 /// `failed` units asks again for those units alone, with `retry` its number, so a flake costs
@@ -2118,7 +2118,7 @@ fn failed_ids_of(units: &[Unit]) -> Vec<String> {
     ids
 }
 
-/// G561 (BACKLOG #129; a fleet finding, 2026-10-29: a runner wrote nothing for the 27
+/// G561 (seen 2026-10-29: a runner wrote nothing for the 27
 /// minutes one post check ran, so its silence read the same as a stall): how often a check that
 /// still runs says so.
 const STILL_EVERY: Duration = Duration::from_secs(300);
@@ -2266,7 +2266,7 @@ fn run_once(
         view: view.as_ref(),
         traceparent: &context,
     };
-    // Items 1 and 2: a check whose footprint is observed has its tree armed before it runs.
+    // A check whose footprint is observed has its tree armed before it runs.
     let armed = (not_run.is_none() && entry.footprint == crate::policy::FootprintMode::Observed)
         .then(|| observe::arm(&tree_dir, &dir))
         .flatten();
@@ -2333,7 +2333,7 @@ fn cpu_since(from: Option<f64>) -> Option<f64> {
         .map(|(from, to)| ((to - from) * 1000.0).round() / 1000.0)
 }
 
-/// Items 1 and 2: stamps on `judged` what a check whose tree was `armed` read and listed,
+/// Stamps on `judged` what a check whose tree was `armed` read and listed,
 /// unless the run gave no verdict to reuse.
 fn stamp_observed(
     git: &Git,
@@ -2405,7 +2405,7 @@ fn evidence(
     if let Some(nice) = sandbox.nice {
         unknown.insert(CHECK_NICE.to_owned(), json!(nice));
     }
-    // Items 1 and 2: what the run read and listed, the record's observed footprint.
+    // What the run read and listed, the record's observed footprint.
     if let Some(stamp) = judged.observed {
         unknown.insert(crate::throughput::FOOTPRINT.to_owned(), stamp);
     }
@@ -2448,7 +2448,7 @@ fn evidence(
     record
 }
 
-/// G628 (a fleet finding, 2026-11-02: a post check's first failure was kept, judged red and its
+/// G628 (seen 2026-11-02: a post check's first failure was kept, judged red and its
 /// red told to a merge three minutes before its rerun passed): the `run`th run of the post check
 /// `entry` that failed, with a rerun to follow (`retry_on_failure`), says so in `record`, and
 /// when the last rerun's record is due. Until then a red judgement reads it as no answer yet
@@ -2514,10 +2514,10 @@ pub(crate) fn candidate_of<'a>(id: &'a str, producer: &str) -> Option<&'a str> {
 
 /// N-3: whether `record` answers check `entry` on the base under the exact inputs the
 /// candidate's run had: a `check` record of it about the base's tree (and commit, for a
-/// check not keyed by its tree alone), made under the same manifest, so the same definition and adapter,
-/// under the same provenance (or a post producer's run on the base, [`post_run`], G1010) and
-/// fixtures, with an answer. An `unknown` or `infra_failure` record is no answer, so the
-/// base is run again rather than leaving every later candidate on it unknown.
+/// check not keyed by its tree alone), made under the same manifest, so the same definition and
+/// adapter, under the same provenance (or a post producer's run on the base, [`post_run`], G1010)
+/// and fixtures, with an answer. An `unknown` or `infra_failure` record is no answer, so the base
+/// is run again rather than leaving every later candidate on it unknown.
 fn answers_on_base(
     record: &EvidenceRecord,
     policy: &Policy,
@@ -2538,7 +2538,7 @@ fn answers_on_base(
         && matches!(record.verdict, Verdict::Pass | Verdict::ProductFailure)
 }
 
-/// G1010 (BACKLOG 432; a rate run, 2026-12-02: a head ran a post check on its base 4.5 s after
+/// G1010 (a rate run, 2026-12-02: a head ran a post check on its base 4.5 s after
 /// another runner's post run of it there was recorded): whether `record` is a post producer's
 /// run of its check on the commit it names, a post run on main's tip or a bisect step
 /// ([`crate::bisect`]). It keeps no pre-publication provenance, and provenance is no input of
@@ -2583,7 +2583,7 @@ fn first_parent(git: &Git, commit: &str) -> Result<(Option<String>, String), Str
 /// one per candidate. The inner error says why the base has no answer at all (no worker ran
 /// it).
 ///
-/// G957 (BACKLOG 376; a fleet finding, 2026-11-28: a unit that reads the host's fonts failed
+/// G957 (seen 2026-11-28: a unit that reads the host's fonts failed
 /// on a machine that has none, on the candidate and on its base, while the base's record came
 /// from a machine that has them; the failure counted as new and the change was refused
 /// `CHECK_FAILED`): a record another producer made is reused only when it fails each unit the
@@ -2606,7 +2606,7 @@ fn base_answer(
     (base, on_base): (&Baseline, &mut Vec<EvidenceRecord>),
 ) -> Result<(Result<EvidenceRecord, String>, Option<String>), String> {
     // G815: the base answers the units main's red failed too, so a candidate that still fails
-    // them is judged no worse than main. G1026 (BACKLOG 460; a fleet finding, 2026-12-03: a
+    // them is judged no worse than main. G1026 (seen 2026-12-03: a
     // batch failed one unit that was red on main since an earlier landing; the base's run
     // selected the tests of the base's own diff, which held none of that unit's, so the unit
     // counted as new and a bisect refused an innocent member): it answers each unit the
@@ -2624,7 +2624,7 @@ fn base_answer(
     ) {
         return Ok((Ok(record.clone()), None));
     }
-    // G1010 (BACKLOG 432): the base's records were read before the candidate's checks ran,
+    // G1010: the base's records were read before the candidate's checks ran,
     // and another runner (main's post producer, most often) may have recorded the check on the
     // base since. Read them again before the base runs here.
     if let Some(again) = hooks.base_again.as_deref_mut() {
@@ -2663,7 +2663,7 @@ fn base_answer(
         rerun: &rerun,
         retry: 0,
         may_lack: &may_lack,
-        // G1239 (a fleet reading, 2026-12-17: a base run took 1320 s and 1593 s, and its failed
+        // G1239 (seen 2026-12-17: a base run took 1320 s and 1593 s, and its failed
         // units alone 133 s and 35 s, while the line waited): only these units decide.
         only: !failing.is_empty(),
     };
@@ -2677,7 +2677,7 @@ fn base_answer(
         (index, entry, &run),
         (work_dir, started, &about(git, &on)?),
     )?;
-    // G1146 (BACKLOG 2394; a fleet reading, 2026-12-07: main moved while a check's run on the
+    // G1146 (seen 2026-12-07: main moved while a check's run on the
     // base ran, the run was stopped, and its `unknown` record made the candidate `CHECK_UNKNOWN`;
     // its author sent it again): a base run its caller stopped is no answer, and keeps no record.
     if stopped(limits, entry) {
@@ -2953,7 +2953,7 @@ struct Place<'a> {
     traceparent: &'a str,
 }
 
-/// The `bay.check.request/1` bay sends for `entry` on `candidate` (`INTERFACES` § 3). Fields
+/// The `bay.check.request/1` bay sends for `entry` on `candidate`. Fields
 /// are only ever added to a request of one schema, and an adapter ignores a field it does not
 /// know, so `base`, `change`, `messages`, `messages_truncated`, `git` and `materialized` keep
 /// it at `/1`:
@@ -3023,7 +3023,7 @@ fn request(
 ) -> serde_json::Value {
     let mut requires = json!({"environment": entry.environment});
     if !entry.fixtures.is_empty() {
-        // § 3: the fixtures the policy pins, by digest (ruling R18).
+        // The fixtures the policy pins, by digest.
         requires["fixtures"] = json!(entry.fixtures);
     }
     let mut request = json!({
@@ -3130,7 +3130,7 @@ fn write_listing(
     Some(path)
 }
 
-/// A fleet finding (2026-10-26): an adapter that checks its tree against the candidate's
+/// Seen (2026-10-26): an adapter that checks its tree against the candidate's
 /// `tree` can never match when the check's `paths` keep only part of it. So a check whose tree
 /// is part of the candidate's is told the Git tree of exactly that part: the candidate's
 /// entries its tree holds, as `git write-tree` names them. `None` for a check whose tree is the
@@ -3165,7 +3165,7 @@ fn run_one(
     let executable = adapter_dir.join(words.next().unwrap_or_default());
     let request = request(entry, policy, candidate, place);
     let args: Vec<&str> = words.collect();
-    // Ruling 8b: a named variable the executor does not set is an infrastructure failure;
+    // A named variable the executor does not set is an infrastructure failure;
     // the check never runs without what its policy declares.
     let mut declared = Vec::new();
     for name in &entry.env {
@@ -3207,7 +3207,7 @@ fn run_one(
     // G955: the box's CPUs, for the check and every process it starts; G1111: at the lowest
     // priority, or at the box's own (G1271).
     let mut cmd = lowered(pinned(cmd, place.cpus), place.nice);
-    // `INTERFACES` § 7: the check starts from a fixed baseline and nothing else, so evidence
+    // The check starts from a fixed baseline and nothing else, so evidence
     // names everything it could read: `PATH` from the policy, `HOME` and `TMPDIR` inside the
     // sandbox's scratch (`TMPDIR` at a short path under `bwrap`, G948), `LANG=C.UTF-8`, bay's
     // own `BAY_ADAPTER_DIR`, and the declared names.
@@ -3248,7 +3248,7 @@ fn traceparent(candidate: &Candidate, id: &str) -> String {
     crate::trace::parent(&trace, &crate::trace::span_id(id))
 }
 
-/// G979 (BACKLOG 403, a fleet finding, 2026-11-29: one box's checks of one environment collected
+/// G979 (seen 2026-11-29: one box's checks of one environment collected
 /// 0 units 137 times in seven days, and neither a record nor the runner's journal said why): a
 /// check that ends `unknown` or `infra_failure` with no unit keeps, in `why`, how its adapter
 /// exited and the end of its stderr, masked ([`masked`]), so the record names the cause and no
@@ -3382,7 +3382,7 @@ fn answer(
     candidate: &Candidate,
     place: &Place,
 ) -> Judged {
-    // § 7, G26: a check that reached outside its adapter and candidate is an infrastructure
+    // G26: a check that reached outside its adapter and candidate is an infrastructure
     // failure, never a pass.
     let reached_out = reaches_out(stderr, place);
     let outside = || {
@@ -3414,9 +3414,9 @@ fn answer(
 }
 
 /// Runs the adapter with `request` on stdin within `timeout`, shows the exchange to
-/// `hooks.seen`, and returns how it exited, its stdout and its stderr. A spawn failure, a timeout, or a crash (an
-/// exit other than 0 with nothing on stdout or stderr) is an error the caller records as
-/// `unknown`.
+/// `hooks.seen`, and returns how it exited, its stdout and its stderr. A spawn failure, a timeout,
+/// or a crash (an exit other than 0 with nothing on stdout or stderr) is an error the caller
+/// records as `unknown`.
 fn exchange(
     hooks: &mut Hooks,
     cmd: Command,
@@ -3710,7 +3710,7 @@ fn judge_units(
         reuse: Vec::new(),
     };
     let (minimum, floor) = floor_of(result, entry, (rerun, retry, only));
-    // § 7: `declared_empty` is valid only with `selected` = 0 and `expected_minimum` = 0; any
+    // `declared_empty` is valid only with `selected` = 0 and `expected_minimum` = 0; any
     // other combination is `unknown`.
     let declared = result.plan.selection.as_deref();
     if let Some(selection) = declared
@@ -3768,7 +3768,7 @@ fn judge_units(
             units,
         );
     }
-    // G540 (a fleet finding, 2026-10-29: a scripts check failed on 3 units, and every later post
+    // G540 (seen 2026-10-29: a scripts check failed on 3 units, and every later post
     // run, asked only about files no test reads, reached none of them): a red check's run that
     // does not answer each unit it was asked to run again is no pass, so it never clears the red.
     let missed = missed_reruns(rerun, &units, &result.plan.gone, retry);
@@ -3783,7 +3783,7 @@ fn judge_units(
             units,
         );
     }
-    // § 7: a pass on an empty selection under an explicit zero minimum is recorded as
+    // A pass on an empty selection under an explicit zero minimum is recorded as
     // `declared_empty`, so it is reported as a coverage gap, never as tested code.
     let empty = declared.is_some() || collected == 0;
     Judged {
@@ -3821,7 +3821,7 @@ fn run_with_timeout(
     )
     .map_err(|fault| match fault {
         crate::run::Fault::Spawn(error) => format!("the check did not start: {error}"),
-        // G1278 (a fleet finding, 2026-12-22: a suite reached its 900 s timeout four times in a
+        // G1278 (seen 2026-12-22: a suite reached its 900 s timeout four times in a
         // day, and no record said what it was running): the end of its stderr, as G979 keeps it.
         crate::run::Fault::Timeout(_, stderr) => {
             let why = format!("the check timed out after {}s", timeout.as_secs());
@@ -3936,7 +3936,7 @@ fn prepare(
                 Ok(())
             }
         });
-    // BACKLOG 49 phase 2: the files the manifest keeps outside Git, by their bytes.
+    // The files the manifest keeps outside Git, by their bytes.
     let made = made.map(|()| {
         tree_dir.map_or(Ok(()), |tree_dir| {
             crate::assets::fill_check(
@@ -4058,7 +4058,7 @@ fn make_read_only(dir: &Path) {
 
 /// Removes `dir` and everything in it. An adapter's copy is read-only, and `remove_dir_all`
 /// cannot unlink a file in a read-only directory, so every directory is made writable first
-/// (BACKLOG 114: such scratch outlived each removal, 1.6 GB on one runner, 2026-10-28).
+/// (such scratch outlived each removal, 1.6 GB on one runner, 2026-10-28).
 ///
 /// # Errors
 ///
@@ -4236,7 +4236,7 @@ mod tests {
         assert!(super::apparmor_remedy(Some(bwrap), None).is_none());
     }
 
-    /// § 7, G26: a mention of a hidden path that is the check's own scratch (which sits under
+    /// G26: a mention of a hidden path that is the check's own scratch (which sits under
     /// the repository's git directory) is no reach outside; any other mention still is.
     #[test]
     fn the_checks_own_scratch_is_no_reach_outside() {
@@ -4256,7 +4256,7 @@ mod tests {
         );
     }
 
-    /// § 7, G26 on macOS: a hidden path under `/private/var` is also named by its `/var` form,
+    /// G26 on macOS: a hidden path under `/private/var` is also named by its `/var` form,
     /// which is how a shell prints it; a path that only shares the prefix gets no short form.
     #[test]
     fn a_private_path_is_also_named_by_its_short_form() {
@@ -4272,7 +4272,7 @@ mod tests {
         assert_eq!(forms("/box/repo"), vec!["/box/repo".to_owned()]);
     }
 
-    /// § 7, G26: a hidden path is named by whole components only. A sibling that shares its
+    /// G26: a hidden path is named by whole components only. A sibling that shares its
     /// prefix (`repo` and `repo-remote.git`) is not the hidden path.
     #[test]
     fn a_hidden_path_is_named_by_whole_components_only() {
@@ -4324,7 +4324,7 @@ mod tests {
         );
     }
 
-    /// Ruling R14 on a real run: an adapter that passes, run where there is no sandbox and the
+    /// A real run: an adapter that passes, run where there is no sandbox and the
     /// box did not choose `bay.runnerSandbox = none`, is `infra_failure`, never a pass;
     /// with that choice the same adapter passes and its record says `none`. The adapter is a
     /// shell script, so this runs where a shell runs adapters (plan W5 brings `sh.exe`).

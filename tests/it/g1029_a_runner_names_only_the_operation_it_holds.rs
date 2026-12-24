@@ -1,4 +1,4 @@
-//! G1029 (BACKLOG 463; a fleet finding, 2026-12-03: a runner's presence named the first
+//! G1029 (seen 2026-12-03: a runner's presence named the first
 //! operation of the line that waited, one another runner held, so a reader counted a runner busy
 //! on the head while it ran nothing). A runner's presence names an operation only while the
 //! runner holds its lease.

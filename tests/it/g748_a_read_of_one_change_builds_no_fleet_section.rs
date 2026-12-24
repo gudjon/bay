@@ -1,4 +1,4 @@
-//! G748 (a fleet finding, 2026-11-16: about twenty agents at a time polled `bay status <change>`
+//! G748 (seen 2026-11-16: about twenty agents at a time polled `bay status <change>`
 //! in loops on a box at load 108, and each read built every section of a listing for its one
 //! change, while the line it waited on starved for CPU). A read of one change builds its row,
 //! its view's leftovers, main's red, its hold and the reader's talks; the fleet's sections (flow,

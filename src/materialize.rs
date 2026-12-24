@@ -1,4 +1,4 @@
-//! Materializing a tree for a check or a provider (`INTERFACES` § 7; plan wave 2, W4).
+//! Materializing a tree for a check or a provider.
 //!
 //! The tree is written straight from the object store, file by file: `git ls-tree` names the
 //! entries and one `git cat-file --batch` streams their blobs, so no tar of the whole tree is
@@ -176,7 +176,7 @@ pub fn kept_mtime_s() -> Option<u64> {
     None
 }
 
-/// A fleet finding (2026-10-26): a check whose tree is the whole repository wrote ~4 GB for
+/// Seen (2026-10-26): a check whose tree is the whole repository wrote ~4 GB for
 /// every candidate and its base, about six minutes each on a runner, and the whole queue waited
 /// on it. So each file's bytes are kept once, in the repository's own store
 /// (`<common dir>/bay/blobs`), and a tree is made of hard links to them: a file is written once
@@ -548,7 +548,7 @@ fn prefetch(git: &Git, commit: &str, blobs: &[Entry], deadline: Instant) -> Resu
     })
 }
 
-/// G1118 (a fleet finding, 2026-12-10: one run in 69 of a check a box runs on a view was an
+/// G1118 (seen 2026-12-10: one run in 69 of a check a box runs on a view was an
 /// `infra_failure`, its view lacking a blob that the other runner's merge wrote and this
 /// runner's blob-less fetch of the trunk left out): in a partial clone, fetches every blob of
 /// `commit`'s tree the store lacks, in one batched fetch per [`FETCH_CHUNK`] from the promisor
@@ -1273,7 +1273,7 @@ fn stream(
             }
         })
     };
-    // A fleet finding (2026-10-26): the heartbeat may wait on the network for minutes. Run on
+    // Seen (2026-10-26): the heartbeat may wait on the network for minutes. Run on
     // the thread that reads cat-file, it let cat-file's pipe fill, and a runner holding the
     // head froze. So the files are written on a thread of their own, and `tick` runs here.
     let written = std::thread::scope(|scope| {

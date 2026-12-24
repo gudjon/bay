@@ -1,4 +1,4 @@
-//! G837 (a fleet finding, 2026-11-21: a panel that read the line from the store every 15 s found
+//! G837 (seen 2026-11-21: a panel that read the line from the store every 15 s found
 //! its copy 106 s old, as only a status read swept the store, and kept a live read a minute to
 //! keep it fresh). A store read of the line past its last sweep's window starts the sweep once it
 //! has read, and leaves it running, as a store read of `bay status` does (G710); `sweep` says

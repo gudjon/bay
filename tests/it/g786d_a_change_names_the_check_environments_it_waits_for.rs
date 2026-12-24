@@ -1,4 +1,4 @@
-//! G786d (a fleet finding, 2026-11-18: changes waited 67 minutes for the one runner of a check
+//! G786d (seen 2026-11-18: changes waited 67 minutes for the one runner of a check
 //! environment, and bay could name the thin environment but not how many waited for it or what
 //! it cost). A live change's estimate names the check environments its paths may wake, and how
 //! many live runners serve each; the flow names, for each environment the policy's checks run

@@ -1,4 +1,4 @@
-//! G374 (items 1 and 2, owner ruling 2026-10-25: "get this fully built"). A check is reused on
+//! G374 (items 1 and 2, decided 2026-10-25: "get this fully built"). A check is reused on
 //! what it was seen to read.
 //!
 //! A check with `footprint = "observed"` declares no read set: bay arms its fresh tree and

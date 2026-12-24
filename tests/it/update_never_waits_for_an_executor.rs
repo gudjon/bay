@@ -1,5 +1,5 @@
 //! An update never waits for an executor, and an executor moves to a new binary between
-//! operations (owner ruling 2026-10-20; G251 is the whole story).
+//! operations (decided 2026-10-20; G251 is the whole story).
 //!
 //! `bay runner run` names itself for as long as it runs: a file named by its pid in
 //! `$XDG_STATE_HOME/bay/executor.lock.d/`, holding its pid and its version, one per executor, so

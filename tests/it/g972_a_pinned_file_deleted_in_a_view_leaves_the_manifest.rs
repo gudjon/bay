@@ -1,4 +1,4 @@
-//! G972 (BACKLOG 384, a peer's finding, 2026-11-28: a change that deleted three offloaded files
+//! G972 (a peer's finding, 2026-11-28: a change that deleted three offloaded files
 //! merged with their lines): a pinned file deleted in a view leaves the manifest.
 //!
 //! Git tracks no file the manifest `.bay-assets` names, so no status lists its delete. A view's

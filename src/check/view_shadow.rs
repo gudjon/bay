@@ -1,10 +1,10 @@
-//! S7 step 2 (BACKLOG 449; the virtual checkouts design of 2026-12-04, its order item 2): the
+//! S7 step 2 (the virtual checkouts design of 2026-12-04, its order item 2): the
 //! view shadow. A box names checks in `bay.viewShadow` ([`KEY`]), a comma list of check ids, in
-//! the Git config of the clone that runs them (each value, when the key holds several: G1137). After each run of such a check, bay runs it once
-//! more on a view of the candidate ([`super::virtual_tree`]) in place of the tree it wrote. The
-//! check writes in the view as in a made tree: its writes go to a layer in the shadow's scratch
-//! (G1087), which goes with the scratch. Then bay writes one line to stderr (a runner's journal)
-//! that compares the two runs:
+//! the Git config of the clone that runs them (each value, when the key holds several: G1137).
+//! After each run of such a check, bay runs it once more on a view of the candidate
+//! ([`super::virtual_tree`]) in place of the tree it wrote. The check writes in the view as in a
+//! made tree: its writes go to a layer in the shadow's scratch (G1087), which goes with the
+//! scratch. Then bay writes one line to stderr (a runner's journal) that compares the two runs:
 //!
 //! `bay: check <id> on <commit> view shadow: same|DIFFERS (verdict <real>/<view>; units <n>/<m>,
 //! <d> differ); ran <s>s / view <s>s; made <s>s, ready <ms> ms; read <r> listed <l> absent <a>
@@ -93,7 +93,7 @@ pub(super) fn runs_of_box(git: &Git) -> Vec<String> {
 }
 
 /// The check ids `key` names in `git`'s config ([`ids`]): none when it is unset or unreadable.
-/// G1137 (a fleet finding, 2026-12-11: a box whose key held 14 values, one added per
+/// G1137 (seen 2026-12-11: a box whose key held 14 values, one added per
 /// `git config --add`, shadowed only the last one's check, silently, for six days): each value
 /// of the key is read, and an id named twice counts once.
 fn listed(git: &Git, key: &str) -> Vec<String> {

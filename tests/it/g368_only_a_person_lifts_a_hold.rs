@@ -1,4 +1,4 @@
-//! G368 (owner ruling 2026-10-25: a change that lifts a hold merges only with a person's signed
+//! G368 (decided 2026-10-25: a change that lifts a hold merges only with a person's signed
 //! yes). Only a person lifts a hold.
 //!
 //! A policy that declares `[assets] hold` is valid only with an approval `[[check]]` whose

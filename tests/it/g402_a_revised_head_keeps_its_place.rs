@@ -1,4 +1,4 @@
-//! G402 (the trust-agents ruling, 2026-10-26; a fleet finding: a head revised to repair it was
+//! G402 (2026-10-26; seen in use: a head revised to repair it was
 //! released and joined at the back, behind 120 changes). A newer revision of the change at the
 //! head takes the head's own place, as a newer revision of any queued change does; the host
 //! takes the replacement.

@@ -84,7 +84,7 @@ fn a_name_no_record_names_is_sent_and_warned() {
     assert_eq!(unseen(&decides), json!(["agent-x"]), "{decides}");
 }
 
-/// G660 (a fleet finding, 2026-11-05: two talks went to names nobody reads, and the sentence an
+/// G660 (seen 2026-11-05: two talks went to names nobody reads, and the sentence an
 /// agent reads said only "Sent"). The sentence says it too. Guard to mutate, in `src/result.rs`
 /// `talk_say`: the `unseen` it reads.
 #[test]

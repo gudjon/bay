@@ -1,4 +1,4 @@
-//! G749 (a fleet finding, 2026-11-16: on a box at load 100, each `bay merge --wait` behind an
+//! G749 (seen 2026-11-16: on a box at load 100, each `bay merge --wait` behind an
 //! operation a runner held fetched the change's chain five times a second, 3,000 to 7,700 Git
 //! commands a wait, while the holder moves the chain at most once a heartbeat). A wait behind a
 //! held operation reads the chain again once a heartbeat, never faster.

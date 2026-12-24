@@ -1,4 +1,4 @@
-//! G554 (a fleet finding, 2026-10-29: a change that needed no check ran from its own place while
+//! G554 (seen 2026-10-29: a change that needed no check ran from its own place while
 //! the head checked, and planned a batch of ten from the line behind it; the two batches claimed
 //! the same members, one landed, and the other gave every member back). A head that runs ahead of
 //! its turn lands alone, so the changes behind it wait for the queue's head.

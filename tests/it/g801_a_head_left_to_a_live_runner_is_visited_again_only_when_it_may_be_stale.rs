@@ -17,7 +17,7 @@
 //! (the head is visited again each time main moves); `Main::at` reading no policy (the head is
 //! not visited again once main's policy changed).
 //!
-//! G967 (BACKLOG 386, a fleet finding 2026-11-28: a runner that serves none of a change's checks
+//! G967 (seen 2026-11-28: a runner that serves none of a change's checks
 //! declined it again a median 31 s after the last, 230 times for 113 operations in 24 h, each
 //! after the runner it was left to stepped on its chain): the head is not visited again while
 //! the live runner takes it and steps on its chain, its operation under way. Guard to mutate:

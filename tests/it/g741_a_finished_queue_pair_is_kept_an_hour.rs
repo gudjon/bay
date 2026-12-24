@@ -1,7 +1,7 @@
-//! G741 (a fleet finding, 2026-11-15: a remote held 1,127 queue places and 1,126 releases with one
+//! G741 (seen 2026-11-15: a remote held 1,127 queue places and 1,126 releases with one
 //! place live, kept for the whole retention window, and listing them took 43 s). A runner's queue
 //! retention removes a finished operation's (reservation, release) pair once its release is an
-//! hour old, whatever the retention window, below the head and never the highest pair (§ 10a).
+//! hour old, whatever the retention window, below the head and never the highest pair.
 //!
 //! Guard to mutate: in `src/executor.rs` `queue_retention`, keep the whole retention window, and
 //! no pair two hours old is removed under the default window of seven days.

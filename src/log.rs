@@ -1,9 +1,9 @@
-//! Terminal records (`DESIGN` § 5, § 9a): `refs/bay/log/<executor>`, one append-only
+//! Terminal records: `refs/bay/log/<executor>`, one append-only
 //! chain per executor, no shared tip. Each commit's tree holds `record.json`, a compact
 //! terminal record: op id, request digest, outcome, published commit, evidence and policy ids.
 //! It outlives the change's drafts, so `status` explains an outcome after retention and gc.
-//! The same log holds the `bay.event/1` events trunk cannot derive (`INTERFACES` § 5): an
-//! event is appended once, by id, and only then is the notify adapter told (ruling R6).
+//! The same log holds the `bay.event/1` events trunk cannot derive: an
+//! event is appended once, by id, and only then is the notify adapter told.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -16,7 +16,7 @@ use crate::repo::Repo;
 use crate::signing::Signer;
 
 pub const LOG_PREFIX: &str = crate::names::LOG;
-/// An event trunk cannot derive (`INTERFACES` § 5), kept in the same log.
+/// An event trunk cannot derive, kept in the same log.
 pub const EVENT_SCHEMA: &str = "bay.event/1";
 
 #[must_use]
@@ -64,7 +64,7 @@ pub fn fetch_own(repo: &Repo, own: &str) {
 }
 
 /// Appends `record` to this executor's log and pushes it. Only this executor writes its log,
-/// so the record goes on the local tip and is pushed at once (BACKLOG 92: no fetch first, one
+/// so the record goes on the local tip and is pushed at once (no fetch first, one
 /// round trip). A push the remote refuses (its log is ahead, as a clone of the same runner
 /// name pushed it, or apart, G886) takes the record back, joins the log to the remote's
 /// ([`reconcile_own`]) and writes it there again.
@@ -528,7 +528,7 @@ fn commit_tree(
 /// Appends the `bay.event/1` record `event` to this executor's log unless a log already holds
 /// its `id` ([`held_events`]). Returns whether the event was new. Only a new event is told to
 /// the notify adapter, by the caller and after this returns, so the record is written before
-/// anyone is told and a lost notice never loses the event (ruling R6).
+/// anyone is told and a lost notice never loses the event.
 ///
 /// # Errors
 ///

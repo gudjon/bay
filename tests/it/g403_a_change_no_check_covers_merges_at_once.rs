@@ -1,4 +1,4 @@
-//! G403 (owner, 2026-10-26: "basic pushes, like research documents, should be immediate"):
+//! G403 (seen 2026-10-26: "basic pushes, like research documents, should be immediate"):
 //! nothing to check, nothing to wait. A change that no pre-merge check covers runs as a head
 //! from its own place and merges in the next push, while the head still runs; the host takes
 //! that publication. A change a check does cover waits in order.

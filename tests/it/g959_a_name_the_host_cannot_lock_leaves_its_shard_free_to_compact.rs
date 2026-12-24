@@ -1,4 +1,4 @@
-//! G959 (BACKLOG 366; a fleet finding, 2026-11-27: a hosted remote listed a chain ref it could
+//! G959 (seen 2026-11-27: a hosted remote listed a chain ref it could
 //! not lock, "cannot lock ref '<name>': unable to resolve reference", and one runner pushed the
 //! same atomic compaction push 85 times in 5 h, so no other name of that shard moved). A name the
 //! host refuses to lock is left out of this store's compaction pushes for a day, and its shard

@@ -1,4 +1,4 @@
-//! G359 (owner ruling 2026-10-25, dossier 63 § 6 item 3: ruling T1 changed): a person answers an
+//! G359 (decided 2026-10-25): a person answers an
 //! agent's question.
 //!
 //! A question an agent asks with its question tool is a talk to itself (G358), and until now only

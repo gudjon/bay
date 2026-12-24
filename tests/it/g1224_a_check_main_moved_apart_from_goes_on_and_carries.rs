@@ -1,4 +1,4 @@
-//! G1224 (BACKLOG 2026-12-17: a fleet ran with `[runner] footprint_lanes` off for throughput,
+//! G1224 (a fleet ran with `[runner] footprint_lanes` off for throughput,
 //! and its ten `footprint = true` checks never carried; each move of main stopped them, one of
 //! them at about 1200 s). A check whose policy entry declares `footprint = true` says its
 //! verdict depends only on its read set. When main moves while it runs and the move changes none

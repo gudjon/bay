@@ -1,4 +1,4 @@
-//! G341 (BACKLOG 57 phase 2, owner ruling 2026-10-22: "57 approved, go ahead"): a locked file
+//! G341 (decided 2026-10-22: "57 approved, go ahead"): a locked file
 //! merges only from who held its lock, on the newest copy of it.
 //!
 //! A lock orders edits in time; two more rules keep a file that never merges whole:

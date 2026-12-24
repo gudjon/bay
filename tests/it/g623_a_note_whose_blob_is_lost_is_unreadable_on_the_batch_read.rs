@@ -1,4 +1,4 @@
-//! G623 (BACKLOG 174). A note whose blob the store lacks is unreadable on the batch read of the
+//! G623. A note whose blob the store lacks is unreadable on the batch read of the
 //! evidence notes too, never "no records": `git cat-file --batch` answers `missing` for it as it
 //! does for a tree with no note, and `git notes show` says `bad object` (G104b). At every fanout
 //! the notes tree holds the note, the batch read names the producer, the tree and the blob, and

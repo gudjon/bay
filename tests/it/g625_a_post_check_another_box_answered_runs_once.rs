@@ -1,4 +1,4 @@
-//! G625 (E87, a fleet finding, 2026-11-01: two runner boxes served one environment, and each ran
+//! G625 (E87, seen 2026-11-01: two runner boxes served one environment, and each ran
 //! every post check on each tip: 62 runs on 46 tips in three hours, every verdict the same, 36 of
 //! them after the other box had recorded its answer). A box plans a post check on main's tip only
 //! when no other producer's record answers it there, and asks about what changed since any

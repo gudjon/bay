@@ -1,8 +1,8 @@
-//! G1197 (a fleet finding, 2026-12-16: a check stayed `pending_fix` for an hour after the run on
+//! G1197 (seen 2026-12-16: a check stayed `pending_fix` for an hour after the run on
 //! its fix answered `flaky` on a unit the red never failed, and the line waited for a slower
 //! run). A landing newer than a red post check's newest failure that answers `flaky`, where no
 //! run failed a unit the failing landings failed, answers the check as a pass does: the units
-//! the red fails passed there (BACKLOG 340's rule). A flake on a unit the red failed answers
+//! the red fails passed there (340's rule). A flake on a unit the red failed answers
 //! nothing: the check stays `pending_fix` until a run passes (G580).
 //!
 //! The post check `suite` retries its failed units once. Its units are the files under

@@ -1,4 +1,4 @@
-//! G586 (a fleet finding, 2026-10-30: three check environments were served by the runner of one
+//! G586 (seen 2026-10-30: three check environments were served by the runner of one
 //! box, and each stop of that box stopped their checks, with nothing said). A check environment
 //! that the runners of only one machine serve is named.
 //!

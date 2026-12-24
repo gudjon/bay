@@ -1,4 +1,4 @@
-//! G977 (a fleet finding, 2026-11-28: from 15:17 to 16:19 six changes ran as repairs of a red
+//! G977 (seen 2026-11-28: from 15:17 to 16:19 six changes ran as repairs of a red
 //! main from their own places, past heads under checks of 49 and 34 minutes, and those heads were
 //! checked again four times and three times). Each was the next generation of an intent whose last
 //! change had landed while main was red, and `bay start` names that change in the new one's

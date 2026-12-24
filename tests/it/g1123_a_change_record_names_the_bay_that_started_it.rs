@@ -1,4 +1,4 @@
-//! G1123 (BACKLOG 423, D2): a change's record names the bay that started it. The origin may
+//! G1123 (D2): a change's record names the bay that started it. The origin may
 //! become every machine's way to main only when each machine that starts changes runs a bay that
 //! can reach it, and that is read from the records those machines write, not asked of each person.
 //!

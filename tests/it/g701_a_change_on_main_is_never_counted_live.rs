@@ -1,4 +1,4 @@
-//! G701 (a fleet finding, 2026-11-12: `bay status` named a change merged 15 days before as the
+//! G701 (seen 2026-11-12: `bay status` named a change merged 15 days before as the
 //! oldest live change, in `detail.flow.oldest_live`). Its chain never recorded the landing and
 //! had no landed marker; its newest operation was refused `CHANGE_ALREADY_MERGED`. A change
 //! refused that way is on main: it is not live in the flow, the overlaps or the live-change limit.

@@ -1,4 +1,4 @@
-//! G349 (owner ruling 2026-10-24, BACKLOG 67 item 9): a merge names what main changed in its
+//! G349: a merge names what main changed in its
 //! files since its base.
 //!
 //! A fleet's groom moved files under changes still open, and their agents learned it only when

@@ -1,4 +1,4 @@
-//! G500 (B1, the limits list of 2026-10-29 § 7). A `when_paths` glob that starts with `!`
+//! G500 (B1, the limits list of 2026-10-29). A `when_paths` glob that starts with `!`
 //! drops the paths it matches.
 //!
 //! A glob could only include, so a policy that wanted "every `AGENTS.md` but those under

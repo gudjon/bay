@@ -7,12 +7,12 @@
 //! one change; another actor is refused while the holder works, and adopts an idle change
 //! after the takeover window and lands it once; the actor it was adopted from is told so; two
 //! changes holding one generation still land once (the landed-intent marker), and the one that
-//! did not merge is refused as superseded by the one that did (BACKLOG 235). A resubmission of
+//! did not merge is refused as superseded by the one that did. A resubmission of
 //! the same revision attaches to its operation (G10, G13). An observer that reboots waits a full
 //! takeover window again; adopting a chain retention already cut re-roots it and lands once. A
 //! same-name `start` while another session of that name has a fresh heartbeat naming the change
 //! is refused `CHANGE_HELD`, and adopts once that session ends or its heartbeat ages past the
-//! takeover window (rulings-open-questions.md Q8).
+//! takeover window.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -251,7 +251,7 @@ fn two_changes_holding_one_generation_land_once() {
     assert_eq!(code, 0);
     let (code, refused) = edit_and_land(&test_box, "agent-a", &twin_view, "twin");
     assert_eq!(code, 10, "{refused}");
-    // BACKLOG 235: the twin's work is not on main; it is superseded by the merge, never
+    // The twin's work is not on main; it is superseded by the merge, never
     // "already merged", which would count it as ended (G701).
     assert_eq!(refused["reason"], "CHANGE_SUPERSEDED", "{refused}");
     assert_eq!(
@@ -274,7 +274,7 @@ fn unix_now() -> u64 {
 }
 
 /// An observer that reboots during the takeover window starts the window again: the takeover
-/// is delayed by up to one window, never advanced (DESIGN § 4).
+/// is delayed by up to one window, never advanced.
 #[test]
 fn an_observer_reboot_delays_a_takeover_and_never_advances_it() {
     let test_box = TestBox::new();
@@ -331,7 +331,7 @@ fn an_observer_reboot_delays_a_takeover_and_never_advances_it() {
     );
 }
 
-/// Adopting a chain that retention already cut re-roots it from the kept head (DESIGN § 4): an
+/// Adopting a chain that retention already cut re-roots it from the kept head: an
 /// abandoned change is cut, another actor adopts its intent, gets the kept draft in a new view,
 /// and lands the change once. The re-rooted chain is live again, so its landing is cut in turn.
 #[test]
@@ -490,7 +490,7 @@ fn heartbeat(test_box: &TestBox, repo: &Path, machine: &str, signer: &str, row: 
     );
 }
 
-/// Rulings-open-questions.md Q8: a same-name `start` while another session of that name has a
+/// A same-name `start` while another session of that name has a
 /// fresh, actor-signed heartbeat naming the change is `CHANGE_HELD` and appends no adoption;
 /// the holder's own `start` adopts its change; once the holder's session ends, or its heartbeat
 /// is older than the takeover window, the same-name `start` adopts at once with the change id

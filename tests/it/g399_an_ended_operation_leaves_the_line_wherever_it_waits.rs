@@ -1,4 +1,4 @@
-//! G399 (a fleet finding, 2026-10-26: five queue places outlived their operations, superseded,
+//! G399 (seen 2026-10-26: five queue places outlived their operations, superseded,
 //! abandoned, or reserved again after publishing, and each held the whole line for up to half
 //! an hour once it reached the head). A runner releases every place whose operation has ended
 //! at the start of each pass, wherever it waits in the line, not only the head's.

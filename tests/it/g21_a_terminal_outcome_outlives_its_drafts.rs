@@ -6,7 +6,7 @@
 //! publication does not make it unverifiable; the hook refuses a cut of an open change or one
 //! that drops the latest request; a cut racing a late publishing push keeps what the push needs.
 //! Past the ref budget an executor compacts the markers of a landed, cut change into the shard
-//! index (`DESIGN` § 10a, ruling R11): a re-create of a compacted name is refused at the host,
+//! index: a re-create of a compacted name is refused at the host,
 //! `start` still knows the generation landed and claims the next one (G293), and the landing
 //! is still found.
 
@@ -335,7 +335,7 @@ fn a_failed_chain_fetch_never_rewrites_another_change() {
     );
 }
 
-/// An abandoned change is released like a landed one (DESIGN § 5, § 10a): after the retention
+/// An abandoned change is released like a landed one: after the retention
 /// window an executor cuts its chain, the hook accepts that cut, the cut keeps the latest draft
 /// and the abandon request, and status still explains the outcome.
 #[test]
@@ -392,7 +392,7 @@ fn an_abandoned_change_is_cut_after_retention_and_keeps_its_draft() {
     assert_eq!(change["retention_cut"], true, "{status}");
 }
 
-/// `refs/bay/landed-index/<shard>` and the path that records `name` (ruling R11, G923): the
+/// `refs/bay/landed-index/<shard>` and the path that records `name` (G923): the
 /// shard is the first byte of sha256(name) in decimal, the path is the second byte in hex, then
 /// the name with `/` as `%2F`.
 fn index_entry(name: &str) -> (String, String) {
@@ -458,7 +458,7 @@ fn assert_moved_whole(test_box: &TestBox, host: &Path, chain: &str, request: &st
     }
 }
 
-/// G21's compaction clause (`DESIGN` § 10a): over a ref budget of 1, the executor moves the
+/// G21's compaction clause: over a ref budget of 1, the executor moves the
 /// landed, intent and landed-intent markers of a cut change into the shard index, and its chain
 /// and request with their records (G921).
 #[test]
@@ -516,7 +516,7 @@ fn a_compacted_marker_is_never_created_again_and_still_answers() {
     an_uncut_marker_is_not_compacted(&test_box, &host, &repo, &keys, &marker, &targets[0]);
 
     // A pass cuts the landed chain; the bay refs are over the budget, so it compacts. Each pass
-    // moves one shard (BACKLOG 332), so the three names take as many passes as their shards.
+    // moves one shard, so the three names take as many passes as their shards.
     let executor = test_box.clone_of(&host, "executor");
     test_box.use_keys(&executor, &keys);
     let compacted = compact_all(&test_box, &executor, &names, &records);
@@ -563,7 +563,7 @@ fn a_compacted_marker_is_never_created_again_and_still_answers() {
 }
 
 /// An executor-signed compaction of `marker` (at `target`) while retention has not cut its
-/// chain is refused at the host: only a landed, cut change gives up its markers (§ 10a).
+/// chain is refused at the host: only a landed, cut change gives up its markers.
 fn an_uncut_marker_is_not_compacted(
     test_box: &TestBox,
     host: &Path,
@@ -822,7 +822,7 @@ fn forge_shard(
     String::from_utf8(forged.stdout).unwrap().trim().to_owned()
 }
 
-/// § 6 and § 10a: a landed-intent marker names the landing of a change that held that claim.
+/// A landed-intent marker names the landing of a change that held that claim.
 /// A landing that also creates the landed claim of another, open change is refused, so no
 /// executor can mark a generation landed that never landed and then compact it away.
 #[test]

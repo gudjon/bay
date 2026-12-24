@@ -1,5 +1,4 @@
-//! Where bay reads `.bay/config.toml` (ruling: config location, from the first landing of a
-//! large repository through bay). Every setting comes from the config committed at the fetched
+//! Where bay reads `.bay/config.toml`. Every setting comes from the config committed at the fetched
 //! trunk tracking ref, `refs/remotes/<remote>/<trunk>`: the same from the main work tree, a
 //! linked worktree and a view, and never from a work tree's file or a change's own commits.
 //! The trunk is found first, without reading any file a change can write: the repository's

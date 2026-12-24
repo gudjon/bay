@@ -1,4 +1,4 @@
-//! G685 (a fleet finding, 2026-11-09: 556 git processes, 20 GB of memory and 3.4 GB of swap on
+//! G685 (seen 2026-11-09: 556 git processes, 20 GB of memory and 3.4 GB of swap on
 //! one box. Its bay commands fetched a 5 GB store every few seconds, and each fetch left a
 //! detached `git maintenance run --auto` whose cruft repack outlived the next fetch). No fetch bay
 //! runs starts Git's auto maintenance, whatever the store's settings ask; the store is kept by

@@ -1,15 +1,15 @@
-//! Hook notices (`DESIGN` § 11 `step.end`, § 11a's `UserPromptSubmit` and `PostToolBatch`
-//! rows; `INTERFACES` § 2 and § 5; ruling R6).
+//! Hook notices (`step.end`, the `UserPromptSubmit` and `PostToolBatch`
+//! rows).
 //!
 //! A refusal, a failed check or an unknown check of a change of the session's actor (a
 //! `refused`, `check_failed` or `check_unknown` event on an executor log) reaches the session's
 //! agent once, as one line, at its next `step.end` or `turn.start`, and never again.
-//! `INTERFACES` § 2 delivers such an outcome to the change's actor, so a session is told of its
+//! Delivers such an outcome to the change's actor, so a session is told of its
 //! view's change and of every other change whose chain names its actor, wherever in the
 //! repository it runs; while the session that holds such a change is live on this machine, only
-//! that session is told (BACKLOG 64 F2). The hook reads the executor logs this repository already holds: no
+//! that session is told. The hook reads the executor logs this repository already holds: no
 //! fetch, so an event a remote executor wrote arrives after a fetching command (`bay status`,
-//! `bay status --since`, `land`) brought the log (ruling R-hook-1). What the session was told is a
+//! `bay status --since`, `land`) brought the log. What the session was told is a
 //! delivered-notice cursor in the session's state, `notices.json`: the log tips read to, and the
 //! ids told. `session.start` sets it at the tips it finds, since its compact state already names
 //! the actor's open refusals; a session whose start the hook never saw, or whose cursor cannot
@@ -49,7 +49,7 @@
 //! changes it told (`landed`) and the trunk it read to (`landed_trunk`). No log event is
 //! written for it.
 //!
-//! G1251 (a fleet finding, 2026-12-21: a person's session was told main was red on a check
+//! G1251 (seen 2026-12-21: a person's session was told main was red on a check
 //! almost five days after a later landing had passed it): a `red_owner` notice is passed
 //! untold once main, as `bay status` judges it now, is no longer red on its check in its
 //! environment. A pending check is never read as green, and a judgement bay cannot make tells
@@ -62,7 +62,7 @@
 //! of the form `<change>.<n>`. Anything else is a fixed word. A talk's notice likewise takes
 //! only its id (one bay could have computed), its kind (one of three), the session's own actor
 //! name, the sender's name when it is a valid name, and the reply time when it is a time, never
-//! its prose (ruling R13).
+//! its prose.
 //!
 //! Each session has a budget of `[hooks] notice_budget_bytes` (default 2048) per hour, the hour
 //! starting at the first notice after the last one ended. A notice that does not fit is counted
@@ -85,10 +85,10 @@ use crate::result::Reason;
 /// The delivered-notice cursor in a session's state directory.
 pub const STATE_FILE: &str = "notices.json";
 
-/// The budget window: the bytes a session is told are counted per hour (ruling R6).
+/// The budget window: the bytes a session is told are counted per hour.
 pub const WINDOW_S: u64 = 3600;
 
-/// The event kinds a session is told of: every blocked outcome of an operation (ruling R-B2-2),
+/// The event kinds a session is told of: every blocked outcome of an operation,
 /// (0.6.3, `crate::red_owner`) a red post check of main its change owns, and (item 98,
 /// `crate::red_undo`) what a runner did about a red its change broke.
 const KINDS: [&str; 5] = [
@@ -312,7 +312,7 @@ pub fn deliver(repo: &Repo, scope: Scope<'_>, state_dir: &Path) -> Delivery {
     {
         cursor.logs = read.tips;
         let chain = crate::change::Chain::new(&repo.git);
-        // BACKLOG 64 F2: an actor is a machine's user, shared by every agent on it, so another
+        // An actor is a machine's user, shared by every agent on it, so another
         // change of the actor is told only to the session that holds it while that session is
         // live on this machine; to any session of the actor once it is not.
         let me = state_dir.file_name().and_then(|name| name.to_str());
@@ -488,7 +488,7 @@ fn tell_replies(
 struct Arrived {
     id: String,
     kind: Option<&'static str>,
-    /// The sender's name, only when it is a valid name: never prose (ruling R13).
+    /// The sender's name, only when it is a valid name: never prose.
     from: Option<String>,
     /// Judged by name, not by key (`signing = "approvals"`, G445): the name is a claim.
     claimed: bool,
@@ -907,7 +907,7 @@ fn shown_time(text: &str) -> Option<String> {
 /// to read it and the one command that replies to its kind (`--answer` for a discovery talk,
 /// `--backbrief` for a delivery or reliability talk, A6); `EXPIRED` first when it was read after
 /// its `expires` (G52). Every part is a name, a time or bay's own id: the talk's
-/// prose stays in its record (ruling R13), read as data with `git show`.
+/// prose stays in its record, read as data with `git show`.
 fn talk_line(actor: &str, talk: &Arrived) -> String {
     let from = match (&talk.from, talk.claimed) {
         (Some(name), false) => format!(" from {name}"),
@@ -949,7 +949,7 @@ fn talk_line(actor: &str, talk: &Arrived) -> String {
 /// Moves `cursor` over `events`: each new one in `scope` of a kind the session is told of is
 /// told while it fits in `budget` bytes for the window, and counted otherwise.
 ///
-/// G828 (a fleet finding, 2026-11-19: a session was told to retry an operation one runner
+/// G828 (seen 2026-11-19: a session was told to retry an operation one runner
 /// refused `MERGE_OUTCOME_UNKNOWN`, 15 min after another runner merged that same operation): an
 /// event of an operation that `since` says its change has merged since, itself or a later
 /// operation, is passed untold. It asks for nothing. A red owner is told still: the change it
@@ -1158,11 +1158,11 @@ pub const NO_EXECUTOR: &str = "bay: no runner is running for this repository; qu
 #[must_use]
 pub fn no_executor(repo: &Repo, state_dir: &Path) -> Option<&'static str> {
     let mut cursor = read(state_dir).ok()?;
-    // G427 (a fleet finding, 2026-10-28): presence is judged from the last recorded fetch of
+    // G427 (seen 2026-10-28): presence is judged from the last recorded fetch of
     // the fleet refs, which only `bay status` made. On a store where no one ran it for a
     // presence window, every presence read stale and every session was told no runner runs
     // while runners merged; a seat that believes it starts one of its own. The hook's poll
-    // fetches a record older than the window ([`crate::hook_poll`], BACKLOG 218), and a record
+    // fetches a record older than the window ([`crate::hook_poll`]), and a record
     // that is not fresh yet tells nothing and keeps the cursor.
     let window = repo.config.takeover().as_secs();
     if crate::fleet::fetched_age_s(repo).is_none_or(|age| age > window) {
@@ -1676,7 +1676,7 @@ mod tests {
 
     #[test]
     fn every_blocked_kind_is_told() {
-        // Ruling R-B2-2: refused, check_failed and check_unknown; an unknown is never silent.
+        // Refused, check_failed and check_unknown; an unknown is never silent.
         let mut cursor = Cursor::default();
         let events = [
             event("e1", "refused"),
@@ -1694,7 +1694,7 @@ mod tests {
 
     #[test]
     fn another_change_of_the_actor_is_told_when_its_chain_names_the_actor() {
-        // INTERFACES § 2: the outcome is delivered to the change's actor's live session.
+        // The outcome is delivered to the change's actor's live session.
         let id = "a".repeat(crate::ids::CHANGE_ID_LEN);
         let other = json!({"id": "e1", "kind": "refused", "change": id, "op_id": format!("{id}.2"),
             "reason": "CHECK_FAILED", "actor": {"name": "a"}});

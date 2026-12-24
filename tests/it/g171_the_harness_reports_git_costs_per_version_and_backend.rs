@@ -1,7 +1,6 @@
-//! G171. The cost harness (`examples/git_cost.rs`) reports Git's cost per bay command from
-//! the trace a test build writes when `BAY_TEST_GIT_TRACE` names a file: one JSON line per
-//! `git` the process spawns, with its subcommand, its microseconds and its exit code. The
-//! numbers are only as good as the trace is complete, so the trace is held against a `git`
+//! G171. A test build writes a trace when `BAY_TEST_GIT_TRACE` names a file: one JSON line per
+//! `git` the process spawns, with its subcommand, its microseconds and its exit code. The tests
+//! that hold bay to a number of Git calls read it, so the trace itself is held against a `git`
 //! wrapper on `PATH` that logs every call: the same calls, by subcommand, and as many of them.
 //! With the variable unset or empty, nothing is written.
 

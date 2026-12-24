@@ -1,4 +1,4 @@
-//! G318. A policy may reuse and batch unsigned evidence (owner ruling 2026-10-22).
+//! G318. A policy may reuse and batch unsigned evidence.
 //!
 //! Where evidence counts unsigned (no key registry, or `[policy] signing = "approvals"`), the
 //! team already takes an unsigned check record as that check's pass, so letting it stand for

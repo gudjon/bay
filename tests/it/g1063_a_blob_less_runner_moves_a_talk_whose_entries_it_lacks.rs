@@ -1,4 +1,4 @@
-//! G1063 (BACKLOG 492, a fleet finding, 2026-12-05: from 06:07Z every compaction pass of the two
+//! G1063 (seen 2026-12-05: from 06:07Z every compaction pass of the two
 //! runner stores of one machine failed at `git write-tree`, `could not fetch <blob> from promisor
 //! remote`, so neither store moved a ref). A runner's store is blob-less: it fetches a closed
 //! talk's tip with its commits and trees and no blob (G1034), and the talk's record in its shard

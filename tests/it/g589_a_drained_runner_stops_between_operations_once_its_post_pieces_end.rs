@@ -2,7 +2,7 @@
 //! post pieces end, and its service starts it again.
 //!
 //! A runner's service restarts it whenever it ends, so a restart is how a new environment reaches
-//! it. A restart by signal ends the runner inside whatever it runs (a fleet finding, 2026-10-30:
+//! it. A restart by signal ends the runner inside whatever it runs (seen 2026-10-30:
 //! changing a runner's environment waited for an empty queue, which a busy line never has). Now
 //! `bay runner drain` writes one file in the clone's `.git/bay`; the runner keeps landing changes
 //! while a post piece runs, starts no new piece, and once none runs takes the file away and

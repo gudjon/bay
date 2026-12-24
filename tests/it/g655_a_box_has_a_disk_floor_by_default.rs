@@ -1,4 +1,4 @@
-//! G655 (owner ruling, 2026-11-05; a machine at 96% with no floor set was never told). A box with
+//! G655 (decided 2026-11-05; a machine at 96% with no floor set was never told). A box with
 //! no `bay.minFreeMiB` has a floor of 5 GiB, because the safe behaviour should need no step nobody
 //! is prompted to take. A start below it frees what it can first (G640) and refuses `DISK_LOW` only
 //! if still low. `0` turns the floor off.

@@ -1,4 +1,4 @@
-//! G888 (BACKLOG 278; a fleet finding, 2026-11-24: a change needed checks in two environments,
+//! G888 (seen 2026-11-24: a change needed checks in two environments,
 //! no live runner served both, and in 20 minutes the runners claimed it 25 times. Each runner
 //! served the environment the last wait named, so it took the operation over when the lease of
 //! the runner that recorded the wait lapsed, found no worker for the other environment and named

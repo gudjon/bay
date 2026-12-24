@@ -1,4 +1,4 @@
-//! `bay save <intent>` (G279, owner ruling 2026-10-21): the edits a person made directly in
+//! `bay save <intent>` (G279): the edits a person made directly in
 //! the repository's main checkout, never through `bay start`, land as one change in one step.
 //!
 //! bay collects the working tree's changes against `HEAD` (`git status --porcelain=v2 -z`:
@@ -31,7 +31,7 @@
 //! does not stand in. With `--paths` the edits are read from the checkout bay runs in, and no
 //! ref, index or file of any checkout is written, so that rule has nothing to protect there.
 //!
-//! `--commit <commit>` (G1070, K2) saves the edits one commit makes on its one parent, which is on
+//! `--commit <commit>` (G1070) saves the edits one commit makes on its one parent, which is on
 //! main's history, read from Git: no checkout is read or moved, and the change has no view
 //! ([`save_commit`]). It is for a producer that makes its edits as commits, with no checkout of
 //! its own to save from.
@@ -243,9 +243,9 @@ fn save_in(dir: &Path, repo: &Repo, request: &SaveRequest) -> Result<BayResult, 
     Ok(result.with_detail(detail))
 }
 
-/// The save's edits under `paths` and the pinned files among them whose bytes moved. BACKLOG
-/// 295: new bytes at a pinned path ([`crate::assets::moved_in`]) are an edit that no status
-/// lists, so each counts as one.
+/// The save's edits under `paths` and the pinned files among them whose bytes moved. New bytes at a
+/// pinned path ([`crate::assets::moved_in`]) are an edit that no status lists, so each counts as
+/// one.
 fn edits_with_pins(
     repo: &Repo,
     checkout: &Checkout,
@@ -312,7 +312,7 @@ fn where_it_stands(
 }
 
 /// The main checkout moved to the merge `commit` ([`bring_checkout`]), with the files of the
-/// merge kept outside Git that it lacks (BACKLOG 49 phase 2); a file that cannot be fetched is
+/// merge kept outside Git that it lacks; a file that cannot be fetched is
 /// named in `assets`, never a failed save, since the save already merged.
 fn checkout_to_merge(
     repo: &Repo,
@@ -333,7 +333,7 @@ fn checkout_to_merge(
     moved
 }
 
-/// BACKLOG 57: a person saving takes the lock of each lockable file the save changes, as an
+/// A person saving takes the lock of each lockable file the save changes, as an
 /// agent's edit does, so the merge guard finds it held and a second saver is stopped first.
 /// The refusal when one cannot be taken.
 /// Taken twice: before anything is made, so a second saver stops first, and again once the
@@ -362,11 +362,11 @@ fn take_locks(
     .map(crate::locks::refusal)
 }
 
-/// BACKLOG 49: with `[plugin.assets] over_limit = "offload"` in the config, each new file over
+/// With `[plugin.assets] over_limit = "offload"` in the config, each new file over
 /// `[limits] max_file_mib` of the policy at `trunk` goes to the assets plugin, and the manifest
 /// takes its place among the saved paths (`crate::assets`). A file Git already tracks is never
 /// offloaded: moving the checkout to a merge without it would delete it, so it is judged by the
-/// limit as before. Each of `pins`, a pinned file with new bytes (BACKLOG 295), is put again
+/// limit as before. Each of `pins`, a pinned file with new bytes, is put again
 /// and its line replaced. Returns the paths to save, the offloaded ones, and how to put the
 /// folder back when the save is then refused. `root` is the checkout the edits are in.
 fn offload(
@@ -386,7 +386,7 @@ fn offload(
         .map(|entry| entry.path.clone())
         .collect();
     // A pinned file the main checkout lacks is fetched again when it moves to a merge, never
-    // deleted (BACKLOG 384: a view's freeze alone drops a line).
+    // deleted (a view's freeze alone drops a line).
     let done = crate::assets::offload(
         &plugin,
         root,
@@ -781,7 +781,7 @@ fn replace_draft(
     }
 }
 
-/// G1070 (K2): `bay save <intent> --commit <commit>`. The edits the commit makes on its one
+/// G1070: `bay save <intent> --commit <commit>`. The edits the commit makes on its one
 /// parent land as one change. The parent is on main's history, so the commit merges onto main's
 /// tip as a checkout's snapshot does (`start::take_saved`), and a conflict is refused. The
 /// change declares the files the commit changes, or `--paths`, which must cover them. No

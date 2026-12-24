@@ -1,4 +1,4 @@
-//! G668 (a fleet finding, 2026-11-06: one busy repository edited its policy 58 times in a week, and
+//! G668 (seen 2026-11-06: one busy repository edited its policy 58 times in a week, and
 //! two unrelated edits collided on the `revision` line, twice in one hour). `revision` only says the
 //! policy changed. When a change raised it and main raised it too, that is no disagreement: bay merges
 //! the rest of the file and writes the next number. A real conflict elsewhere in the file stays one,

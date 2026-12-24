@@ -1,4 +1,4 @@
-//! G1130 (BACKLOG 522 item 1, a fleet laptop 2026-12-11: no command sent a question's choices;
+//! G1130 (a fleet laptop 2026-12-11: no command sent a question's choices;
 //! only the question tool's hook set them). `bay talk` takes a question talk's choices,
 //! `--option <label>[=<description>]` once each, and `--multi-select`, and sends the body the hook
 //! sends for the same question.

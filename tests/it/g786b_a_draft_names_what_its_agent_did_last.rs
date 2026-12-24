@@ -1,5 +1,5 @@
-//! G786b (owner, 2026-11-18: a draft is estimated by what it is doing, and flagged when idle;
-//! a fleet finding the same day: agents work in the main checkout as often as in a view, so the
+//! G786b (seen 2026-11-18: a draft is estimated by what it is doing, and flagged when idle;
+//! seen in use the same day: agents work in the main checkout as often as in a view, so the
 //! hook's lines name no change). Each step's line in the session's work record names what the
 //! step did (`activity`: a check the policy on main declares, a commit, a bay command, another
 //! command, an edit, a read), and a change's row names what the session that holds it did last

@@ -4,12 +4,13 @@
 //! 0.153.2 (`tests/fixtures/codex-0.153.2`) through Codex's own payload module and feeds them to
 //! the event handling the Claude Code adapter uses: a pre-tool `git push` of the trunk is denied
 //! with the same exit and the same reason as Claude Code's, an unreadable pre-tool payload is
-//! denied with `HOOK_INPUT_INVALID` (ruling R-H1) while the events that only record allow one,
+//! denied with `HOOK_INPUT_INVALID` while the events that only record allow one,
 //! every recorded event is answered, and Codex's `PostToolUse` ends a step (Codex has no
 //! `PostToolBatch`). `bay install` writes bay's entries into `.codex/hooks.json`, only for the
 //! recorded events, and leaves another tool's entry where it was. Codex runs a tool whose hook
-//! crashes, hangs or fails, so doctor's `agent-hooks` row says `early_refusal: "fail_open"`: the guard stays at
-//! main (land and the trunk hook), and doctor judges Codex against its floor, 0.153.2.
+//! crashes, hangs or fails, so doctor's `agent-hooks` row says `early_refusal: "fail_open"`: the
+//! guard stays at main (land and the trunk hook), and doctor judges Codex against its floor,
+//! 0.153.2.
 //!
 //! Guards to mutate (each makes a case here fail):
 //! - `src/agent_hook.rs` `Product::configured`: `Ok(repo) if repo.config.codex_adapter() =>
@@ -25,8 +26,8 @@
 //!   settings),` (make it `add_claude_entries`): `.codex/hooks.json` holds Claude-only events.
 //! - `src/agent_settings.rs` `CODEX_EVENTS`: `("PreToolUse", "tool.before"),` (delete it): no
 //!   pre-tool entry is written, and doctor's `hooks` row is red.
-//! - `src/doctor.rs` `codex_hooks_rows`: `if present { "fail_open" }` (make it `"fail_closed"`): the row claims
-//!   a guard Codex does not give.
+//! - `src/doctor.rs` `codex_hooks_rows`: `if present { "fail_open" }` (make it `"fail_closed"`):
+//!   the row claims a guard Codex does not give.
 //! - `src/doctor.rs` `codex_row`: `Program::Found(version) if *version < minimum => {` (make it
 //!   `if false`): a Codex below its floor is green.
 //! - `src/install.rs` `run`: `detail["trust_note"] = json!(agent_settings::CODEX_TRUST_NOTE);`
@@ -325,10 +326,7 @@ fn doctor_says_codex_hooks_fail_open_and_judges_its_floor() {
     let posture = row(&result, "agent-hooks");
     assert_eq!(posture["product"], "codex", "{posture}");
     assert_eq!(posture["early_refusal"], "fail_open", "{posture}");
-    assert_eq!(
-        posture["guarantee"], "merge and main hook (G8, G23)",
-        "{posture}"
-    );
+    assert_eq!(posture["guarantee"], "merge and main hook", "{posture}");
     let codex = row(&result, "codex");
     assert_eq!(codex["state"], "green", "{codex}");
     assert_eq!(codex["floor"], "0.153.2", "{codex}");

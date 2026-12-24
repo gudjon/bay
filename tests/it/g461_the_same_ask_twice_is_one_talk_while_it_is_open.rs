@@ -8,7 +8,7 @@
 //!
 //! Before 0.6.0 the id held the sender's session and `follow_up`: a second session, or a
 //! two-word send a second later, made a second talk; and the same ask after the talk closed was
-//! `TALK_REFUSED` for good (ruling T7).
+//! `TALK_REFUSED` for good.
 //!
 //! Guards to mutate (each makes a case here fail):
 //! - `src/talk/send.rs` `open_same`: return `None` (the second session's ask is a second talk).

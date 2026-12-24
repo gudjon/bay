@@ -1,4 +1,4 @@
-//! G903 (a fleet finding, 2026-11-25: a session asked a person two questions; its own accept
+//! G903 (seen 2026-11-25: a session asked a person two questions; its own accept
 //! acked each, and the wake gave each back to the session as a peer's ask; one was acked and
 //! woken eight minutes after it had closed). The session that asks a person a question never acks
 //! it or wakes on it: it waits for the answer in its own dialog. A closed talk is acked by no

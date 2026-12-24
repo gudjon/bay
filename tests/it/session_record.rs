@@ -1,4 +1,4 @@
-//! The per-session work record (`DESIGN` § 11a, `INTERFACES` § 5a) and ruling 10.
+//! The per-session work record.
 //!
 //! A view belongs to one change: every session whose hook fires in a view works on that
 //! view's change and is recorded by its own session id under the change's actor. That holds for
@@ -101,7 +101,7 @@ fn every_session_in_a_view_is_recorded_on_the_views_change() {
 
 #[test]
 fn a_session_outside_a_view_is_recorded_with_no_change() {
-    // § 11a: every hook event appends a line, and only a session with hooks disabled is
+    // Every hook event appends a line, and only a session with hooks disabled is
     // untracked. A session in the repository but in no view works on no change.
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
@@ -121,7 +121,7 @@ fn a_session_outside_a_view_is_recorded_with_no_change() {
 
 #[test]
 fn pre_tool_appends_nothing() {
-    // PreToolUse is the blocking path (`onFailure: "block"`): § 11a gives it only the refusal,
+    // PreToolUse is the blocking path (`onFailure: "block"`): it gives only the refusal,
     // and the step's PostToolBatch records the step.
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");

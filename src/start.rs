@@ -1,9 +1,9 @@
-//! `bay start`: open a change, or resume one (`DESIGN` § 4).
+//! `bay start`: open a change, or resume one.
 //!
 //! Built here (increment 1, basic): a fresh fetch of trunk, a sparse view of the declared
 //! paths, the change record and its chain, pushed to the remote; `--resume` checkpoints the
-//! draft, brings in a newer trunk and reports what moved. Intent claims and adoption are
-//! kickstart item 19e; the view journal is item 7; the shared machine cache is item 15.
+//! draft, brings in a newer trunk and reports what moved. Intent claims and adoption
+//! are here too.
 
 use std::path::Path;
 
@@ -36,7 +36,7 @@ pub struct StartRequest {
     /// its own on a reference another live change works on.
     pub part: Option<String>,
     pub paths: Vec<String>,
-    /// The named inputs given to `--input` (`DESIGN` § 3.1, ruling R3).
+    /// The named inputs given to `--input`.
     pub inputs: Vec<InputName>,
     pub resume: Option<String>,
     /// The landed change this one undoes (`bay undo`); it becomes the `Reverts:` trailer.
@@ -118,7 +118,7 @@ pub const WRITE_DURING_REFRESH: &str = "the view holds a write made during the r
 /// there (the session started a turn), `None` lets it go on.
 pub type Busy<'a> = &'a dyn Fn() -> Option<String>;
 
-/// G1041 (BACKLOG 450): `bay start <id>`, run by the idle wait after a `MERGE_CONFLICT` refusal
+/// G1041: `bay start <id>`, run by the idle wait after a `MERGE_CONFLICT` refusal
 /// (`[view] refresh_on_conflict`, `crate::awaiting`): the refresh the agent would run next. It is
 /// that start, except right before the view moves: it freezes the view again and needs the draft
 /// its checkpoint froze, and it asks `busy`. A write since the checkpoint, or a `Some(why)`, stops
@@ -240,7 +240,7 @@ fn start_with(dir: &Path, request: &StartRequest, busy: Option<Busy<'_>>) -> Bay
 /// positional names a change when it is a change id and that change's ref is here or on the
 /// remote; otherwise it is an intent, as before. A start that asks for what only a new change
 /// takes (`--new`, `--lane`, `--after`, a save) always opens one. `--from` with a change named
-/// replaces its draft, and `--fixes` names it the repair (`resume`, BACKLOG 234).
+/// replaces its draft, and `--fixes` names it the repair (`resume`).
 fn names_change(repo: &Repo, request: &StartRequest) -> Option<String> {
     let id = request.intent.as_deref().filter(|id| is_change_id(id))?;
     if request.new
@@ -489,7 +489,7 @@ pub(crate) fn release_views(repo: &Repo, dir: &Path, window: std::time::Duration
 fn release_ended(repo: &Repo, dir: &Path, window: std::time::Duration) -> Vec<String> {
     let chain = Chain::new(&repo.git);
     let in_use = views_in_use(repo, dir);
-    // Owner ruling 2026-10-26: a view of an ended change that holds nothing newer is released at
+    // Decided 2026-10-26: a view of an ended change that holds nothing newer is released at
     // once. Its work is on main or recorded on the chain; the retention window keeps the chain's
     // records, never a view (a fleet's shared checkout held 574 views). A lane change keeps its
     // own window.
@@ -547,7 +547,7 @@ fn views_in_use(repo: &Repo, dir: &Path) -> Vec<String> {
 
 /// What cleanup knows of change `id`'s view: `None` while it is in use or has not ended.
 ///
-/// G1066 (a fleet finding, 2026-12-06: on one machine, 34 views of ended changes in two stores
+/// G1066 (seen 2026-12-06: on one machine, 34 views of ended changes in two stores
 /// outlived every start; each change's chain had moved to the shard index, so reading its chain
 /// found no change and its view was never judged): a chain that moved is read from the shard
 /// that keeps it ([`crate::compact::kept_chain`]), and a view kept as holding something newer at
@@ -616,7 +616,7 @@ fn ended_view(repo: &Repo, chain: &Chain, in_use: &[String], id: &str) -> Option
     })
 }
 
-/// G1067 (a fleet finding, 2026-12-06: after 0.7.82, 8 of the 11 views of ended changes left in
+/// G1067 (seen 2026-12-06: after 0.7.82, 8 of the 11 views of ended changes left in
 /// one store were of landed changes, each kept until a retention window after its chain's
 /// retention cut): the commit whose time is when change `record` ended, its chain's head `head`
 /// held in this store. A runner cuts a chain a retention window after its change ended, so the
@@ -673,9 +673,9 @@ fn moved_end(
 }
 
 /// Refuses a `--paths` value that holds several paths in one, before anything is written: a value
-/// main holds no path by, joined by commas (fleet findings, 2026-10-27: `--paths a,b,c` was read as
+/// main holds no path by, joined by commas (seen 2026-10-27: `--paths a,b,c` was read as
 /// one path named `a,b,c`), or by spaces in one pair of quotes, of which main holds two or more
-/// (G1293, a fleet finding, 2026-12-23: `--paths "a b c"` made a view that held none of the three).
+/// (G1293, seen 2026-12-23: `--paths "a b c"` made a view that held none of the three).
 ///
 /// # Errors
 ///
@@ -869,7 +869,7 @@ fn open(repo: &Repo, request: &StartRequest) -> Result<BayResult, String> {
         return Ok(refused);
     }
     let hash = claim_hash(&intent, request);
-    // § 4: one intent, one change, by claim. A lost race re-reads the claims.
+    // One intent, one change, by claim. A lost race re-reads the claims.
     for _ in 0..5 {
         let claims = remote_claims(repo, &hash)?;
         let (generation, supersedes) = match claims.last_key_value() {
@@ -886,12 +886,12 @@ fn open(repo: &Repo, request: &StartRequest) -> Result<BayResult, String> {
                 };
                 let record = fetched.as_ref().map(Fetched::record);
                 let state = record.map_or(ChangeState::Landed, |record| record.state);
-                // G890 (a fleet finding, 2026-11-24: 12 landed changes had their landed marker
+                // G890 (seen 2026-11-24: 12 landed changes had their landed marker
                 // and no merged claim, so a start of each intent answered CHANGE_ALREADY_MERGED
                 // and its `--new` answered CHANGE_SUPERSEDED): a change whose record reads
                 // landed and whose landed marker the remote holds merged, with or without its
                 // merged claim. The remote's hook closes the generation on the marker too.
-                // G902 (a fleet finding, 2026-11-25: a host answered a batch's push with a fault
+                // G902 (seen 2026-11-25: a host answered a batch's push with a fault
                 // and kept trunk and the records but not every member's markers; 20 landings in
                 // three days had no landed marker, and a start of one's intent adopted the merged
                 // change while its `--new` answered CHANGE_SUPERSEDED): with no marker, its one
@@ -1077,7 +1077,7 @@ fn wip_limit(
 }
 
 /// Whether the remote holds a claim on the intent, so a further start claims its next
-/// generation (`bay undo`, § 4).
+/// generation (`bay undo`).
 ///
 /// # Errors
 ///
@@ -1259,7 +1259,7 @@ fn ended_unlanded(state: ChangeState) -> bool {
     )
 }
 
-/// G1177 (a fleet finding, 2026-12-14: after `bay abandon`, its own actor's `bay start` of the
+/// G1177 (seen 2026-12-14: after `bay abandon`, its own actor's `bay start` of the
 /// same intent answered ok with the abandoned change in its old view; the reopen's checkpoint took
 /// the view's abandoned edits into the change, and its merge landed them, with no word in either
 /// result): a plain start by intent never takes up its own actor's abandoned change. It is refused
@@ -1312,9 +1312,9 @@ fn own_abandoned(
 }
 
 /// Whether a start claims the generation after the newest change of its intent, which did not
-/// land and whose record reads `state`: `--new` after any end without a landing (G272); and (G688) a branch taken in again, or
-/// any start once the change ended with nothing to add, which can never merge. Neither takes
-/// up the ended change's old draft.
+/// land and whose record reads `state`: `--new` after any end without a landing (G272); and (G688)
+/// a branch taken in again, or any start once the change ended with nothing to add, which can never
+/// merge. Neither takes up the ended change's old draft.
 fn opens_next(request: &StartRequest, state: ChangeState) -> bool {
     ended_unlanded(state)
         && (request.new || request.from.is_some() || state == ChangeState::NoEffect)
@@ -1413,7 +1413,7 @@ fn superseded_by_newer(
         }))
 }
 
-/// BACKLOG 235 (a fleet finding, 2026-11-14, bay 0.6.70: h3u6cttl's start ended after its
+/// (Seen 2026-11-14, bay 0.6.70: h3u6cttl's start ended after its
 /// chain was written and before its claim was pushed; a second start of the same intent claimed
 /// that generation and landed; the next day `bay start h3u6cttl` pushed the first chain as it
 /// was, and its publish was refused `CHANGE_ALREADY_MERGED` while its work was not on main).
@@ -1488,7 +1488,7 @@ fn claim_unwon(
         if generation != claim.generation {
             record.claim = Some(claim_of(&claim.hash, generation));
             let draft = newest_draft(chain, &id)?;
-            // G840 (a fleet finding, 2026-11-21: a start's claim commit reached the remote
+            // G840 (seen 2026-11-21: a start's claim commit reached the remote
             // without its claim, pushed by the view's checkpoint as the start pushed both, and
             // the start then failed): the claim commit is made beside the chain, and this store's
             // chain takes it only once the remote holds it with its claim.
@@ -1539,10 +1539,10 @@ fn claim_unwon(
     ))
 }
 
-/// G843 (a fleet finding, 2026-11-21: a start's create push was refused, yet the remote held its
+/// G843 (seen 2026-11-21: a start's create push was refused, yet the remote held its
 /// chain and not its claim; the start then made a second change, and the first stayed open and
 /// empty): the remote holds this start's chain at `head`. The start claims for that chain as a
-/// resumed change does (BACKLOG 235): the generation it read while that one is free, else the
+/// resumed change does: the generation it read while that one is free, else the
 /// next free one. `Some` names the claim the chain holds then. While another live change holds
 /// the intent's newest generation, the chain is ended as abandoned and `None` lets the start
 /// read the claims again: the intent keeps one live change, and no empty change stays open.
@@ -1640,13 +1640,13 @@ fn claim_of(hash: &str, generation: u64) -> IntentClaim {
     }
 }
 
-/// Whether the remote holds the marker `name`: as a ref, or compacted into its shard index
-/// (§ 10a), where the record stands in for the ref.
+/// Whether the remote holds the marker `name`: as a ref, or compacted into its shard index,
+/// where the record stands in for the ref.
 fn remote_has(repo: &Repo, name: &str) -> Result<bool, String> {
     Ok(crate::compact::remote_marker(repo, name)?.is_some())
 }
 
-/// The claims on `hash` the shard indexes record, beyond `claims` (§ 10a): generations run
+/// The claims on `hash` the shard indexes record, beyond `claims`: generations run
 /// from 1 without a gap, so each missing one is looked up until one is recorded nowhere. A
 /// claim was compacted with its landed claim, whose publication names the change, or (G1110)
 /// alone, once its change was abandoned and cut; one with no landed claim is read here
@@ -1683,7 +1683,7 @@ fn compacted_claims(
 }
 
 /// The change of the compacted claim `claim`, which has no landed claim, as this store holds it:
-/// G1068 (a fleet finding, 2026-12-06: on one remote 34 claims were recorded in their shards
+/// G1068 (seen 2026-12-06: on one remote 34 claims were recorded in their shards
 /// while their landed claims were neither on the remote nor in a shard, so each start of their
 /// intents was refused), its own copy of the landed claim first: a landed claim is created once
 /// and never moved, so the copy is the one the remote held. Else the commit the claim records, a
@@ -2024,7 +2024,7 @@ fn fetch_from(repo: &Repo, remote: &str, reference: &str, full: &str) -> Result<
     })
 }
 
-/// The paths and the named inputs `request` declares, in that order (§ 3.1).
+/// The paths and the named inputs `request` declares, in that order.
 fn declared_inputs(request: &StartRequest) -> Vec<DeclaredInput> {
     request
         .paths
@@ -2041,7 +2041,7 @@ fn declared_inputs(request: &StartRequest) -> Vec<DeclaredInput> {
         .collect()
 }
 
-/// Creates the change and its claim in one atomic push (§ 4), so a crash never leaves a claim
+/// Creates the change and its claim in one atomic push, so a crash never leaves a claim
 /// without a change. Returns `None` when another start claimed the generation first. A change
 /// that takes in an outside branch (G268) starts from its draft rather than from `base`.
 #[allow(clippy::too_many_arguments)]
@@ -2096,7 +2096,7 @@ fn create(
         spent: None,
     };
     let draft = taken_in.map_or(base, |taken_in| taken_in.draft.as_str());
-    // § 8: the view is of `base`, so what the actor reads there is what it observed.
+    // The view is of `base`, so what the actor reads there is what it observed.
     record.observed_versions = inputs::observe(repo, &record, base);
     let mut chain = Chain::new(&repo.git);
     chain.sign_with(agent_signer(repo, &me.name)?);
@@ -2104,7 +2104,7 @@ fn create(
         .create(&record, draft, &format!("start {intent}"))
         .map_err(|error| error.message())?;
     let name = change_ref(&id);
-    // BACKLOG 235: a start that ends here leaves a chain whose claim the remote never took.
+    // A start that ends here leaves a chain whose claim the remote never took.
     if std::env::var("BAY_TEST_KILL_AT").is_ok_and(|at| at == "start-before-claim-push") {
         std::process::exit(137);
     }
@@ -2121,7 +2121,7 @@ fn create(
         &format!("{name}:{name}"),
         &format!("{head}:{intent_ref}"),
     ]) {
-        // G843 (a fleet finding, 2026-11-21: one start made two changes, and the first stayed
+        // G843 (seen 2026-11-21: one start made two changes, and the first stayed
         // open and empty): the host may take the chain of a create push it refused, without the
         // claim. The start then claims for that chain, and never leaves it for a new one.
         if crate::compact::remote_marker(repo, &name)?.as_deref() == Some(head.as_str()) {
@@ -2168,7 +2168,7 @@ fn create(
     Ok(Some(BayResult::ok(detail).with_change(id)))
 }
 
-/// § 8: the view of a new change, made at `draft`; none for a viewless change (G1070).
+/// The view of a new change, made at `draft`; none for a viewless change (G1070).
 fn new_view(
     repo: &Repo,
     record: &ChangeRecord,
@@ -2277,7 +2277,7 @@ pub fn give_up(dir: &Path, id: &str, why: &str) -> BayResult {
     abandoned
 }
 
-/// The intent already has a live change (§ 4): the same actor adopts it, unless another live
+/// The intent already has a live change: the same actor adopts it, unless another live
 /// session of that name holds it (`CHANGE_HELD`, [`live_holder`]); anyone adopts it once it is
 /// abandoned, superseded without a landing, or idle past the takeover window on this observer's
 /// clock; otherwise `CHANGE_SUPERSEDED` names it. A start by intent never adopts another
@@ -2336,7 +2336,7 @@ fn adopt_or_refuse(
             ChangeState::Abandoned | ChangeState::Superseded | ChangeState::NoEffect
         );
     if !free {
-        // G1027 (BACKLOG 461; a fleet finding, 2026-12-03: a start by intent watched another
+        // G1027 (seen 2026-12-03: a start by intent watched another
         // actor's change for the whole window and took it over while its operation waited in
         // the queue): a change in the queue makes no edits, so its quiet is no sign its actor
         // left. A start by intent leaves it to its actor at once; `--adopt` takes it over.
@@ -2350,7 +2350,7 @@ fn adopt_or_refuse(
                     "why": format!("its operation {} waits in the queue", op.op_id),
                     "recovery": format!("bay start {change} --adopt takes it over")})));
         }
-        // G1076 (BACKLOG 508; a fleet finding, 2026-12-06: a start by intent took over another
+        // G1076 (seen 2026-12-06: a start by intent took over another
         // actor's change once its chain was quiet for the takeover window, while that actor's
         // view on this machine held a commit its chain did not record yet): work a view holds
         // and no checkpoint records is no part of the chain's quiet. A start leaves a change
@@ -2390,7 +2390,7 @@ fn adopt_or_refuse(
     if remote_has(repo, &format!("{}{change}", crate::names::LANDED))? {
         return Ok(BayResult::blocked(Reason::ChangeAlreadyLanded).with_change(change));
     }
-    // Rulings-open-questions.md Q8: another live session of the same name holds the change.
+    // Another live session of the same name holds the change.
     if record.actor.name == me.name
         && !matches!(
             record.state,
@@ -2409,7 +2409,7 @@ fn adopt_or_refuse(
     }
     let previous = record.actor.clone();
     let previous_source = record.actor_source;
-    // G745 (a fleet finding, 2026-11-15: after `bay abandon`, its own actor's `bay start` of the
+    // G745 (seen 2026-11-15: after `bay abandon`, its own actor's `bay start` of the
     // change answered ready with the change still abandoned, and the same start released its
     // view as an ended change's): a start by its own actor reopens an abandoned change, as an
     // adoption does, so it is live again before its view is judged.
@@ -2422,12 +2422,12 @@ fn adopt_or_refuse(
         }
         record.actor = me.clone();
         record.actor_source = Some(actor_source());
-        // BACKLOG 438: the requester follows the actor that holds the change.
+        // The requester follows the actor that holds the change.
         record.requester = crate::change::requester();
         if record.state == ChangeState::Abandoned {
             record.state = ChangeState::Open;
         }
-        // § 4: adopting a chain that retention already cut re-roots it. The adoption appends a
+        // Adopting a chain that retention already cut re-roots it. The adoption appends a
         // live state commit to the kept head, so the chain reads its drafts again, and a later
         // landing can be cut in turn.
         record.retention_cut = false;
@@ -2546,8 +2546,8 @@ fn same_from(request: &StartRequest, record: &ChangeRecord, change: &str) -> Res
     }
 }
 
-/// Another live session of `me`'s actor name that holds `change` (§ 4, rulings-open-questions.md
-/// Q8): a heartbeat in a live ref, signed by that actor, whose row of the change is another
+/// Another live session of `me`'s actor name that holds `change`
+/// a heartbeat in a live ref, signed by that actor, whose row of the change is another
 /// session's, not `ended`, and younger than the takeover window. `CHANGE_HELD`'s detail: the
 /// holder (actor and session), its machine and the heartbeat's age. The live refs are fetched
 /// first; offline, the ones this repository holds are read. `me`'s own session holds nothing
@@ -2612,7 +2612,7 @@ fn view_holds_work(repo: &Repo, chain: &Chain, change: &str, me: &str) -> Option
     })
 }
 
-/// Watches the chain and the live refs for the takeover window (§ 4): a remote chain that
+/// Watches the chain and the live refs for the takeover window: a remote chain that
 /// moves on from `head`, its remote head, or a new heartbeat naming the change signed by
 /// `actor`, its current actor, means that actor is working, and the answer says why. A
 /// heartbeat signed by anyone else is not that actor's activity, so no session keeps a dead
@@ -2637,19 +2637,19 @@ fn holder_works(
     repo.fetch_registry();
     let agents = crate::live::agents_file(&repo.git)?;
     let mut tips = crate::live::tips(&repo.git)?;
-    // G697 (a fleet finding, 2026-11-11: taking over 38 changes whose actors were gone for days
+    // G697 (seen 2026-11-11: taking over 38 changes whose actors were gone for days
     // took about four minutes each, each one watched for the full window). A chain whose head
     // was written longer than the window ago, with no heartbeat of its actor naming it written
     // within the window, already shows its actor idle for the window: it is taken at once.
     let now = crate::live::unix_now();
-    // G994 (a fleet finding, 2026-11-30: another actor's refused `bay abandon` wrote its receipt
+    // G994 (seen 2026-11-30: another actor's refused `bay abandon` wrote its receipt
     // on the chain, and the `--adopt` after it watched the full window, saying nothing, until the
     // caller's timeout ended it): a receipt is no work of the change's actor, so the chain's quiet
     // is read from its newest state that is not one.
     let work = crate::publish::last_work(&repo.git, head);
     let quiet = work.as_ref().map(|(_, at)| now.saturating_sub(*at));
     let idle = quiet.is_some_and(|quiet| quiet >= window.as_secs());
-    // G1226 (a fleet finding, 2026-12-17: a plain `bay start` of a card whose change another
+    // G1226 (seen 2026-12-17: a plain `bay start` of a card whose change another
     // actor worked on watched it for the whole 900 s window, saying nothing more, while the
     // answer was already known): a start without `--adopt` takes a change idle past the window
     // at once and otherwise answers at once; the watch belongs to `--adopt`.
@@ -2755,7 +2755,7 @@ fn replace_draft(
     Ok(Ok(taken.draft))
 }
 
-/// G417 (a fleet finding, 2026-10-27): `bay start` on a change already on main reopened it,
+/// G417 (seen 2026-10-27): `bay start` on a change already on main reopened it,
 /// `bay merge` queued a new edit behind the merged revision, and that edit was refused later
 /// with no word to its author. A change on main is never reopened; more work is a new change.
 /// Nothing in its view is touched.
@@ -2771,7 +2771,7 @@ fn already_on_main(repo: &Repo, id: &str, record: &ChangeRecord) -> Option<BayRe
     })
 }
 
-/// G1180 (a fleet finding, 2026-12-14: `bay abandon <CHANGE> --adopt` of a change retention
+/// G1180 (seen 2026-12-14: `bay abandon <CHANGE> --adopt` of a change retention
 /// had cut failed on the fetch of its chain, and changed nothing): a change whose chain moved
 /// into its shard index ended for good (G921), and `record` is the record kept there. One on
 /// main is refused as such; a give-up of any other writes nothing, as of any change that ended
@@ -2876,7 +2876,7 @@ fn resume(
     chain.sign_with(agent_signer(repo, &record.actor.name)?);
     let trunk = repo.fetch_trunk().map_err(|error| error.message())?;
     several_in_one(repo, paths, &trunk)?;
-    // BACKLOG 234 (a fleet finding, 2026-11-03: a change that waited on main's red was itself
+    // (Seen 2026-11-03: a change that waited on main's red was itself
     // its repair, and only a new change could say so, at the back of the line and without the
     // approver's waiver): `--fixes` names this change the repair, judged as an opening start
     // judges it (G161), before anything is written. A change fixes one change or check.
@@ -2893,9 +2893,9 @@ fn resume(
     }
     let claim = claim_unwon(repo, &chain, &mut head, &mut record)?;
     let latest = chain.latest_draft(id).map_err(|error| error.message())?;
-    // BACKLOG 143 (a fleet finding, 2026-10-30: `start <change> --paths` kept the change's old
+    // (Seen 2026-10-30: `start <change> --paths` kept the change's old
     // paths, so the only way to widen a change was a new change at the back of the line): the
-    // change declares the paths it does not cover yet and keeps its place. BACKLOG 234: so does
+    // change declares the paths it does not cover yet and keeps its place. So does
     // a repair; its `Fixes:` is read from the record by every later pass and by the merge.
     let paths_added = declare_paths(&mut record, paths);
     if let Some(fixed) = fix_added {
@@ -2979,7 +2979,7 @@ fn resume(
     view::keep_hook_settings(repo, id, &inputs::paths(&record.declared_inputs))
         .map_err(|error| error.message())?;
 
-    // § 8: the view now holds `base`, so its versions are what the actor observed. A view left
+    // The view now holds `base`, so its versions are what the actor observed. A view left
     // on the old base (a conflict above) never counts as observing the new one.
     let observed = inputs::observe(repo, &record, &record.base);
     if observed != record.observed_versions {
@@ -2995,7 +2995,7 @@ fn resume(
     }
 
     let pushed = push_change(repo, id);
-    // § 6: every resume scans base_first..trunk, so it says when the change already landed.
+    // Every resume scans base_first..trunk, so it says when the change already landed.
     let landed = crate::publish::scan(&repo.git, &record.base_first, &trunk, id)?
         .publications
         .first()
@@ -3046,7 +3046,7 @@ enum Checkpoint {
     Same,
     /// The chain's new head and the new draft.
     Made(String, String),
-    /// G990 (BACKLOG 408): the paths in which the view still holds the conflict markers a
+    /// G990: the paths in which the view still holds the conflict markers a
     /// refresh wrote. Nothing is appended.
     Marked(Vec<String>),
 }
@@ -3054,7 +3054,7 @@ enum Checkpoint {
 /// The checkpoint of `record`'s view: what it observed, and its files frozen as a draft on its
 /// base, appended to the chain at `head` when its tree differs from the `latest` draft.
 ///
-/// G990 (BACKLOG 408, a fleet finding 2026-11-29: a refresh that conflicted left the view on
+/// G990 (seen 2026-11-29: a refresh that conflicted left the view on
 /// main with the markers, and the next `bay start` froze them into a checkpoint, pushed it and
 /// answered ok): a view that still adds a marker a refresh wrote is never frozen into the chain.
 fn checkpoint_view(
@@ -3069,7 +3069,7 @@ fn checkpoint_view(
     let declared = inputs::paths(&record.declared_inputs);
     view::record_observed(repo, &view_path, &declared, &mut record.observed_inputs)
         .map_err(|error| error.message())?;
-    // BACKLOG 49: a checkpoint is pushed, so a large file leaves it as it leaves a merge.
+    // A checkpoint is pushed, so a large file leaves it as it leaves a merge.
     crate::assets::offload_view(repo, &view_path)?;
     if let Ok(Some(trunk)) = repo.git.ref_target(&repo.trunk_tracking_ref())
         && let Some(base) = crate::change::newer_base(&Git::new(&view_path), &record.base, &trunk)
@@ -3191,7 +3191,7 @@ fn bring_in_trunk(
         Merge::Clean(tree) => (tree, None),
         Merge::Conflict(paths, tree) => (tree, Some(paths)),
     };
-    // A fleet finding (2026-10-26): a refresh keeps the draft's own message and author; it used
+    // Seen (2026-10-26): a refresh keeps the draft's own message and author; it used
     // to replace them with "resume onto trunk".
     let message = repo
         .git
@@ -3223,7 +3223,7 @@ fn bring_in_trunk(
         .writing_tree()
         .run(&["checkout", "-q", "-f", "--detach", &rebased])
         .map_err(|error| error.message())?;
-    // BACKLOG 90: a conflict moves the view onto trunk too, with the conflict markers in the
+    // A conflict moves the view onto trunk too, with the conflict markers in the
     // listed paths, so the repair is made against main (as `bay undo` leaves its view). The
     // view's base is trunk now (G416 reads it at the next freeze); the chain keeps the last
     // draft, which holds no markers, and `bay merge` refuses one that still does.
@@ -3282,7 +3282,7 @@ fn dedup(after: &[String]) -> Vec<String> {
     out
 }
 
-/// The agent's signer when the repository has a key registry (§ 10a): this machine's agent
+/// The agent's signer when the repository has a key registry: this machine's agent
 /// key under the actor's name. Without a registry, or under `[policy] signing = "approvals"`
 /// (N-21), bay runs unsigned.
 pub(crate) fn agent_signer(repo: &Repo, actor: &str) -> Result<Option<Signer>, String> {

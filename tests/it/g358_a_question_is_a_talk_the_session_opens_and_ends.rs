@@ -1,4 +1,4 @@
-//! G358 (owner ruling 2026-10-25, dossier 63 § 6 item 2): a question is a talk the session opens
+//! G358 (decided 2026-10-25): a question is a talk the session opens
 //! and ends.
 //!
 //! A question an agent asks with its question tool (`AskUserQuestion`, `ExitPlanMode`) is a

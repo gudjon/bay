@@ -1,7 +1,7 @@
 //! RFC 8785 JSON Canonicalization Scheme for the values bay hashes and signs: objects, arrays,
 //! strings, numbers, booleans and null. Keys sort by UTF-16 code units; no whitespace. A
 //! fraction (an evidence record's `seconds`) is written as ECMAScript writes a number
-//! (RFC 8785 § 3.2.2.3).
+//! (RFC 8785).
 
 use std::fmt::Write;
 

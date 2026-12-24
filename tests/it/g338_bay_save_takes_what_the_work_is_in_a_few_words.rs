@@ -1,4 +1,4 @@
-//! G338 (BACKLOG 51 R4, owner ruling 2026-10-22): `bay save` takes what the work is, in a few
+//! G338: `bay save` takes what the work is, in a few
 //! words.
 //!
 //! A person who saves does not have a card, issue or ticket id; they say what they did. So

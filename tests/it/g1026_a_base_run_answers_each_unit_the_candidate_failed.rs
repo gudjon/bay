@@ -1,4 +1,4 @@
-//! G1026 (BACKLOG 460; a fleet finding, 2026-12-03: a batch failed one unit that was red on main
+//! G1026 (seen 2026-12-03: a batch failed one unit that was red on main
 //! since an earlier landing; the base's run selected the tests of the base's own diff, which held
 //! none of that unit's, so the unit counted as new and a bisect refused an innocent member). A
 //! check with `baseline = "base"` asks the base about each unit the candidate failed: the base's

@@ -109,8 +109,8 @@ fn doctor_refuses_a_host_without_the_trunk_hook() {
 #[test]
 fn host_init_below_2_54_is_refused_and_creates_nothing() {
     // Git runs a hook defined in configuration only from 2.54. Below it the trunk hook is
-    // silently ignored and a force push is accepted, so Host init not found: 2(SERVFAIL) must refuse to create
-    // a host whose trunk would not be append-only.
+    // silently ignored and a force push is accepted, so Host init not found: 2(SERVFAIL) must
+    // refuse to create a host whose trunk would not be append-only.
     let test_box = TestBox::new();
     test_box.fake_git_version("2.53.0");
     let host = test_box.path().join("host.git");

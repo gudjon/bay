@@ -1,4 +1,4 @@
-//! S7 step 1 (BACKLOG 449): a read-only view of one commit's tree, served from the object
+//! S7 step 1: a read-only view of one commit's tree, served from the object
 //! store over FUSE, that records what a command found, looked up in vain, listed and read in it.
 //!
 //! `bay virtual-tree <rev> <dir> --read-set <file> -- <command>` (hidden) runs `<command>` with

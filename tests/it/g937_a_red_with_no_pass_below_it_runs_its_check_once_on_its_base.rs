@@ -1,4 +1,4 @@
-//! G937 (BACKLOG 348, a load-run finding: a post check failed on its first runs, after the merge
+//! G937 (a load-run finding: a post check failed on its first runs, after the merge
 //! that broke it, so its range had no good end; no culprit or undo came, and each runner wrote
 //! `bisect work (0s)` every 10 s without saying why). A red post check with no pass below it is
 //! run once on its range's base, the merge that added the check, as a change of nothing on it

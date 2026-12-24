@@ -1,4 +1,4 @@
-//! G571 (a fleet finding, 2026-10-29: a red post check held every change on its paths, and
+//! G571 (seen 2026-10-29: a red post check held every change on its paths, and
 //! nothing told the session whose merge first failed it). A runner pass that finds a red post
 //! check of trunk writes one `red_owner` event to its log, addressed to the change that owns the
 //! red: the culprit when the evidence pins one, else each merge on its paths since it last passed
@@ -7,7 +7,7 @@
 //! notice line, which names when bay found the red. A second pass over the same red writes
 //! nothing and wakes no one.
 //!
-//! G1251 (a fleet finding, 2026-12-21: a person's session was told main was red on a check
+//! G1251 (seen 2026-12-21: a person's session was told main was red on a check
 //! almost five days after a later landing had passed it): the owner's session is not told a red
 //! that main no longer holds when the session reads its notices.
 //!

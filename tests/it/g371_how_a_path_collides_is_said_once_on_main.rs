@@ -1,4 +1,4 @@
-//! G371 (BACKLOG 65, owner ruling 2026-10-25: "approved as recommended"). How a path collides is
+//! G371 (decided 2026-10-25: "approved as recommended"). How a path collides is
 //! said once, on main.
 //!
 //! `.gitattributes` on main is the one home of a path's class: Git LFS's `lockable` attribute is

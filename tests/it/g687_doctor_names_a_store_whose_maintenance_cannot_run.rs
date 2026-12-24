@@ -1,4 +1,4 @@
-//! G687 (a fleet finding, 2026-11-09: a runner's store was not repacked for 10 days. A run killed
+//! G687 (seen 2026-11-09: a runner's store was not repacked for 10 days. A run killed
 //! on day one left `maintenance.lock` behind, and every later run found it taken; 2,340 packs and
 //! 240,000 loose objects followed, and an empty ref file a killed write left stopped `git gc`
 //! itself). `bay doctor` names a store whose maintenance cannot run: a `store-stuck` row, degraded,

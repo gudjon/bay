@@ -1,4 +1,4 @@
-//! G881 (a fleet finding, 2026-11-24: the host took a batch of eight with its records and answered
+//! G881 (seen 2026-11-24: the host took a batch of eight with its records and answered
 //! its push with a fault; the head read its chain again, found the batch landed, and yielded "main
 //! moved" over its own landing, so its record read admitted on a change main held): a push the
 //! host took can answer a fault. Main holding the batch's tip is its landing: each member is merged

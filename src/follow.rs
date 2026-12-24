@@ -1,4 +1,4 @@
-//! G985 (BACKLOG 406): a worktree that follows main.
+//! G985: a worktree that follows main.
 //!
 //! A session runs in its worktree for hours and days, and main moves on under it: the
 //! instruction files the session read and the code it reads age, and G155 can only say so. A

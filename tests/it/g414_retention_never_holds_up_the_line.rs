@@ -1,4 +1,4 @@
-//! G414 (a fleet finding, 2026-10-27: a runner's pass made the retention cut of each closed chain
+//! G414 (seen 2026-10-27: a runner's pass made the retention cut of each closed chain
 //! that was due inside its loop over changes, a fetch of each chain first, and a cut that did not
 //! happen left the chain due on every later pass; with hundreds of closed chains the runner was
 //! silent for 8 to 24 minutes ahead of every change sorted after them, and nothing was admitted).

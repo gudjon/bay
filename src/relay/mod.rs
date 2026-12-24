@@ -1,4 +1,4 @@
-//! G1073 (BACKLOG 505): the relay. A machine whose store names an origin that does not answer
+//! G1073: the relay. A machine whose store names an origin that does not answer
 //! writes its push to the origin's hosted remote as a request under [`names::RELAY`]; the
 //! origin's serve applies the request to itself as one atomic push and answers it under
 //! [`names::RELAY_DONE`], so the origin stays the one authority while the machine cannot reach
@@ -199,7 +199,7 @@ impl Answer {
     }
 }
 
-/// G1073 (BACKLOG 505 R4): judges the relay names and marks in the pre-receive `input` of the
+/// G1073: judges the relay names and marks in the pre-receive `input` of the
 /// host at `dir`. A host that is no origin takes them as any other name; an origin takes only
 /// the create of an answer [`names::RELAY_DONE`]`<machine>/<id>` whose request
 /// [`names::RELAY`]`<machine>/<id>` it holds at `<id>` and whose first parent is that request.

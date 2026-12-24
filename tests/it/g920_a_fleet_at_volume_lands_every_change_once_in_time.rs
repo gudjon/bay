@@ -1,4 +1,4 @@
-//! G920: a fleet at volume lands every change once, in time (the scale plan § 5, the gate of
+//! G920: a fleet at volume lands every change once, in time (the scale plan, the gate of
 //! 0.8.0). An instrument, not a case of the suite: it is ignored, so the gate never runs it, and a
 //! person runs it by hand with the parameters below. It writes its report, then fails naming each
 //! row that reads red, so a red row is never silent.
@@ -1970,7 +1970,7 @@ fn runner_undo_lines(logs: &[PathBuf]) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "an instrument: run by hand with BAY_LOAD_* (the scale plan § 5)"]
+#[ignore = "an instrument: run by hand with BAY_LOAD_* "]
 #[allow(clippy::too_many_lines)]
 fn a_fleet_at_volume_lands_every_change_once_in_time() {
     let params = Params::from_env();

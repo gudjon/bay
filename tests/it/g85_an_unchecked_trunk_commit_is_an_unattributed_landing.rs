@@ -1,4 +1,4 @@
-//! G85. An unchecked trunk commit is an unattributed landing (`DESIGN` § 10a).
+//! G85. An unchecked trunk commit is an unattributed landing.
 //!
 //! On a forge trunk, a merge or a push made outside bay did not land through bay. `bay status`
 //! names each such first-parent commit under `detail.unattributed`, `landed_as` `merge` or

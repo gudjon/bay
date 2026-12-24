@@ -1,4 +1,4 @@
-//! G990 (BACKLOG 408, a fleet finding 2026-11-29). A start never freezes the conflict markers a
+//! G990 (seen 2026-11-29). A start never freezes the conflict markers a
 //! refresh left.
 //!
 //! A refresh that conflicts moves the view onto main with the markers in the listed paths (G440).

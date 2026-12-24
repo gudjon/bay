@@ -1,15 +1,17 @@
-//! G617 (a fleet finding, 2026-10-31: after G615 and G616 the one sweep of a `bay status` still
+//! G617 (seen 2026-10-31: after G615 and G616 the one sweep of a `bay status` still
 //! took 3.2 to 4.0 s of each read on a hosted remote, however few refs had moved). A listing's
 //! sweep serves every status read of its store for a short window after it: such a read asks the
 //! remote nothing and names that sweep's time as its `fetched_at`. Every sweep settles every live
 //! chain (G619), so a read that names one change opens the window too; a read of a change the
-//! store does not hold still asks the remote. How a push ends the window is G618. Read from the trace a test build writes when `BAY_TEST_GIT_TRACE`
-//! names a file (G171); `BAY_TEST_SWEPT_S` sets the window in a test build.
+//! store does not hold still asks the remote. How a push ends the window is G618. Read from the
+//! trace a test build writes when `BAY_TEST_GIT_TRACE` names a file (G171); `BAY_TEST_SWEPT_S` sets
+//! the window in a test build.
 //!
 //! Guards to mutate: in `src/status.rs`, never serve a read from the window, and the second read
 //! asks the remote; name the time of the read as a windowed read's `fetched_at`, and it is not
 //! the sweep's; settle only the named chain of a named read's sweep, and the listing after it is
-//! served chains it did not settle; serve a named read of a chain the store lacks, and the change is not shown.
+//! served chains it did not settle; serve a named read of a chain the store lacks, and the change
+//! is not shown.
 
 use crate::support;
 

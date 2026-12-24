@@ -1,4 +1,4 @@
-//! G606 (a fleet finding, 2026-10-31: each `bay status` on a busy repository judged main's red
+//! G606 (seen 2026-10-31: each `bay status` on a busy repository judged main's red
 //! over the whole window again, about 9 s of a 42 s status, though a status a minute before had
 //! judged the same landings). A status saves its red judgement, what decided it and the answers
 //! it read, in the repository's common directory; the next status starts from it and reads only

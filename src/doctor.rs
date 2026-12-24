@@ -1,4 +1,4 @@
-//! `bay doctor`: the capability probe (`DESIGN` § 15.2, `INTERFACES` § 8), and the `bay`
+//! `bay doctor`: the capability probe, and the `bay`
 //! row of `bay update` (installed version, newest recorded release, pin).
 //!
 //! Doctor reads. It writes no settings file and no Git config. In a work repository whose
@@ -139,12 +139,12 @@ fn publish(dir: &Path, result: &BayResult) {
     crate::live::publish_doctor(&repo, &verdict(result));
 }
 
-/// The role of this box, which names its Git floor (`DESIGN` § 15.2, `GIT-FEATURES` § 1).
+/// The role of this box, which names its Git floor.
 #[derive(Clone, Copy)]
 enum Role {
     /// A repository that is not a bay-hosted trunk.
     AgentView,
-    /// The bare repository `bay host` creates (§ 10a).
+    /// The bare repository `bay host` creates.
     HostedTrunk,
     /// A box that runs `bay runner run`, as `--role runner` states (G63).
     Runner,
@@ -154,7 +154,7 @@ enum Role {
 }
 
 impl Role {
-    /// The role name `DESIGN` § 15.2 gives. Outside a repository there is no role: `null`.
+    /// The role name. Outside a repository there is no role: `null`.
     const fn name(self) -> Option<&'static str> {
         match self {
             Self::AgentView => Some("agent-view"),
@@ -174,7 +174,7 @@ impl Role {
     }
 }
 
-/// BACKLOG 53 (0.4.0): the old Git config key names bay no longer reads, still set where this
+/// The old Git config key names bay no longer reads, still set where this
 /// machine's Git reads its config.
 fn renamed_keys_row(git: &Git) -> Option<Value> {
     let renamed = crate::signing::renamed_keys_set(git);
@@ -208,7 +208,7 @@ fn probe(dir: &Path, executor: bool) -> Result<BayResult, String> {
     let git_version = Version::parse(&git_line);
     let info = repo_here(&git)?;
     // The config every command runs under: the one committed at the trunk tracking ref
-    // (ruling: config location), read without a fetch, since doctor only reads.
+    // Read without a fetch, since doctor only reads.
     let (config, config_row) = match &info {
         Some(info) if !info.bare => repository_config(dir)?,
         _ => (Config::default(), None),
@@ -277,9 +277,9 @@ fn probe(dir: &Path, executor: bool) -> Result<BayResult, String> {
     skill_row(&git, &config, &mut report)?;
     custody_row(&git, &config, info.as_ref(), &mut report);
     if info.is_none() {
-        // § 15.2: with no configured remote the box is not ready, and outside a repository no
+        // With no configured remote the box is not ready, and outside a repository no
         // remote is configured. A red machine row names the reason first, since those rows are
-        // what doctor outside a repository is run for (ruling: doctor outside a repository).
+        // what doctor outside a repository is run for.
         report.red(Reason::RemoteUnreachable, Some("not in a git repository"));
     }
     // The check rows come after the outside-repository red, so that reason still comes first.
@@ -319,7 +319,7 @@ fn probe(dir: &Path, executor: bool) -> Result<BayResult, String> {
     Ok(result)
 }
 
-/// Ruling R14, on every platform: the check sandbox row, whose choice is the box's, in or out of
+/// The check sandbox row, whose choice is the box's, in or out of
 /// a repository. G1002: what a check here never reads, as the runner hides it; nothing outside a
 /// work repository, where no check runs.
 fn check_rows(
@@ -560,7 +560,7 @@ fn packs_row(git: &Git) -> (Option<usize>, Option<String>) {
     (packs, note)
 }
 
-/// G1303 (a fleet finding, 2026-12-24: a store went on copying 1.5 GB after the task that drops
+/// G1303 (seen 2026-12-24: a store went on copying 1.5 GB after the task that drops
 /// the marks was off): the note for a partial clone with large packs that lack their mark.
 fn unmarked_row(git: &Git) -> Option<String> {
     let common = git
@@ -618,7 +618,7 @@ const PACKS_MOST: usize = 300;
 /// minutes, so one held an hour was left by a run that was killed.
 const LOCK_LEFT_S: u64 = 3600;
 
-/// G687 (a fleet finding, 2026-11-09: a runner's store was not repacked for 10 days, as a run
+/// G687 (seen 2026-11-09: a runner's store was not repacked for 10 days, as a run
 /// killed on day one left `maintenance.lock` behind and every later run found it taken; 2,340
 /// packs and 240,000 loose objects followed, and an empty ref file left by a killed write stopped
 /// `git gc` itself): a store whose maintenance cannot run says why. Present only when one is so.
@@ -658,7 +658,7 @@ fn stuck_store_row(git: &Git, report: &mut Report) {
             "packs": packs,
             "note": "maintenance is not keeping up: every read of the store searches each pack",
         }));
-        // A fleet finding (2026-11-09): one git gc on a partial clone dropped 34 trees, which
+        // Seen (2026-11-09): one git gc on a partial clone dropped 34 trees, which
         // bay never fetches on demand, so a runner's every read of them failed. A geometric
         // repack keeps every object, and a partial clone's promisor marks (G1303).
         recoveries.push(
@@ -700,7 +700,7 @@ fn stuck_store_row(git: &Git, report: &mut Report) {
     }));
 }
 
-/// Item 325 (a fleet finding, 2026-11-25: 18 refs a process wrote while its environment named
+/// Item 325 (seen 2026-11-25: 18 refs a process wrote while its environment named
 /// another object directory, which was then removed): each ref whose object the store does not
 /// hold, as `<ref> <object>`; at most 20. One listing and one `cat-file --batch-check`, which
 /// fetches nothing (G104b).
@@ -864,7 +864,7 @@ fn repository_config(dir: &Path) -> Result<(Config, Option<Value>), String> {
 }
 
 /// A green `config` row, when the config carries retired keys, which bay accepts and never
-/// reads (ruling Q14). Green: the config loads, and the policy is the one source of every check
+/// reads. Green: the config loads, and the policy is the one source of every check
 /// command (G141).
 fn loaded_row(config: &Config) -> Option<Value> {
     let ignored = config.ignored();
@@ -889,7 +889,7 @@ fn git_rows(git_version: &Version, role: Role, report: &mut Report) -> bool {
     }
     report.rows.push(git_row);
 
-    // Below 2.48 the shared cache is refused and bay uses a full clone per cache (§ 10).
+    // Below 2.48 the shared cache is refused and bay uses a full clone per cache.
     let cache_ok = *git_version >= Version::parse(GIT_SHARED_CACHE);
     report.rows.push(if cache_ok {
         json!({"name": "shared-cache", "required": false, "floor": GIT_SHARED_CACHE, "state": "green"})
@@ -932,11 +932,12 @@ fn remote_row(git: &Git, config: &Config, bare: bool, report: &mut Report) -> Re
     Ok(())
 }
 
-/// G305 (owner ruling 2026-10-21, red only on evidence): with no agent adapter declared, bay's
+/// G305 (decided 2026-10-21, red only on evidence): with no agent adapter declared, bay's
 /// hook never judges an agent's Git command here, so an agent can push the trunk around bay.
 /// That is a choice, and `off` alone is advisory; trunk landings that went around bay, on a
-/// trunk bay also lands on, are the evidence that it costs something, and turn it red. The landings are the trunk's newest
-/// window as the last fetch left it (`crate::unattributed`), the count `bay status` names.
+/// trunk bay also lands on, are the evidence that it costs something, and turn it red. The landings
+/// are the trunk's newest window as the last fetch left it (`crate::unattributed`), the count
+/// `bay status` names.
 fn unguarded(git: &Git, config: &Config, report: &mut Report) {
     let mut row = json!({
         "name": "hooks",
@@ -1103,7 +1104,7 @@ fn origin_row(git: &Git, dir: &Path, report: &mut Report) -> Result<(), String> 
     if !follows {
         trunk_only(git, dir, &upstream, &mut row);
     }
-    // G1073 (BACKLOG 505 R2): a value another writer put over a bay ref on the hosted remote,
+    // G1073: a value another writer put over a bay ref on the hosted remote,
     // which the origin keeps, waits for a person.
     let listed = git
         .run(&[
@@ -1138,7 +1139,7 @@ fn hooks_row(
     report: &mut Report,
 ) -> Result<(), String> {
     if info.bare {
-        // § 10a, G15: a host without the trunk hook is refused.
+        // G15: a host without the trunk hook is refused.
         if host::has_trunk_hook(git) {
             report
                 .rows
@@ -1240,7 +1241,7 @@ fn drift_notes(settings: &serde_json::Map<String, Value>, row: &mut Value) {
             ));
         }
     }
-    // G158 (owner ruling 2026-11-20, Code Mode): an entry an earlier bay wrote with
+    // G158 (decided 2026-11-20, Code Mode): an entry an earlier bay wrote with
     // `onFailure: "block"` refuses the call when the hook fails or does not finish, which in Code
     // Mode stops the program partway. Not red: bay still denies only on purpose.
     if agent_settings::claude_pre_tool_on_failure(settings)
@@ -1315,7 +1316,7 @@ fn codex_hooks_rows(git: &Git, info: &RepoInfo, report: &mut Report) -> Result<(
             "why": "exit 2 denies; a crash, a timeout or another exit lets the tool run (probed on Codex 0.153.2)"},
         "stop": {"event": "Stop", "fails_closed": false,
             "why": "no recording shows Codex keeping a session going for a stop hook"},
-        "guarantee": "merge and main hook (G8, G23)",
+        "guarantee": "merge and main hook",
         "note": "the guarantee does not rest on this hook: merge and the host hook re-judge every change",
     }));
     Ok(())
@@ -1382,9 +1383,10 @@ fn hook_overrides_row(paths: &[std::path::PathBuf], report: &mut Report) {
 
 /// The `agent-hooks` row of one agent product (H4): whether its early refusal fails closed,
 /// read from the `onFailure` of bay's installed `PreToolUse` entry, and that `Stop` cannot
-/// (Claude Code ignores `onFailure` there, so the Stop refusal is a once-only nudge, ruling R7),
-/// and that the deny holds under `bypassPermissions` (G153, the G61 probes). Informational: red only when bay's entries are missing, and the `hooks` row already gives
-/// that reason. The guarantee never rests on this hook: land and the host hook re-judge.
+/// (Claude Code ignores `onFailure` there, so the Stop refusal is a once-only nudge),
+/// and that the deny holds under `bypassPermissions` (G153, the G61 probes). Informational: red
+/// only when bay's entries are missing, and the `hooks` row already gives that reason. The
+/// guarantee never rests on this hook: land and the host hook re-judge.
 fn claude_hooks_posture(settings: &serde_json::Map<String, Value>, entries_present: bool) -> Value {
     let on_failure = agent_settings::claude_pre_tool_on_failure(settings);
     let early_refusal = match &on_failure {
@@ -1403,14 +1405,14 @@ fn claude_hooks_posture(settings: &serde_json::Map<String, Value>, entries_prese
         // G153: the G61 probes P5a and P5b ran the installed entry under both bypass flags.
         "bypass_permissions": {"deny_holds": entries_present,
             "why": "PreToolUse hooks run in bypassPermissions and exit 2 still denies (probed on Claude Code 2.1.303); session rows name each session's permission_mode"},
-        "guarantee": "merge and main hook (G8, G23)",
+        "guarantee": "merge and main hook",
         "note": "the guarantee does not rest on this hook: merge and the host hook re-judge every change",
     })
 }
 
-/// The open quarantines of the policy at trunk as this box last read it (`DESIGN` § 7: an
+/// The open quarantines of the policy at trunk as this box last read it (an
 /// overdue quarantine is shown by `bay doctor`). Present only when a quarantine is open, or as
-/// `not judged` when the policy cannot be read (G104b). It is never red: `INTERFACES` § 8 has
+/// `not judged` when the policy cannot be read (G104b). It is never red: the contract has
 /// no reason code for it, and an overdue quarantine stays in force until the fixing change
 /// removes it.
 fn quarantine_row(git: &Git, config: &Config, bare: bool, report: &mut Report) {
@@ -1509,7 +1511,7 @@ fn repository_row(git: &Git, config: &Config, report: &mut Report) {
     report.rows.push(row);
 }
 
-/// The last live summary push of this repository (§ 11a), present only when it failed: the
+/// The last live summary push of this repository, present only when it failed: the
 /// pusher runs detached from the agent hook, so its refusal (a live ref bound to another key,
 /// for one) is shown here instead of being lost. Never red: no reason code names it.
 fn live_row(git: &Git, report: &mut Report) {
@@ -1573,8 +1575,8 @@ fn custody_row(git: &Git, config: &Config, info: Option<&RepoInfo>, report: &mut
     report.rows.push(custody.row);
 }
 
-/// The `environments` row (`INTERFACES` § 8): the policy environments this box's executor
-/// serves (`bay.checkEnvironment`, § 7), and whether the box declared them or takes the
+/// The `environments` row: the policy environments this box's executor
+/// serves (`bay.checkEnvironment`), and whether the box declared them or takes the
 /// default, every environment, as before the declaration existed. Under the default, `serves`
 /// lists the environments of the policy at trunk as this box last read it. For a stated
 /// executor (G63) a declaration that names none is red with `CHECK_UNAVAILABLE`: it would run no
@@ -1742,7 +1744,7 @@ fn pre_merge_row(git: &Git, config: &Config) -> Option<Value> {
 
 /// For a stated executor (G63): each `env` name of a required check in the policy at trunk, as
 /// this box last read it, is set in this environment. An executor that lacks one records that
-/// check as `infra_failure` (ruling 8b), so the box is red with `CHECK_ENV_UNSET` before the
+/// check as `infra_failure`, so the box is red with `CHECK_ENV_UNSET` before the
 /// first landing instead. A missing or invalid policy is the landing's refusal, not this row's.
 fn check_env_row(git: &Git, config: &Config, report: &mut Report) {
     let trunk = format!("refs/remotes/{}/{}", config.remote(), config.trunk());
@@ -1764,7 +1766,7 @@ fn check_env_row(git: &Git, config: &Config, report: &mut Report) {
         }
     };
     // A check of an environment this box does not serve never runs here, so its variables are
-    // not this box's concern (a fleet finding, 2026-10-25: a runner serving two of three
+    // not this box's concern (seen 2026-10-25: a runner serving two of three
     // environments read red for the third's).
     let served = crate::check::Served::read(git);
     path_links_row(git, &policy, &served, report);
@@ -1795,7 +1797,7 @@ fn check_env_row(git: &Git, config: &Config, report: &mut Report) {
     );
 }
 
-/// G979 (BACKLOG 403, a fleet finding, 2026-11-29: one box's package manager was a link to a file
+/// G979 (seen 2026-11-29: one box's package manager was a link to a file
 /// outside every read path, and each check of its environment collected 0 units for a week): the
 /// `check-path-links` row names each place a served check looks a program up in (its `path`, and
 /// each absolute path an `env` value of this process names) that the check sandbox does not
@@ -1878,7 +1880,7 @@ fn signing_row(git: &Git, report: &mut Report) {
     report.rows.push(row);
 }
 
-/// For a stated executor under a registry (G63, § 10a): the executor key that signs its
+/// For a stated executor under a registry (G63): the executor key that signs its
 /// publications and the producer key that signs its evidence are set, and each one's name is
 /// enrolled in its class file. Without a registry the executor publishes unsigned: green. Under
 /// `[policy] signing = "approvals"` (N-21) neither key is needed: green.
@@ -2022,7 +2024,7 @@ fn presence_row(git: &Git, config: &Config, keys: &crate::signing::Keys, report:
     report.rows.push(row);
 }
 
-/// The check sandbox (ruling R14): red with `SANDBOX_ABSENT` on a box in the executor or
+/// The check sandbox: red with `SANDBOX_ABSENT` on a box in the executor or
 /// producer role (it has `bay.runnerKey` or `bay.producerKey`) where no check would run for
 /// want of a sandbox. A box in the agent-view role runs no checks, so it is not red there.
 fn sandbox_row(sandbox: &crate::check::Sandbox, runs_checks: bool, report: &mut Report) {
@@ -2284,7 +2286,7 @@ impl Cpus<'_> {
 
 /// The installed skill at `$HOME/.claude/skills/bay/` (or `$CLAUDE_CONFIG_DIR/skills/bay/`
 /// when that is set, the path install writes, G65) against the skill this bay version
-/// installs (§ 15.2, G49), and (G319) the copy in every other Claude config directory on the
+/// installs (G49), and (G319) the copy in every other Claude config directory on the
 /// machine (`skill::config_dirs`), each listed in `dirs`. A consumer repository's skills are
 /// never this copy. A mismatch is red on every box; a missing copy is red only where the Claude
 /// adapter is configured. `mismatched` names each config directory that makes the row red.
@@ -2414,7 +2416,7 @@ fn status_line(
     )
 }
 
-/// G756 (owner, 2026-11-16: a panel waited 15 s on `bay doctor` for a verdict that rarely
+/// G756 (seen 2026-11-16: a panel waited 15 s on `bay doctor` for a verdict that rarely
 /// changes): `bay doctor --deadline 0` probes nothing and answers at once with this machine's
 /// last published verdict (`crate::live::publish_doctor`) and its age, or says none is held.
 #[must_use]
@@ -2451,7 +2453,7 @@ mod tests {
         (report.rows.remove(0), report.first_red)
     }
 
-    /// Ruling R14: with no sandbox and no choice by the box, the row is red only on a box in
+    /// With no sandbox and no choice by the box, the row is red only on a box in
     /// the executor or producer role; an agent-view box runs no checks.
     #[test]
     fn the_sandbox_row_is_red_only_for_a_box_that_runs_checks() {

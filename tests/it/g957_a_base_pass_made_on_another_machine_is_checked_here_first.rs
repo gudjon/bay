@@ -1,4 +1,4 @@
-//! G957 (BACKLOG 376; a fleet finding, 2026-11-28: a unit that reads the host's fonts failed on a
+//! G957 (seen 2026-11-28: a unit that reads the host's fonts failed on a
 //! machine that has none, on the candidate and on its base, while the base's record of the check
 //! came from a machine that has them; the failure counted as new, and the change was refused
 //! `CHECK_FAILED`). A check with `baseline = "base"` that failed is judged against a base record

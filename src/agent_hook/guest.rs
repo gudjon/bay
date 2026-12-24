@@ -1,4 +1,4 @@
-//! Guests (BACKLOG 52 H4, owner ruling 2026-10-22): products that run another product's hook
+//! Guests: products that run another product's hook
 //! entries with payloads of their own.
 //!
 //! Grok Build runs a repository's `.claude/settings.json` hooks (`tests/fixtures/grok-1.0.52`).
@@ -13,7 +13,7 @@
 
 use serde_json::Value;
 
-/// The name a session of Grok is shown under (BACKLOG 61 a).
+/// The name a session of Grok is shown under (a).
 pub(super) const GROK: &str = "grok";
 
 /// Grok's tool names, and Claude Code's names for the same calls.

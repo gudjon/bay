@@ -1,4 +1,4 @@
-//! G1165 (a fleet finding, 2026-12-12: 84 of a month's refusals on one box named no check, since
+//! G1165 (seen 2026-12-12: 84 of a month's refusals on one box named no check, since
 //! `bay merge --wait` wrote no event and the next runner pass wrote it with no detail): a refusal
 //! its author's own `bay merge --wait` reaches is logged at once, with the check that refused it,
 //! and wakes no one. `bay status --checks` counts it for that check, and a runner pass after it

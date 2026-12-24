@@ -1,4 +1,4 @@
-//! G1073 (BACKLOG 505 R5): the serve's relay pass. The origin reads the requests a machine that
+//! G1073: the serve's relay pass. The origin reads the requests a machine that
 //! cannot reach it wrote to the hosted remote ([`crate::relay`]), applies each one to itself as
 //! one atomic push of its writes and its answer, so the origin's own hook judges and forwards
 //! them as it judges any push, and sends the answer to the hosted remote once the hosted remote

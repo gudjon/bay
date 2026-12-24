@@ -1,4 +1,4 @@
-//! G643: `bay status` says who owes the next step (a fleet finding, 2026-11-04).
+//! G643: `bay status` says who owes the next step (seen 2026-11-04).
 //!
 //! A person read "Done; nothing else is needed." with three of their changes refused and a fourth
 //! out of tries. A listing fell through to the last sentence an `ok` has. Now its sentence counts
@@ -10,7 +10,7 @@
 //! count as on the way); in `listing_say`, `no_live_runner` returning `false` (the no-runner case
 //! says nothing needs you; the unit test in `src/result.rs` holds the live-runner sentence).
 //!
-//! G650: it also counts the talks the reader owes a reply (a fleet finding, 2026-11-04: a new
+//! G650: it also counts the talks the reader owes a reply (seen 2026-11-04: a new
 //! session found five overdue ones only by reading raw refs). Guard to mutate, in `src/status.rs`
 //! `talks_owed`: the `owes` test (the sender reads the talk as owed).
 

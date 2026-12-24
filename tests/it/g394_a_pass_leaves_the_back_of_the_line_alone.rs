@@ -1,4 +1,4 @@
-//! G394 (a fleet finding, 2026-10-26: a runner's pass visited every one of 130 waiting changes,
+//! G394 (seen 2026-10-26: a runner's pass visited every one of 130 waiting changes,
 //! at several network round trips each, only to find each still waiting; a pass took twenty
 //! minutes, and a change with real work waited for the pass to reach it). A pass works only on
 //! what can move: the head, the entries checked ahead of their turn and one batch. A change that

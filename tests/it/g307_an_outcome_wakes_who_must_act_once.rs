@@ -112,8 +112,8 @@ fn event(test_box: &TestBox, dir: &Path, id: &str, kind: &str) -> Value {
 }
 
 /// Submits a change and leaves; an executor on another clone runs one pass. Returns the change
-/// id, the executor clone, the pass, and the change's view (where `bay status --since` lists every event
-/// of the change: outside a view, a watch with no cursor starts from now).
+/// id, the executor clone, the pass, and the change's view (where `bay status --since` lists every
+/// event of the change: outside a view, a watch with no cursor starts from now).
 fn submitted_and_run(
     test_box: &TestBox,
     repo: &Path,
@@ -164,7 +164,7 @@ fn a_block_the_executor_reached_wakes_its_author_once() {
     assert_eq!(requests(&woken).len(), 1, "a wake is asked once");
 }
 
-/// A fleet finding (2026-10-26): 67 wakes failed in a day, each recorded only as
+/// Seen (2026-10-26): 67 wakes failed in a day, each recorded only as
 /// `WAKE_ADAPTER_FAILED`, and nobody could tell why from the record. A failed wake's record on
 /// the outcome event names why: bay's cause and the adapter's first line on stderr.
 ///
@@ -188,7 +188,7 @@ fn a_failed_wake_names_why_on_the_outcome_event() {
     assert!(why.contains("no pane for this seat"), "{blocked}");
 }
 
-/// A fleet finding (2026-10-26): 0 of 102 wakes reached a seat, since each runner looked the
+/// Seen (2026-10-26): 0 of 102 wakes reached a seat, since each runner looked the
 /// wake adapter up in its own checkout, sparse and at an old commit, which lacked the script
 /// main had gained. The adapter runs as main holds it, whatever the runner's checkout holds.
 ///

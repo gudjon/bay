@@ -1,7 +1,7 @@
 //! G279. `bay save` lands the edits made in the main checkout.
 //!
 //! People who are not developers edit files directly in the repository's main checkout and
-//! never run `bay start` (owner ruling 2026-10-21). `bay save <intent>` collects the working
+//! never run `bay start`. `bay save <intent>` collects the working
 //! tree's changes against `HEAD` (modified, added untracked files that are not ignored, and
 //! deleted files), opens the normal change on exactly those files, whose draft is `HEAD` plus
 //! the edits merged onto the current trunk the way `start --from` takes a branch in, and lands

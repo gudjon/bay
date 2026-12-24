@@ -1,7 +1,7 @@
-//! G353 (owner ruling 2026-10-24, BACKLOG 64 F2): a notice reaches the session that holds the
+//! G353: a notice reaches the session that holds the
 //! change.
 //!
-//! A refusal of a change is told to its actor's sessions (`INTERFACES` § 2). The actor defaults
+//! A refusal of a change is told to its actor's sessions. The actor defaults
 //! to the machine's user, so every agent on one machine heard every other agent's refusals, and
 //! a fleet's alerts went to the wrong agent. Now, while the session that holds the change (the
 //! one its chain names) is live on this machine, only that session is told; once it is not, any

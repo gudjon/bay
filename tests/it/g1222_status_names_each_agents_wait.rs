@@ -1,4 +1,4 @@
-//! G1222 (BACKLOG 2026-12-17, the owner's 11:06Z ask: what does each agent of a fleet wait
+//! G1222 (the owner's 11:06Z ask: what does each agent of a fleet wait
 //! for). `detail.flow.submits` names how many land requests each change landed in the last 7
 //! days took, one and one more for each refusal its agent answered, and each `by_actor` row the
 //! same of that actor's changes. Each `bay/spent` line names its actor, and `bay status --otlp`

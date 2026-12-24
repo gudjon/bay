@@ -1,4 +1,4 @@
-//! G342 (BACKLOG 49 phase 2, owner ruling 2026-10-21): a file kept outside Git comes back
+//! G342: a file kept outside Git comes back
 //! wherever its tree is used.
 //!
 //! A large file saved through `[plugin.assets]` (G340) leaves Git, and `.bay-assets` names its

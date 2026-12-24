@@ -1,4 +1,4 @@
-//! G956 (BACKLOG 374, 375; a fleet finding, 2026-11-28: on a machine that held no credential for
+//! G956 (375; seen 2026-11-28: on a machine that held no credential for
 //! the store, a runner's assets plugin exited 2 for `exists`, and the change was blocked
 //! `ASSET_MISSING` there, a fault of that machine, not of the change; its author sent it again,
 //! unchanged, and the refusal held only the condition, so two seats read no why). A plugin that

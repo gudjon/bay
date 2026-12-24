@@ -1,4 +1,4 @@
-//! G867 (a fleet finding, 2026-11-23: a runner took a code change from its own place 18 s after
+//! G867 (seen 2026-11-23: a runner took a code change from its own place 18 s after
 //! another runner claimed a notes head, before the head's lease named its batch; that batch had
 //! taken the code change in, checked for about 1,280 s, and was cut when the change landed, about
 //! 21 minutes more for the head). A change passes a head another runner holds only once the

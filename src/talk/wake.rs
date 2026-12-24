@@ -1,5 +1,4 @@
-//! The wake adapter (G58, G53; `INTERFACES` § 4; ruling T4 and the wake contract in
-//! `plans/drafts/talk-vs-oz-say.md` § 4).
+//! The wake adapter (G58, G53).
 //!
 //! On the recipient's machine, when it accepts a talk, bay asks the configured `[plugin.wake] command`
 //! once to wake the recipient's session: `bay.wake/1` on stdin, `bay.wake-result/1` on stdout,
@@ -13,8 +12,8 @@
 //! - An exit other than 0, no valid document, or no answer within the bound: `uncertain`,
 //!   `WAKE_ADAPTER_FAILED`. bay never calls `wake` twice for one talk: an ack is written once.
 //!
-//! `[plugin.wake] command` is a program path relative to the work tree, then its arguments, run from the
-//! work tree with only `PATH` and `HOME` from bay's environment (`crate::run`).
+//! `[plugin.wake] command` is a program path relative to the work tree, then its arguments, run
+//! from the work tree with only `PATH` and `HOME` from bay's environment (`crate::run`).
 //!
 //! G307: the executor asks the same adapter once for an outcome a session must act on (a
 //! landing, or a block whose next step is the author's), through the same [`ask`]: the request
@@ -165,7 +164,7 @@ const LINE_TEXT: usize = 200;
 
 /// `text` as a wake line shows it: whole when it has at most [`LINE_TEXT`] characters. A longer
 /// one is cut at its last space within them, marked `…`, and followed by `whole`, which says
-/// where to read all of it (BACKLOG 217, a fleet finding of 2026-11-02: three talks were cut at
+/// where to read all of it (seen in use of 2026-11-02: three talks were cut at
 /// exactly 200 of 365, 205 and 341 characters with no mark, and their readers took half a
 /// sentence for the whole ask).
 fn shown(text: &str, whole: &str) -> String {
@@ -364,7 +363,7 @@ pub fn recorded_with_why(answer: &Answer, limit: Duration) -> Value {
     answered(answer).unwrap_or_else(|why| failed_because(&why, &answer.stderr))
 }
 
-/// [`failed`], naming why (a fleet finding, 2026-10-26: 67 wakes failed in a day, each recorded
+/// [`failed`], naming why (seen 2026-10-26: 67 wakes failed in a day, each recorded
 /// only as `WAKE_ADAPTER_FAILED`, and nobody could tell why from the record): bay's cause and
 /// the first line the adapter wrote on stderr, at most 200 characters in all.
 #[must_use]
@@ -389,7 +388,7 @@ mod outcome_tests {
     use crate::change::Actor;
     use crate::result::Decision;
 
-    /// BACKLOG 217. A red's wake line keeps the fix command whole, however long what it says the
+    /// A red's wake line keeps the fix command whole, however long what it says the
     /// red is: before, a line over 200 characters lost the command its reader had to run.
     #[test]
     fn a_long_red_line_keeps_its_fix_command() {
@@ -434,7 +433,7 @@ mod outcome_tests {
         assert_eq!(told["cause"], "red", "{told}");
     }
 
-    /// BACKLOG 217. A talk's text of at most 200 characters is its line as it stands. A longer
+    /// A talk's text of at most 200 characters is its line as it stands. A longer
     /// one is cut at a word, marked, and names the command that reads all of it, so no reader
     /// takes the cut line for the whole ask.
     #[test]

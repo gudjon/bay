@@ -1,4 +1,4 @@
-//! G963 (a fleet finding, 2026-11-28: two runners of one repository pushed an empty shard commit
+//! G963 (seen 2026-11-28: two runners of one repository pushed an empty shard commit
 //! about every 40 s since the day before, 1,366 pushes, each moving a name its shard already
 //! recorded). Every runner pass syncs the chains, and the sync pushed each chain the remote
 //! lacked: a store that still held a chain a runner had compacted pushed it back, the host had no

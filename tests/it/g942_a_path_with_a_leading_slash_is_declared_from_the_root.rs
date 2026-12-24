@@ -1,4 +1,4 @@
-//! G942 (BACKLOG 354, a fleet finding, 2026-11-27: `bay start <change> --paths /crates/…` wrote
+//! G942 (seen 2026-11-27: `bay start <change> --paths /crates/…` wrote
 //! each path with its leading `/` into the change's record, and that pick-up and every later one
 //! failed at `git diff … -- /crates`, "Invalid path", with nothing changed). A `--paths` value is
 //! a path from the repository's root, `/src/` is `src/`: the record declares it as git names it,

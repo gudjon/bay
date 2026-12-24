@@ -1,4 +1,4 @@
-//! G415 (a fleet finding, 2026-10-27: a box's runners held 17 GB of check scratch for
+//! G415 (seen 2026-10-27: a box's runners held 17 GB of check scratch for
 //! operations that had long landed or been abandoned, and the plant's disk fell to 17 GB free).
 //! A check's scratch goes on every path out of its run, and a runner's pass removes each scratch
 //! directory nothing has touched for six hours, which only a killed or re-executed process leaves.
@@ -6,7 +6,7 @@
 //!
 //! The scratch root is the repository's own in bay's state directory (`check::scratch_root`);
 //! a bay before 0.5.42 made it under `<common-dir>/bay/check/`, and a stale one there goes too.
-//! A stale one goes whole, its read-only adapter copy as well (BACKLOG 114: `remove_dir_all`
+//! A stale one goes whole, its read-only adapter copy as well (`remove_dir_all`
 //! cannot unlink a file in a read-only directory, so such scratch outlived every removal).
 //!
 //! Guards to mutate: `src/executor.rs` `pass`: drop the `sweep_check_scratch` call; either root

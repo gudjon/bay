@@ -1,5 +1,5 @@
-//! The host hook's judge of `refs/bay/talk/<who>/<id>` (`DESIGN` § 10a, § 11c; rulings T1, T7,
-//! T10). A talk is created by its sender and only appended to after; nothing deletes it.
+//! The host hook's judge of `refs/bay/talk/<who>/<id>`.
+//! A talk is created by its sender and only appended to after; nothing deletes it.
 //!
 //! A create is one parentless commit holding `talk.json` alone, in canonical form, with a body
 //! that passes [`check_body`] and [`check_actors`] and names this ref's `who` and id, signed by the
@@ -25,7 +25,7 @@
 //! the landing of a change whose `Fixes:`, `Reverts:` or `Supersedes:` names the delivery talk's
 //! change (G148), or as `done` when the reliability talk's latest backbrief says `done` or
 //! `validated` with evidence that resolves to the close's `evidence`, a commit on this host's
-//! trunk (BACKLOG 240), or as `expired` when its ack's commit time is later than its `expires`
+//! trunk, or as `expired` when its ack's commit time is later than its `expires`
 //! (G52). A close as `lapsed` is the one entry not by `who`: any agent or runner key signs it,
 //! naming nothing but its state, once the talk's last entry and its reply time are both
 //! `[retention] talk_lapse_s` behind this host's clock (G1074).
@@ -54,7 +54,7 @@ pub struct Push<'a> {
     /// A ref's value after this push.
     pub after: &'a dyn Fn(&str) -> Result<Option<String>, String>,
     /// A marker's value after this push: its ref, or the shard index record that stands in for
-    /// it (§ 10a).
+    /// it.
     pub marker: &'a dyn Fn(&str) -> Result<Option<String>, String>,
     /// The talks this push creates, those that read as talks ([`super::read_created`]).
     pub creates: &'a [Talk],
@@ -456,7 +456,7 @@ impl Chain {
         }
         not_ahead("at", at.unwrap_or_default())?;
         let actor = entry["actor"]["name"].as_str().unwrap_or_default();
-        // Dossier 63 (ruling T1 as the owner changed it, 2026-10-25): an answer on a talk that
+        // An answer on a talk that
         // asks a person may be signed by a person, an approver or registry key enrolled for the
         // name it gives, as an approval is. T14: so may the answer of a person the talk names as
         // `who` or `decides`.
@@ -702,8 +702,7 @@ fn held_talk(push: &Push, name: &str, old: &str) -> Result<Option<Talk>, String>
     Ok(push.created(name).find(|talk| talk.id == old).cloned())
 }
 
-/// Only the sender or `decides` of `old` supersedes it, once, and not once it is closed
-/// (ruling T1).
+/// Only the sender or `decides` of `old` supersedes it, once, and not once it is closed.
 fn may_supersede(push: &Push, name: &str, old: &str, from: &str) -> Result<(), String> {
     let Some(talk) = held_talk(push, name, old)? else {
         return Err(format!(
@@ -758,7 +757,7 @@ fn ack(talk: &Talk, actor: &str, entry: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// A backbrief (`DESIGN` § 11c): the outcome `who` thinks was asked, the first step and what is
+/// A backbrief: the outcome `who` thinks was asked, the first step and what is
 /// still unclear; an `owes` that is a registry actor; a `follow_up` after `sent`; a status word;
 /// a blocked one names its reason code and a new `follow_up`.
 fn backbrief(
@@ -830,12 +829,12 @@ fn backbrief(
         );
     }
     let code = reason
-        .ok_or("a blocked backbrief names its reason code (INTERFACES § 2) in `reason`")?
+        .ok_or("a blocked backbrief names its reason code in `reason`")?
         .as_str()
         .unwrap_or_default();
     if Reason::from_code(code).is_none() {
         return Err(format!(
-            "a blocked backbrief's `reason` {code:?} is not a reason code (INTERFACES § 2)"
+            "a blocked backbrief's `reason` {code:?} is not a reason code"
         ));
     }
     Ok(())
@@ -917,7 +916,7 @@ fn close(
     if entry["state"] == "expired" {
         return expired(push, talk, entry, known);
     }
-    // Dossier 63: a question talk ends where it was asked, when the question tool ended there
+    // A question talk ends where it was asked, when the question tool ended there
     // (answered at the terminal, or the session went on).
     if entry["state"] == "ended" {
         if !super::asks_a_person(&talk.body) || entry.get("by").is_some() {
@@ -969,7 +968,7 @@ fn ended(entry: &Value) -> Result<(), String> {
     ))
 }
 
-/// G1074 (BACKLOG 506): a `lapsed` close names nothing but its state, and closes a talk whose
+/// G1074: a `lapsed` close names nothing but its state, and closes a talk whose
 /// last entry and reply time (its latest backbrief's `follow_up`, else its own) are both this
 /// host's `[retention] talk_lapse_s` or more behind its clock (`super::lapse::lapsed`).
 fn lapsed(push: &Push, talk: &Talk, entry: &Value, known: &Known) -> Result<(), String> {
@@ -1004,9 +1003,9 @@ fn lapsed(push: &Push, talk: &Talk, entry: &Value, known: &Known) -> Result<(), 
     Ok(())
 }
 
-/// BACKLOG 240: a `done` close of a reliability talk names no talk `by` and, as `evidence`, the
+/// A `done` close of a reliability talk names no talk `by` and, as `evidence`, the
 /// commit its latest backbrief's evidence resolves to here, when that backbrief says `done` or
-/// `validated` and the commit is on this host's trunk after the push. BACKLOG 241: a delivery
+/// `validated` and the commit is on this host's trunk after the push. A delivery
 /// talk closes the same way only when that commit is a merge, the commit its `Change-Id:`
 /// change's landed marker names.
 fn evidenced(push: &Push, talk: &Talk, entry: &Value, known: &Known) -> Result<(), String> {
@@ -1045,7 +1044,7 @@ fn evidenced(push: &Push, talk: &Talk, entry: &Value, known: &Known) -> Result<(
     Ok(())
 }
 
-/// BACKLOG 241: whether trunk commit `commit` is a merge: its one `Change-Id:` names a change
+/// Whether trunk commit `commit` is a merge: its one `Change-Id:` names a change
 /// whose landed marker is `commit`.
 fn merged(push: &Push, commit: &str) -> Result<bool, String> {
     let ids = trailer_values(push.git, commit, "Change-Id")?;
@@ -1058,7 +1057,7 @@ fn merged(push: &Push, commit: &str) -> Result<bool, String> {
     Ok((push.marker)(&format!("{}{change}", crate::names::LANDED))?.as_deref() == Some(commit))
 }
 
-/// G52 (ruling T3): an `expired` close names no successor, and stands only on a talk read after
+/// G52: an `expired` close names no successor, and stands only on a talk read after
 /// its `expires`: its ack's commit time is later.
 fn expired(push: &Push, talk: &Talk, entry: &Value, known: &Known) -> Result<(), String> {
     if entry.get("by").is_some() {

@@ -1,4 +1,4 @@
-//! G815 (a fleet finding, 2026-11-20: a change on a red post check's paths ran that check before
+//! G815 (seen 2026-11-20: a change on a red post check's paths ran that check before
 //! its merge on the units its own diff selected, none of the 25 that failed on main; its pass was
 //! recorded on the tree that landed, and cleared the red). The run of a red check before the
 //! merge asks again the units the red failed, as a post run on main does (G540), and so does its

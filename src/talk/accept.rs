@@ -1,23 +1,23 @@
-//! Accept and ack (`DESIGN` § 11c): what a fetching bay command does on the recipient's machine.
+//! Accept and ack: what a fetching bay command does on the recipient's machine.
 //!
 //! The recipient is this machine's actor, judged by its agent key: the registry must enrol the
 //! key for the actor's name, or nothing is accepted here. Under `[policy] signing = "approvals"`
 //! (G445) the recipient and the sender are their names: no key is asked, and the ack is
 //! unsigned. Accept fetches the actor's talk refs
-//! (`refs/bay/talk/<actor>/*`, ruling T6), checks each talk without an ack (the body's rules, the
+//! (`refs/bay/talk/<actor>/*`), checks each talk without an ack (the body's rules, the
 //! registry actors, the root commit signed by the sender's agent key at `sent`), and writes the ack
 //! on the same chain, signed by the recipient's key and naming its session. A talk that fails
 //! accept is listed as refused and gets no ack. A closed talk, and a question this very session
 //! asked a person, get no ack and wake nothing (G903). An accepted talk that supersedes another of this
-//! recipient's talks closes that one as `superseded`, naming its successor (ruling T1). A
+//! recipient's talks closes that one as `superseded`, naming its successor. A
 //! reviewer's talk about a change that stands beside another open talk of that reviewer about
 //! that change, one this box acked or an earlier one, is refused (G149b). An acked
 //! delivery talk about a change closes as `answered` once a landing on trunk names that change in
 //! `Fixes:`, `Reverts:` or `Supersedes:`, naming the landing (G148). An acked reliability talk
 //! closes as `done` once its latest backbrief says `done` or `validated` and its `evidence` names
-//! a commit on trunk, naming that commit (BACKLOG 240). A talk read after its
+//! a commit on trunk, naming that commit. A talk read after its
 //! `expires` (its ack's commit time is later) closes as `expired`: the ack keeps arrival a fact,
-//! and no backbrief is owed (G52, ruling T3). Then every
+//! and no backbrief is owed (G52). Then every
 //! chain this machine moved is pushed. A push the host refuses (another session acked first)
 //! takes the host's chain instead; one the remote cannot take now stays for the next accept. A
 //! chain the remote lacks that its shard records was compacted by a runner: it goes from here,
@@ -199,7 +199,7 @@ fn accept(repo: &Repo, trust: &Trust) -> Result<Outcome, String> {
     {
         return Ok(Outcome::new("skipped").why(refusal.why));
     }
-    // The owner ruling (2026-10-25): with talk off on main, an accept fetches and writes nothing.
+    // The decided 2026-10-25): with talk off on main, an accept fetches and writes nothing.
     let table = crate::registry::talk_policy(&repo.git)?;
     if !table.on() {
         return Ok(Outcome::new("off").why(format!(
@@ -279,9 +279,9 @@ fn accept(repo: &Repo, trust: &Trust) -> Result<Outcome, String> {
     Ok(outcome)
 }
 
-/// G903 (a fleet finding, 2026-11-25: a session's own accept acked the two questions it had
+/// G903 (seen 2026-11-25: a session's own accept acked the two questions it had
 /// asked a person, and its wake gave each back to it as a peer's ask): whether `body` is a
-/// question this very session asked a person (dossier 63). Another session of the same actor
+/// question this very session asked a person. Another session of the same actor
 /// still receives it.
 fn asked_here(body: &Value, me: &crate::change::Actor) -> bool {
     super::asks_a_person(body)
@@ -303,12 +303,12 @@ fn append(
         .map_err(|error| error.message())
 }
 
-/// Dossier 63: closes the question talks `ids` to this actor as `ended`, once the question tool
+/// Closes the question talks `ids` to this actor as `ended`, once the question tool
 /// that asked them ended here (answered at the terminal, or the session went on), and pushes
 /// them. G1131: each close says whether the tool took the talk's answer (those in `taken`), and
 /// when not, why: an answer came after the tool ended, or none came. A talk that holds a close
-/// already, or one this clone does not hold, is passed. Best effort: a close that cannot be written now is
-/// written by no later run, and the talk stays open on the remote until its `follow_up`.
+/// already, or one this clone does not hold, is passed. Best effort: a close that cannot be written
+/// now is written by no later run, and the talk stays open on the remote until its `follow_up`.
 pub fn end_questions(repo: &Repo, ids: &[String], taken: &[String]) {
     let Ok(Some(trust)) = Trust::current(&repo.git) else {
         return;
@@ -487,7 +487,7 @@ fn close_superseded(
     Ok(())
 }
 
-/// G52 (ruling T3): closes each acked, open talk of this recipient that was read after its
+/// G52: closes each acked, open talk of this recipient that was read after its
 /// `expires`, as `expired`. The read is the ack, judged by its commit time
 /// ([`Talk::expired_known`]), never by this machine's clock now: a talk read in time still owes
 /// its backbrief.
@@ -580,10 +580,10 @@ fn close_answered(
     Ok(())
 }
 
-/// BACKLOG 240: closes each acked open reliability talk to `me` as `done` once its latest
+/// Closes each acked open reliability talk to `me` as `done` once its latest
 /// backbrief says `done` or `validated` and its `evidence` names a commit on trunk, naming that
 /// commit in full (`evidence`). A reliability talk names a check, not a change, so no landing
-/// answers it (G148), and without `expires` nothing else closed it. BACKLOG 241: a delivery talk
+/// answers it (G148), and without `expires` nothing else closed it. A delivery talk
 /// closes the same way when that commit is a merge (`is_merge`): only its recipient knows the
 /// delivery happened, and the change that delivered it may name it in no trailer. A talk whose
 /// backbrief or evidence cannot be read here stays open.
@@ -637,7 +637,7 @@ fn close_evidenced(
     Ok(())
 }
 
-/// BACKLOG 241: whether trunk commit `commit` is a merge: its `Change-Id:` names a change and it
+/// Whether trunk commit `commit` is a merge: its `Change-Id:` names a change and it
 /// verifies as a registered runner's publication, as G148's answering merge must.
 fn is_merge(repo: &Repo, commit: &str) -> Result<bool, String> {
     let read = repo
@@ -766,7 +766,7 @@ fn push_moved(
     }
 }
 
-/// G1064 (BACKLOG 493, a fleet finding, 2026-12-05: talk refs a runner had compacted came back to
+/// G1064 (seen 2026-12-05: talk refs a runner had compacted came back to
 /// the host, about 1,300 a day): the names of `moved` (a talk here and its tip) the remote lacks
 /// that the remote's shard records, among `remote`'s indexes, forgotten here after one fetch of
 /// those shards. A runner compacted each, and a push put it back on a host with no bay hook to

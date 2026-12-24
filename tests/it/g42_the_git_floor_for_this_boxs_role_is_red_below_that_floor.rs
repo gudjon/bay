@@ -1,6 +1,4 @@
 //! G42. The Git floor for this box's role is red below that floor.
-//!
-//! `ROADMAP` § 1; `DESIGN` § 15.2.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -31,7 +29,7 @@ fn an_agent_view_below_2_40_is_red() {
         .arg("doctor")
         .output()
         .unwrap();
-    // The human status line is on stderr; stdout is the result document (INTERFACES § 8).
+    // The human status line is on stderr; stdout is the result document.
     let line = String::from_utf8(line.stderr).unwrap();
     assert!(
         line.contains("git 2.39.0 (floor 2.40, upgrade git)"),

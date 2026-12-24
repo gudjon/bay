@@ -10,8 +10,7 @@
 //! raises the policy is routed by its own new checks too (G579). While it waits,
 //! `bay status` says it waits for a worker and names the environment. Doctor's `environments`
 //! row names what the box serves and whether that was declared. A box that declares nothing
-//! serves every environment, as before the declaration existed, so an upgrade stops no executor
-//! (`DESIGN` § 7, `INTERFACES` § 7, § 8; rulings-open-questions.md Q4).
+//! serves every environment, as before the declaration existed, so an upgrade stops no executor.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -220,7 +219,7 @@ fn the_repository_config_cannot_declare_an_environment() {
 
 /// A queue head released because its box serves none of its environments (a live queue: a
 /// second change waits behind it) is taken by a box that serves them, never held by the box
-/// that recorded the wait (a fleet finding, 2026-10-26: a change sat three hours `running`
+/// that recorded the wait (seen 2026-10-26: a change sat three hours `running`
 /// under a box with no route to the environment it needed).
 #[test]
 fn a_head_its_box_cannot_serve_is_taken_by_one_that_can_with_a_queue_live() {
@@ -250,7 +249,7 @@ fn a_head_its_box_cannot_serve_is_taken_by_one_that_can_with_a_queue_live() {
     assert_eq!(landed, both, "the box that serves env-b merged both");
 }
 
-/// A fleet finding (2026-10-26): while a live runner whose box serves a head's environments is
+/// Seen (2026-10-26): while a live runner whose box serves a head's environments is
 /// there, a box that does not serve them never claims the head. Before, it claimed it, found no
 /// worker and released the place, which sent the change to the back of the queue.
 #[test]
@@ -303,7 +302,7 @@ fn a_box_that_cannot_serve_the_head_leaves_it_to_a_live_one_that_can() {
     assert_eq!(landed, both, "the box that serves env-b merged both");
 }
 
-/// G425 (a fleet finding, 2026-10-28): an operation its holder left waiting for a worker holds
+/// G425 (seen 2026-10-28): an operation its holder left waiting for a worker holds
 /// no lease against a box that serves it. Before, that box watched a full lease, ten minutes
 /// on one fleet, while it ran nothing else, and only then took it over.
 #[test]
@@ -330,7 +329,7 @@ fn a_box_that_serves_a_waiting_operation_takes_it_at_once() {
     );
 }
 
-/// G431 (a fleet finding, 2026-10-28): a wait recorded under an older policy names an
+/// G431 (seen 2026-10-28): a wait recorded under an older policy names an
 /// environment the policy at trunk no longer requires of the change. Only an environment still
 /// required keeps the wait, so a box that serves what the policy now needs takes the change;
 /// before, every box that did not serve the recorded one passed it over for hours.
@@ -401,7 +400,7 @@ fn policy_change_submitted(test_box: &TestBox) -> (String, PathBuf, PathBuf) {
     (id, remote, runs)
 }
 
-/// G579 (a fleet finding, 2026-10-30): a change to the policy is checked by its own new
+/// G579 (seen 2026-10-30): a change to the policy is checked by its own new
 /// policy too, so the environments its own checks run in route it. A box that serves only what
 /// the policy at trunk needs leaves it to a live box that serves them all, and runs nothing.
 /// Before, every box claimed it, ran the base's check, found no worker for the new one and sent

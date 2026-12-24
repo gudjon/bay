@@ -61,9 +61,9 @@ check_version() {
     check_bump "$1"
 }
 
-# A new MINOR or MAJOR over the newest released tag needs the owner's approval (BACKLOG 16e): the owner
+# A new MINOR or MAJOR over the newest released tag needs the owner's approval: the owner
 # sets BAY_RELEASE_APPROVED=<version>. A PATCH, or the same MAJOR.MINOR, needs none, and while bay is
-# 0.x no release does (owner ruling 2026-10-26); a 1.0 or later needs it again.
+# 0.x no release does; a 1.0 or later needs it again.
 check_bump() {
     last=$(git tag -l 'v[0-9]*' --sort=-v:refname | head -1 | sed 's/^v//')
     [ -n "$last" ] || return 0
@@ -72,7 +72,7 @@ check_bump() {
     last_mm=$(printf '%s' "$last" | cut -d- -f1 | cut -d. -f1,2)
     [ "$new_mm" = "$last_mm" ] && return 0
     [ "${BAY_RELEASE_APPROVED:-}" = "$1" ] && return 0
-    echo "release: $1 is a new MINOR or MAJOR over v$last; it needs the owner's approval: BAY_RELEASE_APPROVED=$1 (BACKLOG 16e)" >&2
+    echo "release: $1 is a new MINOR or MAJOR over v$last; it needs the owner's approval: BAY_RELEASE_APPROVED=$1" >&2
     exit 1
 }
 

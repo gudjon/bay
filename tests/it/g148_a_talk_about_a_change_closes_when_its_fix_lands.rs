@@ -1,5 +1,4 @@
-//! G148. A delivery talk about a change closes when a landing that names the change lands
-//! (`DESIGN` § 11c; `plans/wave2.md` G148, corrected by the review dossier's K9).
+//! G148. A delivery talk about a change closes when a landing that names the change lands.
 //!
 //! A landing names change X when its publication carries `Fixes: X` (G161), `Reverts: X`
 //! (`bay undo`) or `Supersedes: X` (`start --new`). Once one is on trunk, the recipient's accept

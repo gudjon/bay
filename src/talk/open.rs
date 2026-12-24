@@ -1,9 +1,9 @@
-//! Open talks named where a change lands (G56, ruling T9): `bay merge` and `bay undo` fetch the
-//! acting actor's talk refs (`refs/bay/talk/<actor>/*`, ruling T6) before they act, and their
+//! Open talks named where a change lands (G56): `bay merge` and `bay undo` fetch the
+//! acting actor's talk refs (`refs/bay/talk/<actor>/*`) before they act, and their
 //! `bay.result/1` lists under `detail.open_talks` every talk to that actor, unread or open, whose
 //! target is the change: a delivery talk whose `change` names it. The fetch is not an accept: it
 //! writes no ack, so an unread talk stays unread. The verbs never block on a talk: a talk cannot
-//! widen or narrow a policy (`DESIGN` § 11c), so the list only tells the actor at that moment.
+//! widen or narrow a policy, so the list only tells the actor at that moment.
 
 use serde_json::{Value, json};
 

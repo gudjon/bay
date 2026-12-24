@@ -1,5 +1,4 @@
-//! G75: `bay evidence record` is the supported write path for an outside producer's record
-//! (`INTERFACES` § 6; corrections K4 of the review dossier).
+//! G75: `bay evidence record` is the supported write path for an outside producer's record.
 //!
 //! One call writes one record per named landing and pushes them once. A record's id comes from
 //! its writer, kind, subject commit and a digest of its inputs, so a rerun of the same bytes is

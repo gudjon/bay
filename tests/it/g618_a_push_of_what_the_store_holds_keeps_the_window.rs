@@ -1,4 +1,4 @@
-//! G618 (a fleet finding, 2026-10-31: in a shared store most listings push a chain that local
+//! G618 (seen 2026-10-31: in a shared store most listings push a chain that local
 //! work left ahead of the remote, and the push ended the window of the listing's own sweep, so 3
 //! of 4 reads after one asked the remote again). A push from the store ends the window of a
 //! listing's sweep only when the store may not hold what the remote now holds: the push failed,

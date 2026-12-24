@@ -2,7 +2,7 @@
 
 Stdin of every hook event in three headless runs in throwaway repositories, redacted (no
 machine paths or session ids). Recorded on 2026-10-18.
-Input for the increment-2 hook adapter (`DESIGN` § 11, § 11a; G23).
+Input for the Claude Code hook adapter.
 
 What the payloads show:
 

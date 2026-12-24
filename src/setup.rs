@@ -1,4 +1,4 @@
-//! `bay install --approver <name>` (owner ruling 2026-10-25: "bay setup for a non-technical
+//! `bay install --approver <name>` (decided 2026-10-25: "bay setup for a non-technical
 //! person must be ONE command"): this person, on their own machine and in the project's clone,
 //! becomes an approver in one run, and is told in one plain sentence.
 //!

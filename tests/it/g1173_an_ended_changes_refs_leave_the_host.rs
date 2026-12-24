@@ -1,4 +1,4 @@
-//! G1173 (a fleet finding, 2026-12-13: one remote held about 440 refs of 198 changes that ended
+//! G1173 (seen 2026-12-13: one remote held about 440 refs of 198 changes that ended
 //! over a week before, and no pass moved them). Retention now cuts a change that ended with no
 //! effect, and a landed change whose record names no published commit (as `end_left` and older
 //! runners wrote them), since its chain head. A runner moves the claim of each such change, and of

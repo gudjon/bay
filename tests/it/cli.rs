@@ -31,7 +31,7 @@ fn doctor_sha256_reftable() {
 
 /// Outside a Git repository doctor still returns one `bay.result/1` document with the
 /// machine-level rows (the Git floor of any machine running bay, Claude Code, the installed
-/// skill). No remote is configured there, so the box is not ready (`DESIGN` § 15.2): the
+/// skill). No remote is configured there, so the box is not ready: the
 /// decision is `blocked`, exit 10, and the repository fields are `null`. No raw "not a git
 /// repository" fault.
 #[test]
@@ -95,8 +95,8 @@ fn doctor_outside_a_repository_reports_the_machine_rows() {
 
 /// A damaged repository is not "outside": Git prints its discovery message for a `.git` whose
 /// objects are gone, and a gitfile can point at an admin directory that was pruned. Doctor's
-/// probe cannot finish its read, so the result is an operation fault (exit 20, `DESIGN`
-/// § 15.2), never the machine rows with a verdict.
+/// probe cannot finish its read, so the result is an operation fault (exit 20), never the machine
+/// rows with a verdict.
 #[test]
 fn doctor_in_a_damaged_repository_is_a_fault_not_outside() {
     let test_box = TestBox::new();
@@ -125,7 +125,7 @@ fn doctor_outside_a_repository_is_red_below_the_git_floor() {
     assert_eq!(row(&result, "git")["recovery"], "upgrade git");
 }
 
-/// Stdout is always the `bay.result/1` document (`INTERFACES` § 1); `--json` prints the same
+/// Stdout is always the `bay.result/1` document; `--json` prints the same
 /// document and no human text.
 #[test]
 fn doctor_json_is_bay_result() {
@@ -161,7 +161,7 @@ fn doctor_human_rendering_is_one_status_line() {
     assert!(text.trim_end().ends_with("| doctor ready"), "{text}");
 }
 
-/// Ruling T12: `bay talk --help` prints talk's own flags.
+/// `bay talk --help` prints talk's own flags.
 #[test]
 fn talk_help_names_flags() {
     let test_box = TestBox::new();
@@ -198,7 +198,7 @@ fn talk_help_names_flags() {
     ] {
         assert!(text.contains(flag), "{flag}: {text}");
     }
-    // Owner ruling (2026-10-19): talk's help says agent, never actor.
+    // Decided 2026-10-19: talk's help says agent, never actor.
     assert!(text.contains("[AGENT]"), "{text}");
     assert!(text.contains("--decides <AGENT>"), "{text}");
     assert!(text.contains("one talk to one agent"), "{text}");

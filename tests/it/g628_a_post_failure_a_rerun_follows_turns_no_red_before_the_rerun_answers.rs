@@ -1,4 +1,4 @@
-//! G628 (a fleet finding, 2026-11-02: a post check's first failure was kept, judged red and its
+//! G628 (seen 2026-11-02: a post check's first failure was kept, judged red and its
 //! red told to a merge three minutes before its rerun passed). A post check that fails with a
 //! rerun to follow (`retry_on_failure`) keeps that failure's record at once, while the runner
 //! pushes the run's notes only once its pass ends. The record says a rerun follows and when the

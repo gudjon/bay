@@ -1,4 +1,4 @@
-//! G797 (a fleet finding, 2026-11-19: on a shared test box a check not started within 120 s was
+//! G797 (seen 2026-11-19: on a shared test box a check not started within 120 s was
 //! answered `unavailable`, and the change then waited out its rejoin gap on every runner). An
 //! adapter's `unavailable` answer is about the worker of the runner that asked: that runner
 //! waits its gap before it tries the operation again, and another runner that serves the

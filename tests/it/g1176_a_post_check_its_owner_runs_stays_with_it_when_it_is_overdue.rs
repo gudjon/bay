@@ -1,4 +1,4 @@
-//! G1176 (a fleet finding, 2026-12-14: 64 landings after a periodic post check's last answer, a
+//! G1176 (seen 2026-12-14: 64 landings after a periodic post check's last answer, a
 //! second runner of its environment ran it on a new tip while its owner had run it 2,228 s on an
 //! older one; the second run found the first run's tree held and answered nothing). With no
 //! answer on main's newest landings, G1019 handed a check whose waking landing was as old as its

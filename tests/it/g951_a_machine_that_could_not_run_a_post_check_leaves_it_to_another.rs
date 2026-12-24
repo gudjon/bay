@@ -1,4 +1,4 @@
-//! G951 (a fleet finding, 2026-11-27): on one machine, a post check had a unit that could not
+//! G951 (seen 2026-11-27): on one machine, a post check had a unit that could not
 //! load a native addon. That unit was an `infra_failure` on every run, and the check passed on
 //! the other machines. The G822 election gave the check to a runner on that machine, so the
 //! other runners left the check to it, and main stayed without an answer for hours. G950 does

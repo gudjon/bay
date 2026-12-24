@@ -1,10 +1,10 @@
-//! G657 (owner, 2026-11-05; a fleet finding: a dossier reached main 45 s after its request, 40 s of
+//! G657 (seen 2026-11-05: a dossier reached main 45 s after its request, 40 s of
 //! them waiting for a runner to claim it). `bay merge` on a change no pre-merge check covers (G403)
 //! pushes it itself: nothing is left for a runner to check. A machine that may not write as a
 //! runner, as under a registry that signs everything, leaves it to one as before, and a change a
 //! check covers still goes to a runner.
 //!
-//! G666 (2026-11-06, the owner's ruling): a repository with no checks is the same, since nothing is
+//! G666 (2026-11-06): a repository with no checks is the same, since nothing is
 //! left to check. Guard to mutate: `nothing_to_check` (the first case here stays queued, or with
 //! the `.bay/` test gone the last merges).
 //!

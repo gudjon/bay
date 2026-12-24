@@ -1,4 +1,4 @@
-//! Locks across machines (BACKLOG 57, owner ruling 2026-10-23; BACKLOG 65, 2026-10-25): the
+//! Locks across machines: the
 //! `lockable` attribute in `.gitattributes`.
 //!
 //! Some files never merge: an image, a model, a binary. Two machines that edit one lose one
@@ -15,12 +15,12 @@
 //! names, as are a lock bay cannot read and a lock with no session to end it.
 //!
 //! The session's steps renew its locks once they are half the window old, and its stop (not a
-//! refused one, ruling R7) and its end release them, as they release its claims
+//! refused one) and its end release them, as they release its claims
 //! (`crate::claims`). Offline, a lockable edit is refused `REMOTE_UNREACHABLE`: unknown is
 //! never free. A shell command's writes are not judged here (`CANNOT_SEE`).
 //!
 //! Under a key registry that signs every record, a lock commit is signed by this machine's agent
-//! key (BACKLOG 57: "a signed, create-only hold ref"), and only a lock commit signed by the agent
+//! key ("a signed, create-only hold ref"), and only a lock commit signed by the agent
 //! key enrolled for the actor it names counts: an unsigned one is a lock bay cannot read, so it
 //! holds nothing at merge and is taken over at an edit. A bay host refuses one outright.
 
@@ -39,7 +39,7 @@ const FILE: &str = "lock.json";
 /// per line.
 const STATE_FILE: &str = "locks";
 
-/// The paths of `paths` that are lockable at `commit` (BACKLOG 65, owner ruling 2026-10-25):
+/// The paths of `paths` that are lockable at `commit`:
 /// Git LFS's `lockable` attribute in `.gitattributes`, read with `git check-attr --source`, so the
 /// class of a path has one home on main and a change's own attributes never judge it. A path is
 /// lockable when the attribute is set (`lockable`, or `lockable=true`).
@@ -125,7 +125,7 @@ pub enum Refused {
     Unread { path: String, why: String },
 }
 
-/// The locks held now, as this clone last fetched them (BACKLOG 61 b): each lock ref whose tip
+/// The locks held now, as this clone last fetched them (b): each lock ref whose tip
 /// is not released, with its path, holder (actor and session), change and age. The ref is the
 /// state; nothing else records it.
 #[must_use]
@@ -231,7 +231,7 @@ pub fn take_for(
     Ok(())
 }
 
-/// The successor rule (BACKLOG 57): the work in the tree at `root` may take `path`'s lock only
+/// The successor rule: the work in the tree at `root` may take `path`'s lock only
 /// when its base holds main's last change to the path, as main stands on the remote now.
 fn successor(repo: &Repo, root: &Path, path: &str) -> Result<(), Refused> {
     let main = repo.fetch_trunk().map_err(|error| Refused::Unreachable {
@@ -600,7 +600,7 @@ pub fn held_by(repo: &Repo, path: &str, change: &str) -> bool {
         .any(|lock| lock.change.as_deref() == Some(change))
 }
 
-/// The merge guard (BACKLOG 57): the lockable paths, under the policy at `trunk`, that `tree`
+/// The merge guard: the lockable paths, under the policy at `trunk`, that `tree`
 /// changes from `trunk` and whose lock change `change` never held. The lock
 /// refs are fetched first; a fetch that fails holds nothing, so the guard refuses, never
 /// passes, when it cannot tell.

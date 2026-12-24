@@ -4,12 +4,12 @@
 //! indexes before it.
 //!
 //! The fresh store's host holds every ref the compacted host holds but its shard indexes: the
-//! same main, evidence and registry, so the two differ by compaction alone. G968 (BACKLOG 387): a
+//! same main, evidence and registry, so the two differ by compaction alone. G968: a
 //! host with no change ever made has no landing and no evidence to read either, so a bound of a
 //! tenth measured that history, and failed under load (14 % in a release gate, 4 more git calls).
 //!
 //! The case of a few changes compares what each status asks Git, not how long it takes. G970
-//! (BACKLOG 387, a measurement, 2026-11-28): the two stores' statuses make the same calls, 80 a
+//! (a measurement, 2026-11-28): the two stores' statuses make the same calls, 80 a
 //! status, and beside the full suite at load 44 the median of 21 paired runs of one store against
 //! itself was 0.91, so a time bound of a tenth there measured the load (a release gate read 1.36
 //! at load 74). A status of the compacted store makes no call a fresh store's does not, and no

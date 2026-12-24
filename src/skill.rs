@@ -1,11 +1,10 @@
-//! The bay skill: the `skills/bay/` directory a release carries (`DESIGN` § 15.1).
+//! The bay skill: the `skills/bay/` directory a release carries.
 //!
 //! The files are embedded at build time, so a released binary installs the skill of its own
 //! version. `install` copies them to `$HOME/.claude/skills/bay/`, or to
-//! `$CLAUDE_CONFIG_DIR/skills/bay/` when that is set (§ 15.3 item 4, G65), and into every other
+//! `$CLAUDE_CONFIG_DIR/skills/bay/` when that is set (G65), and into every other
 //! Claude config directory [`config_dirs`] finds on the machine (G319); doctor compares each
-//! copy with them (§ 15.2, G49). Nothing else under a skills directory is read or written
-//! (§ 15.4).
+//! copy with them (G49). Nothing else under a skills directory is read or written.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};

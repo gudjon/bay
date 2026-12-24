@@ -1,4 +1,4 @@
-//! G896 (BACKLOG 296, a fleet measurement, 2026-11-25: two runners that reserved one place in
+//! G896 (a fleet measurement, 2026-11-25: two runners that reserved one place in
 //! the line both pushed it 13 times in 90 s): a ref another push forwards with another value is
 //! taken.
 //!

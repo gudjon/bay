@@ -171,7 +171,7 @@ fn the_fleet_map_lists_each_executor_with_its_version_and_environments() {
     assert_eq!(own["last_push"]["pushed"], true, "{doctor}");
 }
 
-/// BACKLOG 292: `--all` never fetches, so a copy of the presences older than a row's stale
+/// `--all` never fetches, so a copy of the presences older than a row's stale
 /// window says nothing of that runner now: its `stale` is unknown, and says why.
 #[test]
 fn an_old_copy_of_the_presences_leaves_a_runner_unknown_not_stale() {

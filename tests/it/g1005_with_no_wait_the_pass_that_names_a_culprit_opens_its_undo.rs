@@ -1,4 +1,4 @@
-//! G1005 (BACKLOG 424, the red window at fleet volume: with `[red] undo_after_s = 0`, the undo
+//! G1005 (the red window at fleet volume: with `[red] undo_after_s = 0`, the undo
 //! of a culprit the bisection named waited for the pass's next red work, which comes once every
 //! `RED_EVERY` between its visits, or at the next pass): the bisect piece that names a red's
 //! culprit tells it and opens its undo at once, on its own thread, when the wait is 0. The

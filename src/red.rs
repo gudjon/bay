@@ -30,30 +30,30 @@
 //!   answers `tested` from the pass up to the newest failure, and it owns the red in place of
 //!   the newest failure. A post producer, or an executor with `[runner] bisect_post`
 //!   (`crate::bisect`), narrows the range by recording runs on its midpoints.
-//! - G622 (a fleet finding, 2026-10-31: a check's fix was named the culprit of the red it fixed):
+//! - G622 (seen 2026-10-31: a check's fix was named the culprit of the red it fixed):
 //!   a first failure that changed the check itself was judged with its first parent's check
 //!   (G91), so it is never the culprit ([`Suspect::judged_old`]); its row says the next landing
 //!   on the check's paths judges the new check.
-//! - G947 (a fleet finding, 2026-11-27: a merge added a unit to a post check, its own run passed
+//! - G947 (seen 2026-11-27: a merge added a unit to a post check, its own run passed
 //!   under the old check, and the next merge, a change to one document, was named the culprit of
 //!   the new unit's failure and undone): a pass judged with another definition of the check than
 //!   the first failure says nothing of the check that failed. The walk to a pass ends at the
 //!   newest merge between them that changed the check, as at the one that added it (G584): that
-//!   merge owns the red ([`Suspect::changed`]), and the run of no change on it (BACKLOG 348)
+//!   merge owns the red ([`Suspect::changed`]), and the run of no change on it
 //!   judges it with the new check.
-//! - G1147 (BACKLOG 402, a fleet finding, 2026-12-12: a merge changed every check's adapter, the
+//! - G1147 (seen 2026-12-12: a merge changed every check's adapter, the
 //!   new check failed on it, and the red called itself the check's own, while the merge that
 //!   broke the code sat below it): when the new check failed on the merge that changed it and
 //!   merges lie between it and the pass of the old check, a run of the old check on its tree
 //!   decides ([`Suspect::old_unrun`]). A failure there is a failure of the check that passed
 //!   below, so the range is the merges that check judged, and a culprit among them owns the red.
-//! - G627 (fleet findings, 2026-11-02: a canary merge and a card merge were each named the
+//! - G627 (seen 2026-11-02: a canary merge and a card merge were each named the
 //!   culprit of a flaky test's failure): with a footprint, the check reads only its read set.
 //!   When the same check judged the pass and the first failure right above it, and the read set
 //!   holds the same bytes in both trees, the check ran on the same input twice and answered two
 //!   ways: that merge is no cause, so it is not the culprit ([`Suspect::same_read`]), and the
 //!   row says the check is flaky or its environment failed.
-//! - G1014 (BACKLOG 373, a fleet finding, 2026-12-02: one runner's post run passed a check and
+//! - G1014 (seen 2026-12-02: one runner's post run passed a check and
 //!   the next landing's run, on the other runner of its environment, failed it; the merge
 //!   between them was a likely culprit, though the check had failed on that runner alone): when
 //!   no producer that passed the check at the pass also failed it at the first failure right
@@ -61,45 +61,45 @@
 //!   does not. That merge is not the culprit ([`Suspect::apart`]); a runner of a producer that
 //!   failed runs the check once at the pass (`crate::bisect`). A pass there names the culprit as
 //!   before; a failure there is its machine's.
-//! - BACKLOG 121: without a culprit, the owner (the newest failure) and the first failure are
+//! - Without a culprit, the owner (the newest failure) and the first failure are
 //!   only where the check was seen failing, never a proven cause; each red row's `say` says
 //!   which ([`Red::say`]).
-//! - G568, E36 (fleet findings, 2026-10-29): a landing newer than the newest failure whose
+//! - G568, E36 (seen 2026-10-29): a landing newer than the newest failure whose
 //!   `Fixes:` or `Reverts:` names a merge the red names (the owner, a landing of the suspect
 //!   range, or one the check was seen failing on since; [`Red::answered_by`]), or whose
 //!   `Supersedes:` names one of the red's own names (G977, [`RepairNames`]), answers the red:
 //!   the check is then [`PENDING_FIX`] until a run at or after that landing answers it, never
 //!   green before. G1240: through a `Supersedes:` or a landing of the suspect range, the landing
 //!   is the red's fix only when it changed a file on the red's paths or the check. A fix older
-//!   than the newest failure landed before a run that still failed, so it answers nothing. A quarantine of the check at trunk clears it.
-//!   E35: while it is `pending_fix`, the check holds the changes on its paths as a red does
-//!   ([`holding`]): a fix may answer one failure of several. G572: a repair of another red
-//!   passes it ([`blocking`]).
-//! - G1197 (a fleet finding, 2026-12-16): a landing newer than the newest failure that answers
+//!   than the newest failure landed before a run that still failed, so it answers nothing. A
+//!   quarantine of the check at trunk clears it. E35: while it is `pending_fix`, the check holds
+//!   the changes on its paths as a red does ([`holding`]): a fix may answer one failure of several.
+//!   G572: a repair of another red passes it ([`blocking`]).
+//! - G1197 (seen 2026-12-16): a landing newer than the newest failure that answers
 //!   `flaky`, where no run failed a unit the failing landings failed, answers the check as a
-//!   pass does (BACKLOG 340's rule, [`Answers::flaky_pass`]). A flake on a unit the red failed
+//!   pass does ([`Answers::flaky_pass`]). A flake on a unit the red failed
 //!   answers nothing: the check waits for a run that passes.
 //!   Without a culprit the owner moves to each newer failure, so the red row names one stable
 //!   name for `--fixes` ([`Red::fixes`]: the first failure).
-//! - G584 (a fleet finding, 2026-10-30: a check that never passed read back to the reach, 545 s
+//! - G584 (seen 2026-10-30: a check that never passed read back to the reach, 545 s
 //!   a judgement, and named the newest failure): the walk to a pass stops at the landing whose
 //!   base policy lists other post checks and not this one, the landing that added the check
 //!   ([`Suspect::added`]). With no pass after it, that landing owns the red, and `--fixes` names
 //!   it: the check never passed, so the cause is the check, its setup, or a merge since.
-//! - BACKLOG 348 (a load-run finding: a post check failed on its first runs, after the merge that
+//! - (A load-run finding: a post check failed on its first runs, after the merge that
 //!   broke it, so its range had no good end, and no culprit or undo came): with no pass, the
 //!   range's base, the landing that added the check or the oldest landing read, answers as a
 //!   run of no change on it, judged by its own policy ([`Answers::on_itself`]; `crate::bisect`
 //!   runs it). A pass there is the range's good end. A failure at the landing that added the
 //!   check, or at main's first landing, makes the red the check's own ([`Suspect::base_failed`]):
 //!   no merge since is its cause, and none is named.
-//! - G944 (BACKLOG 358, a load measurement, 2026-11-27: batches landed on a red main, and once
+//! - G944 (a load measurement, 2026-11-27: batches landed on a red main, and once
 //!   the reach no longer held the pass below the culprit a bisect had named, the red lost its
 //!   culprit, its owner went to the newest failure, and later bisects said the red was the
 //!   check's own): a failure at the oldest landing read, when main goes on below it, says only
 //!   that the cause is older. The walk reads on past the reach, twice as deep each time, up to
-//!   [`crate::config::MAX_RED_WINDOW`], until a pass, the landing that added the check, or main's first landing.
-//!   The judgement after it reads its line as deep at once, with the landings since
+//!   [`crate::config::MAX_RED_WINDOW`], until a pass, the landing that added the check, or main's
+//!   first landing. The judgement after it reads its line as deep at once, with the landings since
 //!   ([`Judged::read_on`]), so the pin follows the red as main grows.
 //!
 //! While red or `pending_fix`, a candidate that touches those paths runs the check before its
@@ -116,7 +116,7 @@
 //! judgement keeps the answers of every landing it read, past the window too, whose notes did
 //! not move, so a read back to a far pass is paid once per runner, not once per head.
 //!
-//! G677 (owner ruling 2026-11-07, "merge unless worse"): a red check holds no change and no place
+//! G677 (decided 2026-11-07, "merge unless worse"): a red check holds no change and no place
 //! in line; a change on its paths runs it before its merge, judged against main
 //! (`crate::publish`, `crate::policy::Policy::judging_red`).
 
@@ -207,16 +207,16 @@ pub struct Red {
     pub fix: Option<Mark>,
     /// G576: whether the newest failure changed the check itself, its policy entry or an
     /// adapter file. A post run judges a landing with its first parent's check (G91), so its post
-    /// run judged it with the old one. BACKLOG 402: a run of the new check on it, under its own
+    /// run judged it with the old one. A run of the new check on it, under its own
     /// policy, judges the new one ([`crate::bisect`]); a pass there answers the check, and the
     /// red clears. Judged on each read, never carried in a cursor.
     #[serde(skip)]
     pub changed_check: bool,
-    /// BACKLOG 402: with `changed_check`, a run of the new check on the newest failure, under its
+    /// With `changed_check`, a run of the new check on the newest failure, under its
     /// own policy, failed as well. Judged on each read, never carried in a cursor.
     #[serde(skip)]
     pub new_check_failed: bool,
-    /// BACKLOG 402: the [`Red::fix`] changed the check itself, so its own post run judges it with
+    /// The [`Red::fix`] changed the check itself, so its own post run judges it with
     /// the old check (G91). Judged on each read, never carried in a cursor.
     #[serde(skip)]
     pub fix_changed_check: bool,
@@ -232,11 +232,11 @@ pub struct Red {
 pub struct Suspect {
     /// The newest landing older than the failure whose answer is a pass; `None` when none down
     /// to the reach answers so (B5), and the range then runs to the oldest landing read.
-    /// BACKLOG 340: a landing that answers `flaky` is this red's pass when no run there failed a
-    /// unit the red's failing landings failed ([`Suspect::passed_units`]). BACKLOG 348: or the
+    /// A landing that answers `flaky` is this red's pass when no run there failed a
+    /// unit the red's failing landings failed ([`Suspect::passed_units`]). Or the
     /// range's base, when a run of no change on it passed there ([`Suspect::base_failed`]).
     pub passed: Option<Mark>,
-    /// BACKLOG 340: when `passed` answers `flaky`, the units the red's failing landings failed,
+    /// When `passed` answers `flaky`, the units the red's failing landings failed,
     /// none of which failed there; `None` when `passed` answers `pass`.
     pub passed_units: Option<Vec<String>>,
     /// The oldest landing after `passed` whose answer is a `product_failure`.
@@ -256,8 +256,8 @@ pub struct Suspect {
     pub searched: Option<usize>,
     /// G584: with no pass found, the landing that added the check: its base policy lists other
     /// post checks and not this one. G947: or the landing that changed it, under a pass of the
-    /// old check ([`Suspect::changed`]). It owns the red, and the range ends at it. BACKLOG 348:
-    /// `None` once a run of no change on it passed, which makes it `passed`.
+    /// old check ([`Suspect::changed`]). It owns the red, and the range ends at it. `None` once a
+    /// run of no change on it passed, which makes it `passed`.
     pub added: Option<Mark>,
     /// G947: `added` changed the check rather than added it: the pass below it was judged with
     /// another definition of the check than the failures above it.
@@ -270,13 +270,13 @@ pub struct Suspect {
     /// its read set holds the same bytes in both trees ([`same_read`]). The check answered two
     /// ways on one input, so the landing is not the culprit.
     pub same_read: Option<Mark>,
-    /// BACKLOG 348: with no pass found, the range's base when the check failed there as well:
+    /// With no pass found, the range's base when the check failed there as well:
     /// the landing that added it (`added`), or main's first landing (G944: a failure at the
     /// oldest landing read, with main going on below it, reads on past it). A run there is a change
     /// of nothing on it, under its own policy (`crate::bisect`), so no merge since caused the
     /// failure: the red is the check's own, and no culprit is named.
     pub base_failed: Option<Mark>,
-    /// G1147 (BACKLOG 402, a fleet finding, 2026-12-12: a merge changed every check's adapter, a
+    /// G1147 (seen 2026-12-12: a merge changed every check's adapter, a
     /// Go check failed above it, a run of the new check on it failed as well, and the red called
     /// itself the check's own, while the merge that broke the Go code sat below it): with
     /// `changed` and `base_failed`, the merge that changed the check, when merges lie between it
@@ -487,7 +487,7 @@ impl Red {
             "say": self.say()})
     }
 
-    /// BACKLOG 121 (a fleet finding, 2026-10-28: a red row named a change the check never
+    /// (Seen 2026-10-28: a red row named a change the check never
     /// judged, and readers took it as the cause): what the row's owner is, in one plain
     /// sentence. A culprit is a proven cause: the check passed right below it and failed on it.
     /// Without one, the owner and the first failure are only where the check was seen failing,
@@ -768,7 +768,7 @@ impl Red {
     /// E68: whether `names` name this red alone: its check, its owning change or its fix name
     /// ([`Red::fixes`]). A landing of the suspect range is not one of them, nor one it was seen
     /// failing on since: the range of another red can hold it too, and its first failure or
-    /// owner can be one (a fleet finding, 2026-10-30: the fix of one red, naming that red's
+    /// owner can be one (seen 2026-10-30: the fix of one red, naming that red's
     /// first failure, was named the fix of a second red that had only failed on it as well).
     /// Only its `Fixes:` and `Reverts:` count here; a `Supersedes:` is [`Red::followed_by`].
     fn named_by(&self, names: &RepairNames) -> bool {
@@ -776,7 +776,7 @@ impl Red {
     }
 
     /// G977: whether the `Supersedes:` of `names` names one of this red's own names. That name
-    /// claims no repair. G1240 (a fleet finding, 2026-12-17: the next generation of an intent,
+    /// claims no repair. G1240 (seen 2026-12-17: the next generation of an intent,
     /// a web app change, was named the fix of a test check that had failed on the intent's last
     /// landing, a change to another service): the landing is the red's fix only when it changed
     /// a file on the red's paths or changed the check (`fix_of`).
@@ -791,9 +791,9 @@ impl Red {
     }
 
     /// E36: the one name a fix gives in `--fixes`, stable while the red stands: the landing
-    /// that added a check that never passed (G584) or changed it (G947), else the first failure (the culprit, when
-    /// the evidence pins one), else the owning change. The owner moves to each newer failure
-    /// while neither pins it.
+    /// that added a check that never passed (G584) or changed it (G947), else the first failure
+    /// (the culprit, when the evidence pins one), else the owning change. The owner moves to each
+    /// newer failure while neither pins it.
     #[must_use]
     pub fn fixes(&self) -> Option<&String> {
         self.suspect
@@ -835,7 +835,7 @@ struct Landing {
     names: RepairNames,
 }
 
-/// What a change names as repaired (G244). G977 (a fleet finding, 2026-11-28: from 15:17 to 16:19
+/// What a change names as repaired (G244). G977 (seen 2026-11-28: from 15:17 to 16:19
 /// six changes ran as repairs of a red main from their own places, past heads under checks of
 /// 49 and 34 minutes, and those heads were checked again four times and three times; each was the
 /// next generation of an intent whose last change had landed while main was red). `claimed`: the
@@ -874,7 +874,7 @@ pub struct Judged {
     pub registry: Option<String>,
     /// How each post check judged was decided.
     pub decided: Vec<Decided>,
-    /// The `[red] window` it was judged over (BACKLOG 113, a review: a judgement from the last one
+    /// The `[red] window` it was judged over (a review: a judgement from the last one
     /// read only the landings after its trunk, so a window grown since never read the older ones
     /// and missed a red there for the life of the process). A cursor written before it reads as
     /// 0 and is judged in full once.
@@ -965,7 +965,7 @@ pub fn red(git: &Git, trunk: &str, registry: Option<&Registry>) -> Result<Vec<Re
     Ok(judged(git, trunk, registry)?.red)
 }
 
-/// E35 (a fleet finding, 2026-10-29): the checks of `trunk` that hold the changes on their
+/// E35 (seen 2026-10-29): the checks of `trunk` that hold the changes on their
 /// paths: the red ones, and those a fix answers whose run has not passed yet ([`PENDING_FIX`]).
 /// Before, a fix's landing let every change on the check's paths land unchecked until the next
 /// run, though the fix answered one failure of seven. A change that names the red still runs.
@@ -1016,12 +1016,12 @@ pub fn repairs(
 
 /// The ones of `reds`, the holding checks of trunk ([`holding`]), that hold a change changing
 /// `changed` whose `Fixes:`, `Reverts:` and `Supersedes:` name `names`: each covers a path it
-/// changes, and it does not answer it ([`Red::answered_by`]). G572 (a fleet finding,
-/// 2026-10-29: a fix for one check waited behind a scripts check, whose own fix was on main and
-/// waited only for its run, and that run waited for a worker): a repair, a change that answers
-/// one of `reds`, also passes a check that is [`PENDING_FIX`]. That check's fix is on main
-/// already; only its run decides, and the repair runs ahead of the line, so it never waits for
-/// it. A change that repairs nothing still waits (E35).
+/// changes, and it does not answer it ([`Red::answered_by`]). G572 (seen 2026-10-29: a fix for one
+/// check waited behind a scripts check, whose own fix was on main and waited only for its run, and
+/// that run waited for a worker): a repair, a change that answers one of `reds`, also passes a
+/// check that is [`PENDING_FIX`]. That check's fix is on main already; only its run decides, and
+/// the repair runs ahead of the line, so it never waits for it. A change that repairs nothing still
+/// waits (E35).
 #[must_use]
 pub fn blocking<'a>(reds: &'a [Red], changed: &[String], names: &RepairNames) -> Vec<&'a Red> {
     let repair = reds.iter().any(|red| red.answered_by(names));
@@ -1043,7 +1043,7 @@ pub fn judged(git: &Git, trunk: &str, registry: Option<&Registry>) -> Result<Jud
 
 /// [`judged`], for a read that only shows the judgement (`bay status`): the first judgement of
 /// a process starts from the last one a status of this repository saved, and each saves its
-/// own (G606, a fleet finding, 2026-10-31: each status judged the whole window again, 9 s of a
+/// own (G606, seen 2026-10-31: each status judged the whole window again, 9 s of a
 /// 42 s status). A runner never reads it: what gates a merge, it judges from its own reads.
 ///
 /// # Errors
@@ -1060,14 +1060,14 @@ fn judged_from(
     registry: Option<&Registry>,
     shared: bool,
 ) -> Result<Judgement, String> {
-    // G430 (a fleet finding, 2026-10-28): judged once per main tip, registry and evidence in this
+    // G430 (seen 2026-10-28): judged once per main tip, registry and evidence in this
     // process. Every head's turn judged the whole window from scratch, five to twelve minutes a
     // head on a loaded box with a window of 250, though nothing it reads had changed since the
     // head before. A new record moves an evidence tip, so it is judged again.
-    // BACKLOG 97 (a fleet finding, 2026-10-28: the head's `red` step was its largest, p50 78 s,
+    // (Seen 2026-10-28: the head's `red` step was its largest, p50 78 s,
     // p90 157 s, because on a busy line main or a note moves before almost every head): the next
     // judgement starts from the last one ([`judge`], G195), so it reads only what moved. The post
-    // work shares it (BACKLOG 113), so a pass judges main once, for its heads and its post checks.
+    // work shares it, so a pass judges main once, for its heads and its post checks.
     // S4 (a fleet measurement, 2026-10-28, bay 0.5.40-0.5.42: a merging head's `red` step took
     // 69-185 s, median 76 s, on 8 of 14 merges, half of its time to main): from the last one, a
     // judgement still read every landing back to a red check's last pass, and every landing again
@@ -1156,7 +1156,7 @@ fn save(git: &Git, judged: &Judged, answers: &Answered) {
     remove_partials(&dir);
 }
 
-/// G1258 (a fleet finding, 2026-12-21: 16 partial judgements of up to 0.8 MB stood in one store
+/// G1258 (seen 2026-12-21: 16 partial judgements of up to 0.8 MB stood in one store
 /// for weeks): removes each file a [`save`] stopped in the middle left in `dir`, one
 /// [`PARTIAL_S`] old. Best effort.
 fn remove_partials(dir: &Path) {
@@ -1181,7 +1181,7 @@ fn remove_partials(dir: &Path) {
     }
 }
 
-/// G592 (a fleet finding, 2026-10-30: two heads' `red` steps took 2209 s and 2213 s side by
+/// G592 (seen 2026-10-30: two heads' `red` steps took 2209 s and 2213 s side by
 /// side, where the step's p50 is 3 s, and no record said whether the judgement took the time,
 /// or what it read): what one judgement cost, for a runner's journal ([`last_cost`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1266,7 +1266,7 @@ fn schedstat() -> Option<(u64, u64)> {
 
 /// A test build writes a line to the file `BAY_TEST_RED_TRACE` names for each judgement
 /// [`judge`] makes (G430): `<trunk> read <n> in full`, or `<trunk> read <n> from <trunk>` when it
-/// started from an earlier one (BACKLOG 97); `<n>` is how many landings' answers it read (S4). A
+/// started from an earlier one; `<n>` is how many landings' answers it read (S4). A
 /// release build never reads the variable.
 use crate::version::TEST_HOOKS;
 
@@ -1306,8 +1306,8 @@ pub fn state(git: &Git, trunk: &str, registry: Option<&Registry>) -> Result<Judg
 }
 
 /// The red and pending checks of `trunk`, as [`state`] judges them, and what decided them
-/// (`None` when the policy has no post check). Given `before`, a judgement of an earlier trunk, it reads the
-/// answers only of the landings after `before.trunk` and of those whose notes moved since
+/// (`None` when the policy has no post check). Given `before`, a judgement of an earlier trunk, it
+/// reads the answers only of the landings after `before.trunk` and of those whose notes moved since
 /// (G195), so its cost grows with what changed, not with the window. It judges in full when
 /// `before` cannot say: trunk left it behind the window or rewrote it, the registry moved, a
 /// producer's ref went away, or the landing that decided a check no longer answers it.
@@ -1690,7 +1690,7 @@ fn decide<'a>(
             Some((then, moved)) => answers.since(post, then, moved)?,
             None => answers.newest(post)?,
         };
-        // BACKLOG 402: a failure of the newest answer, a merge that changed the check, was a run
+        // A failure of the newest answer, a merge that changed the check, was a run
         // of the old check; a run of the new check on it answers in its place.
         let new_check = match answer {
             Some((at, true)) => answers.new_check(at, post)?,
@@ -1780,7 +1780,7 @@ fn decide<'a>(
     Ok((out, decided, answers))
 }
 
-/// BACKLOG 402: how a run of the new check answers a landing of a red's line ([`Answers::new_check`]).
+/// How a run of the new check answers a landing of a red's line ([`Answers::new_check`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NewCheck {
     /// The landing did not change the check.
@@ -1791,7 +1791,7 @@ enum NewCheck {
     Ran(bool),
 }
 
-/// G576 (a fleet finding, 2026-10-29: a change fixed a records lint, its own post run failed
+/// G576 (seen 2026-10-29: a change fixed a records lint, its own post run failed
 /// on the old lint, and three seats read the red as the fix not working): whether `landing`
 /// changed check `post`, its definition digest (the policy entry and each adapter file's
 /// object) differing from its first parent's. `false` when either policy cannot be read: it
@@ -1848,7 +1848,7 @@ fn same_read(git: &Git, passed: &str, failed: &str, post: &crate::policy::Manife
     then == now && matches!((digest(passed), digest(failed)), (Some(a), Some(b)) if a == b)
 }
 
-/// E68 (a fleet finding, 2026-10-30: the fix of one red was named the fix of two more, since
+/// E68 (seen 2026-10-30: the fix of one red was named the fix of two more, since
 /// their suspect ranges held the merge its `Fixes:` named): the fix of `red` among `later`, the
 /// landings newer than its newest failure, the oldest first. A landing that names the red alone
 /// ([`Red::named_by`]) is its fix, and one whose `Supersedes:` names one of its own names
@@ -1905,7 +1905,7 @@ fn few(units: &[String]) -> String {
     )
 }
 
-/// BACKLOG 340: the units the failures of a post answer `row` failed; `None` when it names none.
+/// The units the failures of a post answer `row` failed; `None` when it names none.
 fn units_of(row: &Value) -> Option<Vec<String>> {
     let units: Vec<String> = row[crate::publish::FAILED_UNITS]
         .as_array()?
@@ -2088,7 +2088,7 @@ impl<'a> Answers<'a> {
         ))
     }
 
-    /// BACKLOG 402 (a fleet finding, 2026-11-29: a fix changed its check, its own post run failed
+    /// (Seen 2026-11-29: a fix changed its check, its own post run failed
     /// under the old one, and the red stayed until a second change named it): how a run of the
     /// new check answers `post` on landing `at`, when the landing changed the check itself
     /// ([`changed_check`]). Its post run judged it with its first parent's check (G91); a run of
@@ -2108,7 +2108,7 @@ impl<'a> Answers<'a> {
             .map_or(NewCheck::Unrun, NewCheck::Ran))
     }
 
-    /// BACKLOG 348: how landing `at` answers `post` as a run of no change on it, judged by the
+    /// How landing `at` answers `post` as a run of no change on it, judged by the
     /// policy at the landing itself: the base of a red's range with no pass (the landing that
     /// added the check has no base policy that lists it), or a landing that changed the check
     /// ([`Self::new_check`]). `None` when no such run decides.
@@ -2279,7 +2279,7 @@ impl<'a> Answers<'a> {
                 return Ok(owed.is_none() && !self.line.full);
             }
             match self.decides(below, post)? {
-                // BACKLOG 402: a run of the new check on a merge that changed it answers there.
+                // A run of the new check on a merge that changed it answers there.
                 Some(true) if self.new_check(below, post)? == NewCheck::Ran(false) => {
                     return Ok(self.covers(below, owed, every));
                 }
@@ -2321,7 +2321,7 @@ impl<'a> Answers<'a> {
             .is_some_and(|landed| owed < landed.saturating_add(every))
     }
 
-    /// G1132 (a fleet finding, 2026-12-11: `--green-tip` named no tip for an hour while `bay
+    /// G1132 (seen 2026-12-11: `--green-tip` named no tip for an hour while `bay
     /// status` showed every post check of a landing in the window passed): how a run on a newer
     /// landing answers `post` for landing `at`, which requires it and holds no answer of its
     /// own. A runner runs a post check on main's newest tip, and that run answers every landing
@@ -2369,7 +2369,7 @@ impl<'a> Answers<'a> {
         Ok(false)
     }
 
-    /// BACKLOG 340: the units landing `at`'s failures of `post` failed
+    /// The units landing `at`'s failures of `post` failed
     /// ([`crate::publish::FAILED_UNITS`]); `None` when it names none, or one of its failures
     /// names no unit.
     fn failed_units(
@@ -2380,7 +2380,7 @@ impl<'a> Answers<'a> {
         Ok(self.row(at, post)?.and_then(units_of))
     }
 
-    /// G1256 (a fleet finding, 2026-12-21: a red of one unit read back through hours of failures
+    /// G1256 (seen 2026-12-21: a red of one unit read back through hours of failures
     /// of other units, took their first as its own, and asked its pass to pass all of them, so its
     /// range held merges that broke nothing of it): what the failure of `post` at landing `at`
     /// says of `failed`, the units the red's newest failure failed. `theirs` are the units it
@@ -2408,7 +2408,7 @@ impl<'a> Answers<'a> {
         )
     }
 
-    /// BACKLOG 340 (a fleet finding, 2026-11-26: a landing that changed one file the red's check
+    /// (Seen 2026-11-26: a landing that changed one file the red's check
     /// read, flaky there on a timing test, unpinned a culprit whose five runs all failed clippy,
     /// so no undo came): whether landing `at` answers `post` `flaky` and no run there failed
     /// one of `failed`, the units the red's failing landings failed. Its pass ran those units,
@@ -2448,7 +2448,7 @@ impl<'a> Answers<'a> {
     /// `failed`, the units the red's failing landings failed, that no run there passed. A run
     /// that picks its units by the changed paths passed there without it, and a bisect step that
     /// asked it failed it (`crate::bisect`): the landing failed it, as the red's failing landings
-    /// did. A unit one run failed and another passed there says nothing (BACKLOG 340).
+    /// did. A unit one run failed and another passed there says nothing.
     fn fails_units(
         &mut self,
         at: usize,
@@ -2479,7 +2479,7 @@ impl<'a> Answers<'a> {
         Ok(!self.unpassed(at, post, Some(&ours), false)?.is_empty())
     }
 
-    /// G1202 (a fleet finding, 2026-12-16: a check that picks its units by the changed paths
+    /// G1202 (seen 2026-12-16: a check that picks its units by the changed paths
     /// passed on a merge without running the unit that failed on the next one, and the red named
     /// that next merge its culprit, while the unit had failed on every tree for eight hours below
     /// it): the units of `failed`, the units the red's failing landings failed, that no run of
@@ -2519,7 +2519,7 @@ impl<'a> Answers<'a> {
             .collect())
     }
 
-    /// G1197 (a fleet finding, 2026-12-16: a check stayed `pending_fix` for an hour after the run
+    /// G1197 (seen 2026-12-16: a check stayed `pending_fix` for an hour after the run
     /// on its fix answered `flaky` on a unit the red never failed, and the line waited for a
     /// slower run): the newest landing newer than `at`, the newest failure of `post`, that
     /// answers `flaky` and passed the units the failing landings failed
@@ -2572,11 +2572,11 @@ impl<'a> Answers<'a> {
 
     /// NEW-6: the suspect range of `post`, red from landing `at`: older landings are read back
     /// to the newest pass, past the window down to the reach when it holds none (B5), and the
-    /// oldest failure after it is the first failure. BACKLOG 340: a flaky landing where no run
-    /// failed a unit the failing landings failed is the pass ([`Self::passes_units`]). G584: the walk stops at the landing that
-    /// added the check, which ends the range. With it, the landing that owns the red: the
-    /// culprit when the pass sits right below the first failure, else the landing that added
-    /// the check, else `at`.
+    /// oldest failure after it is the first failure. A flaky landing where no run
+    /// failed a unit the failing landings failed is the pass ([`Self::passes_units`]). G584: the
+    /// walk stops at the landing that added the check, which ends the range. With it, the landing
+    /// that owns the red: the culprit when the pass sits right below the first failure, else the
+    /// landing that added the check, else `at`.
     #[allow(clippy::too_many_lines)]
     fn suspect(
         &mut self,
@@ -2584,10 +2584,10 @@ impl<'a> Answers<'a> {
         at: usize,
     ) -> Result<(Suspect, usize), String> {
         let mut first = at;
-        // The pass and its state: `pass`, or `flaky` (BACKLOG 340).
+        // The pass and its state: `pass`, or `flaky`.
         let mut passed: Option<(usize, &'static str)> = None;
         let mut added = None;
-        // BACKLOG 340: the units the newest failure failed; none when a failure of the range
+        // The units the newest failure failed; none when a failure of the range
         // names no unit. G1256: an older failure of other units adds none to them.
         let mut failed = self.failed_units(at, post)?;
         let mut passed_units = None;
@@ -2663,7 +2663,7 @@ impl<'a> Answers<'a> {
                 changed = true;
                 between = pass > change + 1;
             }
-            // BACKLOG 348: with no pass, the range's base answers as a run of no change on it: the
+            // With no pass, the range's base answers as a run of no change on it: the
             // landing that added the check, or the oldest landing read.
             if passed.is_none() {
                 let base = added.unwrap_or(self.line.landings.len() - 1);

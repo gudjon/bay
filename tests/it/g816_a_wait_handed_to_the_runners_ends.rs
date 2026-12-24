@@ -1,4 +1,4 @@
-//! G816 (a fleet finding, 2026-11-20): after its machine handed an operation to the runners
+//! G816 (seen 2026-11-20): after its machine handed an operation to the runners
 //! (G811), a plain `bay merge --wait` watched the change with no deadline. When no runner took
 //! it, or its repository was deleted, the wait never ended. The watch now ends at a queue head's
 //! progress deadline and answers as `merge --wait=<s>` does (`queued`, the run continues). It

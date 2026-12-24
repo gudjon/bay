@@ -1,8 +1,9 @@
 //! The box's disk floor (G265): Git config `bay.minFreeMiB`, global or for one clone, and
-//! [`DEFAULT_FLOOR_MIB`] when neither sets it (G655). `bay start` makes no view and check materialization writes no tree while the free
-//! space of the filesystem it would write to is below the floor: both refuse `DISK_LOW`,
-//! naming the free space, the floor and the path. A box setting, never a repository one: a
-//! repository never declares how full a box's disk may get. `0` turns it off.
+//! [`DEFAULT_FLOOR_MIB`] when neither sets it (G655). `bay start` makes no view and check
+//! materialization writes no tree while the free space of the filesystem it would write to is below
+//! the floor: both refuse `DISK_LOW`, naming the free space, the floor and the path. A box setting,
+//! never a repository one: a repository never declares how full a box's disk may get. `0` turns it
+//! off.
 //!
 //! Free space is what `df -P` reports as available to this user, in 1024-byte blocks. On
 //! Windows the floor is not judged.
@@ -16,7 +17,7 @@ use crate::git::Git;
 /// The box's floor of free space, in mebibytes.
 pub const FLOOR_KEY: &str = "bay.minFreeMiB";
 
-/// G655 (owner ruling, 2026-11-05): the floor of a box that set none: 5 GiB, little enough that a
+/// G655 (decided 2026-11-05): the floor of a box that set none: 5 GiB, little enough that a
 /// small machine meets it only when nearly full.
 pub const DEFAULT_FLOOR_MIB: u64 = 5120;
 

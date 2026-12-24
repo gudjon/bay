@@ -1,10 +1,10 @@
-//! NEW-5 and NEW-9 (owner ruling 2026-10-20): promotion targets and their freeze windows.
+//! NEW-5 and NEW-9: promotion targets and their freeze windows.
 //!
 //! A target (`[[target]]` in `.bay/config.toml`) is a ref such as `refs/heads/staging` that an
 //! operator moves to a commit already on its source: the trunk, or another target
 //! (`production` from `staging`). A promotion is not a landing: it makes no tree, no merge and
 //! no `Change-Id`, so it needs no queue, marker or trunk segment of its own, and deployment
-//! stays outside bay (`DESIGN` § 13). bay names no verb for it: a plain
+//! stays outside bay. bay names no verb for it: a plain
 //! `git push origin <commit>:refs/heads/staging`, judged here.
 //!
 //! A commit is promotable to a target now when:
@@ -244,7 +244,7 @@ struct Standing {
     trees: Vec<(String, String)>,
 }
 
-/// G1200 (a fleet finding, 2026-12-16: a forge's pull requests promoted `staging` by rebase, so
+/// G1200 (seen 2026-12-16: a forge's pull requests promoted `staging` by rebase, so
 /// no commit of it was on `dev` and bay named none promotable): the [`Standing`] of a target
 /// at `tip` on the source whose tip is `from_tip`. A forge that promotes by a pull request
 /// writes new commits: a rebase copies the source's commits, and a merge commit joins them, each

@@ -1,11 +1,11 @@
-//! The change record and its commit chain (`DESIGN` § 3.1, § 5).
+//! The change record and its commit chain.
 //!
 //! `refs/bay/changes/<id>` is a chain of state commits. Each state commit's tree holds
 //! `change.json`, the change record. Its **last** parent is the latest draft commit, which
-//! keeps every draft reachable by link (§ 5: a sha inside a blob or a note does not survive
+//! keeps every draft reachable by link (a sha inside a blob or a note does not survive
 //! `gc --prune=now`; a parent link does). When it has two or more parents, the first is the
 //! previous state commit and the second the draft; a third, when present, is a candidate
-//! commit the executor persisted before publishing (§ 6 step 5).
+//! commit the executor persisted before publishing (the step 5).
 
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,7 @@ use crate::signing::Signer;
 
 pub const CHANGES_PREFIX: &str = crate::names::CHANGES;
 pub const RECORD_FILE: &str = "change.json";
-/// The one schema a change record is written under (0.4.0, BACKLOG 53 D): a named input, a
+/// The one schema a change record is written under (0.4.0): a named input, a
 /// lane and dependencies are optional fields of it. A bay before 0.4.0 refuses a `/1` record
 /// that holds one of them (it expected `/2`, `/3` or `/4` there), so it never misreads one.
 pub const RECORD_SCHEMA: &str = "bay.change/1";
@@ -33,8 +33,8 @@ fn record_text(record: &ChangeRecord) -> Result<String, ChainError> {
     Ok(json)
 }
 
-/// The identity bay commits its own records under. They are unsigned until signing lands
-/// (kickstart item 11); `--no-gpg-sign` keeps a user's `commit.gpgSign` from deciding that.
+/// The identity bay commits its own records under. They are unsigned until signing lands;
+/// `--no-gpg-sign` keeps a user's `commit.gpgSign` from deciding that.
 pub const RECORD_IDENTITY: &[(&str, &str)] = &[
     ("GIT_AUTHOR_NAME", "bay"),
     ("GIT_AUTHOR_EMAIL", "bay@bay.invalid"),
@@ -59,7 +59,7 @@ pub struct Intent {
 const SHOWN_INTENT: usize = 60;
 
 /// How a sentence names change `id`: its intent first, the name people know it by, and the id
-/// a command takes in parentheses (owner ruling 2026-10-27). An intent that is empty or the id
+/// a command takes in parentheses. An intent that is empty or the id
 /// itself shows the id alone.
 #[must_use]
 pub fn shown(intent: &str, id: &str) -> String {
@@ -150,7 +150,7 @@ impl ActorSource {
     }
 }
 
-/// The acting identity: a stable name and one session (`DESIGN` § 3.1).
+/// The acting identity: a stable name and one session.
 /// `BAY_ACTOR` names the actor and `BAY_SESSION` the session; without them the user name
 /// and a fresh session id are used, so two sessions are two actors.
 ///
@@ -159,7 +159,7 @@ impl ActorSource {
 /// The random source for a session id cannot be read.
 pub fn current_actor(common: &std::path::Path) -> Result<Actor, String> {
     let name = actor_name();
-    // BACKLOG 66 C: with no `BAY_SESSION`, the session a hook named for the agent running this
+    // With no `BAY_SESSION`, the session a hook named for the agent running this
     // command (`crate::agent_pid`), else a fresh one.
     let session = match std::env::var("BAY_SESSION") {
         Ok(session) => session,
@@ -187,7 +187,7 @@ pub fn actor_source() -> ActorSource {
     named_actor().1
 }
 
-/// BACKLOG 438: the person this command's work is done for: `BAY_REQUESTER`, trimmed. Unset,
+/// The person this command's work is done for: `BAY_REQUESTER`, trimmed. Unset,
 /// empty, or holding a control character (a trailer is one line), it names no one.
 #[must_use]
 pub fn requester() -> Option<String> {
@@ -245,7 +245,7 @@ impl ChangeState {
     }
 }
 
-/// The change record of § 3.1. Fields of later increments are added when they are built.
+/// The change record.
 /// `required_versions` and `coverage` are derived on read (`crate::inputs::judge`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeRecord {
@@ -257,7 +257,7 @@ pub struct ChangeRecord {
     /// written before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor_source: Option<ActorSource>,
-    /// BACKLOG 438: the person the actor works for, named by the environment of the start that
+    /// The person the actor works for, named by the environment of the start that
     /// gave it the change ([`requester`]); main's commit names it in the requester trailer.
     /// Absent when none was named, and in a record written before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -267,45 +267,45 @@ pub struct ChangeRecord {
     /// The trunk commit the current revision builds on.
     pub base: String,
     pub observed_remote: String,
-    /// The declared paths, and the named inputs given to `start --input` (§ 3.1).
+    /// The declared paths, and the named inputs given to `start --input`.
     pub declared_inputs: Vec<crate::inputs::DeclaredInput>,
-    /// Paths the view fetched beyond its declared inputs, recorded at checkpoint and freeze (§ 10).
+    /// Paths the view fetched beyond its declared inputs, recorded at checkpoint and freeze.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observed_inputs: Vec<String>,
     /// The version of each named input the actor read, written by `start` and `start --resume`
-    /// at the change's base (§ 3.1, § 8). `required_versions` are derived on read, never stored.
+    /// at the change's base. `required_versions` are derived on read, never stored.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub observed_versions: std::collections::BTreeMap<String, String>,
-    /// The attempt last checked under the required versions (§ 3.1).
+    /// The attempt last checked under the required versions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub validated_candidate: Option<crate::inputs::Validated>,
     pub state: ChangeState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub superseded_by: Option<String>,
-    /// The intent claim this change holds: `refs/bay/intent/<hash>/<generation>` (§ 4).
+    /// The intent claim this change holds: `refs/bay/intent/<hash>/<generation>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim: Option<IntentClaim>,
-    /// The previous generation's change of the intent: landed, or ended without landing (§ 4).
+    /// The previous generation's change of the intent: landed, or ended without landing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supersedes: Option<String>,
-    /// The landed change this change undoes, for `bay undo` (§ 4): its `Reverts:` trailer.
+    /// The landed change this change undoes, for `bay undo`: its `Reverts:` trailer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reverts: Option<String>,
     /// The landed change, or the post check, this change fixes, for `start --fixes` (G161): its
     /// `Fixes:` trailer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixes: Option<String>,
-    /// Actors this change was adopted from, oldest first (§ 4).
+    /// Actors this change was adopted from, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adopted_from: Vec<Actor>,
-    /// `op_id → request digest → attempts → outcome` (§ 5, § 9).
+    /// `op_id → request digest → attempts → outcome`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub operations: Vec<Operation>,
-    /// The chain was cut by retention (§ 5): its head links only the landed revision, the
+    /// The chain was cut by retention: its head links only the landed revision, the
     /// published commit and the latest land request; superseded drafts may be collected.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retention_cut: bool,
-    /// Outcome receipts synchronized from the machines that wrote them (§ 9).
+    /// Outcome receipts synchronized from the machines that wrote them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub receipts: Vec<crate::receipts::Receipt>,
     /// The sandbox lane this change was started in (`bay start --lane`, NEW-4): its checks run,
@@ -331,7 +331,7 @@ pub struct ChangeRecord {
     /// that was never made.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub viewless: bool,
-    /// G1123 (BACKLOG 423, D2): the version of the bay that started the change, so which bays
+    /// G1123 (D2): the version of the bay that started the change, so which bays
     /// the machines that start changes run is read from their records. Written once at start;
     /// absent in a record a bay before 0.7.101 started, and a bay that does not know it drops it
     /// when it writes the record.
@@ -377,7 +377,7 @@ impl ChangeRecord {
     }
 
     /// Whether operation `op_id` is finished for good: terminal, or gone from a chain the
-    /// retention cut closed (§ 5), so it is never run or counted again. A blocked operation
+    /// retention cut closed, so it is never run or counted again. A blocked operation
     /// may still be repaired, so it is not.
     #[must_use]
     pub fn finished(&self, op_id: &str) -> bool {
@@ -398,7 +398,7 @@ impl ChangeRecord {
                 | ChangeState::Landed
                 | ChangeState::NoEffect
         )
-        // A fleet finding (2026-10-27): a change an older bay reopened after it merged read `ready`
+        // Seen (2026-10-27): a change an older bay reopened after it merged read `ready`
         // with a later revision `submitted`; every runner took that revision each pass and refused it
         // as already merged, a receipt each time. A change with a published operation is on main.
         || self
@@ -408,7 +408,7 @@ impl ChangeRecord {
     }
 
     /// Whether `op`, one of this change's operations, waits for an executor: neither ended nor
-    /// blocked, and its change has not ended. BACKLOG 213 (a fleet finding, 2026-11-02: a change
+    /// blocked, and its change has not ended. (Seen 2026-11-02: a change
     /// landed 10-28 with a later revision still `admitted`, and three runners named that
     /// revision as the operation they held for five days): an older state left on an ended
     /// change's operation is not work.
@@ -418,7 +418,7 @@ impl ChangeRecord {
     }
 }
 
-/// Operation states (`DESIGN` § 9a).
+/// Operation states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OpState {
@@ -483,7 +483,7 @@ pub struct Operation {
     /// unchanged retry is refused without work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_on: Option<String>,
-    /// The ownership epoch: one higher with every claim (§ 9a). Candidates carry it as
+    /// The ownership epoch: one higher with every claim. Candidates carry it as
     /// `Bay-Epoch`; an executor whose epoch is not current never pushes trunk.
     #[serde(default)]
     pub epoch: u64,
@@ -494,29 +494,29 @@ pub struct Operation {
     #[serde(default)]
     pub trunk_moved: u32,
     /// How many candidates were rechecked because the acceptance policy changed on trunk while
-    /// they were checked (`POLICY_CHANGED`, § 7); these are not `trunk_moved` refusals.
+    /// they were checked (`POLICY_CHANGED`); these are not `trunk_moved` refusals.
     #[serde(default)]
     pub policy_changed: u32,
     /// Uncounted publish retries: pushes the trunk hook refused with `HOOK_TIMEOUT`, and
-    /// releases the progress deadline created while this operation was publishing (§ 6). Five
+    /// releases the progress deadline created while this operation was publishing. Five
     /// end the operation as `MERGE_RETRY_EXHAUSTED`.
     #[serde(default)]
     pub publish_retries: u32,
     /// The queue places whose deadline release came while this operation was publishing. Such a
-    /// release is a publish retry and never counts toward `QUEUE_DEADLINE_EXCEEDED` (§ 6); the
+    /// release is a publish retry and never counts toward `QUEUE_DEADLINE_EXCEEDED`; the
     /// release ref is create-only and cannot say so itself, so the chain records it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mid_publish_releases: Vec<u64>,
-    /// Set while the operation waits for a worker (`CHECK_UNAVAILABLE`, `DESIGN` § 6, § 7):
+    /// Set while the operation waits for a worker (`CHECK_UNAVAILABLE`):
     /// what no worker answered for. Cleared once a check of it runs to an answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<Unavailable>,
     /// G1104: how many `unavailable` answers in a row a check adapter gave this operation since a
     /// check of it last ran to an answer. Each rejoin is a claim, and a claim clears `unavailable`
-    /// (G690), so the count that doubles the rejoin gap (§ 6) is kept here.
+    /// (G690), so the count that doubles the rejoin gap is kept here.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub unavailable_answers: u32,
-    /// G797 (owner ruling 2026-11-19, "keep place, bounded"): the queue place this operation
+    /// G797 (decided 2026-11-19, "keep place, bounded"): the queue place this operation
     /// kept when a runner's worker answered `unavailable`, so another runner that serves it
     /// takes it there. A claim clears `unavailable`, so the bound is kept here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -529,7 +529,7 @@ pub struct Operation {
     /// blocked `CHECK_UNKNOWN`, so an unchanged retry that refuses it again names it too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_on: Option<String>,
-    /// G956 (BACKLOG 375): the why of a block, in one line, as the refusal named it, while the
+    /// G956: the why of a block, in one line, as the refusal named it, while the
     /// operation is blocked, so an unchanged retry, which runs nothing, repeats it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_why: Option<String>,
@@ -579,7 +579,7 @@ pub struct Precheck {
 pub struct EarlyConflict {
     /// The trunk tip the revision does not merge onto.
     pub trunk: String,
-    /// The conflicting paths, as the publication merge names them (`DESIGN` § 6 step 2).
+    /// The conflicting paths, as the publication merge names them.
     pub paths: Vec<String>,
 }
 
@@ -607,7 +607,7 @@ pub struct KeptPlace {
     pub handoffs: u32,
 }
 
-/// Why an operation waits for a worker, and since when (`DESIGN` § 6, § 7).
+/// Why an operation waits for a worker, and since when.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unavailable {
     /// The required environments no worker answered for, sorted.
@@ -788,7 +788,7 @@ pub struct HeldChain {
 /// Operations on change chains in one repository.
 pub struct Chain<'a> {
     git: &'a Git,
-    /// Signs every state commit this chain writes, when set (§ 10a).
+    /// Signs every state commit this chain writes, when set.
     signer: Option<Signer>,
 }
 
@@ -914,7 +914,7 @@ impl<'a> Chain<'a> {
     /// # Errors
     ///
     /// [`ChainError::NotFound`], a git fault, a record that does not parse, or a record of
-    /// another change: G563 (a fleet finding, 2026-10-29: `refs/bay/changes/hvvrfutj-r` held a
+    /// another change: G563 (seen 2026-10-29: `refs/bay/changes/hvvrfutj-r` held a
     /// copy of `hvvrfutj`'s chain, so it took a live place, and `bay abandon hvvrfutj-r` wrote to
     /// `hvvrfutj` and failed). bay names each chain by its record's id, so a ref of any other name
     /// is a copy, never a change.
@@ -993,7 +993,7 @@ impl<'a> Chain<'a> {
     /// the batch cannot give is read by [`Chain::read`] on its own, and a chain that cannot be
     /// read is left out, as a caller of [`Chain::read`] per chain would skip it.
     ///
-    /// G613 (a fleet finding, 2026-10-31: one `bay status` read and parsed all 3,052 records
+    /// G613 (seen 2026-10-31: one `bay status` read and parsed all 3,052 records
     /// five times, about 2 s): the batch reads only the heads this process has not read yet.
     /// A record at a head never changes, as the head's id names its tree.
     ///
@@ -1082,7 +1082,7 @@ impl<'a> Chain<'a> {
 
     /// The chain's newest draft: what [`Chain::drafts`] lists first, read from the head state
     /// alone. A long-lived chain holds thousands of states (heartbeats), and `bay status` reads
-    /// the newest draft of every view (a fleet finding, 2026-10-26: 43 views, 197 s).
+    /// the newest draft of every view (seen 2026-10-26: 43 views, 197 s).
     ///
     /// # Errors
     ///
@@ -1190,7 +1190,7 @@ impl<'a> Chain<'a> {
         self.commit(&tree, &[revision], message)
     }
 
-    /// The retention cut (§ 5): replaces the chain with one head linking the landed revision,
+    /// The retention cut: replaces the chain with one head linking the landed revision,
     /// the published commit and the latest land request, compare-and-swap on `expected_head`.
     ///
     /// # Errors
@@ -1341,7 +1341,7 @@ pub fn newer_base(view: &Git, recorded: &str, trunk: &str) -> Option<String> {
 
 /// Freezes a view's work into a draft commit on `base`: every edit in the view, staged
 /// through the view's own index (sparse-aware), written as one commit. The view keeps
-/// its index; nothing outside the view changes. BACKLOG 58: when the agent committed in the
+/// its index; nothing outside the view changes. When the agent committed in the
 /// view (its `HEAD` is past `base`), the draft carries the latest of those commits' message,
 /// so main's commit can say what the agent said ([`agent_message`]); else `message`.
 ///
@@ -1368,7 +1368,7 @@ pub fn freeze_draft(view: &Git, base: &str, message: &str) -> Result<String, Git
     )
 }
 
-/// G1168 (`bay merge --message`; a fleet finding, 2026-12-13: seats committed their edits in a
+/// G1168 (`bay merge --message`; seen 2026-12-13: seats committed their edits in a
 /// view under a seat identity named with `git -c user.name=...`, which an agent's permission check
 /// refuses, so their landings waited for a person to type each commit, and bay drops that
 /// identity at the freeze anyway): commits the view's edits on its `HEAD` with the agent's words
@@ -1406,7 +1406,7 @@ pub fn commit_said(view: &Git, said: &str) -> Result<(), GitError> {
 }
 
 /// Whether drafts `a` and `b` say the same: the same tree and the same message, so an amend
-/// that changes only the message is a new draft (BACKLOG 58: main's commit says it).
+/// that changes only the message is a new draft (main's commit says it).
 ///
 /// # Errors
 ///
@@ -1494,7 +1494,7 @@ const BAY_TRAILERS: &[&str] = &[
     "bay-batch",
 ];
 
-/// BACKLOG 58 (owner ruling 2026-10-23): the agent's own words in draft `revision`'s message,
+/// The agent's own words in draft `revision`'s message,
 /// as main's commit carries them: its text (subject and body) and its trailers (such as
 /// `Open:`), without any trailer bay writes itself (`reserved`, plus the intent and actor
 /// keys). `None` for a message bay gave the draft. bay never judges the words.

@@ -1,4 +1,4 @@
-//! G1066 (a fleet finding, 2026-12-06: on one machine, 34 views of ended changes in two stores
+//! G1066 (seen 2026-12-06: on one machine, 34 views of ended changes in two stores
 //! outlived every `bay start`). Once a runner moved a change's chain into the shard index, the
 //! agent's store forgot the chain (G921), and a start found no change for the view, so it never
 //! judged the view. A start now reads a moved chain from the shard that keeps it. The record the

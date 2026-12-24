@@ -1,4 +1,4 @@
-//! G692 (a fleet finding, 2026-11-10: `bay queue` said the line's longest wait was 1,414
+//! G692 (seen 2026-11-10: `bay queue` said the line's longest wait was 1,414
 //! minutes, for a later revision of a change that had merged). An older bay let a merged change
 //! take a new revision and a new merge request, and left its state `ready`. No runner runs that
 //! request, as a change with a published operation has ended; `bay queue` listed it as arriving

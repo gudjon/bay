@@ -1,4 +1,4 @@
-//! G284: an approval lands its change (owner ruling 2026-10-21).
+//! G284: an approval lands its change.
 //!
 //! A change held `APPROVAL_PENDING` waits; it has not ended. Every executor pass asks it
 //! again. Once an enrolled approver records `bay evidence record --kind approval` for its

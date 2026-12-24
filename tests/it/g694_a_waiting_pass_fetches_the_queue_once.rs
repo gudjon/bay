@@ -1,4 +1,4 @@
-//! G694 (a fleet finding, 2026-11-10: a runner's pass fetched the queue four times). A pass reads
+//! G694 (seen 2026-11-10: a runner's pass fetched the queue four times). A pass reads
 //! the queue first to release heads that ended or stalled, then shared its reads afresh, so its
 //! first visit fetched the queue again a moment later. Now that read is the pass's shared read of
 //! the queue: a pass whose visits only wait behind the head fetches the queue once.

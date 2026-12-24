@@ -1,6 +1,6 @@
 #!/bin/sh
 # bay's gate: the checks a commit must pass before it is pushed to main, recorded as bay
-# evidence. It replaces hosted CI (owner's ruling, 2026-10-18).
+# evidence. bay uses it in place of hosted CI.
 #
 #   scripts/gate.sh                 check the working tree's HEAD, record the evidence, push
 #   scripts/gate.sh --no-push       check and record only

@@ -1,4 +1,4 @@
-//! G944 (BACKLOG 358, a load measurement, 2026-11-27: batches landed on a red main, and once the
+//! G944 (a load measurement, 2026-11-27: batches landed on a red main, and once the
 //! reach no longer held the pass below the culprit a bisect had named, the red lost its culprit,
 //! its owner went to the newest failure, and later bisects said the red was the check's own). A
 //! failure at the oldest landing read, when main goes on below it, says only that the cause is

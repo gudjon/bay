@@ -1,4 +1,4 @@
-//! G996 (BACKLOG 415): a pinned runner reads the newest release the box recorded.
+//! G996: a pinned runner reads the newest release the box recorded.
 //!
 //! A pinned box runs a newer version only when it is the newest release a check recorded. A
 //! runner whose service sets its own `XDG_STATE_HOME` read only its own state, so a `bay update`

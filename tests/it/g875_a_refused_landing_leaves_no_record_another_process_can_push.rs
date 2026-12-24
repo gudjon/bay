@@ -1,4 +1,4 @@
-//! G875 (a fleet finding, 2026-11-23: bay answered a change merged whose commit main never held).
+//! G875 (seen 2026-11-23: bay answered a change merged whose commit main never held).
 //! A landing wrote its chain's landed record and its terminal record on this box's refs, then
 //! pushed them with main. Every bay process on a box shares those refs, and another process's
 //! sync of offline work pushed the chain's record ahead of the landing's own push, which main's

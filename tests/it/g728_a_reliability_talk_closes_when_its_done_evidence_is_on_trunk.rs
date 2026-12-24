@@ -1,4 +1,4 @@
-//! G728, BACKLOG 240 (v12-bay-core, 2026-11-15). A reliability talk closes as `done` once its
+//! G728. A reliability talk closes as `done` once its
 //! recipient's latest backbrief says `done` or `validated` and its `evidence` names a commit on
 //! trunk.
 //!
@@ -135,7 +135,7 @@ fn a_delivery_talk_takes_no_close_on_evidence_that_is_no_merge() {
     let trunk = trunk_tip(&case);
     backbrief(&case, &id, &["done", "--evidence", &trunk]);
     // A delivery talk closes on a landing: one that names its change (G148), or one its
-    // evidence names (BACKLOG 241). Trunk evidence that is no landing closes nothing.
+    // evidence names. Trunk evidence that is no landing closes nothing.
     assert_eq!(closed_now(&case, &id), Vec::<Value>::new());
 }
 
@@ -200,7 +200,7 @@ fn the_host_takes_a_done_close_only_on_the_latest_backbriefs_trunk_evidence() {
         assert!(stderr.contains(why), "{extra}: {stderr}");
     }
 
-    // A delivery talk closes on evidence only when it names a landing (BACKLOG 241).
+    // A delivery talk closes on evidence only when it names a landing.
     backbrief(&case, &about, &["done", "--evidence", &trunk]);
     let stderr = case.refused(
         &case.a,

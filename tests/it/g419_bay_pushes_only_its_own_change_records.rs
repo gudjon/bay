@@ -1,4 +1,4 @@
-//! G419 (a fleet finding, 2026-10-27: a copy of a change chain under a name that is no change id,
+//! G419 (seen 2026-10-27: a copy of a change chain under a name that is no change id,
 //! `refs/bay/changes/hvvrfutj-r`, made outside bay, was deleted on the remote and pushed back
 //! within hours by a store that still held it). bay's chain sync pushes only refs whose name is
 //! a change id; a foreign copy stays where it is.

@@ -6,7 +6,7 @@
 //! `entries/NNNN-answer.json` on the talk's chain. Now each talk event carries the reply: `answer`,
 //! the latest answer's value as recorded, and `reply`, the latest backbrief's `status` and
 //! `evidence`. This JSON is data the actor asked for; a notice still never prints a talk's text
-//! (ruling R13, G447). With no runner anywhere, the recipient's first read lists the talk's
+//! (G447). With no runner anywhere, the recipient's first read lists the talk's
 //! arrival and the sender's read lists its close (F5).
 //!
 //! Guards to mutate (each makes a case here fail):

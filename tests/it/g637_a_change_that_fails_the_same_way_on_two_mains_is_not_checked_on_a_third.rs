@@ -1,4 +1,4 @@
-//! G637 (a fleet finding, 2026-11-02: two changes whose own task cards failed a records check
+//! G637 (seen 2026-11-02: two changes whose own task cards failed a records check
 //! were checked again on each new main, and failed the same way each time, two lost candidates
 //! and a runner's time on each): a change whose last two candidates, each on a different main,
 //! failed the same units for the same reasons, each unit naming a file the change changes, is

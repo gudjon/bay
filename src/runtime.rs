@@ -1,5 +1,5 @@
-//! Runtime evidence: records of kind `running` and `effective` (`DESIGN` § 7 completion
-//! dimensions; `INTERFACES` § 4 runtime adapter, § 6; ruling R12).
+//! Runtime evidence: records of kind `running` and `effective` (completion
+//! dimensions, the runtime adapter).
 //!
 //! bay links evidence; deployment stays outside. A runtime record is an evidence record on the
 //! landed commit's tree, under its producer's notes ref, like a check's. It counts only when a

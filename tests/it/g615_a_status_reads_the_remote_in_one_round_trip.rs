@@ -1,4 +1,4 @@
-//! G615 (a fleet finding, 2026-10-31: on a hosted remote a `bay status` spent about 7 s of 12 to
+//! G615 (seen 2026-10-31: on a hosted remote a `bay status` spent about 7 s of 12 to
 //! 19 s on the network: the trunk fetch alone first, then eight fetches and listings beside each
 //! other, three of its sets two round trips one after another). A status asks the remote once:
 //! one `git fetch --dry-run` of every namespace it judges, which writes no ref, and then only the

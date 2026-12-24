@@ -1,4 +1,4 @@
-//! G857 (a fleet finding, 2026-11-22: two runners that served one environment each ran the same
+//! G857 (seen 2026-11-22: two runners that served one environment each ran the same
 //! bisect runs of a red post check, about 40 % of its bisect runs in an afternoon). Of the live
 //! runners that serve a red post check's environment, one bisects it: the one G822 chooses to run
 //! the check on main's tip. Another bisects it only when that runner's presence reads stale, or

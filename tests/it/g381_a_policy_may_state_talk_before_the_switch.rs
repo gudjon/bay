@@ -1,4 +1,4 @@
-//! G381 (owner rulings 2026-10-25: talk is off unless the policy on main turns it on, and "keep
+//! G381 (decided 2026-10-25: talk is off unless the policy on main turns it on, and "keep
 //! it ON for our setups"; v12-landingbay found that an older bay refuses the key). A policy may
 //! state `[talk]` before the switch.
 //!

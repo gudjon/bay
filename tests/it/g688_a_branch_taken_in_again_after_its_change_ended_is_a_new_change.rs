@@ -1,4 +1,4 @@
-//! G688 (a fleet finding, 2026-11-09: a `bay merge --from <branch>` whose branch added nothing to
+//! G688 (seen 2026-11-09: a `bay merge --from <branch>` whose branch added nothing to
 //! main ended `no_effect`; the branch moved on, and the next `bay merge --from <branch>` took the
 //! ended change up again with its old draft, so it ended `no_effect` once more and the branch's
 //! new commits never landed). A start that takes in a branch, when the intent's change ended

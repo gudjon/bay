@@ -1,4 +1,4 @@
-//! G1053 (BACKLOG 449; S7 step 1, the virtual checkouts design of 2026-12-04): `bay virtual-tree`
+//! G1053 (S7 step 1, the virtual checkouts design of 2026-12-04): `bay virtual-tree`
 //! serves the tree of a commit read-only from the object store for one command, and writes the
 //! read set of what the command found, looked up in vain, listed and read there. A view that
 //! fails answers 125 and names its fault: the command never runs, and its code is never the answer.

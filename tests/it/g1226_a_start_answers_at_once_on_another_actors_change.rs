@@ -1,4 +1,4 @@
-//! G1226 (a fleet finding, 2026-12-17: a plain `bay start <card>` of a card whose change another
+//! G1226 (seen 2026-12-17: a plain `bay start <card>` of a card whose change another
 //! actor had worked on minutes before watched it for the whole 900 s takeover window). A start
 //! without `--adopt` never watches another actor's change: it takes one idle past the window at
 //! once (G697), and otherwise answers `CHANGE_SUPERSEDED` at once, naming why and

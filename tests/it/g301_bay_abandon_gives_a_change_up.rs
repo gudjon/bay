@@ -95,7 +95,7 @@ fn bay_land_abandon_still_works() {
     assert_abandoned(&test_box, &repo, &id, &abandoned);
 }
 
-/// A fleet finding (2026-10-26): an audit could say who gave a change up, never why.
+/// Seen (2026-10-26): an audit could say who gave a change up, never why.
 /// `bay abandon --why <text>` keeps the reason in the signed abandon request.
 #[test]
 fn bay_abandon_keeps_its_reason_in_the_request() {

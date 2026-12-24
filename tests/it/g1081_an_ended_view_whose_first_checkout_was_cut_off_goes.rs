@@ -1,4 +1,4 @@
-//! G1081 (BACKLOG 512, a fleet finding, 2026-12-06: the view of an abandoned change stayed 27
+//! G1081 (seen 2026-12-06: the view of an abandoned change stayed 27
 //! days after its end, 2.7 GB of a shared store). Its first checkout was cut off before Git wrote
 //! its index (G636's case), so cleanup read each file of the view as deleted and again as
 //! untracked: the view held "something newer", and its save, which copies the view's index,

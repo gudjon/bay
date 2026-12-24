@@ -11,9 +11,9 @@
 //! restores a passing trunk and an agent-signed repair is refused; an adapter that reads an
 //! unlisted file fails with `infra_failure`; a policy that lands while a candidate is checked
 //! makes it `POLICY_CHANGED` and rechecked, and a queue head keeps its place (G1198), counting
-//! toward no limit. A check sees a fixed baseline and the variables its policy declares, and its `PATH` is
-//! the policy's `path`; on macOS the developer tools' `bin` goes just ahead of `/usr/bin`, whose
-//! shims (`git`, `make`, `cc`) cannot start them in the sandbox. Fewer tests than
+//! toward no limit. A check sees a fixed baseline and the variables its policy declares, and its
+//! `PATH` is the policy's `path`; on macOS the developer tools' `bin` goes just ahead of
+//! `/usr/bin`, whose shims (`git`, `make`, `cc`) cannot start them in the sandbox. Fewer tests than
 //! `expected_minimum` is G3.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
@@ -191,7 +191,7 @@ fn a_policy_with_two_entries_for_one_check_is_named_and_the_last_valid_one_judge
     test_box.git_ok(&repo, &["commit", "-q", "-am", "invalid policy"]);
     test_box.git_ok(&repo, &["push", "-q", "origin", "main"]);
     let (code, refused) = result_json(test_box.bay(&view).args(["merge", "--wait"]));
-    // The policy at the accepted base breaks a validity rule (INTERFACES § 2, § 7). B2: the
+    // The policy at the accepted base breaks a validity rule. B2: the
     // change is judged by the last valid policy, and its result names why trunk's is invalid.
     assert_eq!(code, 0, "{refused}");
     assert!(
@@ -260,7 +260,7 @@ fn a_registry_signed_repair_restores_a_broken_adapter_and_an_agent_signed_one_is
 }
 
 #[test]
-/// B2 (owner ruling 2026-10-26): a policy fix to an invalid policy on trunk merges through bay,
+/// B2: a policy fix to an invalid policy on trunk merges through bay,
 /// judged by the last valid policy, and must still raise trunk's stated revision.
 fn an_invalid_policy_on_trunk_is_fixed_through_bay_judged_by_the_last_valid_one() {
     let test_box = TestBox::new();
@@ -682,8 +682,8 @@ fn an_adapter_that_reads_an_unlisted_file_is_an_infra_failure() {
 
 /// A rules-only policy edit (a higher `revision`, the same checks) lands on trunk during the
 /// first two checks. Each time the candidate was checked under an older policy, so it is
-/// `POLICY_CHANGED` and rechecked under the new one (DESIGN § 7). That is not a `MAIN_MOVED`
-/// refusal, so it never sends the operation into the publication queue (§ 6).
+/// `POLICY_CHANGED` and rechecked under the new one. That is not a `MAIN_MOVED`
+/// refusal, so it never sends the operation into the publication queue.
 #[test]
 fn a_policy_edit_landing_during_the_check_is_policy_changed_and_rechecked() {
     let test_box = TestBox::new();
@@ -746,7 +746,7 @@ fn a_policy_edit_landing_during_the_check_is_policy_changed_and_rechecked() {
 /// The operation reaches the head of the publication queue after two ordinary trunk moves.
 /// While it checks as head, a rules-only policy edit lands: the head is `POLICY_CHANGED`, which
 /// counts toward no limit, keeps its place (G1198), and lands after a recheck under the new
-/// policy (DESIGN § 6, § 7).
+/// policy.
 #[test]
 fn a_rules_only_policy_edit_makes_queued_candidates_policy_changed() {
     let test_box = TestBox::new();

@@ -1,4 +1,4 @@
-//! G1288 (owner ruling 2026-12-23): one agent key serves every agent of a machine. An actor named
+//! G1288: one agent key serves every agent of a machine. An actor named
 //! `<agent>@<machine>` that has no key of its own signs with the agent key enrolled as
 //! `<machine>`: its changes, locks, live rows and talks count as its own.
 //!

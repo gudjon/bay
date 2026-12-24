@@ -1,4 +1,4 @@
-//! Named inputs and invalidation (`DESIGN` § 3.1, § 8; `INTERFACES` § 2, § 4; rulings R3, R4).
+//! Named inputs and invalidation.
 //!
 //! A change declares a named input with `bay start --input <kind>:<name>`, beside its paths;
 //! both are its `declared_inputs`. The acceptance policy names each input's provider in an
@@ -101,7 +101,7 @@ impl std::fmt::Display for InputName {
     }
 }
 
-/// One entry of `declared_inputs` (`DESIGN` § 3.1): a path the view holds, or a named input.
+/// One entry of `declared_inputs`: a path the view holds, or a named input.
 /// A path is a plain string; a named input is `{"input": "<kind>:<name>"}`, so a path that
 /// happens to hold a colon is never read as one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +112,7 @@ pub enum DeclaredInput {
 }
 
 /// A declared path as the repository names it, from its root: without a leading `/` or `./`
-/// (BACKLOG 354: `/crates` and `crates` name one path, and git reads `/crates` as a path
+/// (`/crates` and `crates` name one path, and git reads `/crates` as a path
 /// outside the repository). `/`, `./` and `.` stay the whole tree.
 #[must_use]
 pub fn plain(path: &str) -> &str {
@@ -168,7 +168,7 @@ pub fn names(declared: &[DeclaredInput]) -> Vec<InputName> {
         .collect()
 }
 
-/// A contract phase (`DESIGN` § 3.1, Parallel Change). While a contract is in `expand` or
+/// A contract phase (Parallel Change). While a contract is in `expand` or
 /// `migrate` a change built on the old shape stays valid; only `contract` invalidates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -208,7 +208,7 @@ const fn default_timeout() -> u64 {
 }
 
 impl InputEntry {
-    /// The validity rules of an entry at `commit` (`INTERFACES` § 7): the provider's
+    /// The validity rules of an entry at `commit`: the provider's
     /// executable is in its adapter list, every adapter path is present, `path` holds absolute
     /// directories, `timeout_s` is between 1 and [`MAX_TIMEOUT_S`], and `paths`, when it lists
     /// them, keeps a check's rules for its `paths`.
@@ -269,7 +269,7 @@ fn adapter_ids(
         .collect()
 }
 
-/// How a consumer uses an input (`DESIGN` § 3.1). A historical citation never blocks work.
+/// How a consumer uses an input. A historical citation never blocks work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConsumerKind {
@@ -284,7 +284,7 @@ pub struct Consumer {
     pub kind: ConsumerKind,
 }
 
-/// A provider's answer for one tree (`INTERFACES` § 4).
+/// A provider's answer for one tree.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Version {
     pub version: String,
@@ -292,7 +292,7 @@ pub struct Version {
     pub consumers: Vec<Consumer>,
 }
 
-/// The attempt last checked under the required versions (`validated_candidate`, § 3.1).
+/// The attempt last checked under the required versions (`validated_candidate`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Validated {
     /// The `Candidate-Id` of the attempt.
@@ -409,7 +409,7 @@ fn run_provider(
         &mut || {},
     )
     .map_err(unmade)?;
-    // G1227 (a fleet finding, 2026-12-17): a provider that reads six paths of a 3.2 GB tree
+    // G1227 (seen 2026-12-17): a provider that reads six paths of a 3.2 GB tree
     // of 55207 files was given all of it, at each start that declares its input.
     crate::materialize::materialize(
         git,
@@ -426,10 +426,10 @@ fn run_provider(
     let mut words = entry.provider.split_whitespace();
     let program: PathBuf = adapter_dir.join(words.next().unwrap_or_default());
     let args: Vec<&str> = words.collect();
-    // § 7: a provider is adapter code and runs where a check runs. The repository, every view
+    // A provider is adapter code and runs where a check runs. The repository, every view
     // and this machine's keys are hidden; its own scratch is all of them it sees.
     let hidden = crate::check::hidden_for(repo, &crate::signing::Keys::load(git));
-    // Ruling R14: where this machine has no sandbox, a provider runs only by the box's own
+    // Where this machine has no sandbox, a provider runs only by the box's own
     // choice, global `bay.runnerSandbox = none`.
     let sandbox = crate::check::Sandbox::here();
     if let Some(why) = sandbox.refusal {
@@ -445,7 +445,7 @@ fn run_provider(
         false,
     )
     .map_err(|why| format!("the provider for {}: {why}", entry.name))?;
-    // The same fixed baseline as a check (`INTERFACES` § 7): nothing from the caller's
+    // The same fixed baseline as a check: nothing from the caller's
     // environment, so an answer depends on the entry and the tree alone.
     cmd.current_dir(&tree_dir)
         .env_clear()
@@ -516,7 +516,7 @@ pub fn observe(repo: &Repo, record: &ChangeRecord, base: &str) -> BTreeMap<Strin
     observed
 }
 
-/// Where one named input stands for a change (`DESIGN` § 8).
+/// Where one named input stands for a change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputState {
@@ -543,7 +543,7 @@ pub struct Judgement {
     /// How the change's declared paths consume the input, when the provider lists them.
     pub consumer: Option<ConsumerKind>,
     /// The consumers the provider listed at trunk (empty when it listed none or gave no
-    /// version): which writes a stale input covers (ruling R4).
+    /// version): which writes a stale input covers.
     pub consumers: Vec<Consumer>,
     /// Why the coverage is unknown.
     pub why: Option<String>,
@@ -589,7 +589,7 @@ impl Judgement {
 }
 
 /// Every named input of `record` judged against `trunk`: the required version is the
-/// provider's answer at `trunk` under the policy at `trunk` (§ 8, never stored).
+/// provider's answer at `trunk` under the policy at `trunk` (never stored).
 ///
 /// # Errors
 ///
@@ -661,7 +661,7 @@ pub fn judge(
         .collect())
 }
 
-/// § 8: a historical consumer never blocks; while a contract is in `expand` or `migrate` a
+/// A historical consumer never blocks; while a contract is in `expand` or `migrate` a
 /// consumer stays valid; otherwise an unobserved required version is `Unobserved`, and an
 /// observed one that moved since the change started is `Changed` until a candidate is
 /// validated under it. Returns the state, and why it is unknown when it is.
@@ -711,7 +711,7 @@ fn consumer_kind(consumers: &[Consumer], declared: &[String]) -> Option<Consumer
         .max()
 }
 
-/// G1228 (BACKLOG 2026-12-17, the inputs of a fleet's policy: a change that edits a consumer of a
+/// G1228 (the inputs of a fleet's policy: a change that edits a consumer of a
 /// named input it does not declare is never invalidated when the input moves, and nothing told
 /// its actor to declare it): each `[[input]]` of `policy` that `declared` does not name, and
 /// whose answer at `base` names a consumer that is not historical and overlaps `paths`:
@@ -766,7 +766,7 @@ pub fn within(outer: &str, inner: &str) -> bool {
     inner.trim_end_matches('/') == outer || inner.starts_with(&format!("{outer}/"))
 }
 
-/// The state a change's judged inputs give it (§ 3.1): `invalidated` while trunk requires a
+/// The state a change's judged inputs give it: `invalidated` while trunk requires a
 /// version it has not observed, `repairing` while no candidate is validated under an observed
 /// one, `None` when no input is stale.
 #[must_use]
@@ -802,7 +802,7 @@ pub fn required_versions(judged: &[Judgement]) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The request's `inputs` (`INTERFACES` § 3): `<kind>:<name>@<version>` for each judged input
+/// The request's `inputs`: `<kind>:<name>@<version>` for each judged input
 /// whose required version is known, what the check validates.
 #[must_use]
 pub fn request_inputs(judged: &[Judgement]) -> Vec<String> {

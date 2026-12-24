@@ -1,4 +1,4 @@
-//! G607 (a fleet finding, 2026-10-31: a records read asked each producer's note at all 20
+//! G607 (seen 2026-10-31: a records read asked each producer's note at all 20
 //! fanouts a notes tree may hold it, 260 names a tree on a box with 13 producers, about 20 ms
 //! a tree). A records read asks for a fanout directory only under one its notes tree holds, and
 //! for a note only at the fanouts its directories reach. It reads the records `git notes show`

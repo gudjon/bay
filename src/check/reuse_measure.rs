@@ -1,4 +1,4 @@
-//! S7, the reuse measure (G1252; the owner's ruling of 2026-12-21). It decides nothing.
+//! S7, the reuse measure (G1252; decided 2026-12-21). It decides nothing.
 //!
 //! S7's next step (G1253) uses the record of a whole-tree check again on a later candidate when
 //! no path the check opened changed between the two. First this module measures how often that

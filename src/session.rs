@@ -1,14 +1,14 @@
-//! The agent hook's session events (`DESIGN` § 11, § 11a).
+//! The agent hook's session events.
 //!
-//! Built here: `session.start` (ruling 8a moves it into increment 1). It prints the compact
+//! Built here: `session.start`. It prints the compact
 //! state of the change whose view the session runs in, every time, also when nothing changed,
 //! and the open refusal an outcome left on it, so a result reached after its agent left
-//! (`INTERFACES` § 2, "Outcomes that arrive after the agent left") reaches the next session.
+//! ("Outcomes that arrive after the agent left") reaches the next session.
 //! Claude Code adds a `SessionStart` hook's stdout to the session's context; the hook never
 //! blocks the session, so it always exits 0. It reads the local cache only (`status::cached`):
 //! no fetch, no receipt push, no journal write, so a slow remote never delays a session and
 //! sessions that start together never race; the trunk line says it is the local cache, and
-//! `bay status` is what synchronizes (`DESIGN` § 11). It names the live changes whose declared
+//! `bay status` is what synchronizes. It names the live changes whose declared
 //! paths overlap the view's change's (NEW-8, `crate::overlap`), from the chains held here, and
 //! the early merge conflict its queued operation was noted with (G177).
 //! Every probed hook event in a repository but pre-tool also appends to the session's work
@@ -111,7 +111,7 @@ fn kept_actor(session: &SessionId) -> Option<String> {
     (!name.is_empty() && !name.chars().any(char::is_control)).then_some(name)
 }
 
-/// G653 (a fleet finding, 2026-11-05: a session resumed with no `BAY_ACTOR` was refused its own
+/// G653 (seen 2026-11-05: a session resumed with no `BAY_ACTOR` was refused its own
 /// view): a session has one name. A hook whose process names no actor acts as the name its
 /// session was given, as the session's shell does through the env file.
 pub fn act_as_kept(session: &SessionId) {
@@ -123,7 +123,7 @@ pub fn act_as_kept(session: &SessionId) {
     }
 }
 
-/// Ruling R2: where the product hands `SessionStart` a `CLAUDE_ENV_FILE` (Claude Code sources it
+/// Where the product hands `SessionStart` a `CLAUDE_ENV_FILE` (Claude Code sources it
 /// before each shell command of the session), bay appends `BAY_SESSION` and `BAY_ACTOR` to it,
 /// so the session's own bay commands act as this session, and marks the link `bound` in the
 /// session's state. Without one the link is `unbound`: never guessed. An actor name with a
@@ -155,22 +155,22 @@ fn bind_env(state_dir: &Path, session: &SessionId) {
 }
 
 /// Appends one `bay.session/1` line for this hook event to
-/// `<git-common-dir>/bay/sessions/<session-id>.jsonl` (§ 11a), when the session runs in a
+/// `<git-common-dir>/bay/sessions/<session-id>.jsonl`, when the session runs in a
 /// repository. A silent `PreToolUse` appends nothing: it is the blocking path (its deny
-/// exit), § 11a gives it only the refusal, and the same step's
+/// exit), it gives only the refusal, and the same step's
 /// `PostToolBatch` records it; a refusal, a shell deny or a notice it gives is recorded
 /// ([`record_with`]).
 ///
-/// A view belongs to one change (ruling 10): every session whose hook fires in the view works on
+/// A view belongs to one change: every session whose hook fires in the view works on
 /// that view's change and is recorded by its own session id under the change's actor, a
 /// subagent with its `agent_id`, a teammate with its own `session_id`. At the post-tool and stop
 /// events in a view the line lists the files the step wrote (`wrote`), or why they are unknown
-/// (`wrote_unknown`), from the view's own Git status (§ 11a, `crate::writes`). The record is a
+/// (`wrote_unknown`), from the view's own Git status (`crate::writes`). The record is a
 /// disposable work record; a hook never fails on it. Files read and the machine's summary ref
 /// are later items.
 ///
 /// The session's `Stop` in a view also records whether the view holds uncheckpointed edits
-/// (`uncheckpointed`, `DESIGN` § 4), and ruling R7 refuses that stop once: with
+/// (`uncheckpointed`), and bay refuses that stop once: with
 /// `stop_hook_active` false the line stays `working` with `stop_refused`, and the refusal's
 /// reason is returned for the hook to give the agent. Once is per set of edits, and bay keeps
 /// it itself (the recordings show `stop_hook_active` only as false): the next stop over the same
@@ -180,7 +180,7 @@ fn bind_env(state_dir: &Path, session: &SessionId) {
 ///
 /// At `session.start` the session's delivered-notice cursor begins, and at `step.end` and
 /// `turn.start` the session's own agent is given the notices of its view's change and
-/// of its actor's other changes it was not yet told (`crate::notice`, ruling R6); the line names them.
+/// of its actor's other changes it was not yet told (`crate::notice`); the line names them.
 ///
 /// Every line names the product's permission mode (`permission_mode`, G153): the payload's, else
 /// the last one the session named, and when the session started (`started`, G166).
@@ -197,7 +197,7 @@ pub fn record(payload: &Payload) -> Recorded {
 /// What recording one hook event gives the hook to return.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Recorded {
-    /// Ruling R7's reason, when the event is a stop it refuses.
+    /// The reason, when the event is a stop it refuses.
     pub stop_refused: Option<String>,
     /// The notice lines for the agent, each ending in a newline; empty for none.
     pub notice: String,
@@ -205,8 +205,8 @@ pub struct Recorded {
 
 /// [`record`], with `extra` fields on the line: a `tool.before` refusal's `blocked(<reason>)`
 /// state (a stale write, a shell command on the deny list by its shape, a payload bay cannot
-/// read), or the `COVERAGE_UNKNOWN` notice it allowed a write with (ruling R5), each with its
-/// AGENT-HOOKS-0.1 `verdict` (ruling R-H2). The silent `tool.before` path appends nothing. It
+/// read), or the `COVERAGE_UNKNOWN` notice it allowed a write with, each with its
+/// AGENT-HOOKS-0.1 `verdict`. The silent `tool.before` path appends nothing. It
 /// returns what [`record`] does.
 #[must_use]
 pub fn record_with(payload: &Payload, extra: &serde_json::Map<String, Value>) -> Recorded {
@@ -218,7 +218,7 @@ fn record_line(payload: &Payload, extra: &serde_json::Map<String, Value>) -> Opt
     let cwd = &payload.cwd;
     let repo = Repo::open(cwd).ok()?;
     // In a view, the session works on the view's change, under the change's actor. Elsewhere in
-    // the repository it is still a tracked session (§ 11a reserves "untracked" for hooks
+    // the repository it is still a tracked session (the reserves "untracked" for hooks
     // disabled): no change, no view, and the actor's own name with this session. The row says
     // where the actor's name came from (G152): the change's record in a view, else this process.
     let mut at_stop = None;
@@ -323,7 +323,7 @@ fn record_line(payload: &Payload, extra: &serde_json::Map<String, Value>) -> Opt
     Some(recorded)
 }
 
-/// G786b (owner, 2026-11-18: a draft is estimated by what it is doing, and flagged when idle):
+/// G786b (seen 2026-11-18: a draft is estimated by what it is doing, and flagged when idle):
 /// what one step did, in one word, from the step's own calls: `edit` (an edit tool wrote a
 /// file), `check` (a shell command ran a check the policy on main declares, by its `command`),
 /// `commit` (`git commit`), `bay` (a bay command), `command` (any other shell command), `read`
@@ -546,7 +546,7 @@ pub fn states_since(repo: &Repo, session: &str, from: u64) -> Option<Vec<(u64, &
 }
 
 /// The hook's own state of `session`: `<git-common-dir>/bay/session-state/<session>`.
-/// G813 (owner ruling, 2026-11-20; a measurement: one repository's 202 session records held
+/// G813 (decided 2026-11-20; a measurement: one repository's 202 session records held
 /// 341 MB, 96 of them untouched for two weeks, and custody read every one in full): a session
 /// record no write has touched for the repository's retention window goes, with its session's
 /// state folder; a state folder whose record is gone goes once it is that old too. A live
@@ -663,7 +663,7 @@ fn permission_mode(state_dir: &Path, payload: &Payload) -> Option<String> {
     (!kept.is_empty() && kept.bytes().all(|byte| byte.is_ascii_alphabetic())).then_some(kept)
 }
 
-/// Ruling R2's link of the session's bay commands to the session: `bound` once `SessionStart`
+/// The link of the session's bay commands to the session: `bound` once `SessionStart`
 /// wrote them into the product's environment file.
 fn actor_link(state_dir: &Path) -> &'static str {
     if state_dir.join("link").is_file() {
@@ -736,11 +736,11 @@ fn start_checkpoint(cwd: &Path, id: &str) -> bool {
     cmd.spawn().map(crate::platform::reap).is_ok()
 }
 
-/// The session's claims in its trees (`DESIGN` § 11c, G101; `crate::claims`) and its locks
+/// The session's claims in its trees (`crate::claims`) and its locks
 /// (`crate::locks`). A post-tool step claims what it wrote: its edit-tool targets and, in a
 /// view, the files its line lists as written, for the takeover window from now; a subagent's
 /// step claims for its parent's session. The step also renews the session's locks. The
-/// session's own stop releases its claims and locks, unless ruling R7 refused that stop (the
+/// session's own stop releases its claims and locks, unless bay refused that stop (the
 /// session goes on working), and so does its end.
 fn claims(
     repo: &Repo,
@@ -846,7 +846,7 @@ struct AtStop {
 }
 
 /// The fields one step in the view of change `id` adds to its line: the files it wrote and, at
-/// the session's stop (`at_stop`), whether the view holds uncheckpointed edits. Ruling R7's
+/// the session's stop (`at_stop`), whether the view holds uncheckpointed edits. The
 /// refusal when the stop is refused.
 fn step_fields(
     line: &mut Value,
@@ -905,7 +905,7 @@ fn refuse_once(state_dir: &Path, digest: &str) -> bool {
     std::fs::create_dir_all(state_dir).is_ok() && std::fs::write(&marker, digest).is_ok()
 }
 
-/// Ruling R7's reason for refusing a stop: the view's edits are in no checkpoint, and the two
+/// The reason for refusing a stop: the view's edits are in no checkpoint, and the two
 /// commands that put them in one.
 fn stop_refusal(id: &str) -> String {
     format!(
@@ -916,7 +916,7 @@ fn stop_refusal(id: &str) -> String {
 
 /// The text `bay hook session.start` prints for `input` (the product's payload): the compact
 /// state of the view's change when the session runs in a view, then each other local change
-/// of the same actor that holds an open refusal (`INTERFACES` § 2: a refusal reached after the
+/// of the same actor that holds an open refusal (a refusal reached after the
 /// agent left goes "to a later session of the same actor at `SessionStart`"), wherever in the
 /// repository that session starts. The view's change also names the live changes whose declared
 /// paths overlap its own (NEW-8). Empty when there is none of these.
@@ -929,7 +929,7 @@ pub fn session_start(dir: &Path, input: &str) -> String {
     };
     let view = repo.view_change(&cwd);
     let actor = crate::change::actor_name();
-    // A local read: a hook never fetches, pushes or writes view journals (`DESIGN` § 11, hook
+    // A local read: a hook never fetches, pushes or writes view journals (hook
     // latency is a measured interface). `bay status` is what synchronizes.
     let select = |id: &str, record: &ChangeRecord| {
         view.as_deref() == Some(id) || (record.actor.name == actor && may_be_refused(record))

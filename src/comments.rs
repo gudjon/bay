@@ -1,4 +1,4 @@
-//! S9 part A (BACKLOG 451): whether a change to a file touches only comments no tool reads.
+//! S9 part A: whether a change to a file touches only comments no tool reads.
 //!
 //! [`same_logic`] is true only when the comment-blind forms of the two sides are equal. The form
 //! drops each comment no tool reads: a line comment keeps its newline, and a block comment leaves

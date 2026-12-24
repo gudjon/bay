@@ -1,4 +1,4 @@
-//! G600 (a fleet finding, 2026-10-31: one operation failed a check, then four runners claimed
+//! G600 (seen 2026-10-31: one operation failed a check, then four runners claimed
 //! it, built a new candidate on the same main and blocked it again, one after another, until
 //! its author asked again). A pass lists its operations when it begins and visits each one
 //! later. A runner that listed an operation while another ran it visited it after that runner

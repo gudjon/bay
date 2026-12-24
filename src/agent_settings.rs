@@ -1,4 +1,4 @@
-//! bay's entries in the project agent settings (`DESIGN` § 11a, § 11b, § 15).
+//! bay's entries in the project agent settings.
 //!
 //! For Claude Code the project settings file is `.claude/settings.json`; for Codex it is
 //! `.codex/hooks.json` (G308), the project file the Codex probe configured, in the same shape:
@@ -13,15 +13,15 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-/// Claude Code events bay hooks (§ 11a), with the `bay hook` event name each one calls. Only
-/// probed events (ruling R16): an installed hook can itself be behaviour (a `WorktreeCreate`
+/// Claude Code events bay hooks, with the `bay hook` event name each one calls. Only
+/// probed events: an installed hook can itself be behaviour (a `WorktreeCreate`
 /// hook replaces the product's own worktree creation), so `CwdChanged`, `WorktreeCreate`,
 /// `WorktreeRemove` and `StopFailure` wait for their probe.
 pub const CLAUDE_EVENTS: &[(&str, &str)] = &[
     ("SessionStart", "session.start"),
     ("UserPromptSubmit", "turn.start"),
     ("PreToolUse", "tool.before"),
-    // Dossier 63 (owner ruling 2026-10-25): the question tools, recorded (claude-code-2.1.310).
+    // The question tools, recorded (claude-code-2.1.310).
     ("PreToolUse", "tool.ask"),
     ("PostToolBatch", "step.end"),
     ("FileChanged", "file.change"),
@@ -39,7 +39,7 @@ pub const CLAUDE_EVENTS: &[(&str, &str)] = &[
 ];
 
 /// Codex events bay hooks (G308), with the `bay hook` event name each one calls: the events
-/// `tests/fixtures/codex-0.153.2` recorded, and only those (ruling R16). Codex has no
+/// `tests/fixtures/codex-0.153.2` recorded, and only those. Codex has no
 /// `PostToolBatch`, so its `PostToolUse` ends a step; it ignores an unknown event name without
 /// a word, so no Claude-only event is written for it.
 pub const CODEX_EVENTS: &[(&str, &str)] = &[
@@ -231,10 +231,10 @@ fn is_bay_group(group: &Value) -> bool {
         })
 }
 
-/// The tools bay's `PreToolUse` entry runs for (§ 11a).
+/// The tools bay's `PreToolUse` entry runs for.
 pub const PRE_TOOL_MATCHER: &str = "Edit|Write|NotebookEdit|Bash";
 
-/// The tools that ask a person (dossier 63, `tests/fixtures/claude-code-2.1.310`): bay's
+/// The tools that ask a person (`tests/fixtures/claude-code-2.1.310`): bay's
 /// `tool.ask` entry runs for these and only these.
 pub const QUESTION_TOOLS: [&str; 2] = ["AskUserQuestion", "ExitPlanMode"];
 
@@ -287,7 +287,7 @@ pub fn entry_shape(event: &str, bay_event: &str) -> EntryShape {
         };
     }
     if bay_event == "tool.ask" {
-        // Dossier 63: it records the question and never stops the agent; with no answer the
+        // It records the question and never stops the agent; with no answer the
         // product's own dialog opens.
         // The owner's 0.4.2 check: a timeout of its own above the longest wait the policy
         // allows, so a hung bay never holds the agent for the product's default (600 s) and an
@@ -299,7 +299,7 @@ pub fn entry_shape(event: &str, bay_event: &str) -> EntryShape {
         };
     }
     match event {
-        // § 11a: exec form, probed on the installed version (ROADMAP § 4). G158 (owner ruling
+        // Exec form, probed on the installed version. G158 (decision
         // 2026-11-20, Code Mode): `onFailure: "continue"`, so a hook that fails or does not
         // finish lets the call go on (in Code Mode a refusal stops the program partway); bay
         // denies only on purpose, by exit 2, and main's guard (land and the host hook) judges
@@ -312,7 +312,7 @@ pub fn entry_shape(event: &str, bay_event: &str) -> EntryShape {
             matcher: Some(PRE_TOOL_MATCHER),
             rewakes: false,
         },
-        // Ruling R7: a stop over uncheckpointed edits is refused once (exit 2).
+        // A stop over uncheckpointed edits is refused once (exit 2).
         "Stop" => EntryShape {
             blocks: true,
             ..RECORDS
@@ -744,7 +744,7 @@ mod tests {
 
     #[test]
     fn an_unprobed_event_loses_bays_entry_and_keeps_every_other() {
-        // Ruling R16: an installed `WorktreeCreate` hook is behaviour (it replaces the product's
+        // An installed `WorktreeCreate` hook is behaviour (it replaces the product's
         // own worktree creation), so bay installs none until it is probed, and `install` takes
         // back an entry an earlier bay wrote. Another tool's entry stays byte for byte.
         let other = json!({"hooks": [{"type": "command", "command": "other-tool make-worktree"}]});

@@ -1,4 +1,4 @@
-//! The timing of one operation, for its terminal record (`ROADMAP` § 3: queue wait, separately
+//! The timing of one operation, for its terminal record (queue wait, separately
 //! from check time).
 //!
 //! Every time is a commit time in Unix seconds, read from a commit bay already wrote and signed;
@@ -432,7 +432,7 @@ pub fn of(git: &Git, head: &str, op: &Operation, outcome: &str) -> Map<String, V
             .zip(submitted_at)
             .map(|(end, from)| end.saturating_sub(from)),
     );
-    // G759 (owner, 2026-11-16: "make sure we are doing all the right measurements … so we can
+    // G759 (seen 2026-11-16: "make sure we are doing all the right measurements … so we can
     // learn where to best improve"; by hand, 82% of six hours' cycle time was the wait before a
     // change's work counted, much of it checked work thrown away): the claims it took, the time
     // between its first and its last claim (work done again), the time from its last claim to
@@ -465,7 +465,7 @@ pub fn of(git: &Git, head: &str, op: &Operation, outcome: &str) -> Map<String, V
     );
     out.insert("attempts".to_owned(), json!(op.attempts.len()));
     out.insert("checks".to_owned(), json!(rows));
-    // G1219 (owner, 2026-12-17: how bay's figures vary by configuration): the configuration this
+    // G1219 (seen 2026-12-17: how bay's figures vary by configuration): the configuration this
     // operation ran under, so a reading splits by it, not by a hand read of journals: the
     // version of the bay that wrote this record, and the policy that judged its last candidate.
     let (policy_revision, manifest_digest) = judged_by.unzip();
@@ -492,7 +492,7 @@ fn put_after(out: &mut Map<String, Value>, key: &str, value: Option<u64>) {
 /// (`released <op> epoch <n> after a fault: <cause>`). Each counts as `main_moved`,
 /// `member_left` (a batch member left before its push) or `other`. G1032: a head that built
 /// again in place on main's move (`main moved under <op> at <seq>: built again on <main>`) gave
-/// its stopped check back too, and counts as `main_moved`. G1225 (a fleet finding, 2026-12-17:
+/// its stopped check back too, and counts as `main_moved`. G1225 (seen 2026-12-17:
 /// two changes did 11.1 and 6.0 minutes of work again with no cause counted; each met a policy
 /// change on main as the head): `policy_changed`, the operation's own count of candidates checked
 /// again because main's policy changed while they were checked.

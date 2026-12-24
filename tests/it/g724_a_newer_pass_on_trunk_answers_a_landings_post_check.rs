@@ -1,4 +1,4 @@
-//! G724, BACKLOG 237 (a fleet finding, 2026-11-14, bay 0.6.70: numtmd6o showed all six of its post
+//! G724 (seen 2026-11-14, bay 0.6.70: numtmd6o showed all six of its post
 //! checks `pending` for hours, and jvfmplp5, phrphray and u52n5nc2 one each, while a run on a
 //! newer tip had answered each one). A runner runs a post check on main's newest tip only, and
 //! that run answers every landing since the check's previous run (G439), but a landing's status
@@ -7,13 +7,13 @@
 //! is its answer, and the row names that landing. A red there names a range, never this
 //! landing, so the row stays pending until a run narrowed to it says so.
 //!
-//! G1201 (a fleet finding, 2026-12-16: a landing read a post check `pending` for 4.5 hours, as if
+//! G1201 (seen 2026-12-16: a landing read a post check `pending` for 4.5 hours, as if
 //! no runner took it, while the first run after it failed and passed on its rerun). A `flaky`
 //! answer is a pass on a tree that holds the landing, so the row takes it as it takes a pass. A
 //! red there leaves the row pending, and the row names the landing whose run failed, in
 //! `failed_on`.
 //!
-//! G953 (BACKLOG 365, a fleet finding, 2026-11-27: from 18:07Z every R ci-gates post run went to
+//! G953 (seen 2026-11-27: from 18:07Z every R ci-gates post run went to
 //! one machine whose node unit cannot load there, so 14 landings read `unknown`, and a pass on a
 //! newer tip did not answer them). An `unknown` row is a run that answered nothing: it reads
 //! forward as a pending row does, and a newer landing's `unknown` is passed over on the way.

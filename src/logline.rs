@@ -1,4 +1,4 @@
-//! G1043 (BACKLOG 431 part c; a fleet reading, 2026-12-02: a runner's log said `tree made in` and
+//! G1043 (part c; seen 2026-12-02: a runner's log said `tree made in` and
 //! `still running (Ns)` through 70 minutes of a batch search, with no time on any line, so a
 //! reader could not tell a live search from a stall). A runner, and an origin that serves, whose
 //! stderr is a file (the log its service appends to) start each line they write there with its

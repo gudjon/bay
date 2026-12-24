@@ -1,4 +1,4 @@
-//! G245: a risky path lands only with a person's signed approval (owner ruling 2026-10-20).
+//! G245: a risky path lands only with a person's signed approval.
 //!
 //! A `[[check]] kind = "approval"` with `when_paths` is answered by records, never run. A
 //! candidate whose diff touches its paths is held `APPROVAL_PENDING`, naming who can approve,

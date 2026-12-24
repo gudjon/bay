@@ -1,4 +1,4 @@
-//! G283 (owner ruling 2026-10-21). A change over the size limits is refused.
+//! G283. A change over the size limits is refused.
 //!
 //! `[limits]` in `.bay/policy.toml`, judged at the accepted base, bounds one change:
 //! `max_file_mib` (any one file it adds or changes), `max_files` (files it touches) and

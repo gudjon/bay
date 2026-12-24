@@ -1,4 +1,4 @@
-//! G1133 (a fleet finding, 2026-12-11: a promotion waited about 2 h on a post check that one
+//! G1133 (seen 2026-12-11: a promotion waited about 2 h on a post check that one
 //! box runs at most once per 2 h, because `bay status --green-tip` waited for its answer on each
 //! landing): a post check with `every_s` runs on main's tip at most once per `every_s` seconds,
 //! counted from the landing it last answered on, unless it is red. A landing that landed less than

@@ -1,4 +1,4 @@
-//! G567 (a fleet finding, 2026-10-29: grjioybr.1 landed over grjioybr.2). A superseded
+//! G567 (seen 2026-10-29: grjioybr.1 landed over grjioybr.2). A superseded
 //! operation never takes its successor's place in line, and never runs.
 //!
 //! A pass lists its operations when it begins and visits each one later. A change revised

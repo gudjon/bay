@@ -1,4 +1,4 @@
-//! G708 (a fleet finding, 2026-11-13: `bay status` named five changes in `more_changes` whose own
+//! G708 (seen 2026-11-13: `bay status` named five changes in `more_changes` whose own
 //! `bay status <change>` said they were on main). Their chains still read `ready`; each had
 //! published an operation, or held a landed marker, or was refused as already merged. A listing
 //! judges what is live by the one rule the flow and the overlaps use.

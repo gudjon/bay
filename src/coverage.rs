@@ -13,7 +13,7 @@
 //! ([`crate::evidence::records_for`], [`crate::evidence::counted`]): only from the producer's
 //! own ref under its own namespaced id, and, with a registry, only when signed under the
 //! producer's name by a key of the class the kind needs: the reviewer class for `review`, the
-//! producer class for every other kind (rulings-open-questions.md Q12).
+//! producer class for every other kind.
 //!
 //! Each row and the result carry `trust`: `unsigned` without a registry (every record
 //! counts), or with one under `[policy] signing = "approvals"` for a kind other than
@@ -206,7 +206,7 @@ fn covers(record: &EvidenceRecord, commit: &str, tree: &str, base_tree: Option<&
             && base_tree.is_some_and(|base_tree| record.subject.base_tree == base_tree))
 }
 
-/// A producer name as `bay evidence missing` takes it (`DESIGN` § 10a).
+/// A producer name as `bay evidence missing` takes it.
 ///
 /// # Errors
 ///

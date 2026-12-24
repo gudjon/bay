@@ -1,4 +1,4 @@
-//! G806 (owner, 2026-11-20: "after each bay update … a proper call to action, to know what has
+//! G806 (seen 2026-11-20: "after each bay update … a proper call to action, to know what has
 //! been updated since the last update and to update main setups … a proper closed loop"). An
 //! update lists, in `detail.changes`, each release it brings past the installed bay with that
 //! release's notes, newest first, read from the release list it already reads; and its sentence

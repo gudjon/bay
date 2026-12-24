@@ -209,7 +209,7 @@ impl Held {
     }
 
     /// Starts change `intent` on `dir`, writes one file in its view and submits it with
-    /// `merge --expedite <why>` (BACKLOG 326), leaving its place to a runner. Returns its change
+    /// `merge --expedite <why>`, leaving its place to a runner. Returns its change
     /// id, the exit code and the result.
     #[must_use]
     pub fn expedite(&self, intent: &str, dir: &str, why: &str) -> (String, i32, Value) {

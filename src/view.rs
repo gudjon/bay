@@ -1,10 +1,10 @@
-//! A view: the sparse checkout of one change's declared inputs (`DESIGN` § 10).
+//! A view: the sparse checkout of one change's declared inputs.
 //!
 //! A view is a worktree of the repository at `<bay state dir>/views/<repository>/<id>` (G663, one
 //! opened earlier stays at `<git-common-dir>/bay/views/<id>`), detached
 //! at the change's draft. With declared paths it is sparse: an absent file is a
 //! skip-worktree entry of the index, so a draft built from the index never reads it as a
-//! deletion (§ 10, G27). The shared blob-less machine cache is kickstart item 15.
+//! deletion (G27).
 //!
 //! G212: in that cache a view fetches only the blobs of its declared paths (and the hook-settings
 //! file bay adds): only its checkout may fetch, after the sparse set is written. Every other
@@ -28,7 +28,7 @@ use crate::repo::Repo;
 use crate::result::{BayResult, Reason};
 use crate::version::{GIT_BACKFILL_PATHSPEC, Version};
 
-/// The view journal (§ 10): `creating → ready → checkpointed → published → releasable`.
+/// The view journal: `creating → ready → checkpointed → published → releasable`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Journal {
@@ -192,7 +192,7 @@ fn open_lock(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
-/// G824 (a fleet finding, 2026-11-20: a `bay merge --wait` read its merged change's view as
+/// G824 (seen 2026-11-20: a `bay merge --wait` read its merged change's view as
 /// another session's `bay start` removed it, and answered that bay could not finish): holds the
 /// lock of change `id`'s view while a merge reads it, once a release under way has ended. `None`
 /// when the view has no journal, or the lock cannot be taken; the merge then reads as before.
@@ -413,7 +413,7 @@ pub fn release_clock() -> u64 {
 /// it: long enough that a view a start is making now, before its journal, is never one.
 const ORPHAN_AGE_S: u64 = 24 * 3600;
 
-/// G795 (a fleet finding, 2026-11-19: a folder held 6.4 GB of build output for six days in a
+/// G795 (seen 2026-11-19: a folder held 6.4 GB of build output for six days in a
 /// repository's views directory, where a build still running in a view had written it again
 /// after the view's change ended and the view was removed; no journal named it and Git had no
 /// worktree there, so nothing ever removed it). A start removes each folder in this repository's
@@ -521,7 +521,7 @@ fn loose_home(repo: &Repo, name: &str) -> PathBuf {
     repo.common_dir.join("bay").join("view-kept").join(name)
 }
 
-/// G784 (owner ruling, 2026-11-18, with G639's rule kept): copies each loose ignored file under
+/// G784 (decided 2026-11-18, with G639's rule kept): copies each loose ignored file under
 /// `root` (an ignored path that is a file, not in an ignored directory, such as an `.env`) to
 /// `home`, at its own relative path and with its own mode, and reads each copy back byte for
 /// byte. Such a file is no build output: it may hold a secret, so it is never written into a
@@ -812,7 +812,7 @@ fn release_held(repo: &Repo, id: &str, ended: &Ended) -> Result<bool, GitError> 
                     _ => Ok(true),
                 };
             }
-            // G784 (owner ruling, 2026-11-18: "save then free"): once its change ended a
+            // G784 (decided 2026-11-18: "save then free"): once its change ended a
             // retention window ago, the view's unsaved work is saved to a local ref and the
             // view goes. A save that cannot be verified keeps the view, tried again a day on.
             let due = ended.at_unix.saturating_add(
@@ -854,7 +854,7 @@ fn release_held(repo: &Repo, id: &str, ended: &Ended) -> Result<bool, GitError> 
     }
 }
 
-/// G1081 (BACKLOG 512, a fleet finding, 2026-12-06: the view of an abandoned change stayed 27
+/// G1081 (seen 2026-12-06: the view of an abandoned change stayed 27
 /// days after its end, 2.7 GB of a shared store: its first checkout was cut off before Git wrote
 /// its index, G636's case, so cleanup read each of its files as deleted and again as untracked,
 /// and its save, which copies the view's index, failed each day): gives the view at `path`, when
@@ -882,7 +882,7 @@ fn indexed(path: &Path) {
     }
 }
 
-/// G769 (owner, 2026-11-16: "greatly optimizing for disk space for users"; a Mac held 5.2 GB in
+/// G769 (seen 2026-11-16: "greatly optimizing for disk space for users"; a Mac held 5.2 GB in
 /// views of 15 merged changes, each clean at a commit its change's last draft does not name, so
 /// each read as holding newer work): whether the view at `path` holds nothing but commits: no
 /// edit, no untracked file and no ignored file at all (its ignored directories already went), its
@@ -920,7 +920,7 @@ fn committed_only(repo: &Repo, id: &str, path: &Path) -> bool {
     repo.git.run(&["update-ref", &kept, head.trim()]).is_ok()
 }
 
-/// G784 (owner ruling, 2026-11-18: "save then free"; a Mac held about 4 GB in views of ended
+/// G784 (decided 2026-11-18: "save then free"; a Mac held about 4 GB in views of ended
 /// changes kept only for their unsaved work): saves the work the view at `path` holds, its
 /// tracked edits and its untracked files, in one commit of bay's own whose parent is the view's
 /// `HEAD`, under the local ref `refs/bay/view-kept/<id>` (a ref kept there before stays a parent,
@@ -968,7 +968,7 @@ fn saved_work(repo: &Repo, id: &str, path: &Path) -> Option<String> {
 /// whether that index then holds the view whole. `None` when a file differs from it or is left
 /// out of it, or when Git fails.
 ///
-/// G1082 (BACKLOG 513, a fleet finding, 2026-12-06: the view of an abandoned change stayed 23
+/// G1082 (seen 2026-12-06: the view of an abandoned change stayed 23
 /// days after its end, its save failing each day): a sparse view can hold an edit to a file
 /// outside its sparse paths, and `add` without `--sparse` leaves such a file out, so the
 /// read-back found it differing. It is staged as a draft's freeze stages it
@@ -1097,7 +1097,7 @@ fn worktree_admin(repo: &Repo, path: &Path) -> Option<PathBuf> {
 fn holds_nothing_newer(path: &Path, ended: &Ended) -> Result<bool, GitError> {
     let git = Git::new(path);
     let head = git.run(&["rev-parse", "--verify", "HEAD"])?;
-    // A fleet finding (2026-10-27): agents commit in their views, and the draft bay lands is its
+    // Seen (2026-10-27): agents commit in their views, and the draft bay lands is its
     // own commit of that tree with that message, so a landed view kept a HEAD no draft names, and
     // one shared store kept 152 clean views of landed changes (15 GB, 450 worktrees). A HEAD with
     // the last revision's tree and message is what that revision copied; a commit with a message
@@ -1116,7 +1116,7 @@ fn holds_nothing_newer(path: &Path, ended: &Ended) -> Result<bool, GitError> {
 /// Removes the view of change `id` so it can be made again, never deleting work that no draft
 /// holds: a view whose files differ from `saved` (the newest draft), has untracked files, or
 /// cannot be compared at all is moved aside to `<views>/<id>.unsaved-<unix seconds>`, whole,
-/// and that path is returned (a fleet finding, 2026-10-26: a view whose journal a full disk
+/// and that path is returned (seen 2026-10-26: a view whose journal a full disk
 /// left unfinished was removed by `bay start`, the repair its refusal names, and the next
 /// submit was the draft before the agent's edits). Only a view that provably holds nothing
 /// newer than `saved` is deleted.
@@ -1145,7 +1145,7 @@ pub fn discard(repo: &Repo, id: &str, saved: &str) -> Result<Option<PathBuf>, Gi
 /// lacks is no work (a view made only in part lacks many), and a view that cannot be read is
 /// taken to hold work.
 ///
-/// G636 (a fleet finding, 2026-11-02: a full view's first checkout was cut off before git
+/// G636 (seen 2026-11-02: a full view's first checkout was cut off before git
 /// wrote its index, so every file read as untracked, and `bay start` moved the whole view
 /// aside as unsaved, 44,795 files): a view with no index is judged through an index of bay's
 /// own, read from the view's commit, so only the files that differ from that commit, or that
@@ -1201,7 +1201,7 @@ fn differs(git: &Git, envs: &[(&str, &str)], saved: &str) -> bool {
 /// A declared path as a non-cone sparse-checkout pattern rooted at the top: `src/` stays a
 /// directory, `a.txt` a file. Git reads a non-cone pattern as a glob, so each character git's
 /// own cone mode escapes (`\`, `*`, `?`, `[`) is escaped, and a trailing space, which git would
-/// drop: `app/[org]/` names that one folder, never `app/o/` (BACKLOG 236). A leading `!` or `#`
+/// drop: `app/[org]/` names that one folder, never `app/o/`. A leading `!` or `#`
 /// cannot occur, since the pattern starts with `/`.
 #[must_use]
 pub fn sparse_pattern(path: &str) -> String {
@@ -1323,7 +1323,7 @@ pub fn create(repo: &Repo, id: &str, commit: &str, paths: &[String]) -> Result<P
         view.run(&args)?;
     }
     view.run(&["checkout", "-q", "--detach", commit])?;
-    // BACKLOG 49 phase 2: the declared files the manifest keeps outside Git.
+    // The declared files the manifest keeps outside Git.
     let covered = |file: &str| {
         paths.is_empty()
             || paths
@@ -1351,8 +1351,8 @@ fn hook_settings(repo: &Repo, commit: &str) -> Option<&'static str> {
 }
 
 /// Adds to the sparse view of change `id` each of the `declared` paths its sparse set lacks, and
-/// writes their files and the declared files the manifest keeps outside Git at the view's commit
-/// (BACKLOG 143): a change that declares more paths holds them in the view it has, and a pick-up
+/// writes their files and the declared files the manifest keeps outside Git at the view's commit:
+/// a change that declares more paths holds them in the view it has, and a pick-up
 /// after a refused one adds them still. A full view already holds every path.
 ///
 /// # Errors
@@ -1604,7 +1604,7 @@ mod tests {
 
     #[test]
     fn a_sparse_pattern_escapes_what_git_reads_as_a_glob() {
-        // BACKLOG 236: a Next.js dynamic-route folder is a literal path, never a class.
+        // A Next.js dynamic-route folder is a literal path, never a class.
         // `]` closes no class once its `[` is escaped, and git's cone mode leaves it bare.
         assert_eq!(
             sparse_pattern("app/[org]/[venue]/cal/"),
@@ -1658,7 +1658,7 @@ mod tests {
             .status()
             .unwrap();
         assert!(init.success());
-        // bay reads its config at the trunk tracking ref (ruling: config location).
+        // bay reads its config at the trunk tracking ref.
         let git = |args: &[&str]| {
             let out = std::process::Command::new("git")
                 .arg("-C")

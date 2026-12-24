@@ -1,4 +1,4 @@
-//! G552 (a fleet finding, 2026-10-29: one head yielded "main moved" pass after pass while changes
+//! G552 (seen 2026-10-29: one head yielded "main moved" pass after pass while changes
 //! that need no check landed past it, one during each of its checks). Once main moved under the
 //! head, a change that needs no check keeps its place until the head lands.
 //!

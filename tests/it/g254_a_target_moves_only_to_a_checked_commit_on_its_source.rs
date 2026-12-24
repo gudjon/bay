@@ -1,4 +1,4 @@
-//! G254 (NEW-5, NEW-9; owner ruling 2026-10-20): a target moves only to a checked commit on its
+//! G254 (NEW-5, NEW-9): a target moves only to a checked commit on its
 //! source.
 //!
 //! A `[[target]]` (`staging`) is a ref an operator moves to a commit already on its source, the

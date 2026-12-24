@@ -1,4 +1,4 @@
-//! G490 (a fleet finding, 2026-10-28 22:45Z: nothing landed for 25 minutes while the only
+//! G490 (seen 2026-10-28 22:45Z: nothing landed for 25 minutes while the only
 //! changes waiting were three fixes held by the red main). A fix that names the red's first
 //! failure runs ahead of the line, and its landing clears the red.
 //!

@@ -1,4 +1,4 @@
-//! How often a session fetches its talks (G54; ruling T5): a live session at most once per
+//! How often a session fetches its talks (G54): a live session at most once per
 //! [`BAY_TALK_POLL_S`], and an idle wait every [`BAY_TALK_POLL_S`], doubling after each
 //! [`BACKOFF_AFTER`] empty polls up to [`MAX_POLL_S`], ending (exit 2, the wake) at the first talk
 //! it accepts. No resident daemon: the wait is a command an asynchronous hook runs.

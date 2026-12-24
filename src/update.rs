@@ -1,26 +1,26 @@
-//! `bay update`: the binary's lifecycle (`DESIGN`, the § on `bay update`; `INTERFACES` § 2).
+//! `bay update`: the binary's lifecycle.
 //!
 //! The pin and the auto switch are the box's, never a repository's: global Git config
-//! `bay.updateVersion` and `bay.updateAuto` (owner ruling 2026-10-18), or `--version` for one
+//! `bay.updateVersion` and `bay.updateAuto`, or `--version` for one
 //! run. A process's `BAY_UPDATE_VERSION` overrides the pin for that process, so one agent on a
 //! shared login can choose its own. A cloned repository never moves the box.
 //!
-//! A pin is the oldest version the box runs, never a ceiling (a fleet finding, 2026-10-26: a pin
+//! A pin is the oldest version the box runs, never a ceiling (seen 2026-10-26: a pin
 //! left behind held a box on an old release for days, and runners stayed on a release with a
 //! known fault after its fix was out). The box follows every newer release; a build that was
 //! never released never moves it ([`pin_allows`]).
 //!
 //! bay is 0.x, so every release is a pre-release, offered best effort, and every release is a
 //! candidate: there are no update channels. Resolves a target (`--version`, else the
-//! newest release or the pin when the pin is newer, else the newest release that has a build for this platform, skipping back past
-//! a newer one that has none), downloads the release beside the installed binary
-//! (`$HOME/.local/bin/bay`, bay's one install path, whichever copy runs), verifies it all or
-//! nothing, unpacks only `bay` from the bytes it hashed, keeps it as that version's own file
-//! (`$XDG_DATA_HOME/bay/versions/<version>/bay`), and swaps it in with one `rename(2)` (on
-//! Windows, where a running `bay.exe` cannot be replaced, it moves aside to `bay.old.exe`
-//! first). A miss anywhere leaves the old binary byte-identical (G50).
+//! newest release or the pin when the pin is newer, else the newest release that has a build for
+//! this platform, skipping back past a newer one that has none), downloads the release beside the
+//! installed binary (`$HOME/.local/bin/bay`, bay's one install path, whichever copy runs), verifies
+//! it all or nothing, unpacks only `bay` from the bytes it hashed, keeps it as that version's own
+//! file (`$XDG_DATA_HOME/bay/versions/<version>/bay`), and swaps it in with one `rename(2)` (on
+//! Windows, where a running `bay.exe` cannot be replaced, it moves aside to `bay.old.exe` first). A
+//! miss anywhere leaves the old binary byte-identical (G50).
 //!
-//! An update never waits for a running executor (owner ruling 2026-10-20). The install path
+//! An update never waits for a running executor. The install path
 //! stays a regular file that the rename replaces, so a version's kept file can be pruned without
 //! breaking it; the kept file is a hard link where the file system allows one. A process starts
 //! every child `bay` from its own version's file ([`own_binary`]), the updater keeps the version
@@ -29,8 +29,8 @@
 //!
 //! A release is `bay-<target>.tar.gz` per platform (`.zip` for a Windows target), `VERSION`,
 //! `SHA256SUMS` over both, and `SHA256SUMS.sig`: an SSH signature by one of the release keys,
-//! principal and namespace `bay-release`. The signed sums cover `VERSION`, so an older signed release cannot stand in
-//! for the target.
+//! principal and namespace `bay-release`. The signed sums cover `VERSION`, so an older signed
+//! release cannot stand in for the target.
 
 use std::cmp::Ordering;
 use std::fmt::Write as _;
@@ -52,8 +52,8 @@ use crate::version::BAY;
 /// `sk-ecdsa-sha2-nistp256@openssh.com` for one held in a secure enclave).
 /// `scripts/release/allowed_signers` lists the same keys.
 pub const RELEASE_KEYS: &[&str] = &[
-    // The 0.x pre-release key, kept on the build box and signing each 0.x release there
-    // (owner ruling 2026-10-26); dropped before 1.0.
+    // The 0.x pre-release key, kept on the build box and signing each 0.x release there; dropped
+    // before 1.0.
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICks1fBuvAPoSH96LnFu0M5ZSbaO6FQpAn2xITWLpuYL",
     // The hardware-held release key (SHA256:esVZKU2sltI199RAoWUorTk/Bw6t02pPUfHnNy3OFj0).
     "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBKhWxaQcv6q6F/FeEpLS8mDAnee+kArl4ZD9eoNC96RnbV+BxgA+VPEaaTgnguJTxEc5gta4F4h4v3h/sfrT00UAAAAEc3NoOg==",
@@ -245,7 +245,7 @@ fn step(text: &str) {
     }
 }
 
-/// G656 (owner, 2026-11-05: an update felt very long with nothing said): on a terminal, one line
+/// G656 (seen 2026-11-05: an update felt very long with nothing said): on a terminal, one line
 /// with the step and its seconds, cleared when the update ends. With no terminal, nothing.
 struct Ticker {
     done: std::sync::mpsc::Sender<()>,
@@ -495,7 +495,7 @@ fn run(request: &Request) -> Result<BayResult, Refusal> {
         detail["due"] = json!(true);
         return Ok(BayResult::ok(detail));
     }
-    // Never waits for a running executor (owner ruling 2026-10-20): the release goes to its own
+    // Never waits for a running executor: the release goes to its own
     // file under `versions/`, an executor's operation starts its children from its own
     // version's file there, and the executor moves to the new version between operations.
     let installed = installed_path().map_err(failed)?;
@@ -610,7 +610,7 @@ fn resolve(source: &Source, pin: Option<String>, version: Option<String>) -> Res
 /// G806: the notes of each release newer than this bay, as the release list read them.
 static NOTES: std::sync::Mutex<Vec<(String, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
 
-/// G806 (owner, 2026-11-20: "after each bay update … a proper call to action … so that this
+/// G806 (seen 2026-11-20: "after each bay update … a proper call to action … so that this
 /// will be a proper closed loop"): each release this update brings past the installed bay, up to
 /// `target`, newest first, with its notes, as `{version, notes}`.
 fn changes_to(target: &str) -> Value {
@@ -810,7 +810,7 @@ fn release_list(
     Ok(releases)
 }
 
-/// bay's one install path, `$HOME/.local/bin/bay` (`DESIGN` § 15.1; `bay.exe` under
+/// bay's one install path, `$HOME/.local/bin/bay` (`bay.exe` under
 /// `USERPROFILE` on Windows). An update writes only this path, whichever copy of bay runs it.
 fn installed_path() -> Result<PathBuf, String> {
     let home = crate::platform::home().ok_or("HOME is not set; update cannot name its path")?;
@@ -971,7 +971,7 @@ pub struct State {
 }
 
 /// How often a box asks for a new release: hourly, so a fix reaches the fleet the hour it is
-/// out (a fleet finding, 2026-10-26: a daily check left boxes a day behind).
+/// out (seen 2026-10-26: a daily check left boxes a day behind).
 const CHECK_EVERY_S: u64 = 3600;
 
 impl State {
@@ -1083,9 +1083,9 @@ pub fn data_dir() -> Option<PathBuf> {
 /// live executor names.
 const KEEP_VERSIONS: usize = 3;
 
-/// Where `version`'s binary is kept: `<data>/versions/<version>/bay` (owner ruling
-/// 2026-10-20). A file there is placed whole by a rename and never written in place, so a
-/// process that starts it starts the version it names for as long as it is kept.
+/// Where `version`'s binary is kept: `<data>/versions/<version>/bay`. A file there is placed whole
+/// by a rename and never written in place, so a process that starts it starts the version it names
+/// for as long as it is kept.
 #[must_use]
 pub fn version_path(version: &str) -> Option<PathBuf> {
     Some(

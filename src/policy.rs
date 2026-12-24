@@ -1,4 +1,4 @@
-//! The acceptance policy, `.bay/policy.toml` at the accepted base (`INTERFACES` § 7).
+//! The acceptance policy, `.bay/policy.toml` at the accepted base.
 //!
 //! Publication is judged by the policy at the candidate's base, never the candidate's own.
 //! The frozen manifest is the list of (`id`, `environment`, `definition_digest`); the
@@ -18,16 +18,16 @@ use crate::inputs::InputEntry;
 
 pub const POLICY_PATH: &str = ".bay/policy.toml";
 
-/// The file at the root that says how each path collides (BACKLOG 65): `lockable`, `bay-offload`.
+/// The file at the root that says how each path collides: `lockable`, `bay-offload`.
 pub const GITATTRIBUTES: &str = ".gitattributes";
 const DEFAULT_TIMEOUT_S: u64 = 1800;
 
 /// The `inputs` value of a check that reads commit metadata: its evidence is keyed by subject
-/// commit (§ 7).
+/// commit.
 pub const INPUT_COMMIT: &str = "commit";
 /// The `inputs` value of a check that reads history: keyed by subject commit like
-/// [`INPUT_COMMIT`], and its request carries `git`, read-only access to the repository's objects
-/// (`INTERFACES` § 3).
+/// [`INPUT_COMMIT`], and its request carries `git`, read-only access to the repository's objects.
+///
 pub const INPUT_HISTORY: &str = "history";
 
 /// Every table of the policy refuses a key it does not know (G167): a typo, or a key a newer bay
@@ -37,7 +37,7 @@ pub const INPUT_HISTORY: &str = "history";
 #[serde(deny_unknown_fields)]
 struct PolicyFile {
     revision: u64,
-    /// The repository declares that a change lands with no check (the missing-policy ruling):
+    /// The repository declares that a change lands with no check:
     /// valid only with no `[[check]]`, and judged at the base like every other field.
     #[serde(default)]
     unchecked: bool,
@@ -45,10 +45,10 @@ struct PolicyFile {
     check: Vec<CheckEntry>,
     #[serde(default)]
     quarantine: Vec<Quarantine>,
-    /// The named inputs' providers (`DESIGN` § 8, ruling R3).
+    /// The named inputs' providers.
     #[serde(default)]
     input: Vec<InputEntry>,
-    /// The completion profiles (`DESIGN` § 7, ruling R12): `[profile.<name>] require = [...]`.
+    /// The completion profiles: `[profile.<name>] require = [...]`.
     #[serde(default)]
     profile: BTreeMap<String, crate::completion::ProfileEntry>,
     /// The site's own completion dimensions (G150): `[[dimension]] name, kind, producers`.
@@ -60,16 +60,16 @@ struct PolicyFile {
     /// The `[policy]` table (N-21): what a key registry signs.
     #[serde(default)]
     policy: PolicyTable,
-    /// The `[limits]` table (owner ruling 2026-10-21): how big one change may be.
+    /// The `[limits]` table: how big one change may be.
     #[serde(default)]
     limits: crate::limits::Limits,
-    /// The `[locks]` table 0.5.0 removed (BACKLOG 65): read only to name its new home.
+    /// The `[locks]` table 0.5.0 removed: read only to name its new home.
     #[serde(default)]
     locks: Option<toml::Value>,
-    /// The `[assets]` table (BACKLOG 49): how long the store keeps generated files.
+    /// The `[assets]` table: how long the store keeps generated files.
     #[serde(default)]
     assets: crate::assets::AssetsPolicy,
-    /// The `[talk]` table (owner ruling 2026-10-25, the talk uplift).
+    /// The `[talk]` table (decided 2026-10-25, the talk uplift).
     #[serde(default)]
     talk: TalkPolicy,
     /// S9 part B: the `[[access]]` rules, who may change which paths.
@@ -77,7 +77,7 @@ struct PolicyFile {
     access: Vec<AccessRule>,
 }
 
-/// The `[talk]` table (owner ruling 2026-10-25): talk is off unless the policy on main says
+/// The `[talk]` table: talk is off unless the policy on main says
 /// `enabled = true`. Off, `bay talk` refuses, an accept writes nothing and a bay host refuses
 /// talk refs. The other keys narrow it, each only when it names something: `kinds` (talk kinds;
 /// any other value is `POLICY_INVALID`), `senders` and `recipients` (actor names), `max_round`
@@ -183,7 +183,7 @@ pub fn talk_at(git: &Git, commit: &str) -> Result<TalkPolicy, String> {
     match load_at(git, commit) {
         Ok(policy) => Ok(policy.map(|policy| policy.talk).unwrap_or_default()),
         Err(LoadError::Git(why)) => Err(why),
-        // G564 (BACKLOG #132; a fleet finding, 2026-10-29: a policy that broke a rule turned talk
+        // G564 (seen 2026-10-29: a policy that broke a rule turned talk
         // off, and the refusal said only that it did not say `enabled = true`): a broken policy
         // judges talk as it judges a merge, by the last valid policy on main (B2); with none,
         // talk is off and its refusal names the fault.
@@ -238,7 +238,7 @@ struct PolicyTable {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Signing {
-    /// Every landing, request, chain and evidence record is signed by an enrolled key (§ 10a).
+    /// Every landing, request, chain and evidence record is signed by an enrolled key.
     #[default]
     All,
     /// Only `approval` records are signed, by a key of the registry's approver file (G245).
@@ -354,7 +354,7 @@ fn signing_kept((read, present): &(Result<Signing, String>, bool)) -> bool {
 
 /// [`signing_stated_at`] of each of `commits`, in their order. One `cat-file --batch-check`
 /// names each commit's policy file and one `cat-file --batch` reads each distinct file once, so
-/// a text many commits hold is parsed once (a fleet finding, 2026-10-31: a status read the 58 KB
+/// a text many commits hold is parsed once (seen 2026-10-31: a status read the 58 KB
 /// policy at each of 49 landings' parents apart, about 2 s). A commit with no policy file, or
 /// one the batch cannot read, is read alone. G1247: a batched answer is not kept per commit: a
 /// batch of hundreds would fill the process's memo ([`crate::memo`]), which then starts over
@@ -429,7 +429,7 @@ fn signing_in(text: &str) -> Signing {
 /// refuse `ACTOR_UNPROVEN` while the agent key cannot prove which actor signs: several actors
 /// run sessions under this OS account, which can read a file-based agent key (G243b).
 /// `max_live_changes = N` makes `bay start` refuse `WIP_LIMIT` while the actor already holds N
-/// live changes, a lane change among them (G264). `question_wait_s = N` (dossier 63) has a
+/// live changes, a lane change among them (G264). `question_wait_s = N` has a
 /// question tool's hook wait up to N seconds, at most [`MAX_QUESTION_WAIT_S`], for a person's
 /// signed answer on the question's talk. None refuses or waits by default.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -445,11 +445,11 @@ pub struct AgentPolicy {
     pub question_wait_s: Option<u64>,
 }
 
-/// The longest a question tool's hook waits for an answer (owner ruling 2026-10-25, ~90 s):
+/// The longest a question tool's hook waits for an answer (decided 2026-10-25, ~90 s):
 /// while it waits, the person at the terminal sees only that a hook runs.
 pub const MAX_QUESTION_WAIT_S: u64 = 90;
 
-/// One check set aside for a stated time (`DESIGN` § 7, ruling 8c): while the entry is in the
+/// One check set aside for a stated time: while the entry is in the
 /// policy at the base, the check is not in the frozen manifest and is reported as a coverage
 /// gap. An end never changes a judgement by itself: the fixing change removes the entry.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -525,24 +525,24 @@ pub struct CheckEntry {
     #[serde(default = "default_timeout")]
     pub timeout_s: u64,
     /// Declared inputs beyond the tree. `commit` keys the check's evidence by subject commit
-    /// (§ 7): it reads commit metadata, so a result for one commit never stands for another
+    /// it reads commit metadata, so a result for one commit never stands for another
     /// with the same tree. `history` keys it the same way and also gives the check read-only
-    /// access to the repository's objects through the request's `git` (`INTERFACES` § 3): a
+    /// access to the repository's objects through the request's `git`: a
     /// verdict that judges history is no function of the tree alone. A check whose verdict
     /// reads the request's `base`, `change` or `messages` declares one of the two. Omitted from
     /// the definition digest when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<String>,
-    /// The content-addressed fixtures the check reads, each `<name>@sha256:<64 hex>`
-    /// (ruling R18): their own key, so a changed fixture digest is a changed definition and
+    /// The content-addressed fixtures the check reads, each `<name>@sha256:<64 hex>`:
+    /// their own key, so a changed fixture digest is a changed definition and
     /// evidence made with the old one is never reused (G7). Omitted from the definition digest
     /// when empty, like `inputs`, so a policy without it keeps its digest (the G26 vector).
     /// The digest is the policy's claim: bay passes it to the adapter as `requires.fixtures`
     /// and copies it into the record's `inputs`, but never reads the fixture, so the adapter
-    /// must read only that content (`INTERFACES` § 3).
+    /// must read only that content.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixtures: Vec<String>,
-    /// Absolute directories: the check's `PATH` (ruling 8b). Absent, it takes its stated
+    /// Absolute directories: the check's `PATH`. Absent, it takes its stated
     /// default, [`DEFAULT_PATH`], so the search path is always one the policy names, but for one
     /// box fact: on macOS the developer tools' `bin` goes just ahead of `/usr/bin`, whose shims
     /// cannot start them in the sandbox ([`crate::check::Sandbox::tools`]). Always present in the
@@ -607,7 +607,7 @@ pub struct CheckEntry {
     /// ([`CheckEntry::history_globs`]). Never read from a policy, never in the definition digest.
     #[serde(skip)]
     pub history_paths: Option<Vec<String>>,
-    /// The producers whose records answer this check (G163, owner ruling Q3): a record from any
+    /// The producers whose records answer this check (G163): a record from any
     /// other producer is reported `unlisted_producer` and does not count for it. Absent, any
     /// producer answers. Judged at the base and in the definition digest, so a candidate that
     /// edits the list is a policy change checked twice and never widens it for itself (G26);
@@ -622,7 +622,7 @@ pub struct CheckEntry {
     /// digest, and the default is left out of the canonical entry (the G26 vector). It needs
     /// `paths` or `when_paths`.
     ///
-    /// `footprint = "observed"` (items 1 and 2, owner ruling 2026-10-25): bay records what the
+    /// `footprint = "observed"` (items 1 and 2): bay records what the
     /// check read and listed in its tree ([`crate::check::observe`]), and that observed read
     /// set is the record's footprint. No `paths` is needed. A lookup that found nothing is not
     /// seen, so a name added beside a read file, or in a directory above one, breaks the record
@@ -650,18 +650,18 @@ pub struct CheckEntry {
     /// How many times the executor runs the check again on the identical tree after a
     /// `product_failure`, at most [`MAX_RETRY_ON_FAILURE`]; 0, the default, runs it once. Only a
     /// `product_failure` is run again: an `unknown` or `infra_failure` is no answer and never
-    /// cancels a pass (`DESIGN` § 7), so a rerun could not tell a flake from it. Every run is a
+    /// cancels a pass, so a rerun could not tell a flake from it. Every run is a
     /// record on the tree, so a failure and a later pass combine to `flaky`, never `pass`.
     /// Judged at the base and in the definition digest; left out of the canonical entry at 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub retry_on_failure: u32,
-    /// Fail fast (a fleet finding, 2026-10-25: half the night's refusals failed a seconds-long
+    /// Fail fast (seen 2026-10-25: half the night's refusals failed a seconds-long
     /// check but paid for every slow one): a check with `first = true` runs before every other
     /// check of the run, and a failure there ends the run, so no slow check starts. It orders
     /// the run and changes nothing a check computes, so it is in no digest.
     #[serde(default, skip_serializing)]
     pub first: bool,
-    /// G1133 (a fleet finding, 2026-12-11: a promotion waited about 2 h on a post check that one
+    /// G1133 (seen 2026-12-11: a promotion waited about 2 h on a post check that one
     /// box runs once per 2 h, as `bay status --green-tip` waited for its answer on each landing):
     /// a post check with `every_s` runs on main's tip at most once per `every_s` seconds,
     /// counted from the landing time of the landing it last answered on (`crate::bisect`), and
@@ -708,7 +708,7 @@ pub struct CheckEntry {
     /// definition digest, and the default is left out of the canonical entry (the G26 vector).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waivable: bool,
-    /// S5 (BACKLOG 447): whether a run may reuse groups of units that passed on an earlier tree.
+    /// S5: whether a run may reuse groups of units that passed on an earlier tree.
     /// `"units"`: the adapter sends a key for each group of units (`unit_keys`), and bay offers
     /// the next run each group whose every unit passed in the newest record of this check on the
     /// base, with its key. A group the adapter reports in `reused` is not run: its units are
@@ -879,7 +879,7 @@ impl CheckEntry {
     }
 
     /// Whether the check reads history: it declares the input `history`, so its request
-    /// carries `git`, read-only access to the repository's objects (`INTERFACES` § 3).
+    /// carries `git`, read-only access to the repository's objects.
     #[must_use]
     pub fn reads_history(&self) -> bool {
         self.inputs.iter().any(|input| input == INPUT_HISTORY)
@@ -1019,7 +1019,7 @@ impl MaterializeTimeout {
 
 impl Policy {
     /// The adapter paths of every `[[check]]` and `[[input]]` entry: a provider is policy, so a
-    /// change to it is a policy change (ruling R3).
+    /// change to it is a policy change.
     pub fn adapter_paths(&self) -> impl Iterator<Item = String> + '_ {
         self.checks
             .iter()
@@ -1028,7 +1028,7 @@ impl Policy {
             .cloned()
     }
 
-    /// Whether check `entry` is set aside by a `[[quarantine]]` entry (ruling 8c).
+    /// Whether check `entry` is set aside by a `[[quarantine]]` entry.
     #[must_use]
     pub fn is_quarantined(&self, entry: &CheckEntry) -> bool {
         self.quarantined.iter().any(|q| q.sets_aside(entry))
@@ -1066,7 +1066,7 @@ impl Policy {
         .collect()
     }
 
-    /// G677 (owner ruling 2026-11-07, "merge unless worse"): this policy with each post check
+    /// G677 (decided 2026-11-07, "merge unless worse"): this policy with each post check
     /// `red` names run before the merge, judged against the base (`baseline = "base"`), so a
     /// change on a red check's paths is refused only for a failure main does not have. The
     /// manifest digest covers pre and post checks alike, so it is unchanged.
@@ -1092,7 +1092,7 @@ impl Policy {
         policy
     }
 
-    /// G635 (a fleet finding, 2026-11-02: a policy fix that copied a file every TypeScript check
+    /// G635 (seen 2026-11-02: a policy fix that copied a file every TypeScript check
     /// needed was judged by the policy it fixed too, whose checks could not install without
     /// that file, so they answered unknown on each of its candidates, and no signature or
     /// approval check could let it through): this policy with every run check waivable, as it
@@ -1417,7 +1417,7 @@ impl Policy {
 
     /// Whether `changed` holds this policy's file or one of its adapter paths: a change that
     /// is judged twice, and that every check after it is judged by another policy than this
-    /// one (§ 7; `crate::throughput` predicts nothing past it).
+    /// one (`crate::throughput` predicts nothing past it).
     #[must_use]
     pub fn touches_policy(&self, changed: &[String]) -> bool {
         let paths = self.paths();
@@ -1488,7 +1488,7 @@ impl Policy {
 }
 
 impl Policy {
-    /// Every path this policy is made of: the policy file, `.gitattributes` (BACKLOG 65: how each
+    /// Every path this policy is made of: the policy file, `.gitattributes` (how each
     /// path collides, lockable or offloaded, is said there), and each adapter path of its checks
     /// and its input providers, sorted.
     #[must_use]
@@ -1503,7 +1503,7 @@ impl Policy {
     }
 }
 
-/// How the policy at a base reached trunk (`INTERFACES` § 6): `bay` when through a bay
+/// How the policy at a base reached trunk: `bay` when through a bay
 /// publication, `outside_bay` any other way. A `pass` under an `outside_bay` policy is never
 /// read as a pass under a policy bay checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1522,15 +1522,15 @@ impl Provenance {
     }
 }
 
-/// A trunk commit that is no bay publication and changed policy or adapter paths
-/// (`DESIGN` § 10a): the edit a `policy_changed_outside_bay` event records.
+/// A trunk commit that is no bay publication and changed policy or adapter paths:
+/// the edit a `policy_changed_outside_bay` event records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutsideEdit {
     pub commit: String,
     /// The policy and adapter paths it changed, sorted.
     pub paths: Vec<String>,
     /// Whether the same commit also changed paths that are neither the policy nor an
-    /// adapter (`DESIGN` § 10a): a forge landing that mixes the two is named as such.
+    /// adapter: a forge landing that mixes the two is named as such.
     pub other_paths: bool,
 }
 
@@ -1760,7 +1760,7 @@ fn default_path() -> Vec<String> {
     DEFAULT_PATH.iter().map(|dir| (*dir).to_owned()).collect()
 }
 
-/// The variables of the fixed baseline (`INTERFACES` § 7), and `TRACEPARENT` (G1223,
+/// The variables of the fixed baseline, and `TRACEPARENT` (G1223,
 /// [`crate::trace`]). An `env` entry that names one would override the baseline from the
 /// executor's environment, so it makes the policy invalid.
 pub const BASELINE_VARIABLES: [&str; 6] = [
@@ -1789,7 +1789,7 @@ fn is_date(text: &str) -> bool {
 }
 
 /// The `revision` of the policy file at `commit`, read even when the policy is invalid, so a
-/// repair of an invalid policy still raises it (`INTERFACES` § 7). `None` when there is no
+/// repair of an invalid policy still raises it. `None` when there is no
 /// policy file or no integer `revision` in it.
 ///
 /// # Errors
@@ -1838,16 +1838,16 @@ pub struct Policy {
     /// The `[[dimension]]` tables (G150): completion dimensions the site defines, reported by
     /// `bay status` and required only through a profile.
     pub dimensions: Vec<crate::completion::SiteDimension>,
-    /// The digest of the sorted manifest (`INTERFACES` § 7), its post-publication entries with
+    /// The digest of the sorted manifest, its post-publication entries with
     /// it: a record of a post check is judged under the same digest. A profile is not in it: a profile
     /// says what a change needs, not what a check computes, so editing one leaves every check's
-    /// evidence current. It is a policy change all the same (`revision`, ruling R12).
+    /// evidence current. It is a policy change all the same (`revision`).
     pub manifest_digest: String,
     /// The `[agent]` table (G152).
     pub agent: AgentPolicy,
     /// `[policy] signing` (N-21): what a key registry signs.
     pub signing: Signing,
-    /// `[policy] reuse_unsigned = true` (G318, owner ruling 2026-10-22): evidence reuse,
+    /// `[policy] reuse_unsigned = true` (G318): evidence reuse,
     /// pre-checks, footprint carry and batching run where evidence counts unsigned (no
     /// registry, or `signing = "approvals"`). There the team already takes an unsigned record
     /// as the check's own pass, so taking it for an equal tree assumes no new trust; results
@@ -1857,9 +1857,9 @@ pub struct Policy {
     /// says which records may stand for a run, not what a check computes, and a policy that
     /// sets it is a policy change all the same (`revision`).
     pub reuse_unsigned: bool,
-    /// `[limits]` (owner ruling 2026-10-21): how big one change may be.
+    /// `[limits]`: how big one change may be.
     pub limits: crate::limits::Limits,
-    /// `[talk]` (owner ruling 2026-10-25): read and named, with no effect before 0.6.0.
+    /// `[talk]`: read and named, with no effect before 0.6.0.
     pub talk: TalkPolicy,
     /// S9: the changed paths of the candidate this policy judges whose change touches only
     /// comments, set by [`Policy::judging`]; empty as loaded, so every change is logic. Only a
@@ -1872,7 +1872,7 @@ pub struct Policy {
 /// Why a policy could not be loaded.
 #[derive(Clone, Debug)]
 pub enum LoadError {
-    /// The policy breaks a validity rule (§ 7): at the accepted base, `POLICY_INVALID`.
+    /// The policy breaks a validity rule: at the accepted base, `POLICY_INVALID`.
     Invalid(String),
     /// A git fault, not a property of the policy.
     Git(String),
@@ -2008,7 +2008,7 @@ pub fn load_base_of(git: &Git, base: &str, commit: &str) -> Result<Option<Policy
 /// [`load_at`] of each of `commits`, in their order. Commits whose policy file and adapter
 /// paths hold the same objects hold the same policy, so it loads once for all of them: one
 /// `cat-file --batch-check` names each commit's policy file, one more each adapter path its
-/// text names (a fleet finding, 2026-10-29: a red window of 99 landings loaded each base's
+/// text names (seen 2026-10-29: a red window of 99 landings loaded each base's
 /// policy apart, two git processes a landing). A commit with no policy file, or one whose text
 /// does not parse, loads alone, as [`load_at`] does.
 #[must_use]
@@ -2112,7 +2112,7 @@ fn remembered(git: &Git, commit: &str, load: impl FnOnce() -> Loaded) -> Loaded 
 
 /// The blob or tree id of every adapter path of every check in `checks` at `commit`, in their
 /// order, `None` for a path absent there: one `cat-file --batch-check` for the whole policy,
-/// never one process per path or per check (fleet findings: 2026-10-26, 25 paths across 50
+/// never one process per path or per check (seen in use: 2026-10-26, 25 paths across 50
 /// landings were 1,250 git calls in one status; 2026-10-29, one call per check was 924).
 fn adapter_objects(
     git: &Git,
@@ -2204,7 +2204,7 @@ fn read_at(git: &Git, commit: &str, ran_git: &mut bool) -> Result<Option<Policy>
         }
         let row = objects.as_ref().and_then(|rows| rows.get(index));
         let adapter_ids = adapter_ids(row.map_or(&[][..], Vec::as_slice), entry, &invalid)?;
-        // Ruling 8c: an open quarantine takes its check out of the frozen manifest. G91: a
+        // An open quarantine takes its check out of the frozen manifest. G91: a
         // post-publication check is never in it, so it never blocks a landing.
         if !quarantined(entry) {
             let made = manifest_entry(entry, &adapter_ids).map_err(LoadError::Git)?;
@@ -2305,7 +2305,7 @@ pub fn max_live_changes_at(git: &Git, commit: &str) -> Result<Option<u64>, Strin
 }
 
 /// How long a question tool's hook waits for an answer under the policy at `commit`
-/// (`[agent] question_wait_s`, dossier 63): 0, record only, with no policy, no key, or a
+/// (`[agent] question_wait_s`): 0, record only, with no policy, no key, or a
 /// policy bay cannot read, so a broken policy never holds an agent.
 ///
 /// # Errors
@@ -2322,7 +2322,7 @@ pub fn question_wait_at(git: &Git, commit: &str) -> Result<u64, String> {
     }
 }
 
-/// The size limits of the policy at `commit` (`[limits]`, owner ruling 2026-10-21), judged at
+/// The size limits of the policy at `commit` (`[limits]`), judged at
 /// the base like every other policy key. No policy, or no key, sets no limit. An invalid policy
 /// sets none here: it lands nothing, and its refusal is `POLICY_INVALID`.
 ///
@@ -2337,7 +2337,7 @@ pub fn limits_at(git: &Git, commit: &str) -> Result<crate::limits::Limits, Strin
     }
 }
 
-/// The `[assets]` table of the policy at `commit` (BACKLOG 49, 62). No policy, or no table,
+/// The `[assets]` table of the policy at `commit`. No policy, or no table,
 /// keeps and holds nothing. An invalid policy still holds what its text names: a typo elsewhere
 /// never lifts a hold.
 ///
@@ -2439,9 +2439,9 @@ fn parse_error(text: &str, error: &toml::de::Error) -> String {
 
 /// The rules on the file's shape: its quarantines, `unchecked` and the minimum of its checks.
 fn validate_shape(file: &PolicyFile) -> Result<(), String> {
-    // Owner ruling 2026-10-21: each `[limits]` key is a positive integer.
+    // Decided 2026-10-21: each `[limits]` key is a positive integer.
     file.limits.validate()?;
-    // BACKLOG 65 (owner ruling 2026-10-25): the class of a path has one home, `.gitattributes`
+    // The class of a path has one home, `.gitattributes`
     // on main. No alias, so a policy that still says `[locks]` names where it went.
     if file.locks.is_some() {
         return Err(
@@ -2451,7 +2451,7 @@ fn validate_shape(file: &PolicyFile) -> Result<(), String> {
     }
     file.assets.validate()?;
     validate_access(file)?;
-    // Owner ruling 2026-10-25 (BACKLOG 62): only a person lifts a hold. A change to the policy
+    // Decided 2026-10-25: only a person lifts a hold. A change to the policy
     // is judged by the policy at its base, so with an approval check over the policy file, a
     // change that removes or narrows a hold merges only with an approver's signed yes.
     if !file.assets.hold.is_empty()
@@ -2467,7 +2467,7 @@ fn validate_shape(file: &PolicyFile) -> Result<(), String> {
             "[assets] hold needs an approval [[check]] whose when_paths covers {POLICY_PATH}: only a person's signed yes lifts a hold"
         ));
     }
-    // Dossier 63: a wait past the cap would hide the question from the person at the terminal.
+    // A wait past the cap would hide the question from the person at the terminal.
     if let Some(wait) = file.agent.question_wait_s
         && wait > MAX_QUESTION_WAIT_S
     {
@@ -2475,7 +2475,7 @@ fn validate_shape(file: &PolicyFile) -> Result<(), String> {
             "[agent] question_wait_s = {wait}: a question tool waits at most {MAX_QUESTION_WAIT_S} seconds for an answer"
         ));
     }
-    // Ruling 8c: a quarantine that names no check, or whose end is neither a date nor a
+    // A quarantine that names no check, or whose end is neither a date nor a
     // Change-Id, would set nothing aside or never show as overdue: a typo is never silent.
     for quarantine in &file.quarantine {
         if !file.check.iter().any(|entry| quarantine.sets_aside(entry)) {
@@ -2508,14 +2508,14 @@ fn validate_shape(file: &PolicyFile) -> Result<(), String> {
         }
     }
     let quarantined = |entry: &CheckEntry| file.quarantine.iter().any(|q| q.sets_aside(entry));
-    // The missing-policy ruling: `unchecked = true` says no check runs, so a check beside it
+    // `unchecked = true` says no check runs, so a check beside it
     // would make the policy say two things.
     if file.unchecked && !file.check.is_empty() {
         return Err(
             "unchecked = true declares that no check runs, and this policy has [[check]] entries; remove one or the other".to_owned(),
         );
     }
-    // § 7: a policy whose every required check may collect nothing could pass any candidate
+    // A policy whose every required check may collect nothing could pass any candidate
     // untested. An unchecked policy says so instead of passing.
     // G91: one check id runs before publication or after it, never both, so a record of it
     // never answers for the other stage.
@@ -2542,10 +2542,10 @@ fn validate_shape(file: &PolicyFile) -> Result<(), String> {
     Ok(())
 }
 
-/// The `inputs` values are `commit` and `history` (BACKLOG 28, `INTERFACES` § 3, § 7): any
+/// The `inputs` values are `commit` and `history`: any
 /// other is an input bay cannot identify, and an unknown input is never a pass, so it makes the
 /// policy invalid rather than keying the check's evidence by tree. Each `fixtures` entry is
-/// `<name>@sha256:<64 hex>` (ruling R18), each name once: a fixture without a digest is an input
+/// `<name>@sha256:<64 hex>`, each name once: a fixture without a digest is an input
 /// bay cannot identify.
 fn validate_declared_inputs(entry: &CheckEntry) -> Result<(), String> {
     if let Some(other) = entry
@@ -2588,7 +2588,7 @@ fn is_search_dir(dir: &str) -> bool {
         && !dir.chars().skip(2).any(|c| c == ':')
 }
 
-/// The environment rules of one `[[check]]` (ruling 8b): `path` lists absolute directories,
+/// The environment rules of one `[[check]]`: `path` lists absolute directories,
 /// and `env` names variables outside the fixed baseline.
 fn validate_environment(entry: &CheckEntry) -> Result<(), String> {
     // An empty `PATH`, or an empty element, means the current directory to a POSIX
@@ -2875,9 +2875,9 @@ fn validate_when_paths(entry: &CheckEntry) -> Result<(), String> {
 /// The `kind` rules of one `[[check]]` (G245). A run check states its `command`, its `adapter`
 /// list and its `expected_minimum`. An approval check is answered by a person's signed record,
 /// never run, so it states none of them, nor anything that shapes a run (`env`, `inputs`,
-/// `fixtures`, `paths`, `materialize`, `network`); it judges a landing, so it is never `post`; and it names
-/// the paths that need the approval in `when_paths`, which it requires: an approval on every
-/// change is stated as `when_paths = ["**"]`, never by leaving the list out.
+/// `fixtures`, `paths`, `materialize`, `network`); it judges a landing, so it is never `post`; and
+/// it names the paths that need the approval in `when_paths`, which it requires: an approval on
+/// every change is stated as `when_paths = ["**"]`, never by leaving the list out.
 fn validate_kind(entry: &CheckEntry) -> Result<(), String> {
     if !entry.is_approval() {
         // G292: `carry` is an approval's; a run check carries its record only by `footprint`.
@@ -3619,8 +3619,8 @@ mod tests {
         }
     }
 
-    /// Ruling 8b: the check's `path` and the names in its `env` are fields of the entry, so
-    /// changing either changes its definition digest (`INTERFACES` § 7).
+    /// The check's `path` and the names in its `env` are fields of the entry, so
+    /// changing either changes its definition digest.
     #[test]
     fn path_and_env_enter_the_definition_digest() {
         let text = "id = \"tests\"\nenvironment = \"local\"\ncommand = \"scripts/bay-check\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\n";
@@ -3638,7 +3638,7 @@ mod tests {
         assert_ne!(with_env, digest_of("env = [\"OTHER\"]\n"));
     }
 
-    /// Ruling R18: `fixtures` is its own key inside the definition digest, so another fixture
+    /// `fixtures` is its own key inside the definition digest, so another fixture
     /// digest is another definition (G7); an absent or empty list leaves the digest as it was.
     #[test]
     fn fixtures_enter_the_definition_digest() {
@@ -4059,7 +4059,7 @@ mod tests {
         );
     }
 
-    /// BACKLOG 28: `commit` and `history` are the inputs bay identifies, and both key evidence
+    /// `commit` and `history` are the inputs bay identifies, and both key evidence
     /// by subject commit; R18: a fixture names its digest.
     #[test]
     fn an_input_or_fixture_bay_cannot_identify_is_invalid() {
@@ -4126,7 +4126,7 @@ mod tests {
             entry.timeout_s, 1800,
             "an absent optional field takes its default before hashing"
         );
-        // Ruling 8b: an absent `path` is hashed as its stated default, an absent `env` as an
+        // An absent `path` is hashed as its stated default, an absent `env` as an
         // empty list.
         assert_eq!(entry.path, super::DEFAULT_PATH);
         assert_eq!(entry.env, Vec::<String>::new());

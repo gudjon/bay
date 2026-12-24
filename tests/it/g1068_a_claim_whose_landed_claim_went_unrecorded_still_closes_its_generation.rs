@@ -1,4 +1,4 @@
-//! G1068 (a fleet finding, 2026-12-06: on one remote 34 claims were recorded in their shards while
+//! G1068 (seen 2026-12-06: on one remote 34 claims were recorded in their shards while
 //! their landed claims were neither on the remote nor in a shard, so each start of their intents
 //! was refused, "is compacted without its merged claim"). A start reads such a claim's change
 //! from its own store: its copy of the landed claim, which is created once and never moved, else

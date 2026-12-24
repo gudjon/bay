@@ -13,7 +13,7 @@
 //! versions by the change walk (with a `rev-list --objects` walk, a wildcard directory part
 //! names no blob, and the second test reads its first version as absent).
 //!
-//! A fleet finding, 2026-10-29: a post run (and a bisect step) runs its check on any landing, so
+//! Seen 2026-10-29: a post run (and a bisect step) runs its check on any landing, so
 //! `bay::bisect` `alone` sets the check's `when_paths` aside, and the prefetch, which read
 //! `when_paths`, fetched nothing: the post check `zero-edits` read an older `venue.json` as a bad
 //! object. The guard to mutate: in `src/policy.rs`, `CheckEntry::history_globs` returns only
@@ -43,7 +43,7 @@ fn a_blobless_history_check_reads_an_older_version_of_its_paths() {
     reads_the_first_version("cfg/*.json", "cfg/v.json");
 }
 
-/// A fleet finding, 2026-10-29: a `rev-list --objects` walk with a `:(glob)` pathspec whose
+/// Seen 2026-10-29: a `rev-list --objects` walk with a `:(glob)` pathspec whose
 /// wildcard is a directory part lists only the trees of its literal prefix, so it named no blob
 /// to fetch, and the check read every older version as absent.
 #[test]

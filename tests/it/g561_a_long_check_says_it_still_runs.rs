@@ -1,4 +1,4 @@
-//! G561 (BACKLOG #129; a fleet finding, 2026-10-29: a runner wrote nothing for the 27
+//! G561 (seen 2026-10-29: a runner wrote nothing for the 27
 //! minutes one post check ran, so its silence read the same as a stall). A check that runs
 //! longer than the still interval says so in the runner's journal, once each interval, naming
 //! the check and the commit; a check that ends sooner writes nothing.
@@ -6,7 +6,7 @@
 //! Guard to mutate, in `src/check.rs`: `run_once` calls `within_budget` without `saying_still`
 //! (the long check writes no still line).
 //!
-//! G1043 (BACKLOG 431 part c; a fleet reading, 2026-12-02: a runner's log said `still running (Ns)`
+//! G1043 (part c; seen 2026-12-02: a runner's log said `still running (Ns)`
 //! for 70 minutes with no time on any line, so a reader could not tell a live search from a
 //! stall). A runner whose stderr is a file, as the log its service appends to is, starts each
 //! line it writes there with its UTC time; through a pipe its lines are unchanged, as the two

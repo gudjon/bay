@@ -1,4 +1,4 @@
-//! G334 (BACKLOG 55, owner 2026-10-22: "we will never know what people will call the main
+//! G334 (owner 2026-10-22: "we will never know what people will call the main
 //! branch"): a bay host guards the branch it serves, whatever its name.
 //!
 //! `bay host <path> --main <branch>` serves that branch (`dev`, `master`, any name): git

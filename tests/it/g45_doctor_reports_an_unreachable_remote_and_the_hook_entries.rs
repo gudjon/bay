@@ -1,6 +1,4 @@
 //! G45. Doctor reports an unreachable remote and the hook entries.
-//!
-//! `ROADMAP` § 1; `DESIGN` § 15.2–15.4.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -31,7 +29,7 @@ fn an_unreachable_remote_is_reported_not_crashed() {
         .arg("doctor")
         .output()
         .unwrap();
-    // The human status line is on stderr; stdout is the result document (INTERFACES § 8).
+    // The human status line is on stderr; stdout is the result document.
     let line = String::from_utf8(line.stderr).unwrap();
     assert!(
         line.contains("doctor not ready (remote not reachable)"),

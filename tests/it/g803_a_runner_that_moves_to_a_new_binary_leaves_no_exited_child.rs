@@ -1,4 +1,4 @@
-//! G803 (a fleet finding, 2026-11-20: a runner held 36 exited `git` children, one for each new
+//! G803 (seen 2026-11-20: a runner held 36 exited `git` children, one for each new
 //! binary it had moved to in six days). A runner that moves to a new binary leaves no exited
 //! child behind.
 //!

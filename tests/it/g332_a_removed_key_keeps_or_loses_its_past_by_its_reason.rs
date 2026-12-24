@@ -1,4 +1,4 @@
-//! G332 (owner ruling 2026-10-22, de-enrolment): a removed key keeps or loses its past by the
+//! G332 (decided 2026-10-22, de-enrolment): a removed key keeps or loses its past by the
 //! reason of its removal.
 //!
 //! `bay enrol --remove <class> <name> --reason rotated|revoked` takes the name's keys out of

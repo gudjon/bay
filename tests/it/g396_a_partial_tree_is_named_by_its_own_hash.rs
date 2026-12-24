@@ -1,4 +1,4 @@
-//! G396 (a fleet finding, 2026-10-26: a check whose `paths` kept part of the tree compared the
+//! G396 (seen 2026-10-26: a check whose `paths` kept part of the tree compared the
 //! tree it got with the request's `candidate.tree`, which can never match, and every head
 //! failed for a quarter of an hour). A check whose tree is part of the candidate's is told the
 //! Git tree of exactly that part, `candidate.paths_tree`, which the files it got hash to; a

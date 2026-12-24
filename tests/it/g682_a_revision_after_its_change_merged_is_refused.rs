@@ -1,4 +1,4 @@
-//! G682 (a fleet finding, 2026-11-09: quovu7qa). An amendment whose `bay merge` read main
+//! G682 (seen 2026-11-09: quovu7qa). An amendment whose `bay merge` read main
 //! before the runner merged the change's first revision, and the change's chain after, was
 //! appended as a new operation that no runner ever answers ("submitted" for good). A change
 //! whose record holds a merged operation refuses a new revision `CHANGE_ALREADY_MERGED`, whose

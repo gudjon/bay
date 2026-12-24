@@ -1,4 +1,4 @@
-//! G1012 (BACKLOG 434; a fleet measurement, 2026-12-02: a push to the fleet's host took about 7 s
+//! G1012 (a fleet measurement, 2026-12-02: a push to the fleet's host took about 7 s
 //! whatever it carried, and a runner's join of the line made two pushes, the place and then the
 //! change's `queued` record): a join's new place and its change's `queued` record go in one atomic
 //! push. A host that refuses that push leaves the join to push the place alone and the record

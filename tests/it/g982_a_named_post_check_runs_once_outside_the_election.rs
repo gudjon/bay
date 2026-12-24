@@ -1,4 +1,4 @@
-//! G982 (BACKLOG 401, a fleet finding, 2026-11-29: to move a post check to a new runner, its
+//! G982 (seen 2026-11-29: to move a post check to a new runner, its
 //! owners wanted one pass from that runner first; the election gave the check to the old runner
 //! on every tip while it was live, and G625 left a tip one producer answered to it). `bay runner
 //! run --once --check <id> [--tip <rev>]` runs that post check on that landing of main, once,

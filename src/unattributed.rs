@@ -1,8 +1,8 @@
-//! G85: an unchecked trunk commit is an unattributed landing (`DESIGN` § 10a: "On a forge
+//! G85: an unchecked trunk commit is an unattributed landing ("On a forge
 //! without such hooks, bay detects; it does not enforce").
 //!
 //! On a forge trunk, people may merge a pull request or push straight to trunk. Such a commit
-//! did not land through bay: it is an `unattributed_landing` (`INTERFACES` § 5). It is derived
+//! did not land through bay: it is an `unattributed_landing`. It is derived
 //! from trunk on each read, never stored:
 //!
 //! - Over the newest `[red] window` first-parent commits of trunk ([`crate::red::window`],
@@ -14,8 +14,8 @@
 //!   `Change-Id`, and, with a registry, it verifies against the executor file of the registry
 //!   version its `Registry-Id` names. A commit that only quotes the trailer is unattributed.
 //! - A merge also names the commits reached only through its other parents (at most
-//!   [`MAX_MERGED`] of them) and counts them all, so a commit behind a merge is never silent
-//!   (review K12). `off_first_parent` is their sum.
+//!   [`MAX_MERGED`] of them) and counts them all, so a commit behind a merge is never silent.
+//!   `off_first_parent` is their sum.
 //! - N-20: the window is read as the landing line ([`crate::trunkline`]): a bay landing that an
 //!   outside merge pushed off the first-parent line is a landing, never unattributed, and that
 //!   merge names `landings_off_first_parent`, how many it pushed off (the top-level
@@ -39,7 +39,7 @@ use crate::git::Git;
 /// The most commits one merge names; `merged_count` counts them all.
 pub const MAX_MERGED: usize = 20;
 
-/// The event kind of a landing outside bay (`INTERFACES` § 5).
+/// The event kind of a landing outside bay.
 pub const EVENT_KIND: &str = "unattributed_landing";
 
 /// Whether trunk commit `commit` is a bay publication, as [`crate::publish::scan`] judges one:
@@ -64,7 +64,7 @@ fn one_change(change: &str) -> bool {
     !change.is_empty() && !change.contains(',')
 }
 
-/// [`is_publication`] of each of `entries`, in their order. G1247 (a fleet finding, 2026-12-18:
+/// [`is_publication`] of each of `entries`, in their order. G1247 (seen 2026-12-18:
 /// one status read the policy at the parent of each of 1,478 commits behind 12 merges one by
 /// one, 2,956 reads): under a registry their publication checks are read as one batch
 /// ([`crate::publish::verify_publications`]), so the hundreds of commits behind a merge cost no

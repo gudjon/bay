@@ -1,6 +1,6 @@
 //! G101. A live claim in the same tree denies a held path.
 //!
-//! `DESIGN` § 11c, "Two sessions in one tree" (owner ruling, 2026-10-19): every change has its
+//! "Two sessions in one tree" (decided 2026-10-19): every change has its
 //! own isolated view, but two live sessions can still run in one tree (the main checkout, or a
 //! second session opened inside a view). There a session claims each path it writes (path,
 //! session, deadline, in the tree's one claims file), and `tool.before` on `Edit`, `Write` and
@@ -8,8 +8,8 @@
 //! session of the same tree holds, with the reason code, the holder and the path. A claim past
 //! its deadline is not live, the holder's stop releases its claims, a subagent works under its
 //! parent's claims, and a claim never refuses a write in another view. A claims file bay cannot
-//! read allows the write with a `COVERAGE_UNKNOWN` notice recorded in the session's row (ruling
-//! R5), never silently.
+//! read allows the write with a `COVERAGE_UNKNOWN` notice recorded in the session's row,
+//! never silently.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -441,7 +441,7 @@ fn pre_tool_output(
 
 #[test]
 fn an_unreadable_claims_file_allows_with_a_recorded_coverage_unknown_notice() {
-    // Ruling R5: a write bay cannot judge is allowed with a COVERAGE_UNKNOWN notice, recorded in
+    // A write bay cannot judge is allowed with a COVERAGE_UNKNOWN notice, recorded in
     // the session's row, never silently.
     let (test_box, repo) = setup(None);
     let repo = repo.canonicalize().unwrap();

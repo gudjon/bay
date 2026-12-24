@@ -1,4 +1,4 @@
-//! G375 (items 1 and 2, owner ruling 2026-10-25: "get this fully built"). A result warmed on
+//! G375 (items 1 and 2, decided 2026-10-25: "get this fully built"). A result warmed on
 //! main's tip answers every change that misses it.
 //!
 //! With `[runner] warm = true`, after its queue's work the runner runs each pre check with

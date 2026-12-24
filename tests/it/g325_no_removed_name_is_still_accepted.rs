@@ -1,4 +1,4 @@
-//! G325 (the 0.3.0 vocabulary table, owner ruling 2026-10-22): one name per idea, and no
+//! G325 (the 0.3.0 vocabulary table): one name per idea, and no
 //! removed name is still accepted.
 //!
 //! bay has no users yet, so 0.3.0 removes each old name instead of keeping it as a hidden
@@ -33,7 +33,7 @@ const REMOVED: &[(&[&str], &str)] = &[
     (&["approve", "abcd2345", "--reject"], "bay reject <change>"),
     (&["status", "--stranded"], "bay status --branches"),
     (&["status", "--heads", "--prune"], "bay prune"),
-    // 0.4.0 (BACKLOG 53, 51 R7).
+    // 0.4.0 (51 R7).
     (&["status", "--heads"], "bay status --branches"),
     (&["status", "--fleet"], "bay status --all"),
     (&["enrol", "executor", "r1", "k.pub"], "bay enrol runner"),
@@ -143,7 +143,7 @@ fn the_contract_lists_no_removed_code_decision_or_field() {
     );
 }
 
-/// BACKLOG 55 (c), owner ruling 2026-10-22: the config names the branch bay serves `main`, and
+/// (C), decided 2026-10-22: the config names the branch bay serves `main`, and
 /// the old key `trunk` is a key bay does not know.
 ///
 /// Guard to mutate: `src/config.rs` `Config`: `#[serde(rename = "main")]` to

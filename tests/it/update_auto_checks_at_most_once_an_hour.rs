@@ -1,6 +1,6 @@
 //! Auto-update: at most one check an hour, from `status` and `doctor` only, in the background.
 //!
-//! `DESIGN` (the binary's lifecycle, auto-update). The check never changes the command's
+//! The check never changes the command's
 //! result or exit code; `BAY_DISABLE_AUTOUPDATE=1` and the box's `bay.updateAuto = false` each
 //! keep it from running, and a pin, a floor, never does, nor a repository's `[update]` keys; the hook
 //! never runs it. The fixture release is the one of G50.
@@ -293,7 +293,7 @@ fn a_machine_install_never_touches_the_repository() {
     assert!(repo.join(".claude/settings.json").exists());
 }
 
-/// G670 (a fleet finding, 2026-11-06: an hourly audit ran `bay update --check` on one box, and that
+/// G670 (seen 2026-11-06: an hourly audit ran `bay update --check` on one box, and that
 /// box stopped updating itself): a check changes nothing, so it leaves the hourly clock alone.
 /// Guard to mutate: `src/update.rs` `update`, the clock put back (the first assert fails).
 #[test]

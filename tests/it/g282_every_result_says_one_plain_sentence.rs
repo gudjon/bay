@@ -1,4 +1,4 @@
-//! G282 (owner ruling 2026-10-21). Every result says one plain sentence.
+//! G282. Every result says one plain sentence.
 //!
 //! Every `bay.result/1` carries `say`: one sentence for a person who does not know Git, made
 //! from the decision, the reason and the detail in `src/result.rs`, never at a call site. It
@@ -89,7 +89,7 @@ fn a_start_a_landing_and_a_queued_land_say_a_plain_sentence() {
     assert_eq!(code, 0, "{landed}");
     assert_eq!(landed["decision"], "merged", "{landed}");
     let say = assert_says(&landed, "landed");
-    // Ruling 2026-10-22 (ch. 35 R2): a person's word for the trunk is "main".
+    // Decided 2026-10-22: a person's word for the trunk is "main".
     assert!(say.contains("on main"), "{say}");
 
     let (_, view) = start(&test_box, &repo, "CARD-2");

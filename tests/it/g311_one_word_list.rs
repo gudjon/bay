@@ -1,4 +1,4 @@
-//! G311 (owner ruling 2026-10-22, research ch. 35 R1): bay keeps one word list.
+//! G311 (decided 2026-10-22): bay keeps one word list.
 //!
 //! The words a person who does not know Git need not know, each with the plain word said
 //! instead, have one home: `PLAIN_WORDS` in bay's code. `bay help --json` exports it as
@@ -54,7 +54,7 @@ fn the_contract_exports_the_one_word_list_and_the_skill_names_exactly_it() {
         .map(|entry| {
             let say = entry["say"].as_str().unwrap_or_default();
             assert!(!say.is_empty(), "a word with nothing said instead: {entry}");
-            // R1 (ch. 35 § 8): each entry says what it means, in plain words, and lists the
+            // R1: each entry says what it means, in plain words, and lists the
             // other names to avoid.
             let means = entry["means"].as_str().unwrap_or_default();
             assert!(!means.is_empty(), "a word with no meaning: {entry}");

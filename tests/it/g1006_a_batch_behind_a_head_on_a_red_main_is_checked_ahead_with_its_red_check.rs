@@ -1,4 +1,4 @@
-//! G1006 (BACKLOG 424; a load measurement, 2026-12-01: in the window after a broken change
+//! G1006 (a load measurement, 2026-12-01: in the window after a broken change
 //! landed, each batch ran main's red post check at its turn, 33-46 s, one batch after the
 //! other, so a change waited for the red-checked batch ahead of it and then ran its own). A
 //! batch checked ahead of its turn now runs the red post checks its head will run before the

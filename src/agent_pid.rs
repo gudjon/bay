@@ -1,6 +1,6 @@
-//! The session of the agent that runs a bay command (BACKLOG 66 C, owner ruling 2026-10-24).
+//! The session of the agent that runs a bay command.
 //!
-//! Only Claude Code hands an agent's shell its session (`BAY_SESSION`, ruling R2). Under any
+//! Only Claude Code hands an agent's shell its session (`BAY_SESSION`). Under any
 //! other product, an agent's own `bay save` knew no session, so its own hook's lock refused it
 //! `PATH_HELD` until the turn ended. Both run under the agent's process: a product starts its
 //! hooks and its shell commands through a shell, from its own process. So each hook names its

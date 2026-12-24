@@ -1,6 +1,6 @@
 //! G10. Every refusal says what to do next.
 //!
-//! Every reason code in bay's table (`INTERFACES` § 2) returns `allowed` and `retry_when`; a
+//! Every reason code in bay's table returns `allowed` and `retry_when`; a
 //! repeated unchanged retry is refused without work.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
@@ -13,7 +13,7 @@ use support::{TestBox, check_files, passing_result, result_json};
 
 #[test]
 fn every_reason_code_returns_allowed_and_retry_when() {
-    // Every code in bay's table (`INTERFACES` § 2) names itself and carries both fields.
+    // Every code in bay's table names itself and carries both fields.
     assert!(Reason::ALL.len() >= 29, "{:?}", Reason::ALL);
     for &reason in Reason::ALL {
         let code = reason.code();

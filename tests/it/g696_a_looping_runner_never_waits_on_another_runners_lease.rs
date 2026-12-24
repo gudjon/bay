@@ -1,4 +1,4 @@
-//! G696 (a fleet finding, 2026-11-11: every runner but the head's holder spent 20 to 35 s of
+//! G696 (seen 2026-11-11: every runner but the head's holder spent 20 to 35 s of
 //! each pass, and up to 30 fetches, watching the holder's chain until its next heartbeat). A
 //! looping runner that visits an operation another runner holds notes when it first saw the
 //! holder's chain and judges the lease against that on its later passes; its pass never waits

@@ -1,4 +1,4 @@
-//! G615 (a fleet finding, 2026-10-31: on a hosted remote a `bay status` spent about 7 s of 12 to
+//! G615 (seen 2026-10-31: on a hosted remote a `bay status` spent about 7 s of 12 to
 //! 19 s on the network: the trunk fetch alone first, then eight fetches and listings beside
 //! each other, three of its sets two round trips one after another). A status read now asks the
 //! remote once: one `git fetch --dry-run --porcelain` of every namespace the read judges. Git
@@ -7,21 +7,21 @@
 //! namespace's own rule allows, in one ref transaction. When nothing moved, no object comes and
 //! no ref is written.
 //!
-//! G617 (a fleet finding, 2026-10-31: the sweep alone took 3.2 to 4.0 s of each status on a
+//! G617 (seen 2026-10-31: the sweep alone took 3.2 to 4.0 s of each status on a
 //! hosted remote, however few refs had moved): a listing's sweep serves every status read of this
 //! store for [`BAY_SWEPT_S`] after it. Inside that window a read asks the remote nothing, reads
 //! the store as that sweep left it, and names that sweep's time as its `fetched_at`. A push from
 //! this store ends the window of every sweep that began before the push ended, so the read after
 //! a write asks the remote again.
 //!
-//! G618 (a fleet finding, 2026-10-31: in a shared store most listings push a chain that local
+//! G618 (seen 2026-10-31: in a shared store most listings push a chain that local
 //! work left ahead of the remote, so the push ended the window of the listing's own sweep, and 3
 //! of 4 reads after one asked the remote again): a push ends no window when this store holds what
 //! it sent. After it the remote holds this store's value of each pushed ref, so the store is as
 //! fresh as the sweep left it, and the write reads back. A push that failed, sent what bay cannot
 //! name, or sent a ref the store no longer holds at that value, still ends the window.
 //!
-//! G620 (a fleet finding, 2026-11-01: at load 100 to 155 a sweep took about 34 s, so its window,
+//! G620 (seen 2026-11-01: at load 100 to 155 a sweep took about 34 s, so its window,
 //! 15 s from its start, had closed before it ended, and every read swept again): the window counts
 //! from the sweep's end, and it is twice as long as the sweep took, at least [`BAY_SWEPT_S`] and
 //! at most [`BAY_SWEPT_MAX_S`]. A store that reads all the time then sweeps about a third of the
@@ -471,7 +471,7 @@ pub fn remember(common: &Path, remote: &str, refspecs: &[String], swept: &Swept)
     let _ = std::fs::remove_file(unreached_file(common));
 }
 
-/// G684 (a fleet finding, 2026-11-09: a box that could not reach its remote for two hours read "a
+/// G684 (seen 2026-11-09: a box that could not reach its remote for two hours read "a
 /// newer one is still running" on every `bay status`): the record of the first sweep since the
 /// last one that settled the store that could not ask the remote, and why the last could not.
 fn unreached_file(common: &Path) -> PathBuf {

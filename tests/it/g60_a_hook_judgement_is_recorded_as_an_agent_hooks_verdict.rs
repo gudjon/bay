@@ -1,6 +1,6 @@
 //! G60. A hook judgement is recorded as an AGENT-HOOKS-0.1 verdict.
 //!
-//! Ruling R-H2 (adapt): each judging `tool.before` row of the session work record (`bay.session/1`)
+//! Each judging `tool.before` row of the session work record (`bay.session/1`)
 //! carries a `verdict` in AGENT-HOOKS-0.1's words, `decision` `allow` or `deny`, `reason` a bay
 //! reason code (never a `host_error:*` one), and `warnings` for an allow with a notice.
 //! `bay.result/1` keeps its own words. The widening of H3: a shell deny is recorded too, with the
@@ -68,7 +68,7 @@ fn rows(repo: &Path, session: &str) -> Vec<Value> {
         .collect()
 }
 
-/// An AGENT-HOOKS-0.1 verdict (§ 5) as bay writes one: only the verdict's own field names, a
+/// An AGENT-HOOKS-0.1 verdict as bay writes one: only the verdict's own field names, a
 /// decision bay speaks, and bay reason codes that are not the host's reserved `host_error:*`.
 fn assert_verdict(row: &Value, decision: &str, reason: &str) {
     let verdict = &row["verdict"];
@@ -188,7 +188,7 @@ fn an_unreadable_payload_is_recorded_as_a_deny_and_its_result_keeps_bay_words() 
     });
     let (code, stdout) = pre_tool(&test_box, &repo, &payload);
     assert_eq!(code, Some(2));
-    // bay.result/1 keeps its own decision words (INTERFACES § 1).
+    // bay.result/1 keeps its own decision words.
     let result: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(result["decision"], "blocked", "{result}");
     let recorded = rows(&repo, "s-2");

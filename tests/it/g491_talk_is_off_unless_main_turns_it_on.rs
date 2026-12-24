@@ -1,4 +1,4 @@
-//! G491 (owner ruling 2026-10-25, the talk uplift's security clause; bay 0.6.0). Talk is off
+//! G491 (decided 2026-10-25, the talk uplift's security clause; bay 0.6.0). Talk is off
 //! unless the policy on main says `[talk] enabled = true`, and the table's other keys narrow it.
 //!
 //! Off, `bay talk` refuses (`TALK_REFUSED`, `detail.talk_off`), an accept fetches and writes

@@ -1,4 +1,4 @@
-//! G690 (a fleet finding, 2026-11-09: one change was claimed 19 times in eight minutes by four
+//! G690 (seen 2026-11-09: one change was claimed 19 times in eight minutes by four
 //! runners and never merged). An operation its holder left waiting for a worker holds no lease
 //! against a box that serves it (G425), so that box takes it at once. The claim that takes it
 //! ends the wait: the new holder runs it under a lease like any other. Before, the wait stayed

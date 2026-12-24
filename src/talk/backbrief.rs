@@ -1,6 +1,6 @@
 //! `bay talk --backbrief <id> <status>` (A6): the reply to a delivery or reliability talk.
 //!
-//! A backbrief is the recipient's report on a talk (`DESIGN` § 11c): the outcome it reads as
+//! A backbrief is the recipient's report on a talk: the outcome it reads as
 //! asked, its first step, what is still unclear, a status word (ready, blocked, validated or
 //! done) and any evidence already in Git; a blocked one names the reason code it waits on and the
 //! new time its next reply is owed. bay writes it as the host's judge takes it
@@ -42,7 +42,7 @@ pub struct Backbrief {
     pub evidence: Option<String>,
     /// When the next reply is owed; a blocked backbrief names a new one.
     pub follow_up: Option<String>,
-    /// The reason code a blocked backbrief waits on (`INTERFACES` § 2).
+    /// The reason code a blocked backbrief waits on.
     pub reason: Option<String>,
 }
 
@@ -191,7 +191,7 @@ fn checked(talk: &Talk, me: &str, request: &Backbrief) -> Result<Map<String, Val
             "only a blocked backbrief names a reason: give --reason with blocked alone",
         )),
         (Some(code), _) if Reason::from_code(code).is_none() => Err(Refusal::invalid(format!(
-            "{code:?} is not a reason code (INTERFACES § 2): a blocked backbrief names the code it waits on"
+            "{code:?} is not a reason code: a blocked backbrief names the code it waits on"
         ))),
         (Some(code), _) => {
             fields.insert("reason".to_owned(), json!(code));
@@ -215,7 +215,7 @@ fn blocked(current: Option<&str>, fields: &Map<String, Value>) -> Result<(), Ref
     }
     if !fields.contains_key("reason") {
         return Err(Refusal::invalid(
-            "a blocked backbrief names its reason code (INTERFACES § 2) in --reason, such as CHECK_FAILED",
+            "a blocked backbrief names its reason code in --reason, such as CHECK_FAILED",
         ));
     }
     Ok(())

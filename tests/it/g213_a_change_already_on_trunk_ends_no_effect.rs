@@ -1,4 +1,4 @@
-//! G213: a change whose merged tree equals trunk's tree ends `no_effect` (`DESIGN` § 6).
+//! G213: a change whose merged tree equals trunk's tree ends `no_effect`.
 //!
 //! Another change landed the same bytes first, or the change's own edits cancel out. Nothing
 //! is published: no trunk commit, no landed marker, no check. The result is decision `ok`,

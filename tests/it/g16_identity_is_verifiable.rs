@@ -121,7 +121,7 @@ fn a_publication_signed_outside_the_executor_file_is_an_anomaly_not_a_landing() 
     // the executor file.
     let by_agent = forge(&test_box, &repo, &id, &registry, &keys.agent, AGENT);
     // An executor key signs a commit that names another executor: the signature's principal
-    // must equal the committer it names (DESIGN § 10a).
+    // must equal the committer it names.
     let misnamed = forge(&test_box, &repo, &id, &registry, &keys.executor, "exec-2");
 
     let status = test_box.bay_ok(&repo, &["status", &id]);

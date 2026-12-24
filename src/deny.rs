@@ -1,4 +1,4 @@
-//! The shell deny list (`DESIGN` § 11, G39): a fixed list, not a plugin and not a verb.
+//! The shell deny list: a fixed list, not a plugin and not a verb.
 //!
 //! The host hook sees a push; it does not see a local shell command. `bay hook tool.before` judges
 //! a shell command an agent is about to run and denies only the shapes on this list. A normal
@@ -282,11 +282,11 @@ fn shell_scripts(words: &[String]) -> Vec<(&'static str, &str)> {
 /// (G810): single quotes hold everything; double quotes hold everything but a backslash before
 /// `$`, `` ` ``, `"`, `\\` or a newline; outside quotes a backslash makes a shell's syntax
 /// character literal (the shell's `'it'\\''s'` for an apostrophe in a quoted text,
-/// [`escapes`]), and before a newline continues the line. A heredoc's body is the command's data, never commands. Each command
-/// substitution (`$(…)` or `` `…` ``, unquoted, in double quotes or in an unquoted heredoc's
-/// body) stays in its word as data, and its script's simple commands follow the line's: a
-/// shell runs them. A substitution nested deeper than [`MAX_SUBSTITUTIONS`] is read word by
-/// word, so a shape in it is still found (fail closed).
+/// [`escapes`]), and before a newline continues the line. A heredoc's body is the command's data,
+/// never commands. Each command substitution (`$(…)` or `` `…` ``, unquoted, in double quotes or in
+/// an unquoted heredoc's body) stays in its word as data, and its script's simple commands follow
+/// the line's: a shell runs them. A substitution nested deeper than [`MAX_SUBSTITUTIONS`] is read
+/// word by word, so a shape in it is still found (fail closed).
 fn simple_commands(command: &str) -> Vec<Vec<String>> {
     simple_commands_at(command, 0)
 }
@@ -1037,7 +1037,7 @@ pub fn judge_hook(event: &str, input: &str, dir: &std::path::Path) -> Option<Den
 }
 
 /// G1040: what a push in `dir` is judged against. The trunk is the one every bay command uses
-/// (ruling: config location): the bootstrap of the repository's own git config or its remote's
+/// the bootstrap of the repository's own git config or its remote's
 /// default branch, never a file in the agent's work tree. Outside a repository a push fails
 /// anyway; `main` keeps the shape. G810: as the last open of the repository read it, while
 /// nothing it rests on moved. The branch checked out matters to a bare `git push` from trunk.
@@ -1509,7 +1509,7 @@ mod tests {
 
     /// Plan W1: a Windows shell runs Git as `git`, `git.exe` or `git.cmd`, by any case and by a
     /// path with either separator. Each is the same Git, so each shape is denied as `git` is.
-    /// G810 (a fleet finding, 2026-11-20: a message's text, quoted as a shell quotes an
+    /// G810 (seen 2026-11-20: a message's text, quoted as a shell quotes an
     /// apostrophe, was read as a command and the call refused; in Code Mode a refusal stops the
     /// program partway): the guard reads a line as a shell does. Git named in a quoted argument or
     /// a heredoc's body is data; Git a command substitution runs is a command.

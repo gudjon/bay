@@ -1,4 +1,4 @@
-//! G410 (a fleet finding, 2026-10-27: the runners' GitHub credential stopped working; a lazy
+//! G410 (seen 2026-10-27: the runners' GitHub credential stopped working; a lazy
 //! fetch of a request object failed, and healthy changes were refused for it). A request this
 //! runner cannot read is its own fault, said and retried: the change is never refused for it,
 //! keeps its place, and merges in its turn once the object can be read.

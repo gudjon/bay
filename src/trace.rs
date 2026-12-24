@@ -1,4 +1,4 @@
-//! G1223 (BACKLOG 2026-12-17, the owner's ask: measure the flow of work of a whole fleet, as
+//! G1223 (the owner's ask: measure the flow of work of a whole fleet, as
 //! OpenTelemetry measures software): the W3C trace context
 //! (<https://www.w3.org/TR/trace-context/>) bay gives each check process in `TRACEPARENT`, the
 //! environment carrier OpenTelemetry names, so the spans a test tool exports join the trace of

@@ -1,4 +1,4 @@
-//! G807 (a fleet finding, 2026-11-20: a second runner started under another live runner's
+//! G807 (seen 2026-11-20: a second runner started under another live runner's
 //! `bay.producerName`, and in 100 minutes claimed eleven heads, each released after a fault only
 //! when its evidence push collided with the other's, two of them after a full 16-minute check). A
 //! runner whose producer a live presence names under another runner name is refused at its start

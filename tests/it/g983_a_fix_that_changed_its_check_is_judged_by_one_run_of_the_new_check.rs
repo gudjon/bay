@@ -1,4 +1,4 @@
-//! BACKLOG 402 (a fleet finding, 2026-11-29: a fix changed its post check, its own post run
+//! (Seen 2026-11-29: a fix changed its post check, its own post run
 //! failed under the old check, and the red stayed until a second change named it with
 //! `--fixes`). A post run judges a landing with its first parent's check (G91), so the run of a
 //! merge that changes the check is a run of the old one. A runner with `bisect_post` runs the
@@ -159,7 +159,7 @@ impl Line {
     }
 
     /// Asserts `status --green-tip` names `commit` within three reads, with a runner pass
-    /// between them (BACKLOG 410: one run in 54 read an older green tip here, though the red was
+    /// between them (one run in 54 read an older green tip here, though the red was
     /// clear and the pass on the remote). A read that names another prints what bay said then.
     fn green_tip_is(&self, commit: &str) {
         let mut seen = Vec::new();
@@ -167,7 +167,7 @@ impl Line {
             let status = self.test_box.bay_ok(&self.repo, &["status", "--green-tip"]);
             if status["detail"]["green_tip"]["commit"] == commit {
                 if !seen.is_empty() {
-                    eprintln!("BACKLOG 410: the green tip came late: {seen:?}");
+                    eprintln!("the green tip came late: {seen:?}");
                 }
                 return;
             }

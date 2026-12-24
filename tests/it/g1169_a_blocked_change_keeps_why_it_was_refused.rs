@@ -1,4 +1,4 @@
-//! G1169 (a fleet finding, 2026-12-13: a change whose policy named a glob in a check's `paths`
+//! G1169 (seen 2026-12-13: a change whose policy named a glob in a check's `paths`
 //! was blocked `POLICY_INVALID` twice; its author's `--wait` read the block another process
 //! wrote, and that answer, `bay status` and the change's five receipts each named no why, so its
 //! author read bay's source to find the glob). A block keeps the why its refusal named: an

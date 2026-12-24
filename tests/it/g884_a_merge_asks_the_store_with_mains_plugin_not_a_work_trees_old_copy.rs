@@ -1,4 +1,4 @@
-//! G884 (a fleet finding, 2026-11-24: a runner blocked a change `ASSET_MISSING` although the
+//! G884 (seen 2026-11-24: a runner blocked a change `ASSET_MISSING` although the
 //! store held its bytes. The runner's clone kept its work tree at an older commit, whose assets
 //! plugin asked a store the project had left, and the merge ran that copy; the check, which runs
 //! main's copy, would have found the bytes). Before a merge, bay asks the store with the

@@ -2,14 +2,14 @@
 //!
 //! A runner's service keeps it running (`Restart=always`, `KeepAlive`), so restarting one is the
 //! way a new environment, a new nice level or a new tool path reaches it. A restart by signal ends
-//! the runner inside whatever it runs: an operation, a check, a post piece (a fleet finding,
-//! 2026-10-30: changing a runner's environment waited for an empty queue, which a busy line never
-//! has). `bay runner drain` writes one file in the clone's `.git/bay`: its runner stops at the
-//! point it moves to a new binary at, between operations and once its post pieces end, takes the
-//! file away and exits 0, and its service starts it again with the service's settings. A runner
-//! that cannot take the file away does not stop, so a drain is never a loop of restarts.
+//! the runner inside whatever it runs: an operation, a check, a post piece (seen 2026-10-30:
+//! changing a runner's environment waited for an empty queue, which a busy line never has).
+//! `bay runner drain` writes one file in the clone's `.git/bay`: its runner stops at the point it
+//! moves to a new binary at, between operations and once its post pieces end, takes the file away
+//! and exits 0, and its service starts it again with the service's settings. A runner that cannot
+//! take the file away does not stop, so a drain is never a loop of restarts.
 //!
-//! G980 (BACKLOG 404, a fleet finding, 2026-11-29: a drain asked to take a runner out of service
+//! G980 (seen 2026-11-29: a drain asked to take a runner out of service
 //! returned ok, and its service started the runner again 15 s later): `bay runner drain --hold`
 //! writes the same file asking a hold. The runner stops at the same point and keeps the file; it
 //! then runs no pass and beats no presence, so every election reads it as a stopped runner, and a

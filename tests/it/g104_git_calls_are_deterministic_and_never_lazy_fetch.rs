@@ -1,4 +1,4 @@
-//! G104: bay reads Git the same way on every box (`GIT-FEATURES` § 3).
+//! G104: bay reads Git the same way on every box.
 //!
 //! bay judges some of Git's answers by their words (a path that is no repository, a rejected
 //! push, a held lock), so every Git call runs in the C locale: a box whose locale translates

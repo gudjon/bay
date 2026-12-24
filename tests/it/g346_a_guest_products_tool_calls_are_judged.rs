@@ -1,4 +1,4 @@
-//! G346 (BACKLOG 52 H4, owner ruling 2026-10-22; Grok fixtures recorded 2026-10-24): a guest
+//! G346 (decided 2026-10-22; Grok fixtures recorded 2026-10-24): a guest
 //! product's tool calls are judged.
 //!
 //! Grok Build runs a repository's Claude Code hook entries with payloads of its own

@@ -1,4 +1,4 @@
-//! G752 (a fleet finding, 2026-11-16: a `bay merge --wait=7200` ran 61,303 Git commands, a
+//! G752 (seen 2026-11-16: a `bay merge --wait=7200` ran 61,303 Git commands, a
 //! `rev-parse` and a `cat-file` five times a second while its run checked, and nineteen such
 //! waits ended in fifteen minutes on one box at load 70). A wait with a time limit reads its
 //! change's chain head once a second, and the record only when the head moved.

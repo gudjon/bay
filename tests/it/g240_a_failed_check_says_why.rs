@@ -1,4 +1,4 @@
-//! G240: a failed check says why (`INTERFACES` § 3).
+//! G240: a failed check says why.
 //!
 //! A unit of `bay.check.result/1` may carry a `reason`, at most 2 KB of UTF-8, that the
 //! adapter chose to show. bay copies it into the signed evidence record and shows it in the

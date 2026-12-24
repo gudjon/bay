@@ -1,4 +1,4 @@
-//! G854 (a fleet finding, 2026-11-22: `bay status` said a lease looked expired at 07:23:28 from
+//! G854 (seen 2026-11-22: `bay status` said a lease looked expired at 07:23:28 from
 //! a copy of the remote fetched at 07:20:02, while its holder had beaten it at 07:23:15). A status
 //! read judges a lease's age at the time its copy was fetched, as the holder's signs of life it
 //! reads are that copy's. A store read whose copy is now older than the lease says `held` of a

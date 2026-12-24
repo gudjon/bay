@@ -1,4 +1,4 @@
-//! G363 (BACKLOG 62, owner ruling 2026-10-24: "a hold that refuses a purge"). A held file is
+//! G363 (decided 2026-10-24: "a hold that refuses a purge"). A held file is
 //! never purged.
 //!
 //! `[assets] hold = [globs]` in main's policy holds the stored bytes of every file ever saved

@@ -1,4 +1,4 @@
-//! G855 (a fleet finding, 2026-11-22: on 0.6.137 one `bay queue --deadline 0` took 1 s and 442 MB
+//! G855 (seen 2026-11-22: on 0.6.137 one `bay queue --deadline 0` took 1 s and 442 MB
 //! where 0.6.136 took 0.2 s and 14 MB). The line read the request times of its arriving and taken
 //! changes with `git show -s`, and `git show` runs its diff on each commit, rename detection too,
 //! even with `-s`. A request commit's tree differs from its parent's in every path the change

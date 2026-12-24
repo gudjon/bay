@@ -1,4 +1,4 @@
-//! G292: an approval holds while the files it covers are unchanged (owner ruling 2026-10-21).
+//! G292: an approval holds while the files it covers are unchanged.
 //!
 //! A person approves the change to the gated files, not the unrelated files around it. On a
 //! busy trunk every unrelated landing makes a new candidate, so an approval that answered only

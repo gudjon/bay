@@ -1,4 +1,4 @@
-//! G369 (BACKLOG 66 E, owner rulings 2026-10-24 and 2026-10-25: large files never go in Git; the
+//! G369 (decided 2026-10-24 and 2026-10-25: large files never go in Git; the
 //! store is derived from the remote). A large file is kept in the remote's own store.
 //!
 //! With `[plugin.assets]` naming no `command`, bay is its own assets plugin (`bay assets store`,

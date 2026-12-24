@@ -1,4 +1,4 @@
-//! G853 (a fleet finding, 2026-11-22: `bay queue` said "Nothing waits to be added to main." for
+//! G853 (seen 2026-11-22: `bay queue` said "Nothing waits to be added to main." for
 //! 17 minutes while a runner checked a change it had taken off an empty line). A runner that
 //! takes a change no runner placed holds it under its lease, and the line lists it nowhere: it
 //! holds no place, and it is not arriving, as its operation is past `submitted`. `bay queue` now

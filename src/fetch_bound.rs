@@ -1,11 +1,11 @@
-//! G988: a fetch that ran out of time is given longer the next time it runs (a fleet finding,
-//! 2026-11-29: a store a day behind fetched the other writers' evidence notes on each runner
-//! pass; each fetch needed longer than [`GIT_NETWORK_TIMEOUT`], was killed at it, and the next
-//! one started over, so the store never caught up and each pass downloaded the same objects
-//! again). A fetch that runs out of time gets twice its bound the next time the same fetch runs,
-//! up to [`MOST`]; one that ends in under half its bound gives half back, down to the default.
-//! The bound is kept per store and per fetch (its arguments), in `<common>/bay/fetch-bound/`, so
-//! a quick fetch of other refs does not shrink it.
+//! G988: a fetch that ran out of time is given longer the next time it runs (seen 2026-11-29: a
+//! store a day behind fetched the other writers' evidence notes on each runner pass; each fetch
+//! needed longer than [`GIT_NETWORK_TIMEOUT`], was killed at it, and the next one started over, so
+//! the store never caught up and each pass downloaded the same objects again). A fetch that runs
+//! out of time gets twice its bound the next time the same fetch runs, up to [`MOST`]; one that
+//! ends in under half its bound gives half back, down to the default. The bound is kept per store
+//! and per fetch (its arguments), in `<common>/bay/fetch-bound/`, so a quick fetch of other refs
+//! does not shrink it.
 
 use crate::result::GIT_NETWORK_TIMEOUT;
 use sha2::{Digest as _, Sha256};

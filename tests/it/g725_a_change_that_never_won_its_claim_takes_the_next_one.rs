@@ -1,4 +1,4 @@
-//! G725, BACKLOG 235 (a fleet finding, 2026-11-14, bay 0.6.70: h3u6cttl and rqhaya4p, one actor, both
+//! G725 (seen 2026-11-14, bay 0.6.70: h3u6cttl and rqhaya4p, one actor, both
 //! read generation 6 of one intent; rqhaya4p claimed it and landed; the next day `bay start
 //! h3u6cttl` pushed its chain as it was, its checks passed, and its publish was refused
 //! `CHANGE_ALREADY_MERGED` while its work was not on main, which then counted it as ended).
@@ -9,7 +9,7 @@
 //! change merges, its own merge is refused `CHANGE_SUPERSEDED` naming the merge and the start
 //! that recovers it, and that start claims.
 //!
-//! G840 (a fleet finding, 2026-11-21: a start's claim commit reached the remote without its
+//! G840 (seen 2026-11-21: a start's claim commit reached the remote without its
 //! claim, pushed by the view's checkpoint as the start pushed both, and the start then failed):
 //! a start claims the next generation while another push of its chain runs, whether that push
 //! sends the start's claim commit or a newer checkpoint, and this store's chain never holds the
@@ -159,7 +159,7 @@ fn a_change_whose_generation_another_change_merged_first_takes_the_next_one() {
     let (test_box, repo, remote, orphan) = orphaned_start("CARD-235-RACE");
     let (holder, holder_view) = start_with(&test_box, &repo, "CARD-235-RACE", "src/holder.rs");
     // GIVEN the first change, picked up while the holder is live, merges the generation first,
-    // as two changes may hold one generation and the one that merges names it (§ 6)
+    // as two changes may hold one generation and the one that merges names it
     let resumed = test_box.bay_ok(&repo, &["start", &orphan]);
     let view = PathBuf::from(resumed["detail"]["view"].as_str().unwrap());
     std::fs::write(view.join("src/orphan.rs"), "// first start\n").unwrap();
@@ -205,7 +205,8 @@ struct Raced {
 /// G840: a change of `card` that never won its claim, whose holder merged, picked up again as
 /// another push of its chain runs. On the start's first push of its claim, `checkpoint` (shell:
 /// `g` runs git in the store, `$name` names the chain ref, `$claimed` what the start pushes to
-/// it, and `$seen` a file beside the store) runs, and the start's push then fails as a push that met the remote's ref lock.
+/// it, and `$seen` a file beside the store) runs, and the start's push then fails as a push that
+/// met the remote's ref lock.
 fn start_while_a_checkpoint_pushes(card: &str, checkpoint: &str) -> Raced {
     let (test_box, repo, remote, orphan) = orphaned_start(card);
     let (holder, holder_view) = start_with(&test_box, &repo, card, "src/holder.rs");

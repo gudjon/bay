@@ -1,4 +1,4 @@
-//! G895 (BACKLOG 295, a fleet finding, 2026-11-25: a change that wrote new bytes over four
+//! G895 (seen 2026-11-25: a change that wrote new bytes over four
 //! pinned files merged with their old lines, and the store never got the new bytes): new bytes
 //! at a pinned path are pinned again.
 //!

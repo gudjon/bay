@@ -1,4 +1,4 @@
-//! G192: `bay doctor` reports the commit-graph of each store (`DESIGN` § 15.2): missing, without
+//! G192: `bay doctor` reports the commit-graph of each store: missing, without
 //! changed-path Bloom filters Git reads, or ok, in the `store` row. A graph only speeds walks
 //! up, so every finding is advisory and never a refusal.
 

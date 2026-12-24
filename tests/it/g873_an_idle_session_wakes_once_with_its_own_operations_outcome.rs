@@ -1,5 +1,5 @@
 //! G873: an idle session wakes once with the outcome of each operation it left queued, so it
-//! never reads `bay status` to learn it (BACKLOG 253 b).
+//! never reads `bay status` to learn it (b).
 //!
 //! A `bay merge` a session runs that answers `queued` leaves a marker for the operation; any
 //! later answer the session reads for that operation (a `merge --wait`, say) removes it. The idle
@@ -108,7 +108,7 @@ fn git_in(test_box: &TestBox, dir: &Path, args: &[&str], input: &[u8]) -> String
 
 /// One more state commit of the chain of `id` in `dir`, pushed to its remote: the change stays
 /// `landed` and its operation reads `admitted` again, `QUEUED`, as a fleet's record of an
-/// operation a batch merged read (BACKLOG 213, 238). The repository has no key registry, so its
+/// operation a batch merged read. The repository has no key registry, so its
 /// chain is unsigned.
 fn leave_admitted(test_box: &TestBox, dir: &Path, id: &str) {
     let name = format!("refs/bay/changes/{id}");

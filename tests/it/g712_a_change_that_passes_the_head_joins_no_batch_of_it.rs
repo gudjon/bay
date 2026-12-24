@@ -1,4 +1,4 @@
-//! G712 (a fleet finding, 2026-11-13: a code change's batch took in two notes changes; each
+//! G712 (seen 2026-11-13: a code change's batch took in two notes changes; each
 //! merged from its own place by G703 while the batch was checked, so the batch was cut and
 //! checked again twice, 189 s and 370 s lost, and changes behind it waited 16 to 35 minutes). A
 //! change that runs from its own place past the head joins no batch of that head: the head plans

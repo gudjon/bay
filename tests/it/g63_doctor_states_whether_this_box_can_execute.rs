@@ -1,8 +1,8 @@
 //! G63. Doctor states whether this box can execute.
 //!
 //! `bay doctor --role runner` judges the box as an executor box whatever role doctor would
-//! infer: the executor's Git floor (2.50, `GIT-FEATURES` § 1), a check sandbox or the box's
-//! choice to run without one (ruling R14), the remote, each `env` name of a required check set
+//! infer: the executor's Git floor (2.50), a check sandbox or the box's
+//! choice to run without one, the remote, each `env` name of a required check set
 //! here, and, under a registry, the executor and producer keys set and enrolled. Without
 //! `--role` an unsigned box is reported as an agent view, and the result says the role was
 //! inferred.

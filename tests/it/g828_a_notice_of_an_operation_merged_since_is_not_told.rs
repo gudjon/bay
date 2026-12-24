@@ -1,4 +1,4 @@
-//! G828 (a fleet finding, 2026-11-19: a session was told to retry an operation one runner
+//! G828 (seen 2026-11-19: a session was told to retry an operation one runner
 //! refused `MERGE_OUTCOME_UNKNOWN`, 15 min after another runner merged that same operation): a
 //! refusal or a failed check of an operation its change has merged since, itself or a later
 //! operation, asks for nothing, so a session is not told it.

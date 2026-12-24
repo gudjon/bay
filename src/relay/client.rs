@@ -1,4 +1,4 @@
-//! G1073 (BACKLOG 505): the machine's half of the relay. While a store's origin does not answer
+//! G1073: the machine's half of the relay. While a store's origin does not answer
 //! and serves the relay ([`names::RELAY_SERVED`]), a push the origin would have taken goes to the
 //! hosted remote as a request ([`Request`]), and the push waits there for the origin's answer.
 //! The caller reads Git's own shape of an answer: exit 0 when the origin took the writes, exit 1

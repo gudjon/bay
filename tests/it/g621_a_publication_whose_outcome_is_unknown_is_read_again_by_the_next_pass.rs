@@ -1,4 +1,4 @@
-//! G621 (a fleet finding, 2026-10-31: an operation blocked `MERGE_OUTCOME_UNKNOWN` said bay would
+//! G621 (seen 2026-10-31: an operation blocked `MERGE_OUTCOME_UNKNOWN` said bay would
 //! look again by itself, and no runner pass ever did; it waited for its author's `bay merge`). A
 //! publication whose outcome is unknown is read again by the next executor pass: the pass reads
 //! trunk first, so a candidate that landed is published once; one that did not land is re-armed

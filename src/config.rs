@@ -1,15 +1,15 @@
-//! `.bay/config.toml` in the repository (`INTERFACES` § 7).
+//! `.bay/config.toml` in the repository.
 //!
-//! Every key § 7 lists is parsed and typed, so a mistyped one is a config error. Retired keys
+//! Every key is parsed and typed, so a mistyped one is a config error. Retired keys
 //! (`[check] command`, `[update]`) are accepted and ignored, and doctor names them
-//! ([`Config::ignored`]). `[plugin.runtime] command` (the runtime adapter, `INTERFACES` § 4) is
-//! not in § 7's list yet. `[runner]` and `[retention]` are read by built features but are
-//! not in § 7's list yet (BACKLOG 18), nor is `[view]` (G175), nor `[red]` (NEW-6), nor are
+//! ([`Config::ignored`]). `[plugin.runtime] command` (the runtime adapter) is
+//! not in the list yet. `[runner]` and `[retention]` are read by built features but are
+//! not in the list yet, nor is `[view]` (G175), nor `[red]` (NEW-6), nor are
 //! `[[target]]` and `[[hold]]` (NEW-5, NEW-9, `crate::target`), nor `[plugin.hold]` (N-8,
 //! `crate::hold`), nor `[[lane]]` (NEW-4, [`Lane`]), nor `[plugin.prune]` (N-19, `crate::heads`). A
-//! key or table bay does not know is a config error that names it, as is `evidence_reuse` set to anything but `"off"` or `"exact-inputs"`: a misspelled
-//! setting never loads as a silent default. A config written for a later bay is refused by
-//! this one, and the recovery is `bay update`.
+//! key or table bay does not know is a config error that names it, as is `evidence_reuse` set to
+//! anything but `"off"` or `"exact-inputs"`: a misspelled setting never loads as a silent default.
+//! A config written for a later bay is refused by this one, and the recovery is `bay update`.
 
 use std::path::Path;
 
@@ -17,13 +17,13 @@ use serde::Deserialize;
 
 pub const CONFIG_PATH: &str = ".bay/config.toml";
 
-/// The values of `[policy] evidence_reuse` (`INTERFACES` § 7).
+/// The values of `[policy] evidence_reuse`.
 const EVIDENCE_REUSE: [&str; 2] = ["off", "exact-inputs"];
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// `main = "<branch>"` (BACKLOG 55: the branch bay serves, any name; `trunk` before 0.3.3).
+    /// `main = "<branch>"` (the branch bay serves, any name; `trunk` before 0.3.3).
     #[serde(rename = "main")]
     pub trunk: Option<String>,
     /// `[[target]]`: the promotion targets (NEW-5, `crate::target`). A promotion moves a ref
@@ -42,7 +42,7 @@ pub struct Config {
     #[serde(rename = "runner")]
     pub executor: Option<Executor>,
     pub retention: Option<Retention>,
-    /// `[check]` is retired (ruling Q14): checks are declared in `.bay/policy.toml`, whose
+    /// `[check]` is retired: checks are declared in `.bay/policy.toml`, whose
     /// `[[check]]` entries name their own commands, so the command a check runs has one
     /// definition, inside the policy's revision and digest (G141). An older config that still
     /// carries the table keeps loading; nothing reads it but [`Config::ignored`].
@@ -55,7 +55,7 @@ pub struct Config {
     pub hooks: Option<Hooks>,
     pub view: Option<View>,
     pub red: Option<Red>,
-    /// `[expedite]` (BACKLOG 326): an agent may ask one change to run next, right behind the
+    /// `[expedite]`: an agent may ask one change to run next, right behind the
     /// running head, a bounded number of times a day. Off when absent.
     pub expedite: Option<Expedite>,
     pub status: Option<Status>,
@@ -66,7 +66,7 @@ pub struct Config {
     /// reads bay's refs and main from (`crate::git::Route`).
     pub origin: Option<Origin>,
     /// `[update]` is accepted and ignored: the update pin and switch are the box's
-    /// (`git config --global bay.update*`, `DESIGN` § 15.6), never a repository's, and an older
+    /// (`git config --global bay.update*`), never a repository's, and an older
     /// config that still carries the table must keep loading.
     update: Option<toml::Table>,
 }
@@ -168,16 +168,16 @@ impl Freeze {
 /// `[plugin.<kind>]` (0.3.0): the plugins, each a program path relative to the work tree, then
 /// its arguments (`crate::run`), with a bound of its own (`timeout_s`, the kind's default unless
 /// set):
-/// - `notify` (`INTERFACES` § 4, `crate::notify`): called once after each event is written;
+/// - `notify` (`crate::notify`): called once after each event is written;
 /// - `wake` (G58, `crate::talk::wake`): asked once when this machine accepts a talk;
 /// - `hold` (N-8, `crate::hold`): run as `<command> status` before each publication;
 /// - `prune` (N-19, `crate::heads`): after each branch `bay prune` deletes, run, materialized
 ///   from main's tip, as `<command> pruned <branch> <sha> <archive ref>`. It is where a team
 ///   reaches outside the repository, to close the branch's open pull request on its host for
 ///   example; bay itself never does;
-/// - `runtime` (`INTERFACES` § 4, `crate::runtime`): asked by `bay status` for `running` and
+/// - `runtime` (`crate::runtime`): asked by `bay status` for `running` and
 ///   `effective` records about a merged commit;
-/// - `assets` (BACKLOG 49, `crate::assets`): with `over_limit = "offload"`, keeps a file over
+/// - `assets` (`crate::assets`): with `over_limit = "offload"`, keeps a file over
 ///   `[limits] max_file_mib` out of Git, `put` at `bay save` and named in `.bay-assets`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -194,7 +194,7 @@ impl Plugins {
     /// Each plugin's command is not empty and its bound is at least 1 s; the hold and prune
     /// plugins keep their own longest bounds.
     fn validate(&self) -> Result<(), String> {
-        // BACKLOG 65: a kind of file is offloaded by `.gitattributes` on main, its one home.
+        // A kind of file is offloaded by `.gitattributes` on main, its one home.
         if self
             .assets
             .as_ref()
@@ -253,18 +253,18 @@ impl Plugins {
     }
 }
 
-/// `[plugin.assets]` (BACKLOG 49): the plugin that stores a file's bytes outside Git, and what
+/// `[plugin.assets]`: the plugin that stores a file's bytes outside Git, and what
 /// bay does with a file over `[limits] max_file_mib`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetsPlugin {
-    /// The store's program; empty (or left out): the remote's own store (BACKLOG 66 E).
+    /// The store's program; empty (or left out): the remote's own store.
     #[serde(default)]
     pub command: String,
     pub timeout_s: Option<u64>,
     #[serde(default)]
     pub over_limit: OverLimit,
-    /// The `offload` globs 0.5.0 moved to the `bay-offload` attribute (BACKLOG 65): read only to
+    /// The `offload` globs 0.5.0 moved to the `bay-offload` attribute: read only to
     /// name where they went.
     #[serde(default)]
     pub offload: Option<toml::Value>,
@@ -311,15 +311,15 @@ pub struct PolicyProfile {
     pub evidence_reuse: Option<String>,
 }
 
-/// The `[agent] product` that selects the Claude Code adapter (`DESIGN` § 15.2).
+/// The `[agent] product` that selects the Claude Code adapter.
 pub const CLAUDE_PRODUCT: &str = "claude";
 
 /// The `[agent] product` that names the Codex adapter (G308).
 pub const CODEX_PRODUCT: &str = "codex";
 
-/// `[hooks] cache_max_age_s` (`DESIGN` § 11): the coordination cache's maximum age for
-/// `tool.before` (`crate::coord`). Default 30 (`INTERFACES` § 7). `[hooks] notice_budget_bytes`
-/// (ruling R6): the bytes of notices a session is told per hour (`crate::notice`). Default 2048.
+/// `[hooks] cache_max_age_s`: the coordination cache's maximum age for
+/// `tool.before` (`crate::coord`). Default 30. `[hooks] notice_budget_bytes`:
+/// the bytes of notices a session is told per hour (`crate::notice`). Default 2048.
 /// `[hooks] checkpoint_idle_s` (G165): how long after its last checkpoint a session's next hook
 /// event checkpoints its view (`crate::session`). Default 600.
 #[derive(Debug, Deserialize)]
@@ -346,7 +346,7 @@ pub const DEFAULT_SERVE_STALE_S: u64 = 60;
 /// of the view's declared paths (`crate::view::warm_history`). Off by default: a view costs what
 /// the task reads (G18), and history is read only by a task that asks for it.
 ///
-/// `[view] refresh_on_conflict` (G1041, BACKLOG 450): whether a session's idle wait runs `bay
+/// `[view] refresh_on_conflict` (G1041): whether a session's idle wait runs `bay
 /// start <change>` itself after a runner refused the change `MERGE_CONFLICT`, so the agent wakes to
 /// main in its view and the conflict markers in it (`crate::awaiting`). Off by default: it moves a
 /// view while its agent is not looking, so a repository switches it on when it wants that.
@@ -387,7 +387,7 @@ pub struct Red {
     pub never_undo: Option<Vec<String>>,
 }
 
-/// `[expedite] per_day` (BACKLOG 326): how many expedites the line grants in one UTC day,
+/// `[expedite] per_day`: how many expedites the line grants in one UTC day,
 /// whoever asks; required when the table is present, 1 to [`MAX_EXPEDITE_PER_DAY`]. At most one
 /// expedite is live at a time.
 #[derive(Debug, Deserialize)]
@@ -411,9 +411,9 @@ pub const MAX_ABANDON_IDLE_DAYS: u64 = 365;
 /// The longest `[plugin.hold] timeout_s` (N-8): the hold adapter is asked before each publication.
 pub const MAX_HOLD_TIMEOUT_S: u64 = 120;
 
-/// How long a closed change keeps its drafts before the retention cut (§ 5), the bay ref count
+/// How long a closed change keeps its drafts before the retention cut, the bay ref count
 /// past which an executor cuts the oldest ended changes and moves their refs into their shard
-/// indexes (§ 10a ref-growth budget, `crate::compact`), and how long an open talk stays quiet
+/// indexes (the ref-growth budget, `crate::compact`), and how long an open talk stays quiet
 /// before it closes as `lapsed` (G1074, `crate::talk::lapse`).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -445,7 +445,7 @@ pub struct Lane {
 /// A lane's retention window when it names none: one day.
 pub const DEFAULT_LANE_WINDOW_S: u64 = 24 * 3600;
 
-/// An external executor implementing the contract of `INTERFACES` § 3a.
+/// An external executor implementing the check contract.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Executor {
@@ -454,7 +454,7 @@ pub struct Executor {
     pub submission_timeout_s: Option<u64>,
     /// The pre-publication execution budget, from the start of the checks.
     pub execution_budget_s: Option<u64>,
-    /// The executor lease (§ 9a): an owner whose chain head and lease (G787) do not change for
+    /// The executor lease: an owner whose chain head and lease (G787) do not change for
     /// this long, on an observer's monotonic clock, may be replaced. Default 60.
     pub lease_s: Option<u64>,
     /// How often an owner beats its lease while a check runs (`refs/bay/lease/<change>`,
@@ -481,7 +481,7 @@ pub struct Executor {
     /// check with `footprint = "observed"` once on main's newest tip, so later candidates reuse
     /// it for what their change does not touch. Default off.
     pub warm: Option<bool>,
-    /// Never a repository's setting (ruling R14): whether checks run with no sandbox is the
+    /// Never a repository's setting: whether checks run with no sandbox is the
     /// box's choice, global Git config `bay.runnerSandbox = none`. Read only to refuse it.
     pub sandbox: Option<toml::Value>,
     /// NEW-2 (`crate::throughput`): how many queue entries behind the head an executor that is
@@ -540,7 +540,7 @@ pub struct Batch {
 /// The configurable trailer keys. `Change-Id`, `Revision-Id`, `Request-Id`, `Candidate-Id`,
 /// `Registry-Id`, `Bay-Epoch`, `Bay-Session`, `Bay-Batch` and `Bay-After` are fixed names. The
 /// actor trailer carries the actor's bare name; its session goes in `Bay-Session`. The
-/// requester trailer names the person a change was done for (BACKLOG 438).
+/// requester trailer names the person a change was done for.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Trailers {
@@ -620,7 +620,7 @@ impl Config {
     /// The config bay judges by at `commit`: the one committed there, the default when that
     /// commit has none, or, while that one does not load, the newest one that does among the
     /// last [`LAST_VALID_WITHIN`] first-parent commits that changed it (B2 for the config, a
-    /// fleet finding, 2026-10-26: `ahead = 32` on main refused every bay command on every box,
+    /// seen 2026-10-26: `ahead = 32` on main refused every bay command on every box,
     /// and released the queue's places, until a person merged the fix around bay). The fallback
     /// is said once on stderr and in every result ([`fallback`]).
     ///
@@ -729,12 +729,10 @@ impl Config {
             .as_ref()
             .is_some_and(|executor| executor.sandbox.is_some())
         {
-            return Err(
-                "[runner] sandbox is not a repository setting (ruling R14): running \
+            return Err("[runner] sandbox is not a repository setting: running \
                  checks with no sandbox is the box's choice, git config --global \
                  bay.runnerSandbox none"
-                    .to_owned(),
-            );
+                .to_owned());
         }
         config.validate_red()?;
         if let Some(per_day) = config.expedite.as_ref().map(|expedite| expedite.per_day)
@@ -774,7 +772,7 @@ impl Config {
                 "[runner] abandon_idle_days = {days}: the wait is 1 to {MAX_ABANDON_IDLE_DAYS} days"
             ));
         }
-        // § 4: the takeover window is longer than the executor lease.
+        // The takeover window is longer than the executor lease.
         if config.takeover() <= config.lease() {
             return Err(format!(
                 "[runner] takeover_s = {}: the takeover window must be longer than the lease \
@@ -1084,7 +1082,7 @@ impl Config {
 
     /// Whether `[policy] evidence_reuse = "exact-inputs"`: a producer-signed record whose tree,
     /// base tree, commit (for a commit-keyed check), check, environment, manifest, revision,
-    /// provenance and fixtures all match stands for a new run (`DESIGN` § 7, G7). Off by
+    /// provenance and fixtures all match stands for a new run. Off by
     /// default; for a change with named inputs nothing is reused, and without a registry that
     /// signs everything only when the policy at the base says `[policy] reuse_unsigned = true`
     /// (G318), where the record stands unsigned.
@@ -1099,7 +1097,7 @@ impl Config {
     }
 
     /// The coordination cache's maximum age for `tool.before`: older, a write to a declared input
-    /// gets `COVERAGE_UNKNOWN` (`DESIGN` § 11).
+    /// gets `COVERAGE_UNKNOWN`.
     #[must_use]
     pub fn cache_max_age(&self) -> std::time::Duration {
         std::time::Duration::from_secs(
@@ -1128,7 +1126,7 @@ impl Config {
             .unwrap_or(crate::completion::DEFAULT_PROFILE)
     }
 
-    /// The bytes of notices one session is told per hour (ruling R6); past it, a notice is
+    /// The bytes of notices one session is told per hour; past it, a notice is
     /// counted, not emitted.
     #[must_use]
     pub fn notice_budget(&self) -> u64 {
@@ -1206,7 +1204,7 @@ impl Config {
             .is_some_and(|checks| checks.iter().any(|named| named == check))
     }
 
-    /// BACKLOG 326: how many expedites one UTC day grants (`[expedite] per_day`); `None`, the
+    /// How many expedites one UTC day grants (`[expedite] per_day`); `None`, the
     /// default: the line grants none.
     #[must_use]
     pub fn expedite_per_day(&self) -> Option<u32> {
@@ -1214,7 +1212,7 @@ impl Config {
     }
 
     /// How many first-parent trunk commits a red check whose window holds no pass reads back
-    /// for its last pass (`[red] reach`, B5): never fewer than the window.
+    /// for its last pass (`[red] reach`): never fewer than the window.
     #[must_use]
     pub fn red_reach(&self) -> usize {
         self.red
@@ -1259,7 +1257,7 @@ impl Config {
             .unwrap_or("Actor")
     }
 
-    /// BACKLOG 438: the key of the trailer naming the person a change was done for.
+    /// The key of the trailer naming the person a change was done for.
     #[must_use]
     pub fn requester_trailer(&self) -> &str {
         self.trailers
@@ -1279,7 +1277,7 @@ impl Config {
         )
     }
 
-    /// The ref-growth budget (§ 10a), `[retention] ref_budget`: the bay refs the remote keeps.
+    /// The ref-growth budget, `[retention] ref_budget`: the bay refs the remote keeps.
     /// Past it, an idle runner pass cuts the oldest ended changes, even inside the window, and
     /// moves their refs and those of changes cut before into their shard indexes, until the
     /// remote is back under it (S4: the budget is the window). A change still owed a post check
@@ -1294,7 +1292,7 @@ impl Config {
             .unwrap_or(crate::compact::DEFAULT_BUDGET)
     }
 
-    /// G1074 (BACKLOG 506): `[retention] talk_lapse_s`, how long past both its last entry and its
+    /// G1074: `[retention] talk_lapse_s`, how long past both its last entry and its
     /// reply time an open talk closes as `lapsed` (`crate::talk::lapse`); by default
     /// [`DEFAULT_TALK_LAPSE_S`]. 0 closes none.
     #[must_use]
@@ -1315,7 +1313,7 @@ impl Config {
         )
     }
 
-    /// A queue head's progress deadline (§ 6): the execution budget (default 30 minutes) plus
+    /// A queue head's progress deadline: the execution budget (default 30 minutes) plus
     /// the publish window (default 60 s).
     #[must_use]
     pub fn progress_deadline(&self) -> std::time::Duration {
@@ -1445,7 +1443,7 @@ impl Config {
         })
     }
 
-    /// The Claude adapter is configured by `[agent] product = "claude"` (`DESIGN` § 15.2).
+    /// The Claude adapter is configured by `[agent] product = "claude"`.
     #[must_use]
     pub fn claude_adapter(&self) -> bool {
         self.agent
@@ -1463,7 +1461,7 @@ impl Config {
     }
 
     /// The retired keys this config carries, which bay accepts and never reads, as doctor
-    /// names them: `[check] command` (ruling Q14) and the `[update]` keys.
+    /// names them: `[check] command` and the `[update]` keys.
     #[must_use]
     pub fn ignored(&self) -> Vec<String> {
         [("check", &self.check), ("update", &self.update)]
@@ -1504,8 +1502,8 @@ fn is_target_ref(name: &str) -> bool {
 mod tests {
     use super::Config;
 
-    /// `INTERFACES` § 7's example `.bay/config.toml`, verbatim.
-    const INTERFACES_7: &str = r#"
+    /// the example `.bay/config.toml`, verbatim.
+    const FULL_CONFIG: &str = r#"
 main = "main"
 remote = "origin"
 [trailers]            # map Intent and Actor to an organisation's own keys (defaults shown);
@@ -1517,16 +1515,16 @@ actor = "Actor"
 command = "scripts/bay-notify"
 [policy]
 profile = "default"                # completion dimensions per change kind
-evidence_reuse = "off"             # "exact-inputs" once its test (G7) passes
+evidence_reuse = "off"             # "exact-inputs" once its test passes
 [hooks]
 cache_max_age_s = 30               # older coordination cache → writes to declared inputs get COVERAGE_UNKNOWN
 [agent]
-product = "claude"                 # leave this table out when the box does not use an agent adapter. Another product names its own adapter (`DESIGN` § 15)
+product = "claude"                 # leave this table out when the box does not use an agent adapter. Another product names its own adapter
 "#;
 
     #[test]
     fn every_key_interfaces_7_lists_is_read() {
-        let config: Config = toml::from_str(INTERFACES_7).unwrap();
+        let config: Config = toml::from_str(FULL_CONFIG).unwrap();
         assert_eq!(config.trunk(), "main");
         assert_eq!(config.remote(), "origin");
         assert_eq!(config.intent_trailer(), "Intent");
@@ -1559,7 +1557,6 @@ product = "claude"                 # leave this table out when the box does not 
 
     #[test]
     fn the_notice_budget_is_2048_bytes_unless_configured() {
-        // Ruling R6.
         assert_eq!(Config::default().notice_budget(), 2048);
         let config = Config::parse("[hooks]\nnotice_budget_bytes = 512\n").unwrap();
         assert_eq!(config.notice_budget(), 512);
@@ -1682,7 +1679,7 @@ product = "claude"                 # leave this table out when the box does not 
 
     #[test]
     fn an_expedite_is_off_unless_configured_and_needs_a_daily_budget_of_1_to_100() {
-        // BACKLOG 326.
+        // 326.
         assert_eq!(Config::default().expedite_per_day(), None);
         let per_day = |text: &str| Config::parse(text).unwrap().expedite_per_day();
         assert_eq!(per_day("[expedite]\nper_day = 1\n"), Some(1));
@@ -1729,7 +1726,7 @@ product = "claude"                 # leave this table out when the box does not 
 
     #[test]
     fn a_project_floor_is_no_key() {
-        // Owner ruling (BACKLOG 54): no project floor; `bay = "<version>"` is a key bay does not
+        // No project floor; `bay = "<version>"` is a key bay does not
         // know, so it is refused like any other.
         let error = Config::parse("bay = \"0.0.1\"\n").unwrap_err();
         assert!(error.contains("bay"), "{error}");
@@ -1737,7 +1734,7 @@ product = "claude"                 # leave this table out when the box does not 
 
     #[test]
     fn a_retired_key_loads_and_is_named_as_ignored() {
-        // Ruling Q14: an older config's `[check] command` loads, and is read by nothing.
+        // An older config's `[check] command` loads, and is read by nothing.
         assert_eq!(Config::parse("").unwrap().ignored(), Vec::<String>::new());
         let config = Config::parse("[check]\ncommand = \"scripts/bay-check\"\n").unwrap();
         assert_eq!(config.ignored(), ["[check] command"]);

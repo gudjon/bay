@@ -4,7 +4,7 @@
 //! talk's chain, and the sender's poll already fetches them (`accept::fetch_talks`). Its bay read
 //! them only in `bay status` and `bay watch`; its session was told nothing. Now a hook tells each
 //! new entry once: the talk, the recipient, a fixed word for the entry, and where to read it.
-//! Never the entry's text (ruling R13).
+//! Never the entry's text.
 //!
 //! Once is per actor on this machine, not per session: the first session of the actor that
 //! looks is told, and a session that starts later is not told it again. An answer that came
@@ -38,7 +38,7 @@ pub struct Reply {
     /// The entry's kind, as a fixed word: `ack`, `backbrief`, `answer` or `close`.
     pub kind: &'static str,
     /// An answer's value, only when it is a short plain token (the name grammar, H2), or a
-    /// backbrief's status word (A6): never the talk's text (ruling R13).
+    /// backbrief's status word (A6): never the talk's text.
     pub value: Option<String>,
 }
 

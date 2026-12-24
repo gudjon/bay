@@ -1,4 +1,4 @@
-//! G1135 (a fleet laptop's request, 2026-12-11, dossier 63 § 6 item 4): `bay talk --show` says
+//! G1135 (a fleet laptop's request, 2026-12-11): `bay talk --show` says
 //! whose key signed a talk's answer. A reader acting for a person read only that an answer was
 //! there: a party's answer counts by its agent key too (any session of the actor may answer it),
 //! so "answered" could not tell an agent's answer from a person's. The shown talk now carries

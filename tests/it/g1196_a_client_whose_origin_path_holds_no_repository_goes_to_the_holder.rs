@@ -4,8 +4,8 @@
 //! peer took main over. Git at the origin's host answered that the path "does not appear to be a
 //! git repository", and bay did not read that as an origin that took nothing: for four minutes
 //! the runners that sent their calls there failed, and a client on the origin's own machine
-//! waited. Such a call now goes past the origin as a call that reached no host does (BACKLOG 290,
-//! G1166): the store reads the epoch on the hosted remote and goes to the holder.
+//! waited. Such a call now goes past the origin as a call that reached no host does: the store
+//! reads the epoch on the hosted remote and goes to the holder.
 //!
 //! The guard to mutate, in `src/git.rs`: `unreached_by`'s `repository_missing` (drop it, and
 //! the landing after the takeover waits for the origin that is gone).

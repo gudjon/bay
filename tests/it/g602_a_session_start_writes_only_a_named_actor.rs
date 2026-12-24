@@ -1,4 +1,4 @@
-//! G602 (a fleet finding, 2026-10-31: sessions started with `BAY_ACTOR` unset merged changes as
+//! G602 (seen 2026-10-31: sessions started with `BAY_ACTOR` unset merged changes as
 //! the box's user name, with `actor_source` `env`). Session start writes `BAY_ACTOR` into the
 //! product's `CLAUDE_ENV_FILE` only when the environment named the actor. A `USER` or built-in
 //! default is never written there, so the session's later commands still see a default (G152),

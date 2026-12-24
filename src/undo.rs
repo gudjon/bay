@@ -1,5 +1,5 @@
 //! `bay undo <change>`: a compensating change, checked against current trunk like any other;
-//! never a rewrite (`DESIGN` § 4, `INTERFACES` § 1, ruling R10).
+//! never a rewrite.
 //!
 //! The undo is a new change opened through `start` on the intent `undo of <Change-Id>`, so it
 //! uses intent generations like any start: a second undo of one change claims the next
@@ -59,7 +59,7 @@ fn run(
         Ok(repo) => repo,
         Err(error) => return Ok(error.into_result()),
     };
-    // G56 (ruling T9): the talks on the undone change, fetched before the undo and named in
+    // G56: the talks on the undone change, fetched before the undo and named in
     // its result. A talk never blocks an undo.
     let open_talks = crate::talk::open_on(&repo, change);
     // G80: every result says which trunk it reflects, and when that trunk was fetched.
@@ -153,7 +153,7 @@ fn undo_in(
         .map_err(|error| error.message())?;
     if let Some(conflicts) = conflicts {
         // The view holds the revert with conflict markers, open for repair; `bay merge` in it
-        // lands the repaired undo (INTERFACES § 2 MERGE_CONFLICT).
+        // lands the repaired undo (MERGE_CONFLICT).
         let refused = BayResult::blocked(Reason::MergeConflict)
             .with_change(id.clone())
             .with_detail(json!({
@@ -178,9 +178,9 @@ fn undo_in(
 use crate::throughput::tree_of;
 
 /// The trunk commit that published `change`: the remote's `refs/bay/landed/<change>`, or the
-/// shard index record that stands in for it (§ 10a), names it, trunk reaches it (by ancestry,
+/// shard index record that stands in for it, names it, trunk reaches it (by ancestry,
 /// never by first-parent position: N-20), and the trunk scan from the change's `base_first`
-/// finds it (§ 6). G869: a change the remote holds no marker for is on trunk at its one
+/// finds it. G869: a change the remote holds no marker for is on trunk at its one
 /// publication when its record says it landed ([`unmarked`]). `None` when the change is not on
 /// trunk.
 pub(crate) fn landed_commit(
@@ -203,7 +203,7 @@ pub(crate) fn landed_commit(
 }
 
 /// The commit the remote's landed marker of `change` names, or the shard index record that
-/// stands in for it (§ 10a); `None` when the remote holds neither.
+/// stands in for it; `None` when the remote holds neither.
 ///
 /// # Errors
 ///
@@ -216,7 +216,7 @@ pub(crate) fn marker(repo: &Repo, change: &str) -> Result<Option<String>, String
     })
 }
 
-/// G869 (a fleet finding, 2026-11-23: the five later changes of one landing batch kept their
+/// G869 (seen 2026-11-23: the five later changes of one landing batch kept their
 /// landed records and their queue releases, but the remote held no landed marker for any of
 /// them, so a change that lands after one of them waited for ever): the trunk commit that
 /// published `change`, which the remote holds no marker for: its one publication the trunk scan

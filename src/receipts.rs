@@ -1,4 +1,4 @@
-//! Outcome receipts (`DESIGN` § 9).
+//! Outcome receipts.
 //!
 //! Every failure writes a receipt before the reply: operation, change, actor and session,
 //! failing step, reason, detail and the recovery condition. A pending receipt is a local
@@ -195,7 +195,7 @@ pub fn sync_seen(repo: &Repo, swept: Option<&Swept>) -> usize {
 /// the owner of that chain to resolve, never forced. Returns how many chains were pushed.
 ///
 /// A chain whose latest land request the remote's `refs/bay/requests/<id>` does not name yet
-/// takes that ref along in one atomic push (§ 10a): the chain may carry a request another bay
+/// takes that ref along in one atomic push: the chain may carry a request another bay
 /// process on this box wrote and has not pushed yet, and a remote chain whose latest request
 /// the requests ref does not name is one the trunk hook never lets land.
 #[must_use]
@@ -269,7 +269,7 @@ fn sync_chains_seen(repo: &Repo, swept: Option<&Swept>) -> usize {
         let Some(id) = name.strip_prefix(changes) else {
             continue;
         };
-        // G419 (a fleet finding, 2026-10-27): a copy of a chain under a name that is no change
+        // G419 (seen 2026-10-27): a copy of a chain under a name that is no change
         // id (`refs/bay/changes/hvvrfutj-r`, made outside bay) was pushed back to the remote by
         // every store that still held it, after its deletion. bay pushes only its own records.
         if !crate::ids::is_change_id(id) {
@@ -332,7 +332,7 @@ fn sync_chains_seen(repo: &Repo, swept: Option<&Swept>) -> usize {
     pushed
 }
 
-/// G1134 (a fleet finding, 2026-12-11: one desk sent a compacted chain back by the origin's relay
+/// G1134 (seen 2026-12-11: one desk sent a compacted chain back by the origin's relay
 /// about once a minute, each taken, each compacted again). Of `gone` (each a chain here that a
 /// sweep saw the remote does not hold, and its target here), adds to `lacking` those whose
 /// shard index the remote holds, read by one `ls-remote` of those shards; [`sync_chains_seen`]

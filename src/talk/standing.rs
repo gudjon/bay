@@ -1,4 +1,4 @@
-//! What `bay status` shows of each open talk (G47, `DESIGN` § 11c "What status shows"): who owes
+//! What `bay status` shows of each open talk (G47): who owes
 //! the reply, the age from `sent`, the ack's age and the reply's age, and the talk's standing.
 //!
 //! - `not_on_recipient`: no ack yet, within [`BAY_TALK_ACK_BOUND_S`] of `sent`.
@@ -7,7 +7,7 @@
 //! - `reply_owed`: a backbrief came, and the talk is still open, before `follow_up`.
 //! - `stale`: acked, and the `follow_up` it owes (the latest backbrief's, or the body's) has
 //!   passed. The row stays.
-//! - `expired` (G52, ruling T3): read after its `expires`, judged by the ack's commit time, or not
+//! - `expired` (G52): read after its `expires`, judged by the ack's commit time, or not
 //!   read yet with `expires` passed, so any read is later. It owes nothing: `owes` is null, and
 //!   it is never `lost` or `stale`. The recipient's accept closes a talk read after `expires`.
 //! - `closed` (G452, T11): closed by a close entry or, a discovery talk, by its answer. It owes
@@ -17,8 +17,8 @@
 //! The arrival is the ack or, when none came first, a backbrief or an answer written by `who`
 //! (G452): the recipient read the talk to reply to it. An answer by `decides` says nothing of
 //! `who`. The reply is the latest backbrief or answer. A backbrief that says `done` closes
-//! nothing: only evidence does (a reliability talk's trunk commit, BACKLOG 240; a delivery
-//! talk's landing, named by a trailer, G148, or as evidence, BACKLOG 241).
+//! nothing: only evidence does (a reliability talk's trunk commit; a delivery
+//! talk's landing, named by a trailer, G148, or as evidence).
 //!
 //! Each row says `signed`: whether a key signed the talk's sender. Under `[policy] signing =
 //! "approvals"` (G445) it is `false`, and `from` is the name the sender claims.
@@ -34,7 +34,7 @@ use crate::git::Git;
 
 use crate::version::TEST_HOOKS;
 
-/// No ack within this many seconds of `sent` is a lost arrival (`DESIGN` § 11c: 24 hours).
+/// No ack within this many seconds of `sent` is a lost arrival (24 hours).
 pub const BAY_TALK_ACK_BOUND_S: u64 = 24 * 3600;
 
 /// The standing of one open talk.
@@ -122,8 +122,8 @@ pub fn rows(git: &Git, me: &str, now: u64) -> Result<Vec<Value>, String> {
     open_where(git, now, |talk| talk.from_name() == me || talk.who == me)
 }
 
-/// Every open talk this cache holds, oldest first, as [`rows`] lists them: the fleet map's talks
-/// (`DESIGN` § 11a, G47b). The cache holds the talks to and from the actors that fetch here.
+/// Every open talk this cache holds, oldest first, as [`rows`] lists them: the fleet map's talks.
+/// The cache holds the talks to and from the actors that fetch here.
 ///
 /// # Errors
 ///
@@ -236,7 +236,7 @@ pub(super) fn follow(git: &Git, talk: &Talk, now: u64) -> Result<Followed, Strin
         .count();
     let (row, backbrief) = read_row(git, talk, now)?;
     // G450: the reply's own words, for the actor that asked for this JSON. A notice never prints
-    // them (ruling R13): it shows `replies::shown_value` only.
+    // them: it shows `replies::shown_value` only.
     let answer = latest(talk, &["answer"])
         .and_then(|entry| super::replies::recorded_value(git, &entry.blob))
         .map_or(Value::Null, Value::from);

@@ -1,5 +1,5 @@
 //! Item 9a demonstration: an agent submits, disconnects, and returns to a published change or
-//! a precise repair request (`ROADMAP` § 2, increment 1).
+//! a precise repair request (increment 1).
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]

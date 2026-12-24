@@ -1,4 +1,4 @@
-//! G520 (B4, a fleet finding, 2026-10-28). A view refuses a write by another actor.
+//! G520 (B4, seen 2026-10-28). A view refuses a write by another actor.
 //!
 //! At 20:54Z one seat committed in another seat's view, and the commit would have merged under
 //! the view owner's change: a view was a plain folder, and nothing read who it was for. Now a

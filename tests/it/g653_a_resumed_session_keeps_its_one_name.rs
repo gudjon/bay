@@ -1,4 +1,4 @@
-//! G653 (a fleet finding, 2026-11-05: a session resumed with no `BAY_ACTOR` was refused
+//! G653 (seen 2026-11-05: a session resumed with no `BAY_ACTOR` was refused
 //! `VIEW_NOT_YOURS` from the view it had opened). The product's env file still gave its shell the
 //! name it started with, and its hooks fell back to the user name, so one session was two actors,
 //! and its take-over of its own change sat out the takeover window.

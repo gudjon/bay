@@ -1,5 +1,4 @@
-//! G149: a reviewer tells the author of a landing what it found, with no agent key (`DESIGN`
-//! § 11c; the review dossier's correction K10).
+//! G149: a reviewer tells the author of a landing what it found, with no agent key.
 //!
 //! A reviewer key sends a `delivery --change <id>` talk, and only that kind, about a change it
 //! holds a verifying `review` record on: a record of its own, about that change's landing. The

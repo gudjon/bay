@@ -1,4 +1,4 @@
-//! G795 (a fleet finding, 2026-11-19: a folder held 6.4 GB of build output for six days in a
+//! G795 (seen 2026-11-19: a folder held 6.4 GB of build output for six days in a
 //! repository's views directory: a build still running in a view wrote it again after the view's
 //! change ended and the view was removed, and nothing named it any more). A start removes a
 //! folder in the views directory that no journal names and no worktree is, once nothing has

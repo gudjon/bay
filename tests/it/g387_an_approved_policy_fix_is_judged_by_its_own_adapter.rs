@@ -1,4 +1,4 @@
-//! G387 (owner ruling 2026-10-25, "approval = repair"): under `[policy] signing = "approvals"`
+//! G387 (decided 2026-10-25, "approval = repair"): under `[policy] signing = "approvals"`
 //! a change of only the policy and its adapters, which wakes an approval check of the base, is
 //! judged by its own new adapter, and still waits on the base's approval.
 //!

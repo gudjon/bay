@@ -1,4 +1,4 @@
-//! G699 (a fleet finding, 2026-11-12: an agent picked up its change with `bay start <change>`,
+//! G699 (seen 2026-11-12: an agent picked up its change with `bay start <change>`,
 //! which saved its edits and moved them onto newer main, and said only "Ready"; its next
 //! `git status` looked as if files were missing). Picking up a change whose edits were saved
 //! first says so, and says when they now sit on newer main.

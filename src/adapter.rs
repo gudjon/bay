@@ -1,5 +1,4 @@
-//! The adapter conformance kit: `bay plugin test <kind> -- <command...>` (G250; `INTERFACES`
-//! § 3, § 4 and § 7).
+//! The adapter conformance kit: `bay plugin test <kind> -- <command...>` (G250).
 //!
 //! A connector proves it is bay-compatible by passing a fixed set of contract cases, run the way
 //! bay itself runs that kind of adapter: through bay's own invocation code ([`check::run_all`],
@@ -164,7 +163,7 @@ fn report(
     result
 }
 
-/// BACKLOG 49: the assets plugin's contract (`crate::assets`), run from `dir` on a sample file
+/// The assets plugin's contract (`crate::assets`), run from `dir` on a sample file
 /// in a scratch directory of the kit's own: `put` names the file's bytes, a second `put` names
 /// them again, `get` writes exactly those bytes, and `get` of an identity it never stored fails.
 fn test_assets(dir: &Path, command: &str, timeout_s: Option<u64>) -> BayResult {
@@ -261,7 +260,7 @@ fn test_assets(dir: &Path, command: &str, timeout_s: Option<u64>) -> BayResult {
     )
 }
 
-/// The rest of the assets contract (BACKLOG 49, owner ruling 2026-10-24): `exists` of stored
+/// The rest of the assets contract: `exists` of stored
 /// and unknown bytes (durability before a merge), and the optional actions, judged only when
 /// the plugin offers them: a range `get`, and `purge`, after which `get` answers purged.
 fn assets_more(
@@ -460,7 +459,7 @@ fn with_callers_env(mut cmd: Command) -> Command {
     cmd
 }
 
-// The wake adapter (`INTERFACES` § 4).
+// The wake adapter.
 
 fn test_wake(dir: &Path, command: &str) -> BayResult {
     let limit = wake::WAKE_TIMEOUT;
@@ -675,9 +674,9 @@ fn exit_judgement(status: Option<ExitStatus>, error: Option<&str>, consequence: 
     }
 }
 
-// The notify adapter (`INTERFACES` § 4, § 5).
+// The notify adapter.
 
-/// An event as bay tells it (`INTERFACES` § 5).
+/// An event as bay tells it.
 fn sample_event() -> Value {
     json!({
         "schema": crate::log::EVENT_SCHEMA, "id": "evt_adapter_test_1",
@@ -804,7 +803,7 @@ fn notify_recorded(sent: &notify::Sent, limit: Duration) -> Judgement {
     Fail(format!("bay records the notice as lost: {why}"))
 }
 
-// The check adapter (`INTERFACES` § 3, § 7).
+// The check adapter.
 
 /// A scratch directory of the kit's own, removed when the kit ends.
 struct Scratch(PathBuf);

@@ -1,4 +1,4 @@
-//! G1202 (a fleet finding, 2026-12-16: a post check whose adapter picks its units by the changed
+//! G1202 (seen 2026-12-16: a post check whose adapter picks its units by the changed
 //! paths passed on a merge that changed none of a unit's paths, so it never ran that unit. The
 //! unit had failed on every tree for hours below that merge, and failed on the next merge, which
 //! changed its paths. The red read the pass below as its pass and named the next merge its

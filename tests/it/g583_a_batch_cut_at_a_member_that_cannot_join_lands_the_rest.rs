@@ -4,9 +4,9 @@
 //! request and claims its operation. Until 0.6.9 a member that could not join (its owner sent a
 //! new revision while the batch was checked, say) ended the batch: every claim went back and the
 //! head ran alone, so the batch check and each join before it were lost, and the journal named
-//! neither the member nor why (E59, a fleet finding, 2026-10-30). Now the batch is cut to the
+//! neither the member nor why (E59, seen 2026-10-30). Now the batch is cut to the
 //! members before it: that prefix is checked again as its own tree and lands as one batch, and
-//! the journal names the member and the reason. G754 (owner ruling 2026-11-16): a member whose
+//! the journal names the member and the reason. G754: a member whose
 //! owner sent a new revision now joins and lands as checked, so the case here is a member its
 //! owner abandoned while the batch was checked; it never lands.
 //!

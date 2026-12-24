@@ -1,6 +1,6 @@
 //! G5. Crash recovery is exact.
 //!
-//! Kill bay at each step of `DESIGN` § 6 (after freeze, after commit, after persist,
+//! Kill bay at each step of a merge (after freeze, after commit, after persist,
 //! after publish): `status` reports the true state; resuming finishes.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.

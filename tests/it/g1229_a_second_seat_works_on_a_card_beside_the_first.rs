@@ -1,4 +1,4 @@
-//! G1229 (a fleet finding, 2026-12-17: two seats on one card, each start of it refused while the
+//! G1229 (seen 2026-12-17: two seats on one card, each start of it refused while the
 //! other seat's change was live, twice in one day). `bay start <card> --part <word>` opens a
 //! change of its own on a card another actor's live change works on: the part keys its claim, so
 //! each part is one intent with one change, and the merge's intent trailer stays the exact card

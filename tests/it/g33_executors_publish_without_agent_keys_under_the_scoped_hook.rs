@@ -12,15 +12,15 @@
 //! `CHANGE_ALREADY_MERGED`. A publication whose executor key was revoked after signing is
 //! refused with `REGISTRY_CHANGED`, even when it names the older registry; an executor with a
 //! valid key re-signs it on the same tree and parent (taking it over at once, without waiting
-//! out a lease, when the revoked key was the publisher's own), reusing tree-keyed evidence and rerunning commit-keyed checks, and
-//! rechecking first when the same change revoked the producer key behind the pass. Revoking only
-//! that producer key is `REGISTRY_CHANGED` too: the executor rechecks and re-signs. The hook
-//! answers `REGISTRY_CHANGED` only when the revocation is the one reason for its refusal, and it
-//! refuses a publication or a request that names a registry commit off the registry chain. An
-//! executor that cannot read the newer registry yet leaves the operation waiting, never failed.
-//! A live summary ref is bound to its first signer, so another actor's update of it is refused;
-//! a cross-actor adopt is accepted only past the takeover window, judged by the host's reflog,
-//! and only the change actor's own heartbeat delays it (ruling R1).
+//! out a lease, when the revoked key was the publisher's own), reusing tree-keyed evidence and
+//! rerunning commit-keyed checks, and rechecking first when the same change revoked the producer
+//! key behind the pass. Revoking only that producer key is `REGISTRY_CHANGED` too: the executor
+//! rechecks and re-signs. The hook answers `REGISTRY_CHANGED` only when the revocation is the one
+//! reason for its refusal, and it refuses a publication or a request that names a registry commit
+//! off the registry chain. An executor that cannot read the newer registry yet leaves the operation
+//! waiting, never failed. A live summary ref is bound to its first signer, so another actor's
+//! update of it is refused; a cross-actor adopt is accepted only past the takeover window, judged
+//! by the host's reflog, and only the change actor's own heartbeat delays it.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -494,7 +494,7 @@ fn request_text(change: &str, revision: &str, registry: &str) -> String {
     )
 }
 
-/// § 10a: a request is judged under the registry version it names, and the hook requires that
+/// A request is judged under the registry version it names, and the hook requires that
 /// version to be on the registry chain when the request is pushed. A request signed by a
 /// currently valid agent key, naming a registry commit off the chain (even one pushed beside
 /// it), is refused at its push.
@@ -536,7 +536,7 @@ fn a_request_naming_a_registry_off_the_chain_is_refused_at_its_push() {
     }
 }
 
-/// § 10a: a publication names a request the hook judges under the registry version the request
+/// A publication names a request the hook judges under the registry version the request
 /// names. A request signed by a key that is enrolled nowhere, naming a forged registry commit
 /// that enrols it, never verifies, so an executor-signed C naming it does not land.
 #[test]
@@ -763,7 +763,7 @@ fn last_candidate(test_box: &TestBox, host: &Path, id: &str) -> String {
         .to_owned()
 }
 
-/// § 10a: the hook judges a publication's executor key against the current registry, not the
+/// The hook judges a publication's executor key against the current registry, not the
 /// registry version its `Registry-Id` names. C signed under the old registry by a key revoked
 /// since is refused with `REGISTRY_CHANGED`, and nothing lands.
 #[test]
@@ -792,7 +792,7 @@ fn a_revoked_executor_key_cannot_publish_by_naming_the_older_registry_id() {
         ],
     );
     assert_eq!(named.trim(), signed_under);
-    // § 10a: `REGISTRY_CHANGED` is the answer only when the revocation is the one reason. A push
+    // `REGISTRY_CHANGED` is the answer only when the revocation is the one reason. A push
     // that does not create the landed marker is refused for that.
     let why = refused(
         &test_box,
@@ -830,7 +830,7 @@ fn copy_of(
     signed_commit(test_box, repo, key, EXECUTOR, &tree, &[&parent], &message)
 }
 
-/// § 10a: the hook checks that a publication's `Registry-Id` is on the registry chain. A C
+/// The hook checks that a publication's `Registry-Id` is on the registry chain. A C
 /// signed by a valid executor key but naming a registry commit off the chain is refused; and
 /// a C whose key the current registry revoked, naming an off-chain registry that still enrols
 /// that key, is no publication at all, never `REGISTRY_CHANGED`.
@@ -880,7 +880,7 @@ fn a_publication_naming_a_registry_off_the_chain_is_refused() {
 }
 
 /// Two required checks that log each run to `<root>/runs`: `tests` is keyed by tree, `meta`
-/// reads the commit (`inputs = ["commit"]`, ruling 9a), so its result never stands for a
+/// reads the commit (`inputs = ["commit"]`), so its result never stands for a
 /// re-signed C.
 fn two_checks(test_box: &TestBox) -> Vec<(String, String)> {
     let root = test_box.path();
@@ -900,7 +900,7 @@ fn two_checks(test_box: &TestBox) -> Vec<(String, String)> {
     vec![
         ("scripts/bay-check".to_owned(), script),
         (".bay/policy.toml".to_owned(), policy.to_owned()),
-        // A lease far longer than a takeover after a revocation may take (§ 10a: a revoked
+        // A lease far longer than a takeover after a revocation may take (a revoked
         // holder's lease is not waited out).
         (
             ".bay/config.toml".to_owned(),
@@ -963,7 +963,7 @@ fn assert_resigned(test_box: &TestBox, host: &Path, refused: &str, registry: &st
     assert_eq!(named.trim(), registry);
 }
 
-/// `REGISTRY_CHANGED` is not a retry of the same push (`INTERFACES` § 2): no publish retry was
+/// `REGISTRY_CHANGED` is not a retry of the same push: no publish retry was
 /// counted toward `MERGE_RETRY_EXHAUSTED`.
 fn assert_no_publish_retry(test_box: &TestBox, host: &Path, id: &str) {
     let record = test_box.git_bare(
@@ -985,7 +985,7 @@ fn assert_no_publish_retry(test_box: &TestBox, host: &Path, id: &str) {
 /// up, and the revocation releases it: another executor under the same principal with a valid
 /// key takes it over at once, without waiting out the revoked holder's lease, and re-signs C on
 /// the same tree and parent. It lands once; the tree-keyed check is reused and only the
-/// commit-keyed check runs again (ruling 9a).
+/// commit-keyed check runs again.
 #[test]
 fn revoking_the_publishing_executor_key_between_signing_and_pushing_resigns_once() {
     let Held {

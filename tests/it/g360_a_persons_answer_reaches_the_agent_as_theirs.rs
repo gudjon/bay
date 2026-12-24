@@ -1,4 +1,4 @@
-//! G360 (owner ruling 2026-10-25, dossier 63 § 6 item 4): a person's answer reaches the agent as
+//! G360 (decided 2026-10-25): a person's answer reaches the agent as
 //! theirs.
 //!
 //! The one path where a person's answer reaches an agent as the person's own is the question tool

@@ -1,5 +1,5 @@
 //! `bay evidence record` (G75): the supported write path for a record from a producer outside
-//! bay, such as a reviewer (`INTERFACES` § 6; the review dossier's corrections K4).
+//! bay, such as a reviewer.
 //!
 //! One call writes one record per named landing, then pushes the writer's notes ref once. The
 //! record is about the landing's diff: its subject is the commit, its tree, and the tree of its
@@ -24,7 +24,7 @@
 //!   commit a land refused with `APPROVAL_PENDING` (its first parent is the trunk it was merged
 //!   onto), and `--check` an approval check of the policy there, whose environment it takes when
 //!   `--environment` is not named. A candidate that changes the policy is judged by its own new
-//!   policy too (§ 7), so it gets one approval record under each policy that has the check.
+//!   policy too, so it gets one approval record under each policy that has the check.
 //! - **A waiver** (N-9) is about a candidate too, signed by the approver key: `--check` names a
 //!   check marked `waivable = true` in a policy that judges the candidate, its verdict is
 //!   `unknown` (a waiver is never a pass), and `--why` is required. `bay approve <change>
@@ -379,7 +379,7 @@ struct Common {
 
 /// The records about `commit`: one, judged by the policy at its first parent. G245: an
 /// approval is one record per policy that judges the candidate and has the approval check, so a
-/// candidate that changes the policy, which its own new policy judges too (§ 7), is approved
+/// candidate that changes the policy, which its own new policy judges too, is approved
 /// under both.
 fn build(
     git: &Git,

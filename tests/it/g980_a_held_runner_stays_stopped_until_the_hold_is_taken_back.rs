@@ -1,4 +1,4 @@
-//! G980 (BACKLOG 404, a fleet finding, 2026-11-29: `bay runner drain` asked to take a runner out
+//! G980 (seen 2026-11-29: `bay runner drain` asked to take a runner out
 //! of service returned ok, and its service started the runner again 15 s later). `bay runner
 //! drain --hold` keeps the drain file: the runner stops passes at the drain point and stays
 //! stopped, and a runner started on a clone that holds the file runs no pass from its start, until

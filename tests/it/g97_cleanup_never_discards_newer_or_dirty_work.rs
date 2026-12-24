@@ -1,8 +1,8 @@
 //! G97: a view of an ended change is released, and a view that holds newer or uncheckpointed work
-//! never is (`DESIGN` § 10; findings from a pilot that removed a landed view).
+//! never is (findings from a pilot that removed a landed view).
 //!
 //! The next `bay start` on the machine removes each view whose change landed, was abandoned or
-//! ended `no_effect`, at once (owner ruling 2026-10-26: `[retention] window_s` keeps the chain's
+//! ended `no_effect`, at once (decided 2026-10-26: `[retention] window_s` keeps the chain's
 //! records, never a view; a fleet's shared checkout held 574 views), checking right before
 //! that the view holds nothing newer than the revision the change ended with. The view's worktree
 //! and its journal both go, so `bay status` no longer lists it. A view with an edit, an untracked
@@ -193,7 +193,7 @@ fn a_landed_view_is_released_without_waiting_for_the_retention_window() {
     assert!(!listed(&test_box, &repo, &clean));
 }
 
-/// A fleet finding (2026-10-27): agents commit in their views before they submit, and the draft
+/// Seen (2026-10-27): agents commit in their views before they submit, and the draft
 /// bay lands is its own commit of that tree, so a landed view's HEAD is a commit no draft names.
 /// One shared store kept 152 such clean views of landed changes. A view whose HEAD holds the
 /// landed tree is released all the same.

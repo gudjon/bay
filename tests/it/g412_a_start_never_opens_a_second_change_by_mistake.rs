@@ -1,9 +1,9 @@
-//! G412 (fleet findings, 2026-10-27: `bay start <change> --after <id>` and
+//! G412 (seen 2026-10-27: `bay start <change> --after <id>` and
 //! `bay start <change> --fixes <id>`, run to refresh a change in place, opened a new empty change
 //! whose intent was the first change's id; `--paths a,b,c` was read as one path named `a,b,c`).
 //! A start that names an existing change with what only a new change takes is refused and says
 //! how to refresh in place; a comma-joined path main does not hold is refused as one. Nothing is
-//! created by either. BACKLOG 234: `--fixes` names the change the repair in place, so naming a
+//! created by either. `--fixes` names the change the repair in place, so naming a
 //! change that has not merged is refused as no change's fix, and creates nothing either.
 //!
 //! Guards to mutate: `src/start.rs` `named_or_refused`, its first two checks.

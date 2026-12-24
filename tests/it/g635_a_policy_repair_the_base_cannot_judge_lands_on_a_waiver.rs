@@ -1,4 +1,4 @@
-//! G635 (a fleet finding, 2026-11-02: a policy fix that copied a file every TypeScript check
+//! G635 (seen 2026-11-02: a policy fix that copied a file every TypeScript check
 //! needed was judged by the policy it fixed too, whose checks could not install without that
 //! file, so they answered unknown on each of its candidates, and no signature or approval check
 //! could let it through). Under `signing = "approvals"`, a candidate that changes only the

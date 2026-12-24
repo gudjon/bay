@@ -1,4 +1,4 @@
-//! G1035 (BACKLOG 469; a fleet finding, 2026-12-04: two changes stayed `ready` for five weeks).
+//! G1035 (seen 2026-12-04: two changes stayed `ready` for five weeks).
 //! A runner older than G790 refused the newest operation of each `CHANGE_ALREADY_MERGED` and left
 //! its record live, and no runner visits a blocked operation, so no visit ended it: status read
 //! it as not live (G701), but retention never cut it and compaction never moved its refs. An

@@ -1,4 +1,4 @@
-//! G755 (owner, 2026-11-16: busy people with a quick fix want to know at once when it is on
+//! G755 (seen 2026-11-16: busy people with a quick fix want to know at once when it is on
 //! main, and a panel guessed the same "~15–40 min" for the 1st and the 30th in line). A change
 //! waiting in line names its place, how many are ahead and how long the line is, read from this
 //! store with no call to the remote; its estimate of when it is on main counts those places

@@ -1,4 +1,4 @@
-//! BACKLOG 295: what bay last knew of each pinned file in one folder (a view or a main checkout),
+//! What bay last knew of each pinned file in one folder (a view or a main checkout),
 //! so a freeze hashes only the files whose stat moved since, as Git's index spares it the
 //! unchanged files of a status.
 //!

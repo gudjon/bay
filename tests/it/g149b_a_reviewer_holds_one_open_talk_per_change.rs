@@ -1,5 +1,4 @@
-//! G149b: a reviewer holds one open talk per change, and a later finding supersedes it (`DESIGN`
-//! § 11c; the review dossier's correction K10 (d)).
+//! G149b: a reviewer holds one open talk per change, and a later finding supersedes it.
 //!
 //! A reviewer's later `delivery --change <id>` talk about a change on which it holds an open talk
 //! names that talk in `supersedes`, so the author's accept closes the earlier one as `superseded`

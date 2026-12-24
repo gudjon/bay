@@ -1,4 +1,4 @@
-//! `install`: the release's admin command (`DESIGN` § 15.1, § 15.3, § 15.4).
+//! `install`: the release's admin command.
 //!
 //! Writes `$HOME/.local/bin/bay`, the skill at `$HOME/.claude/skills/bay/` (or
 //! `$CLAUDE_CONFIG_DIR/skills/bay/` when that is set) and in every other Claude config directory
@@ -8,11 +8,11 @@
 //! `user.email` and other tools' hook entries stay unchanged. So does global Git config, except
 //! that `--machine` renames an old bay key there (`carry_over`, named in `detail.renamed_keys`).
 //!
-//! With a key registry, it also writes the repository-local signing identity (§ 15.3 item 3):
+//! With a key registry, it also writes the repository-local signing identity:
 //! `gpg.format=ssh` and `gpg.ssh.allowedSignersFile` set to the class file of the key this box
 //! uses. Keys and the registry themselves are enrolment, never install's job. In a repository it
 //! writes `bay.machine` when it is unset: the folded host name (`live.rs`), and the bootstrap
-//! of the config (ruling: config location): `bay.main` and `bay.remote`, from `--trunk` and
+//! of the config: `bay.main` and `bay.remote`, from `--trunk` and
 //! `--remote`, else what they already hold, else the remote's default branch
 //! (`refs/remotes/<remote>/HEAD`) and `origin`. It also sets the clone to keep a commit-graph
 //! with changed-path Bloom filters on fetch, and writes the first one (G193, `commit_graph`).
@@ -30,8 +30,8 @@ use crate::result::BayResult;
 use crate::signing::Keys;
 use crate::skill;
 
-/// With `machine`, only what belongs to the box (the binary and the skill): no repository's agent settings
-/// or Git config, whatever directory it runs in. `bay update` installs this way.
+/// With `machine`, only what belongs to the box (the binary and the skill): no repository's agent
+/// settings or Git config, whatever directory it runs in. `bay update` installs this way.
 #[must_use]
 pub fn install(dir: &Path, machine: bool) -> BayResult {
     install_with(dir, machine, &Trunk::default())
@@ -120,7 +120,7 @@ fn run(dir: &Path, machine: bool, trunk: &Trunk) -> Result<BayResult, String> {
     }
     place_binary(&bin_dir, &target)?;
 
-    // § 15.3 item 4: the skill this binary carries, at the caller's path and (G319) in every
+    // The skill this binary carries, at the caller's path and (G319) in every
     // other Claude config directory on the machine, the paths doctor checks.
     let git = Git::new(dir);
     let skill_dir = skill::installed_path(&home, skill::config_dir().as_deref());
@@ -166,7 +166,7 @@ fn run(dir: &Path, machine: bool, trunk: &Trunk) -> Result<BayResult, String> {
         if let Some(adapter) = adapter {
             write_hooks(&git, root, adapter, &mut detail)?;
         }
-        // BACKLOG 49 phase 2: a clone gets the files its main keeps outside Git.
+        // A clone gets the files its main keeps outside Git.
         if let Ok(repo) = Repo::open_with(dir, Fetch::Never) {
             match crate::assets::fill_tree(&repo, root, "HEAD", &|_| true) {
                 Ok(filled) => {
@@ -180,7 +180,7 @@ fn run(dir: &Path, machine: bool, trunk: &Trunk) -> Result<BayResult, String> {
                 Err(why) => detail["assets"] = json!({"missing": why}),
             }
         }
-        // § 11a, ruling R1: the name this machine's live summary ref carries.
+        // The name this machine's live summary ref carries.
         detail["machine"] = json!(crate::live::ensure_machine(&git)?);
         // G193: this clone (an executor's, or the store its views share) keeps a commit-graph
         // with changed-path filters on every fetch.
@@ -244,8 +244,8 @@ fn remote_main(git: &Git, remote: &str) -> Option<String> {
 }
 
 /// Writes `bay.main` and `bay.remote` (repository-local): the names given, else what they
-/// hold, else the remote's default branch ([`remote_main`] asks it) and `origin`. With no trunk to write, writes nothing
-/// and says so: bay's commands are `CONFIG_MISSING` until one is set.
+/// hold, else the remote's default branch ([`remote_main`] asks it) and `origin`. With no trunk to
+/// write, writes nothing and says so: bay's commands are `CONFIG_MISSING` until one is set.
 fn write_bootstrap(git: &Git, trunk: &Trunk) -> Result<serde_json::Value, String> {
     let get = |key: &str| {
         git.run(&["config", "--local", "--get", key])
@@ -314,7 +314,7 @@ fn on_path(dir: &Path) -> bool {
         .is_some_and(|path| std::env::split_paths(&path).any(|entry| entry == dir))
 }
 
-/// A box pin names one version (owner ruling 2026-10-25, a fleet rollout's finding: a test loop's
+/// A box pin names one version (decided 2026-10-25, a fleet rollout's finding: a test loop's
 /// install replaced a shared runner's binary 38 times in 30 minutes). An install by a bay of
 /// another version never replaces the box's binary: it is refused `UPDATE_PINNED` before it
 /// writes anything, naming the pin, and only the pin moves the box. The binary already being

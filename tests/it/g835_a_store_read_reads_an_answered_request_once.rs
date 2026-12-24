@@ -1,4 +1,4 @@
-//! G835 (a fleet finding, 2026-11-21: a store read of the line took about 1.1 s on a store of
+//! G835 (seen 2026-11-21: a store read of the line took about 1.1 s on a store of
 //! 10,331 changes, where one of the release before G830 took 70 ms, as it read every change's
 //! record to pass over the merge requests already answered). A read keeps each request it found
 //! answered with the chain head that answered it, and a later read passes over that pair without
@@ -8,7 +8,7 @@
 //! second read that read it again would find none and name the change unread. The answers kept
 //! for fixed Git queries are off (`BAY_TEST_FACTS=off`), so only the kept pair can spare the read.
 //!
-//! G836 (a fleet finding, 2026-11-21: after G835, a store read still read 273 records twice, each
+//! G836 (seen 2026-11-21: after G835, a store read still read 273 records twice, each
 //! of an abandoned change whose operations the retention cut removed). A request the line passes
 //! over by the G597 rule is kept answered too.
 //!

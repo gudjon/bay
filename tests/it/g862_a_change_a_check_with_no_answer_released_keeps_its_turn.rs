@@ -1,4 +1,4 @@
-//! G862 (a fleet finding, 2026-11-22: in one store, 4 of 4 changes whose place a check with no
+//! G862 (seen 2026-11-22: in one store, 4 of 4 changes whose place a check with no
 //! clear answer released went to the back of the line when they were re-armed, one from the head
 //! to behind 11 others): a check that gives no clear answer is not the change's fault, so the
 //! change keeps its turn. When its operation takes a place again, the new place names the rank of

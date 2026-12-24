@@ -1,4 +1,4 @@
-//! G1016 (BACKLOG 437, a fleet finding, 2026-12-02: a runner restarted while it checked the
+//! G1016 (seen 2026-12-02: a runner restarted while it checked the
 //! line's head; its new process honoured the lease its dead one had left, as every other runner
 //! did, and the head stood 7.5 minutes on a dead holder until the 450 s lease lapsed). A lease
 //! names its holder's process; a runner that meets a claim in its own name whose lease names an

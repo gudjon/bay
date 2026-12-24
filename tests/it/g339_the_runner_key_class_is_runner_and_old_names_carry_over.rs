@@ -1,4 +1,4 @@
-//! G339 (owner ruling 2026-10-23, BACKLOG 53): the runner's key class is `runner`, and what an
+//! G339: the runner's key class is `runner`, and what an
 //! earlier bay stored under `executor` carries over.
 //!
 //! `bay enrol runner` enrols a runner key; `executor` is no class name any more. A registry an

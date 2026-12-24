@@ -1,4 +1,4 @@
-//! G787 (owner ruling 2026-11-18, "own lease ref"; a fleet measurement the same day: each recent
+//! G787 (decided 2026-11-18, "own lease ref"; a fleet measurement the same day: each recent
 //! change history on one fleet held about 4,300 heartbeat commits, a push of a second or two
 //! each, and an agent's own write to its change during a long check lost "fetch first" to a
 //! beat). A runner beats `refs/bay/lease/<change>` while its check runs, replaced in place by

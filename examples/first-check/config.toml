@@ -1,0 +1,3 @@
+# Copy to .bay/config.toml.
+[agent]
+product = "claude"              # turn on bay's hooks for Claude Code; "codex" for Codex

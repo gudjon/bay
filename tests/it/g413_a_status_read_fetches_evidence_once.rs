@@ -1,4 +1,4 @@
-//! G413 (a fleet finding, 2026-10-27: one `bay status <change>` on a hosted remote made ten round
+//! G413 (seen 2026-10-27: one `bay status <change>` on a hosted remote made ten round
 //! trips, four of them for evidence notes: a listing of the remote's notes refs, then a fetch of
 //! them, and the pair again later in the same read). A status read fetches the evidence notes in
 //! one round trip.

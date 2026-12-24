@@ -1,4 +1,4 @@
-//! Talk (`DESIGN` § 11c; `NAMES` talk; rulings R9 and T1–T12 in `plans/wave2.md`).
+//! Talk between agents: asks, answers and notes, kept as refs.
 //!
 //! One talk is one append-only commit chain, `refs/bay/talk/<who>/<id>` (T6: sharded by the
 //! recipient, whose name never changes on a talk). Its root commit is signed by the sender's
@@ -18,7 +18,7 @@
 //! naming one `round`, the digest of the ask and its recipients ([`round`]).
 //!
 //! A talk carries one `what` and exactly one target field for its kind, with one value; bay judges
-//! that by structure alone and never reads the prose (BACKLOG 9b). The sender's bay, the host
+//! that by structure alone and never reads the prose. The sender's bay, the host
 //! hook and the recipient's accept judge one body by the same rules ([`check_body`]).
 //!
 //! Who writes what (T1, T10): only an agent key sends, as the registry actor it is enrolled for;
@@ -33,7 +33,7 @@
 //! [`BAY_TALK_OPEN_MAX`] open talks to one recipient, and a reviewer one open talk per change:
 //! its later finding on that change supersedes the open one (G149b, [`open_findings`]). A talk
 //! read after its `expires` (its ack's commit time is later) closes as `expired` and owes no
-//! backbrief (G52, ruling T3). `land` and `undo` name the open talks on their change (G56,
+//! backbrief (G52). `land` and `undo` name the open talks on their change (G56,
 //! [`open_on`]).
 //!
 //! The recipient replies with one command per kind: `bay talk --answer <id> <value>` answers a
@@ -47,9 +47,9 @@
 //! the sender claims from one a key signed.
 //!
 //! Delivery is the recipient's fetch and accept ([`receive`]), which any fetching bay command on
-//! the recipient's machine runs (`bay status`, `bay status --since`): it writes the ack on the same chain,
-//! signed by the recipient's key. A push is not delivery, and a fetch without accept is not an
-//! ack. The sender sees the ack after its own fetch.
+//! the recipient's machine runs (`bay status`, `bay status --since`): it writes the ack on the same
+//! chain, signed by the recipient's key. A push is not delivery, and a fetch without accept is not
+//! an ack. The sender sees the ack after its own fetch.
 
 mod accept;
 mod backbrief;
@@ -92,22 +92,22 @@ pub const TALK_PREFIX: &str = crate::names::TALK;
 pub const TALK_SCHEMA: &str = "bay.talk/1";
 pub const TALK_FILE: &str = "talk.json";
 pub const ENTRIES_DIR: &str = "entries";
-/// The largest canonical body, and the largest entry (`DESIGN` § 11c). A bay limit, never a
+/// The largest canonical body, and the largest entry. A bay limit, never a
 /// command-line one.
 pub const BAY_TALK_MAX_BYTES: usize = 8192;
-/// The most open talks one sender holds to one recipient (ruling T10).
+/// The most open talks one sender holds to one recipient.
 pub const BAY_TALK_OPEN_MAX: usize = 20;
 /// How long a talk sent with no `--follow-up` is owed a reply when the policy names no
 /// `[talk] follow_up_s` (0.6.0, the two-word send): one hour.
 pub const BAY_TALK_FOLLOW_UP_S: u64 = 3600;
-/// Characters in a talk id: 80 bits of base32 (ruling T7).
+/// Characters in a talk id: 80 bits of base32.
 pub const TALK_ID_LEN: usize = 16;
 const ID_BYTES: usize = 10;
 /// The most entries one chain takes. Bounds the host hook's work on one talk.
 pub const ENTRIES_MAX: usize = 64;
 /// The most talks one `git cat-file --batch` pair reads at once. A larger set is read in chunks of
 /// this size, so a read's memory is bounded while its count is not: a count cap would lock a
-/// recipient out of talk once its closed talks pass it (compaction of closed talks, ruling T6,
+/// recipient out of talk once its closed talks pass it (compaction of closed talks,
 /// is what keeps the count small).
 pub const TALKS_READ_CHUNK: usize = 512;
 /// How far ahead of the reader's clock a `sent` or an entry's `at` may be: clocks differ, and a
@@ -126,9 +126,9 @@ const KINDS: [(&str, &[&str]); 3] = [
 const TARGETS: [&str; 4] = ["change", "artifact", "decision", "check"];
 /// `target`, `forecast` and `commitment` are different words, and a talk names at most one.
 const RESULT_WORDS: [&str; 3] = ["target", "forecast", "commitment"];
-/// Fields on the same talk, not a second record (`DESIGN` § 11c).
+/// Fields on the same talk, not a second record.
 const PROMISE_FIELDS: [&str; 4] = ["owns", "promises", "needs", "promise_evidence"];
-/// The only status words (`DESIGN` § 11c).
+/// The only status words.
 pub const STATUS_WORDS: [&str; 4] = ["ready", "blocked", "validated", "done"];
 const FIELDS: [&str; 30] = [
     "schema",
@@ -162,13 +162,13 @@ const FIELDS: [&str; 30] = [
     "repeats",
     "round",
 ];
-/// The prefix of a question talk's `decision` (dossier 63): `question:<tool_use_id>:<n>`, the
+/// The prefix of a question talk's `decision`: `question:<tool_use_id>:<n>`, the
 /// n-th question of one question tool call. Structure bay judges, never the prose.
 pub const QUESTION: &str = "question:";
 /// The prefix of a plan talk's `decision`: `plan:<tool_use_id>:0`, a plan to approve.
 pub const PLAN: &str = "plan:";
 
-/// Dossier 63 item 4: the value of `talk`'s standing answer when its commit is signed by a key
+/// The value of `talk`'s standing answer when its commit is signed by a key
 /// enrolled for the name the answer gives, as the registry holds it: an approver or registry key
 /// (a person), or the agent key of `who` or `decides`. Under `signing = "approvals"` (G445) an
 /// answer by `who` or `decides` counts by its name, as a merge does, and a person's still by an
@@ -229,7 +229,7 @@ impl AnswerVerdict {
     }
 }
 
-/// G1135 (dossier 63 item 4): `talk`'s standing answer as bay judges it ([`verified_answer`]),
+/// G1135: `talk`'s standing answer as bay judges it ([`verified_answer`]),
 /// with the class of the key that signed it, so a reader that acts for a person can insist on a
 /// person's key: a party's answer counts by its agent key too, tried first, as an agent that asks
 /// its own actor may be answered by any session of that actor. `trust` `None`: no talk can be
@@ -286,7 +286,7 @@ pub fn answer_verdict(git: &Git, trust: Option<&Trust>, talk: &Talk) -> Option<A
     Some(answer)
 }
 
-/// Whether `body` asks a person (dossier 63): a discovery talk whose `decision` is a question
+/// Whether `body` asks a person: a discovery talk whose `decision` is a question
 /// or a plan. Only such a talk takes the question fields, an `ended` close, and an answer
 /// signed by a person (an approver or registry key) as well as by `who` or `decides`.
 #[must_use]
@@ -299,7 +299,7 @@ pub fn asks_a_person(body: &Value) -> bool {
 }
 /// The most options a question carries, as the question tool takes them.
 const MAX_OPTIONS: usize = 4;
-/// The fields the id is the digest of (ruling T7): not `sent`, so a retry is the same id.
+/// The fields the id is the digest of: not `sent`, so a retry is the same id.
 const ID_FIELDS: [&str; 11] = [
     "from",
     "who",
@@ -408,7 +408,7 @@ impl Trust {
     }
 }
 
-/// G52 (ruling T3): whether a talk read at `read` (Unix seconds) was read after its `expires`.
+/// G52: whether a talk read at `read` (Unix seconds) was read after its `expires`.
 /// `read` is the time the read is on record at, the ack's commit time, never a later reader's
 /// clock: a talk read in time owes its backbrief however late it is looked at.
 #[must_use]
@@ -472,7 +472,7 @@ impl Refusal {
     }
 }
 
-/// CRLF folded to LF (`DESIGN` § 11c), before any check.
+/// CRLF folded to LF, before any check.
 #[must_use]
 pub fn fold(text: &str) -> String {
     text.replace("\r\n", "\n")
@@ -665,7 +665,7 @@ fn check_words(map: &Map<String, Value>) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// The structural rules of a `bay.talk/1` body (`DESIGN` § 11c): what the sender's bay, the host
+/// The structural rules of a `bay.talk/1` body: what the sender's bay, the host
 /// hook and the recipient's accept each check. The registry rules are [`check_actors`].
 ///
 /// # Errors
@@ -734,7 +734,7 @@ pub fn check_body(body: &Value) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Dossier 63: `options`, `multi_select` and `context_truncated` belong to a question talk only
+/// `options`, `multi_select` and `context_truncated` belong to a question talk only
 /// (a discovery talk whose `decision` is `question:…`). `options` is at most four
 /// `{label, description}` objects with a label each; `multi_select` is true or false;
 /// `context_truncated` is true or absent.
@@ -792,7 +792,7 @@ fn check_question(map: &Map<String, Value>) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// `who`, `decides` and the sender are registry actors (`DESIGN` § 11c): `who` and `decides`
+/// `who`, `decides` and the sender are registry actors: `who` and `decides`
 /// an agent or a person the registry enrols as an approver (0.6.0, T14), who answers with their
 /// approver key as they approve; the sender an agent.
 ///
@@ -1168,16 +1168,16 @@ impl Talk {
     }
 
     /// Closed: a close entry (superseded, answered, done, or read after its `expires`, G52), or a
-    /// discovery talk with an answer (ruling T2). A reliability talk closes on the trunk commit
-    /// its latest `done` or `validated` backbrief names as evidence (BACKLOG 240), a delivery talk
+    /// discovery talk with an answer. A reliability talk closes on the trunk commit
+    /// its latest `done` or `validated` backbrief names as evidence, a delivery talk
     /// on the landing that names its change (G148) or on a landing that backbrief names as
-    /// evidence (BACKLOG 241).
+    /// evidence.
     #[must_use]
     pub fn closed(&self) -> bool {
         self.has("close") || (self.body["kind"] == "discovery" && self.has("answer"))
     }
 
-    /// BACKLOG 240: the `evidence` of the talk's latest backbrief when that backbrief reports an
+    /// The `evidence` of the talk's latest backbrief when that backbrief reports an
     /// end (`done` or `validated`), as written. `None` when no backbrief came, the latest says
     /// `ready` or `blocked`, or it names no evidence.
     ///
@@ -1294,7 +1294,7 @@ impl Talk {
     }
 }
 
-/// BACKLOG 240: the commit a backbrief's `evidence` names, in full, when it is on `trunk` (the
+/// The commit a backbrief's `evidence` names, in full, when it is on `trunk` (the
 /// trunk tip or an ancestor of it). Evidence names a commit by its object name (7 to 64 hex
 /// digits), never by a ref, whose value moves. `None` for any other evidence, a name this clone
 /// does not hold, or a commit off trunk.
@@ -1497,7 +1497,7 @@ fn entries_of(
     Ok(entries)
 }
 
-/// G1034 (BACKLOG 468): a talk as its trees alone hold it, read with no blob, so a store that
+/// G1034: a talk as its trees alone hold it, read with no blob, so a store that
 /// fetched its chain with no blobs (a runner) reads it: the blob of its body and its entries.
 #[derive(Clone, Debug)]
 pub struct Shape {
@@ -1622,7 +1622,7 @@ fn read_all(git: &Git, refs: &[(String, String)]) -> Result<Vec<Talk>, String> {
 /// The open talks `sender` holds among `talks` (and `more`, the other talks one push brings), a
 /// new talk that supersedes `replacing` aside, oldest first, and whether they reach
 /// [`BAY_TALK_OPEN_MAX`]: the count and the oldest id. A talk that another one supersedes is
-/// replaced on the record (ruling T1), so it is not open even before its recipient closes it.
+/// replaced on the record, so it is not open even before its recipient closes it.
 #[must_use]
 pub fn backlog(
     talks: &[Talk],
@@ -1652,7 +1652,7 @@ pub fn backlog(
     })
 }
 
-/// G149b (the review dossier's K10 d): the open talks among `talks` that the reviewer's delivery
+/// G149b: the open talks among `talks` that the reviewer's delivery
 /// talk `body` would stand beside. These are its sender's other delivery talks about the same
 /// change that are not closed and that no talk supersedes, the one `body` supersedes aside. A
 /// reviewer holds at most one open talk per change, so its later finding supersedes the open one.

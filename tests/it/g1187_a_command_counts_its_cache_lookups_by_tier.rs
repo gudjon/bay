@@ -1,4 +1,4 @@
-//! G1187 (BACKLOG 447: cache tiers, each with more than 99 % hits; three tiers were not
+//! G1187 (cache tiers, each with more than 99 % hits; three tiers were not
 //! counted). A command's line in `bay/spent` counts its cache lookups by tier (`cache`,
 //! `{"<tier>": [hits, misses]}`): here the objects tier, a read by name in a blob-less store,
 //! which misses when bay fetches the object it names and hits when the store holds it. `bay

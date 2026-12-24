@@ -1,4 +1,4 @@
-//! G759 (owner, 2026-11-16: "make sure we are doing all the right measurements to measure the
+//! G759 (seen 2026-11-16: "make sure we are doing all the right measurements to measure the
 //! velocity, throughput, each wait time and other so we can learn where to best improve"; by
 //! hand, 82% of six hours' cycle time on one fleet was the wait before a change's work counted,
 //! and a week's percentiles hid it). Each landing's timing record says how many claims it took,

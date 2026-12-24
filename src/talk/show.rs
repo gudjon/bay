@@ -7,7 +7,7 @@
 //! each entry in order: its number `n`, `kind`, who wrote it (`by`), when (`at`), and its own
 //! fields (an answer's `value`, a backbrief's `status` and `evidence`, a close's `state`). Its
 //! human text is the same, a line each. This is data the actor asked for, so it carries the
-//! talk's text; a notice never does (ruling R13).
+//! talk's text; a notice never does.
 //!
 //! A talk compaction moved off its ref (G1034) reads from its shard's record
 //! ([`super::compact::kept`]): `kept` names the shard commit, and `signed` is null, since the

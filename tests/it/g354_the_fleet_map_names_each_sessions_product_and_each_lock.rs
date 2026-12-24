@@ -1,4 +1,4 @@
-//! G354 (owner ruling 2026-10-24, BACKLOG 61): the fleet map names each session's product and
+//! G354: the fleet map names each session's product and
 //! each lock's holder.
 //!
 //! Two facts bay held but did not show sent people to a second place:

@@ -1,6 +1,6 @@
 //! G253. A terminal record carries its timing.
 //!
-//! A pilot computes queue wait apart from check time from Git alone (`ROADMAP` § 3). A change
+//! A pilot computes queue wait apart from check time from Git alone. A change
 //! whose first two checks see trunk move joins the queue, then lands as its head. Its terminal
 //! record holds when it was submitted, queued, became head and was published, its attempts with
 //! each one's check times, and the derived `queue_wait_s`, `check_s` and `total_s`, every time
@@ -34,7 +34,7 @@ fn a_queued_landing_records_its_queue_wait_and_check_time() {
     let runs = test_box.path().join("runs");
     let mover = test_box.path().join("mover");
     // The first two runs move trunk from another clone while the check runs, so the
-    // operation's pushes are refused twice and it joins the queue (`DESIGN` § 6).
+    // operation's pushes are refused twice and it joins the queue.
     let relayed = test_box.relay(&format!(
         "exec 3>&1 >/dev/null\n\
          echo \"$tree\" >> '{runs}'; n=$(wc -l < '{runs}' | tr -d ' '); \

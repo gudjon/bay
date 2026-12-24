@@ -1,4 +1,4 @@
-//! G608 (a fleet finding, 2026-10-31: a status counted each required check's flaky landings
+//! G608 (seen 2026-10-31: a status counted each required check's flaky landings
 //! with one records read a landing, about 60 reads of the evidence refs on a window of 60). A
 //! status reads the records of the whole window at once: it lists the evidence refs as often
 //! with six landings as with two, and counts every landing.

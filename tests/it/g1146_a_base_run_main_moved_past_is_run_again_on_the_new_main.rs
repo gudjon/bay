@@ -1,4 +1,4 @@
-//! G1146 (BACKLOG 2394; a fleet reading, 2026-12-07: main moved while a check ran on the base of
+//! G1146 (seen 2026-12-07: main moved while a check ran on the base of
 //! a candidate that failed a unit; the run on the base was stopped, and its `unknown` record
 //! made the candidate `CHECK_UNKNOWN`, so its author had to send it again). A run on the base
 //! that main's move stops is no answer and keeps no record, and the candidate's check keeps none

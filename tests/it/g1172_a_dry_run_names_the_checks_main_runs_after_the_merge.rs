@@ -1,8 +1,8 @@
-//! G1172 (a fleet finding, 2026-12-13: a build-file change met a post-merge check, but its dry run
-//! named none). `bay start <intent> --paths <paths> --dry-run` named only the pre-merge checks, so an agent
-//! asking what a change would meet heard nothing of a check main runs after the merge. The dry run
-//! now names those too, in `detail.post_merge`, read from main's policy as `pre_merge` is, and its
-//! sentence says main runs them once the change merged. A post check never holds the merge.
+//! G1172 (seen 2026-12-13: a build-file change met a post-merge check, but its dry run
+//! named none). `bay start <intent> --paths <paths> --dry-run` named only the pre-merge checks, so
+//! an agent asking what a change would meet heard nothing of a check main runs after the merge. The
+//! dry run now names those too, in `detail.post_merge`, read from main's policy as `pre_merge` is,
+//! and its sentence says main runs them once the change merged. A post check never holds the merge.
 //!
 //! Guards to mutate: in `src/start.rs` `merge_checks`, the post rows (a dry run names no post
 //! check); in `src/policy.rs` `Policy::post_merge`, its entries (the manifest's instead: the pre

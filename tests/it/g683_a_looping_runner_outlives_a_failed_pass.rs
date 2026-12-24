@@ -1,4 +1,4 @@
-//! G683 (a fleet finding, 2026-11-09: a looping runner exited on one "Connection reset by peer"
+//! G683 (seen 2026-11-09: a looping runner exited on one "Connection reset by peer"
 //! from a fetch, and the queue waited until someone started it again). A looping runner that
 //! has made a pass says why a later pass failed and tries again at its next pass; the remote
 //! back, it lands what waits.

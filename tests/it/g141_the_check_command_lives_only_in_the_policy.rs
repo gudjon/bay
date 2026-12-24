@@ -1,6 +1,6 @@
 //! G141. The check command lives only in the policy.
 //!
-//! `[check] command` in `.bay/config.toml` is retired (ruling Q14): a config that still carries
+//! `[check] command` in `.bay/config.toml` is retired: a config that still carries
 //! it loads, nothing reads it, and `bay doctor` names it as ignored. The command a check runs
 //! is the one its `[[check]]` entry in `.bay/policy.toml` names, judged at the accepted base and
 //! hashed into its definition digest, so no second home outside the policy can change what runs.

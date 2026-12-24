@@ -445,7 +445,7 @@ pub fn schema() -> Value {
         "title": SCHEMA,
         "description": "The one result every bay command prints on stdout.",
         "type": "object",
-        // Every result says one plain sentence (owner ruling 2026-10-21, `BayResult::say`).
+        // Every result says one plain sentence (decided 2026-10-21, `BayResult::say`).
         "required": ["schema", "decision", "say"],
         "additionalProperties": false,
         "dependentRequired": {"reason": ["allowed", "retry_when", "next_step"]},
@@ -482,7 +482,7 @@ mod tests {
     use crate::result::{BayResult, Decision, Freshness, Reason, SCHEMA};
     use serde_json::{Value, json};
 
-    /// BACKLOG 52 H5: every agent product `bay hook` reads is declared in `detail.agents`. The
+    /// Every agent product `bay hook` reads is declared in `detail.agents`. The
     /// match names each variant, so a new product does not compile until it is listed here, and
     /// then fails here until the contract declares it.
     #[test]

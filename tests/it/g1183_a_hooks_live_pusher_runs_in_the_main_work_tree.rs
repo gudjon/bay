@@ -1,4 +1,4 @@
-//! G1183 (a fleet finding, 2026-12-15: pid 483171, a paced `bay live push` a hook started at 00:23Z,
+//! G1183 (seen 2026-12-15: pid 483171, a paced `bay live push` a hook started at 00:23Z,
 //! and its `git cat-file` child kept their working directory in a seat home after the seat's
 //! terminal ended, so the seat tool could not release the home; the pusher's successor took
 //! the same home): the pusher a hook starts runs in the store's main work tree, as its `-C` and

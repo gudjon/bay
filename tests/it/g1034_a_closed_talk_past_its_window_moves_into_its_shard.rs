@@ -1,4 +1,4 @@
-//! G1034 (BACKLOG 468). No seat deletes a talk, so each talk stayed on the remote for good: one
+//! G1034. No seat deletes a talk, so each talk stayed on the remote for good: one
 //! more ref that every push and fetch lists. A runner's compaction pass now moves a closed talk
 //! whose tip is older than its window (the retention window, and never less than a week) into
 //! its shard, as it moves a cut chain: the record keeps the talk's tip, its `talk.json`, its step

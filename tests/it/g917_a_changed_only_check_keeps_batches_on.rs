@@ -4,8 +4,9 @@
 //! its base, so its record answers only a candidate with the same tree judged against a base
 //! with the same tree. Until 0.7.34 it was keyed by its commit, and a head whose diff woke one
 //! formed no batch (G560; a fleet ask, 2026-11-25: a records check that builds only the
-//! changed files must not keep batches off). Now its record is keyed by the base's tree, and the batch tip, judged at
-//! the batch's base by the host hook, has the tree and base tree of the batch's run.
+//! changed files must not keep batches off). Now its record is keyed by the base's tree, and the
+//! batch tip, judged at the batch's base by the host hook, has the tree and base tree of the
+//! batch's run.
 //!
 //! Here a whole-tree check reads what the head changes, so the change behind it does not pass it
 //! (G703) and joins its batch: one run of each check for two landings.

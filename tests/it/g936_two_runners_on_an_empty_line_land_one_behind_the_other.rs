@@ -1,4 +1,4 @@
-//! G936 (BACKLOG 349; a load test, 2026-11-27: with the line empty, two runners each published a
+//! G936 (a load test, 2026-11-27: with the line empty, two runners each published a
 //! different change free of the line on one main; the second landing push was refused and its
 //! change checked again, twelve times in a row in one minute, each runner losing to the other). A
 //! change in an empty line published free, beside the line, so a second runner that took another

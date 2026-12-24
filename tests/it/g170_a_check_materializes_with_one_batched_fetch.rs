@@ -4,7 +4,7 @@
 //! promisor remote (or a second one for the adapter), not in one lazy fetch per file, and the
 //! tree the check saw is exactly the candidate's.
 
-// Linux only: the check copies its tree out, so it runs unconfined (ruling R14), and on macOS a
+// Linux only: the check copies its tree out, so it runs unconfined, and on macOS a
 // check always runs under `sandbox-exec`. The whole file is gated, so its helpers are too.
 #![cfg(target_os = "linux")]
 
@@ -68,7 +68,7 @@ fn tree_of(test_box: &TestBox, dir: &Path) -> String {
 #[test]
 fn a_blobless_check_fetches_once_and_sees_the_exact_tree() {
     let test_box = TestBox::new();
-    // The check copies what it sees out of its tree, so it runs unconfined (ruling R14).
+    // The check copies what it sees out of its tree, so it runs unconfined.
     test_box.no_sandbox();
     let copied = test_box.path().join("copied");
     let seed = test_box.repo_any("seed");

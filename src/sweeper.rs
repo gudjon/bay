@@ -1,4 +1,4 @@
-//! G619 (a fleet finding, 2026-11-01: at load 100 to 155 a sweep of a hosted remote took about
+//! G619 (seen 2026-11-01: at load 100 to 155 a sweep of a hosted remote took about
 //! 34 s, and every `bay status` waited for it): a status read starts its sweep as a process of its
 //! own (`bay sweep`, hidden) and waits for it only until its deadline. Past it, the read answers
 //! from the store as the last sweep left it and names how old that is (`stale_read`); the sweep
@@ -51,7 +51,7 @@ pub enum Answer {
     Failed(String),
 }
 
-/// G971 (BACKLOG 388, a measurement, 2026-11-28: a listing status built its listing twice at once,
+/// G971 (a measurement, 2026-11-28: a listing status built its listing twice at once,
 /// in the read and in its sweep, about 40 of its 95 Git calls, and the read's save never held, as
 /// its stamp was taken before the sweep recorded itself): set on the sweep a read starts. After its
 /// answer, before it builds the listing to save, the sweep reads one line on stdin, and builds none

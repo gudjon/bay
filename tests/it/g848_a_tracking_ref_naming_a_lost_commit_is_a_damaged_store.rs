@@ -1,4 +1,4 @@
-//! G848 (a fleet finding, 2026-11-21: a store lost objects, and its tracking ref of main named a
+//! G848 (seen 2026-11-21: a store lost objects, and its tracking ref of main named a
 //! commit it no longer held). bay read the config at that ref, found
 //! no commit, and said `CONFIG_MISSING`: bay is not set up in this project yet. The store is
 //! damaged, not unset: a command now fails and names the ref and the commit the store lacks.

@@ -1,4 +1,4 @@
-//! G1278 (a fleet finding, 2026-12-22: a suite reached its 900 s timeout on four runs in a day,
+//! G1278 (seen 2026-12-22: a suite reached its 900 s timeout on four runs in a day,
 //! and no record said what it was running, so a hung test read as a busy machine). A check that
 //! reaches its timeout keeps the end of its stderr in its record, as one that ends `unknown`
 //! does (G979).

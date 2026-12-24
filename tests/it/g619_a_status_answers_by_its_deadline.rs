@@ -1,4 +1,4 @@
-//! G619 (a fleet finding, 2026-11-01: at load 100 to 155 one sweep of a hosted remote took about
+//! G619 (seen 2026-11-01: at load 100 to 155 one sweep of a hosted remote took about
 //! 34 s, and every `bay status` waited for it). A status read waits for its sweep only until its
 //! deadline (`--deadline`). Past it, the read answers from the store as the last sweep left it:
 //! `detail.fetched_at` names that sweep's time, `detail.stale_s` its age, and a `stale_read`
@@ -7,7 +7,7 @@
 //! the store and records itself, so the read after it shows what it brought. A store runs one sweep
 //! at a time: a read that finds one running starts none, and waits for it until its deadline.
 //! `BAY_TEST_SWEEP_DELAY_MS` holds a test build's sweep before it asks the remote. G1015
-//! (BACKLOG 436: 6 of 23 status lines a day named no age, each a read whose fetch failed): a read
+//! (6 of 23 status lines a day named no age, each a read whose fetch failed): a read
 //! that cannot reach the remote names the last sweep's time and age, and `detail.fetched` false.
 //!
 //! Guards to mutate: in `src/sweeper.rs`, wait for the sweep's answer whatever the deadline, and

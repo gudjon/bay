@@ -1,4 +1,4 @@
-//! G1271 (a fleet finding, 2026-12-22: on a box whose other work also runs at niceness 19, a check
+//! G1271 (seen 2026-12-22: on a box whose other work also runs at niceness 19, a check
 //! got no more CPU than a background job). A box names the niceness of its checks with the Git
 //! config `bay.checkNice`, a whole number from 0 to 19; bay adds it to its own. The record of each
 //! check names it in `check_nice`. Any other value refuses the check by name, and `bay doctor` shows

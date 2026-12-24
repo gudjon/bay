@@ -1,5 +1,5 @@
 //! G894. A peer whose origin does not answer goes to the hosted remote while the origin works
-//! through it, and waits for an origin that tails (BACKLOG 290).
+//! through it, and waits for an origin that tails.
 //!
 //! In `through` mode the hosted remote holds every ref the origin holds: the origin takes a push
 //! only after the hosted remote took it. So a call whose origin never answered (ssh found no
@@ -7,7 +7,7 @@
 //! that tails says so on the hosted remote first (`refs/bay-origin/tails`): it may hold what the
 //! hosted remote lacks, so a peer waits for it.
 //!
-//! BACKLOG 447: the landing's timing line counts the call its origin never answered as
+//! The landing's timing line counts the call its origin never answered as
 //! `origin-down` and the calls that went past it as `direct`. The guard to mutate: in
 //! `src/git.rs` `output_of`, record the first call as reached, and the count of `origin-down` is 0.
 
@@ -97,7 +97,7 @@ fn a_change_lands_on_the_hosted_remote_while_its_origin_does_not_answer() {
     );
     assert!(stderr.contains("Connection refused"), "{stderr}");
     assert_eq!(stderr.matches("ORIGIN_UNREACHABLE").count(), 1, "{stderr}");
-    // BACKLOG 447: its timing line counts the call the origin never answered, and the calls that
+    // Its timing line counts the call the origin never answered, and the calls that
     // went past it to the hosted remote.
     let recorded = g738::lines(&repo.join(".git"));
     let merged = recorded

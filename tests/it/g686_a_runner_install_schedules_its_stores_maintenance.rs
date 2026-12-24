@@ -1,4 +1,4 @@
-//! G686 (a fleet finding, 2026-11-09: one runner's store was repacked by every fetch until 556
+//! G686 (seen 2026-11-09: one runner's store was repacked by every fetch until 556
 //! git processes held 20 GB; another's was not repacked for 10 days behind a stale lock). The one
 //! command `bay runner install` prints starts Git's scheduled maintenance of the repository
 //! (`git maintenance start`: hourly, one run at a time, incremental) before it loads the

@@ -1,13 +1,13 @@
 //! G103. Each fact has one definition.
 //!
-//! A fact defined twice drifts (verbs-and-size ruling § 2), so this test fails when a second
+//! A fact defined twice drifts (verbs-and-size ruling), so this test fails when a second
 //! definition appears, for a fixed list of facts:
 //!
 //! - every reason code is declared once, in `src/result.rs`, and no other source file holds a
 //!   string literal that is a reason code: a refusal names its code through `Reason`;
 //! - every bay ref namespace (`refs/bay/…`, `refs/notes/bay/…`) is spelled in one module,
 //!   `src/names.rs`, and every other module builds its names from that module's constants;
-//! - every flag `INTERFACES` § 1 documents is in the `--help` of its command.
+//! - every documented flag is in the `--help` of its command.
 //!
 //! Test-only code is not a definition: an item whose `cfg` holds only in a test build, inline
 //! or in a file of its own, may spell a code or a ref name in its fixtures.
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use assert_cmd::Command;
 use bay::result::Reason;
 
-/// The flags of `INTERFACES` § 1, by command.
+/// The documented flags, by command.
 const FLAGS: &[(&[&str], &[&str])] = &[
     (&[], &["-C", "--json", "--version", "--help"]),
     (&["start"], &["--paths", "--new", "--fixes"]),
@@ -470,7 +470,7 @@ fn every_flag_interfaces_1_documents_is_in_help() {
     }
     assert!(
         missing.is_empty(),
-        "flags INTERFACES § 1 documents that --help does not show:\n{}",
+        "documented flags that --help does not show:\n{}",
         missing.join("\n")
     );
 }

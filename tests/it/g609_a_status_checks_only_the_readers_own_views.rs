@@ -1,4 +1,4 @@
-//! G609 (a fleet finding, 2026-10-31: on a box shared by 34 agents, each `bay status` checked
+//! G609 (seen 2026-10-31: on a box shared by 34 agents, each `bay status` checked
 //! the 20 views other agents' ended changes left, about 12 s a status). A listing checks the
 //! reader's own views; another actor's ended views are named in `more_leftovers`, never
 //! checked, and `bay status <change>` checks one.

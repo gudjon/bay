@@ -1,6 +1,6 @@
 //! One object store per machine (G1255): `bay objects`.
 //!
-//! The user's ruling (2026-12-21, step 4 of four): "Each clone borrows from one store on the
+//! The decided 2026-12-21, step 4 of four): "Each clone borrows from one store on the
 //! machine, and only that store fetches. First I'd test the known risk: a cleanup in the shared
 //! store must never delete objects that another clone still needs." This module is the first
 //! half: the borrowing, and a cleanup that keeps that rule. The fetch through the store comes

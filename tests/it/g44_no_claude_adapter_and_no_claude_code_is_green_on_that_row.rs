@@ -1,6 +1,4 @@
 //! G44. No Claude adapter and no Claude Code is green on that row.
-//!
-//! `ROADMAP` § 1; `DESIGN` § 15.2.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -29,7 +27,7 @@ fn no_adapter_and_no_claude_is_green() {
         .arg("doctor")
         .output()
         .unwrap();
-    // The human status line is on stderr; stdout is the result document (INTERFACES § 8).
+    // The human status line is on stderr; stdout is the result document.
     let line = String::from_utf8(line.stderr).unwrap();
     assert!(
         line.contains("Claude Code is not the configured agent product"),

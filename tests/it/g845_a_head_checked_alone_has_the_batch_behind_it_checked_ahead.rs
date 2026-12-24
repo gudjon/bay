@@ -1,4 +1,4 @@
-//! G845 (a fleet finding, 2026-11-21: a head was checked alone for 954 s while nine changes
+//! G845 (seen 2026-11-21: a head was checked alone for 954 s while nine changes
 //! joined the line behind it, and the line's other runner checked nothing). A runner that did not
 //! hold the head planned the head's batch from the line as it stood then, the head and all nine,
 //! found each change it visited inside that batch, and checked nothing ahead. Now the holder's

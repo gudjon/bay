@@ -1,4 +1,4 @@
-//! G830 (a fleet finding, 2026-11-20: a store read of the line said "Nothing waits" while six
+//! G830 (seen 2026-11-20: a store read of the line said "Nothing waits" while six
 //! changes had waited for a runner up to 64 min). A store read of the line took no arrivals, as
 //! the arrivals came only from the remote's list of merge requests, and a sweep kept neither that
 //! list nor the chains of other actors' changes. A sweep keeps both now, and a store read takes

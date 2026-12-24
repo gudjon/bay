@@ -40,7 +40,7 @@ const NAMESPACES: [&str; 7] = [
 /// against the clock, and a saved answer is never older than [`SAVED_MAX_S`].
 const UNSTAMPED: [&str; 2] = [crate::names::FLEET, crate::names::FLEET_EXECUTOR];
 
-/// G1277 (a fleet finding, 2026-12-22: on a box of some fifteen worktrees whose panels each read
+/// G1277 (seen 2026-12-22: on a box of some fifteen worktrees whose panels each read
 /// as the person and as the seat, one store kept over a hundred listings, and 32 reads again in 90 s
 /// built the same few): the place whose saved answer a read of `change` (or the listing) at `root`
 /// takes. A listing depends on its checkout only in a view, which reads its own change; a store's
@@ -472,7 +472,7 @@ fn fresh(common: &Path, saved: &Value, age: u64) -> bool {
         && saved["stamp"] == json!(stamp(common, &paths))
 }
 
-/// G778 (owner, 2026-11-17: a panel that shows bay was still very long to load; a seat's
+/// G778 (seen 2026-11-17: a panel that shows bay was still very long to load; a seat's
 /// `bay status --deadline 0` took 8-11 s and a read of one change 4.5 s alone and 77 s beside
 /// the panel's other reads, each built again from the store because no saved answer served a
 /// linked worktree, a named change, or a store that had moved): the answer this machine last

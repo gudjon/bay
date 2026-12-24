@@ -1,4 +1,4 @@
-//! G966 (BACKLOG 385, a fleet finding 2026-11-28: refs a store pushed back to a host with no bay
+//! G966 (seen 2026-11-28: refs a store pushed back to a host with no bay
 //! hook, before 0.7.56 stopped that, stay listed while their shard records them at the same
 //! target). A runner that moves such a ref only deletes it: it appends no record again, so no
 //! shard commit has its parent's tree, and the host's hook takes the delete of a ref its shard

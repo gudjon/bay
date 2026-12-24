@@ -1,4 +1,4 @@
-//! G370 (BACKLOG 66 E, the shape agreed with a hosted product on 2026-10-25). An https remote
+//! G370 (the shape agreed with a hosted product on 2026-10-25). An https remote
 //! keeps the bytes in parts.
 //!
 //! For an https remote, bay's own store (`bay assets store <remote> <verb>`, the plugin protocol)

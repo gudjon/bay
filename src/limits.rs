@@ -1,4 +1,4 @@
-//! Size limits: `[limits]` in `.bay/policy.toml` (owner ruling 2026-10-21).
+//! Size limits: `[limits]` in `.bay/policy.toml`.
 //!
 //! A repository says how big one change may be: `max_file_mib`, the size of any one file the
 //! change adds or changes; `max_files`, how many files it touches; `max_added_lines`, the lines

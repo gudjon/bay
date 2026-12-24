@@ -1,5 +1,5 @@
-//! Runtime evidence kinds and completion profiles (`DESIGN` § 7 completion dimensions;
-//! `INTERFACES` § 4 runtime adapter, § 6, § 7; ruling R12; `ROADMAP` § 2 increment 3).
+//! Runtime evidence kinds and completion profiles (completion dimensions;
+//! Runtime adapter;).
 //!
 //! `running` and `effective` are read from runtime records on the landed commit's tree, and
 //! only a producer-signed one counts: a record an agent or an executor signed never confirms a
@@ -251,9 +251,9 @@ fn the_runtime_adapter_is_asked_only_for_a_named_change_whose_profile_needs_it()
     assert!(marker.exists());
 }
 
-/// Ruling R12: a profile is part of the policy, so a change to it is a policy change, but it
+/// A profile is part of the policy, so a change to it is a policy change, but it
 /// says nothing about what a check computes: `manifest_digest` stays the digest of the sorted
-/// manifest (`INTERFACES` § 7), and a check's evidence is never made stale by a profile.
+/// manifest, and a check's evidence is never made stale by a profile.
 #[test]
 fn a_profile_never_changes_the_manifest_digest() {
     let (_, _, _, _, _, plain) = landed("", "");

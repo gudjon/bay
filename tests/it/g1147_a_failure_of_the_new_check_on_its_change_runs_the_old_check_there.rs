@@ -1,7 +1,7 @@
-//! G1147 (BACKLOG 402, a fleet finding, 2026-12-12: a merge changed every post check's adapter, a
+//! G1147 (seen 2026-12-12: a merge changed every post check's adapter, a
 //! check failed above it, a run of the new check on it failed as well, and the red called itself
 //! the check's own, while the merge that broke the code sat below the change with no run of its
-//! own). When the new check fails on the merge that changed it (BACKLOG 348) and merges lie
+//! own). When the new check fails on the merge that changed it and merges lie
 //! between it and the old check's pass, a runner that bisects runs the old check there once, a
 //! bisect step under its first parent's policy. A failure there is a failure of the check that
 //! passed below, so the range moves below the change and the bisect names the culprit among the

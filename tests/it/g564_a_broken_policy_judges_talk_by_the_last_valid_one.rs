@@ -1,4 +1,4 @@
-//! G564 (BACKLOG #132; a fleet finding, 2026-10-29: a policy on main that broke a rule turned
+//! G564 (seen 2026-10-29: a policy on main that broke a rule turned
 //! talk off, and the refusal said only that the policy did not say `enabled = true`). A broken
 //! policy judges talk as it judges a merge, by the last valid policy on main (B2). With no valid
 //! policy on main, talk is off, and the refusal and `bay status --all` name the fault.

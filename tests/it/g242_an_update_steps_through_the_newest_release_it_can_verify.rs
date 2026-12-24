@@ -1,4 +1,4 @@
-//! G242: an update steps through the newest release it can verify (`DESIGN`, the binary's
+//! G242: an update steps through the newest release it can verify (the binary's
 //! lifecycle; after the 0.1.4-0.1.5 key rollover).
 //!
 //! After a release-key rollover the newest release is signed by a key the installed binary

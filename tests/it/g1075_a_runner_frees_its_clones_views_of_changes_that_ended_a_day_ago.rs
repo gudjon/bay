@@ -1,4 +1,4 @@
-//! G1075 (BACKLOG 507; seen 2026-12-06: a runner's store kept the view of a change that ended
+//! G1075 (seen 2026-12-06: a runner's store kept the view of a change that ended
 //! seven weeks before, and Git migrates no store that has a work tree). Only `bay start` freed
 //! the views of ended changes (G97, G640), and no change starts in a runner's clone. A runner's
 //! idle pass now frees them there too, a day after their change ended, at most once an hour.

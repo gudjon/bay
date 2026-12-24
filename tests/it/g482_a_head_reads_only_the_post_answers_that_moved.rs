@@ -7,7 +7,7 @@
 //! when a deciding landing stopped deciding: one read of every evidence ref per landing. Now a
 //! landing's answers, which change only when the notes of its tree move, are kept from the last
 //! judgement, and only the new landings and those whose notes moved are read. Main is still
-//! judged from this box's own copy of the records (BACKLOG 113).
+//! judged from this box's own copy of the records.
 //!
 //! The guards to mutate, in `red::judge_from` (`src/red.rs`): carry no answers and the second
 //! head reads the red check's whole suspect range again; carry the answers of a landing whose

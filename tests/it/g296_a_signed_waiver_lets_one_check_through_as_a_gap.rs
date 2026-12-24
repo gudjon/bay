@@ -1,4 +1,4 @@
-//! G296 (ruling N-9): a signed waiver lets one waivable check through on one candidate, named
+//! G296: a signed waiver lets one waivable check through on one candidate, named
 //! as a coverage gap, never as a pass.
 //!
 //! A `[[check]]` marked `waivable = true` that fails blocks the change `CHECK_FAILED`, and

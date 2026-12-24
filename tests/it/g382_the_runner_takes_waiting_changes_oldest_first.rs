@@ -1,4 +1,4 @@
-//! G382 (a fleet finding, 2026-10-25: two changes submitted at 17:55 and 18:00 waited two hours
+//! G382 (seen 2026-10-25: two changes submitted at 17:55 and 18:00 waited two hours
 //! while changes submitted after them merged, because their ids sorted last). The runner takes
 //! waiting changes oldest first.
 //!

@@ -1,4 +1,4 @@
-//! G1100 (a fleet finding, 2026-12-08: `bay status` told an agent that no live runner served a
+//! G1100 (seen 2026-12-08: `bay status` told an agent that no live runner served a
 //! change's environments together and to tell the user, while two live runners on one box served
 //! them. It judged them on its store's own presence refs, which a status read does not fetch and
 //! which were 18 minutes old). A status read judges whether a live runner serves a waiting
@@ -53,7 +53,7 @@ fn waiting(test_box: &TestBox, both: bool) -> (PathBuf, PathBuf, String, PathBuf
     // The runner for both passes before the change is sent, so it takes nothing and its presence
     // is a real one. Its refs are set aside on the remote while the change is sent, so the send
     // finds no runner for both and records the wait for a worker (as an earlier attempt did in
-    // the fleet finding); then they are put back as the runner left them, live.
+    // the seen in use); then they are put back as the runner left them, live.
     let set_aside: Vec<(String, String)> = if both {
         runner_pass(test_box, &remote, "ab", &["env-a", "env-b"]);
         let refs = test_box.git_bare(

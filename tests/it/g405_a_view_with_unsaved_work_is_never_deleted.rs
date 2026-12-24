@@ -1,4 +1,4 @@
-//! G405 (a fleet finding, 2026-10-26): a full disk left two views' journals unfinished. Their
+//! G405 (seen 2026-10-26): a full disk left two views' journals unfinished. Their
 //! submits were refused `VIEW_INCOMPLETE`, and the repair the refusal names, `bay start
 //! <change>`, removed each view, whole, before any checkpoint, then made it again from the
 //! draft before the agent's edits. bay never deletes work that no draft holds: a view it

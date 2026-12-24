@@ -1,4 +1,4 @@
-//! G324 (hook contract H1, owner ruling 2026-10-22): 0.3.0 renames bay's hook moments with no
+//! G324 (hook contract H1): 0.3.0 renames bay's hook moments with no
 //! aliases, so doctor names each entry an older bay wrote under an old name, and `bay install`
 //! rewrites it.
 //!

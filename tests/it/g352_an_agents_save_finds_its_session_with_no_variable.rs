@@ -1,4 +1,4 @@
-//! G352 (owner ruling 2026-10-24, BACKLOG 66 C): an agent's save finds its session with no
+//! G352: an agent's save finds its session with no
 //! variable.
 //!
 //! Only Claude Code hands an agent's shell its session (`BAY_SESSION`). Under any other product

@@ -1,4 +1,4 @@
-//! G1118 (a fleet finding, 2026-12-10: one run in 69 of a check a box runs on a view was an
+//! G1118 (seen 2026-12-10: one run in 69 of a check a box runs on a view was an
 //! `infra_failure`: `object … is missing from the store`). A runner's store is a
 //! blob-less partial clone. A made tree fetches the blobs it lacks first (G170), but the view
 //! reads the store with lazy fetching off (G1053), and the other runner's merge had written the

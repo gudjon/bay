@@ -1,4 +1,4 @@
-//! G997 (BACKLOG 414, the part G994 left without a test of its own): a receipt written on a
+//! G997 (the part G994 left without a test of its own): a receipt written on a
 //! change's chain while an adoption watches the takeover window is no work of the change's
 //! actor. Another actor's refused `bay abandon` writes one there; the adoption that watches
 //! the change of an actor who worked on it moments ago still takes it when the window ends,

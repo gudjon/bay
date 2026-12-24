@@ -1,4 +1,4 @@
-//! G1218 (owner, 2026-12-17 11:06Z: does bay measure what a fleet of a hundred agents needs, in
+//! G1218 (seen 2026-12-17 11:06Z: does bay measure what a fleet of a hundred agents needs, in
 //! the shape the industry keeps metrics in). `bay status --otlp` prints the flow of work as one
 //! OTLP/JSON metrics document, in place of the result, for an OpenTelemetry collector to take.
 //!

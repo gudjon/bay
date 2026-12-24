@@ -1,8 +1,8 @@
-//! G1116 (a fleet finding, 2026-12-10: on one origin, seconds after tail passes the hosted
+//! G1116 (seen 2026-12-10: on one origin, seconds after tail passes the hosted
 //! remote took whole, a sweep's listing still showed what those passes had replaced, so it took
 //! back 69 refs they had deleted as creates, claims and markers their shards recorded among them,
 //! and named 62 refs they had moved strays). A sweep of a tailing origin takes no create of a name
-//! its shard records, as the origin's hook takes none (§ 10a). At the target its shard records,
+//! its shard records, as the origin's hook takes none. At the target its shard records,
 //! the tail deletes it on the hosted remote; at another target it is a stray, kept apart. A name
 //! in a compacted namespace that no shard records is a create, as before. What the tail's own
 //! writes replaced lives in one serve's memory across its passes, so its unit test is in

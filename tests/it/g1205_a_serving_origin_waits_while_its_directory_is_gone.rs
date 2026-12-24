@@ -144,7 +144,7 @@ fn a_serve_waits_for_its_directory_and_begins_again_when_it_is_back() {
     // The directory goes away, as in a drill's cut. While it is gone, the serve runs on.
     std::fs::rename(&origin, &cut).unwrap();
     eventually("the serve says its directory is gone", || {
-        says("is gone: serve waits for it (G1205)")
+        says("is gone: serve waits for it")
     });
     std::thread::sleep(Duration::from_secs(4));
     assert!(
@@ -186,12 +186,12 @@ fn a_serve_waits_for_its_directory_and_begins_again_when_it_is_back() {
     reader.join().unwrap();
     let said = said.lock().unwrap().clone();
     assert_eq!(
-        said.matches("is gone: serve waits for it (G1205)").count(),
+        said.matches("is gone: serve waits for it").count(),
         1,
         "the serve says once that its directory is gone: {said}"
     );
     assert!(
-        said.contains("is back after") && said.contains("serve begins again (G1205)"),
+        said.contains("is back after") && said.contains("serve begins again"),
         "{said}"
     );
 }

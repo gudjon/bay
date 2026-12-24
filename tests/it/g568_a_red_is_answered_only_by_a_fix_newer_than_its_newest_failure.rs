@@ -1,4 +1,4 @@
-//! G568 and E36 (fleet findings, 2026-10-29). A fix answers a red post check only when it is
+//! G568 and E36 (seen 2026-10-29). A fix answers a red post check only when it is
 //! newer than the check's newest failure, and the check is then `pending_fix`, never green,
 //! until a run at or after the fix answers. A fix may name any merge the red names.
 //!
@@ -258,7 +258,7 @@ fn a_fix_the_check_fails_on_leaves_main_red() {
     );
 }
 
-/// E35 (a fleet finding, 2026-10-29: a fix that answered one failing test of seven let every
+/// E35 (seen 2026-10-29: a fix that answered one failing test of seven let every
 /// change on the check's paths land unchecked until the next run, 34 minutes later, failed
 /// again). While the check is `pending_fix`, a change on its paths that does not name the red
 /// waits for the run on the fix; a change off its paths lands; after a pass, the change lands.

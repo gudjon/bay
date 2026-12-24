@@ -1,4 +1,4 @@
-//! G981 (BACKLOG 405, a fleet finding, 2026-11-29: a runner ran a post check for 2,683 s, and a
+//! G981 (seen 2026-11-29: a runner ran a post check for 2,683 s, and a
 //! sibling check of its environment, elected to it, wrote no record for 110 min while the other
 //! runner of the environment ran nothing there). A runner's presence names the post pieces it
 //! runs. A runner busy in a check's environment does not stand in that check's election, so the

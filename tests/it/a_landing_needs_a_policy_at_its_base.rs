@@ -1,4 +1,4 @@
-//! A landing needs a policy at its base (`DESIGN` § 7: unknown is never pass).
+//! A landing needs a policy at its base (unknown is never pass).
 //!
 //! With no `.bay/policy.toml` at the accepted base the criteria are unknown, so land and the
 //! executor's publish refuse with `POLICY_MISSING`, naming the base commit and the path, and
@@ -368,7 +368,7 @@ fn a_candidate_that_adds_checks_under_an_unchecked_base_lands_unchecked() {
     );
 }
 
-/// Checked twice (§ 7): a candidate that turns a checked base unchecked is still checked by
+/// Checked twice: a candidate that turns a checked base unchecked is still checked by
 /// the base's checks, and when they pass it lands as checked.
 #[test]
 fn a_candidate_that_turns_a_checked_base_unchecked_lands_checked_by_the_base() {

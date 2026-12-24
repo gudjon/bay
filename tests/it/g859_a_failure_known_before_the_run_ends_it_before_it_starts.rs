@@ -1,11 +1,11 @@
 //! G859. A failure known before the run ends the run before it starts.
 //!
 //! A check whose last run failed ends the run, so a failing lint never pays for the tests behind
-//! it (owner ruling 2026-10-25). A failure can also be known before the run starts: a record
+//! it. A failure can also be known before the run starts: a record
 //! reused or carried in place of a run answers the check `product_failure`, as a batch's
 //! bisection record answers its culprit (G713). That failure ends the run before it starts: the
 //! culprit is refused on the carried record, and no check after it runs alone on the culprit.
-//! A fleet finding, 2026-11-22: a culprit refused on its carried lint held the head of the line
+//! Seen 2026-11-22: a culprit refused on its carried lint held the head of the line
 //! 19 minutes while the checks after the lint ran.
 //!
 //! Guard to mutate: `known_failures` in `src/publish.rs`: return no check from it, and the

@@ -1,4 +1,4 @@
-//! BACKLOG 218 (a fleet finding, 2026-11-02: "`UserPromptSubmit` hook [... `bay hook
+//! (Seen 2026-11-02: "`UserPromptSubmit` hook [... `bay hook
 //! turn.start`] timed out after 30s — output discarded", too often): a process ends its wait for
 //! the remote by one moment. A product ends a hook at its entry's timeout and drops what the hook
 //! says. `bay hook` sets the deadline ([`crate::agent_hook::budget`]): a git call to a remote is

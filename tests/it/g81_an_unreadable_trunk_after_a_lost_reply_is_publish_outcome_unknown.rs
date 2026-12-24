@@ -1,5 +1,5 @@
 //! G81: a publishing push whose reply is lost, with trunk then unreadable, is
-//! `MERGE_OUTCOME_UNKNOWN`, never `failed` (`DESIGN` § 9, `INTERFACES` § 2).
+//! `MERGE_OUTCOME_UNKNOWN`, never `failed`.
 //!
 //! The remote moved trunk and the connection dropped before its report, then the remote went
 //! away. bay cannot know whether C landed, so it says so and acts on nothing; once trunk can be

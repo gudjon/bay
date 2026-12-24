@@ -11,20 +11,20 @@
 //! Unknown is never landed: a change whose chain the remote does not answer for is pending, with
 //! the fault named.
 //!
-//! BACKLOG 157 (a fleet finding, 2026-10-30: an operation waited on a change that had no merge
+//! (Seen 2026-10-30: an operation waited on a change that had no merge
 //! request, and 39% of one runner's journal lines were that wait, which said only that it waits):
 //! a named change with no operation under way is not submitted. The wait names it and its actor,
 //! who must `bay merge` it, and the chain head it was read at, which only a request, a landing or
 //! an end moves (`crate::executor` visits the wait again then).
 //!
-//! G869 (a fleet finding, 2026-11-23: the later changes of one landing batch kept their landed
+//! G869 (seen 2026-11-23: the later changes of one landing batch kept their landed
 //! records but the remote held no landed marker for them, and a change after one of them waited
 //! for ever): a named change the remote holds no marker for, whose record says it landed, is on
 //! trunk at its one publication the trunk scan finds ([`crate::undo::unmarked`]). Its marker
 //! rides the push that lands the change after it (`crate::publish`), so every other reader of
 //! the markers finds it too.
 //!
-//! G604 (a fleet finding, 2026-10-31: an operation waited 22 minutes on a change whose only
+//! G604 (seen 2026-10-31: an operation waited 22 minutes on a change whose only
 //! operation a runner had blocked, and each of 34 journal lines said only that it waits): a
 //! named change whose every open operation is blocked is stopped. It moves again only once a
 //! person acts on it (its actor, or an approver for an approval), so the wait names it, its
@@ -42,7 +42,7 @@ use crate::result::Reason;
 pub const AFTER_TRAILER: &str = "Bay-After";
 
 /// The release reason of a queue place given back because a dependency has not landed. It
-/// counts toward neither `QUEUE_DEADLINE_EXCEEDED` nor `MERGE_RETRY_EXHAUSTED` (`DESIGN` § 6).
+/// counts toward neither `QUEUE_DEADLINE_EXCEEDED` nor `MERGE_RETRY_EXHAUSTED`.
 pub const RELEASE: &str = "dependency_pending";
 
 /// Where one dependency stands.

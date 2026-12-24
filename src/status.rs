@@ -1,15 +1,15 @@
-//! `bay status`: current state, derived on read (`DESIGN` § 4, `INTERFACES` § 1).
+//! `bay status`: current state, derived on read.
 //!
 //! "Landed" comes from trunk, never from the chain alone: a change whose publication is on
 //! trunk is landed even when its chain was not updated before a crash. Built here: one change
-//! or every local change, with freshness, and each change's named inputs judged at trunk
-//! (`DESIGN` § 8): `invalidated` while trunk requires a version it has not observed, `repairing`
+//! or every local change, with freshness, and each change's named inputs judged at trunk:
+//! `invalidated` while trunk requires a version it has not observed, `repairing`
 //! while no candidate is validated under an observed one. Leftovers (G41) are a later item.
 //! `bay status` also fetches the remote's `refs/bay/live/*` and records that fetch, from which
 //! `--all` reads the fleet map ([`crate::fleet`], G23), failing closed without it (G49).
 //! Completion is reported per dimension, `running` and `effective` from counted runtime
 //! records ([`crate::runtime`]), with the selected profile's verdict ([`crate::completion`]).
-//! After a fetch it accepts and acks this actor's talks ([`crate::talk::receive`], § 11c), and
+//! After a fetch it accepts and acks this actor's talks ([`crate::talk::receive`]), and
 //! says so in `detail.talk_accept`. Trunk commits that did not land through bay (merges and
 //! pushes outside it) are named and counted under `detail.unattributed`
 //! ([`crate::unattributed`], G85). With operations queued and no fresh executor presence on
@@ -84,7 +84,7 @@ pub fn status(dir: &Path, change: Option<&str>, deadline: Duration) -> BayResult
     result
 }
 
-/// G962 (BACKLOG 284, ruling 2026-11-28; measured on a 13.6 KB listing read in a linked
+/// G962 (2026-11-28; measured on a 13.6 KB listing read in a linked
 /// worktree: flakes 3.5 KB, targets 1.7 KB): a listing read in a linked worktree, not in its
 /// store's own checkout, keeps of the flake rows the ones that flaked, and of each promotion
 /// target its decision (`name`, `from`, `lag`, `promotable.commit`). `detail.trimmed` counts
@@ -313,7 +313,7 @@ const UNREACHED_NOTE: &str = "the remote has not answered this store's sweeps: t
 pub const CACHED: &str = "local cache (not fetched by this read)";
 
 /// The state of the local changes `select` picks, read from this repository's own refs only
-/// (`DESIGN` § 11: "Local caches and cursors are allowed; status shows its last
+/// ("Local caches and cursors are allowed; status shows its last
 /// synchronization point"). Used by the agent hook, where latency is a measured interface: it
 /// pushes no receipt, fetches nothing, and writes no view journal (leftovers are not read).
 /// The trunk it judges against is the remote-tracking ref, the last synchronization point,
@@ -420,7 +420,7 @@ fn listed(repo: &Repo, chain: &Chain, named: Option<String>) -> Result<Vec<Strin
 
 /// Every change this repository holds that has not ended.
 ///
-/// G708 (a fleet finding, 2026-11-13: a status listing named five changes whose own reads said
+/// G708 (seen 2026-11-13: a status listing named five changes whose own reads said
 /// they were on main): ended is [`crate::overlap::counts_live`]'s rule, which also reads a
 /// published operation, a landed marker and a refusal as already merged, not the chain's state
 /// alone.
@@ -498,7 +498,7 @@ fn settle_listed(
     Ok(ids)
 }
 
-/// G849 (a fleet finding, 2026-11-21: in a store no runner worked from, each sweep took about
+/// G849 (seen 2026-11-21: in a store no runner worked from, each sweep took about
 /// 80 s and brought about 148 MB, the same objects each time: the chains of 1315 ended changes
 /// that a runner on another machine had cut by retention). A sweep fetches every chain the remote
 /// moved, but moved only the chains of live changes, so the cut of an ended one was brought,
@@ -586,10 +586,10 @@ fn read_sections(
         .ok()
         .map(|actor| actor.name);
     let me = me.as_deref();
-    // G616 (a fleet finding, 2026-10-31: after its one round trip a status spent about 6 s
+    // G616 (seen 2026-10-31: after its one round trip a status spent about 6 s
     // reading this store, each section after the one before): every section only reads this
     // store, so each runs beside the others, and the read costs about its longest section.
-    // G748 (a fleet finding, 2026-11-16: about twenty agents at a time polled `bay status
+    // G748 (seen 2026-11-16: about twenty agents at a time polled `bay status
     // <change>` in loops on a box at load 108, and each read built every section of a listing
     // for its one change, while the line it waited on starved for CPU): a read of one change
     // builds its row, its view's leftovers, main's red, its hold and the reader's talks, and none
@@ -760,7 +760,7 @@ fn joined<T>(section: std::thread::ScopedJoinHandle<'_, T>) -> T {
 }
 
 /// The changes of `ids` a read describes. An agent reads this answer whole, so it has a budget
-/// (a fleet finding, 2026-10-26: a listing of 146 live changes ran to megabytes and minutes). At
+/// (seen 2026-10-26: a listing of 146 live changes ran to megabytes and minutes). At
 /// most LISTED changes are described, the reader's (`me`) own first; the rest are named, and
 /// `bay status <change>` reads one. A listing describes the reader's own changes; everyone
 /// else's are counted and named, so an agent's answer stays a few hundred tokens however busy
@@ -823,7 +823,7 @@ fn shown_changes(
 }
 
 /// The records of `ids`, read in one batch of every chain (G200b), never one walk per change (a
-/// fleet finding, 2026-10-26: 2,408 state reads, a third of a five-minute status). One named
+/// seen 2026-10-26: 2,408 state reads, a third of a five-minute status). One named
 /// change is read alone, G921: from the record its shard index keeps once its chain moved there.
 /// A listing (`named` false) leaves out a copy of another change's chain, which is no change
 /// (G563); a read of the copy alone names it.
@@ -881,7 +881,7 @@ struct Refreshed {
 }
 
 /// Fetches what a status read judges: the trunk first, then at once each set of refs that no
-/// other of these fetches writes (a fleet finding, 2026-10-31: nine fetches one after another
+/// other of these fetches writes (seen 2026-10-31: nine fetches one after another
 /// took 16.5 s of a 42 s status). The receipts' sync and the chains it may push stay in one
 /// thread, in that order. Online, this actor's talks are accepted beside them (G612: a talk's
 /// three round trips, one after another past the others, took 4 s of a 15 s status). Offline,
@@ -891,7 +891,7 @@ fn fetch_all(repo: &Repo, named: Option<String>) -> Result<Refreshed, String> {
     let (trunk, fetched_at) = synchronize(repo)?;
     let online = fetched_at.is_some();
     let (ids, targets, talk_accept) = std::thread::scope(|scope| {
-        // § 11c: a fetching command on the recipient's machine accepts and acks its talks.
+        // A fetching command on the recipient's machine accepts and acks its talks.
         let talks = online
             .then(|| scope.spawn(|| crate::talk::poll::command(repo, crate::live::unix_now())));
         let chains = scope.spawn(move || {
@@ -1132,7 +1132,7 @@ fn fetch_swept(
     stale_read(first, &plan, named, started, &sweep)
 }
 
-/// § 11c: a fetching command accepts and acks this actor's talks, once a poll interval.
+/// A fetching command accepts and acks this actor's talks, once a poll interval.
 fn talk_now(repo: &Repo) -> Option<Value> {
     crate::talk::poll::command(repo, crate::live::unix_now())
 }
@@ -1393,7 +1393,7 @@ enum Unsettled {
     Failed(String),
 }
 
-/// G830 (a fleet finding, 2026-11-20: a store read of the line said "Nothing waits" while six
+/// G830 (seen 2026-11-20: a store read of the line said "Nothing waits" while six
 /// changes had waited for a runner up to 64 min): the chain of each change the remote holds a
 /// merge request of after `swept` and this store lacks, so a store read of the line lists its
 /// arrivals. A chain this store holds moves by the rule of the chains it works on
@@ -1497,7 +1497,7 @@ fn settle_swept(
     let targets_fetched = read_targets == targets || crate::target::fetch(&repo);
     let named = change.map(str::to_owned).or_else(|| repo.view_change(dir));
     let (ids, talk_accept) = std::thread::scope(|scope| {
-        // § 11c: a fetching command on the recipient's machine accepts and acks its talks.
+        // A fetching command on the recipient's machine accepts and acks its talks.
         let talks = scope.spawn(|| crate::talk::poll::command(&repo, crate::live::unix_now()));
         scope.spawn(|| crate::lane::fetch(&repo));
         let _ = receipts::sync_seen(&repo, Some(swept));
@@ -1648,7 +1648,7 @@ fn listing(
     {
         detail["origin"] = sections.origin;
     }
-    // G619: every read names how old its view of the remote is. G1015 (BACKLOG 436): a read
+    // G619: every read names how old its view of the remote is. G1015: a read
     // whose fetch failed names the store's last sweep, an upper bound on that age (a fetch since
     // that recorded no sweep left the view younger), and says so with `fetched` false.
     if let Some(detail) = result.detail.as_mut() {
@@ -1832,7 +1832,7 @@ fn red_rows(repo: &Repo, trunk: &str) -> (Value, Value) {
             |why| (json!({"unread": why}), json!({"unread": why})),
             |judgement| {
                 let (mut rows, pending) = judgement.to_json();
-                // BACKLOG 322: each red row names its automatic undo.
+                // Each red row names its automatic undo.
                 if let Some(rows) = rows.as_array_mut() {
                     for (row, red) in rows.iter_mut().zip(&judgement.red) {
                         crate::red_undo::name_in(repo, red, row);
@@ -1843,9 +1843,9 @@ fn red_rows(repo: &Repo, trunk: &str) -> (Value, Value) {
         )
 }
 
-/// The open quarantines of the policy at trunk (ruling 8c), so a set-aside check is never
+/// The open quarantines of the policy at trunk, so a set-aside check is never
 /// silent: each with its `owner`, its age in days from `since`, and whether it is `overdue`.
-/// One past its end date stays in force and is shown as `overdue` (`DESIGN` § 7: an end never
+/// One past its end date stays in force and is shown as `overdue` (an end never
 /// changes a judgement by itself; the policy change that removes the entry does). An invalid policy
 /// lists none here; `land` names it with `POLICY_INVALID`. A policy bay cannot read (G104b)
 /// lists none and says why: an unread policy is never read as no quarantine.
@@ -1944,7 +1944,7 @@ fn flakes(
         })
         .collect();
     let base_trees = judged_trees(git, &landings);
-    // G608: one read of the window's records, never one a landing (a fleet finding, 2026-10-31:
+    // G608: one read of the window's records, never one a landing (seen 2026-10-31:
     // the window of 60 landings cost a status about 60 reads of the evidence refs).
     let trees: Vec<&str> = landings.iter().map(|&(_, tree, _)| tree).collect();
     // G1286: only a check that failed there is flaky, so a landing no note of which names a
@@ -1994,7 +1994,7 @@ fn flakes(
 }
 
 /// The open quarantines of the policy at `at`, each with whether it is overdue today; none
-/// without a policy or with an invalid one. Read by `status` and by `bay doctor` (`DESIGN` § 7).
+/// without a policy or with an invalid one. Read by `status` and by `bay doctor`.
 ///
 /// # Errors
 ///
@@ -2052,7 +2052,7 @@ fn leftovers(
             continue;
         };
         // A listing checks the reader's own views, at most LISTED of them: checking every view
-        // on a shared box cost a status minutes (a fleet finding, 2026-10-26: 256 views). The
+        // on a shared box cost a status minutes (seen 2026-10-26: 256 views). The
         // views of another actor's ended changes are named, never checked (G609, a fleet
         // finding, 2026-10-31: 20 such views cost each status of 34 agents about 12 s); `bay
         // status <change>` checks one.
@@ -2154,7 +2154,7 @@ fn leftover_row(
     } else {
         json!(null)
     };
-    // § 9a: after a landing, the view is releasable only when it holds no newer work than
+    // After a landing, the view is releasable only when it holds no newer work than
     // the published revision. Newer work is kept, never cleaned away.
     let mut newer_work = false;
     if let Some(published) = published.as_deref().filter(|_| view::exists(&path)) {
@@ -2193,7 +2193,7 @@ fn leftover_row(
     }))
 }
 
-/// The revision a view is measured against once its change ended (§ 9a): the change's last
+/// The revision a view is measured against once its change ended: the change's last
 /// published operation's, else its `latest` draft. `leftovers` and the G97 release
 /// (`crate::start`) both read it, so a view `status` calls releasable is one `start` may release.
 #[must_use]
@@ -2264,7 +2264,7 @@ fn records_named(
         .collect())
 }
 
-/// Worker time on `records` (`ROADMAP` § 3): the wall time bay measured around each adapter
+/// Worker time on `records`: the wall time bay measured around each adapter
 /// run and the time the adapter reported for its units, each summed. A record that carries no
 /// time still counts, as `untimed`.
 fn cost(records: &[EvidenceRecord]) -> Value {
@@ -2326,7 +2326,7 @@ fn costs(
     Ok((cost(&op_records), landing))
 }
 
-/// § 8: required versions are derived on read at trunk. Only a live change has live inputs: a
+/// Required versions are derived on read at trunk. Only a live change has live inputs: a
 /// landed, superseded or abandoned one keeps its state, and no provider runs for it. A ready
 /// change is live: a moved input takes back the readiness it claims.
 fn live_inputs(
@@ -2345,8 +2345,8 @@ fn live_inputs(
 
 /// A one-off status cannot watch a lease; it reports a suspected expiry from the age of the
 /// holder's newest sign of life, its chain head or its last beat of its lease (G787), and never
-/// claims (§ 9a). The age is judged at the time this store's copy was fetched, since the signs
-/// are that copy's (G854, a fleet finding, 2026-11-22: a read at 07:23:28 from a copy fetched at
+/// claims. The age is judged at the time this store's copy was fetched, since the signs
+/// are that copy's (G854, seen 2026-11-22: a read at 07:23:28 from a copy fetched at
 /// 07:20:02 said a lease looked expired that its holder had beaten at 07:23:15). A read that knows
 /// no time for its copy judges at the start of the store's last sweep, or else now.
 fn lease(
@@ -2398,7 +2398,7 @@ fn copied(repo: &Repo, read: &Read) -> u64 {
     }
 }
 
-/// § 7: the completion dimensions, each from its own evidence, and the verdict of the profile
+/// The completion dimensions, each from its own evidence, and the verdict of the profile
 /// `[policy] profile` selects; never collapsed into "done". The hook's read reads no evidence,
 /// so it confirms no runtime dimension and judges no profile (`profile` is `null`).
 fn completion(
@@ -2761,7 +2761,7 @@ fn runtime(
 
 /// G91: the post-publication checks of landed `landed`, each pending until a record for its
 /// tree, or a pass or flaky run of a newer landing on `trunk` that answers it, arrives
-/// ([`crate::publish::post_checks_on_trunk`], BACKLOG 237); `null` when not landed, or on the
+/// ([`crate::publish::post_checks_on_trunk`]); `null` when not landed, or on the
 /// hook's read, which reads no evidence. A record arrives from a runner elsewhere, so while one
 /// is pending the other producers' evidence is fetched first. A fault is named, never hidden.
 fn post_checks(
@@ -2858,7 +2858,7 @@ fn carried(op: &crate::change::Operation, operation: &mut Value) {
     crate::result::advise_reopened(operation);
 }
 
-/// What an operation under way waits on, besides its place: § 7, a worker for the
+/// What an operation under way waits on, besides its place: a worker for the
 /// environments no worker answered for, and whether a live runner serves them all together
 /// (G817); G177, a conflict with trunk the executor found while
 /// the operation waits behind the queue's head, as `MERGE_CONFLICT` with its paths, so its
@@ -2871,10 +2871,10 @@ fn waiting(
 ) {
     if op.unavailable.is_some() {
         operation["waiting_for"] = json!("worker");
-        // G973 (BACKLOG 392): every environment its candidate needs, as a runner judges it
+        // G973: every environment its candidate needs, as a runner judges it
         // (`crate::publish::needed`), and each check its own policy moves.
         let whole = crate::publish::waits_whole(repo, record, op, Some(trunk));
-        // G817 (a fleet finding, 2026-11-20): a change waited 2.6 hours for a worker that served
+        // G817 (seen 2026-11-20): a change waited 2.6 hours for a worker that served
         // both its environments while each live runner served one, and status said it was being
         // checked. A runner takes such a change only when its box serves every one of them.
         // G1100: judged on the runners' presences this read fetched (`crate::fleet`), never on
@@ -2900,7 +2900,7 @@ fn waiting(
             "retry_when": reason.retry_when(),
             "next_step": reason.next(),
         });
-        // G766 (a fleet finding, 2026-11-16: a change waited in line for 30 minutes saying "it
+        // G766 (seen 2026-11-16: a change waited in line for 30 minutes saying "it
         // waits its turn, nothing to do" while its own row named a conflict with main that would
         // refuse it at the head): a known conflict decides what the change waits for. Its author
         // acts, now, not bay in its turn.
@@ -2910,7 +2910,7 @@ fn waiting(
     }
 }
 
-/// ROADMAP § 3: an operation that ended shows its terminal record's timing.
+/// An operation that ended shows its terminal record's timing.
 fn timing_of(terminal: &[Value], op_id: &str) -> Option<Value> {
     terminal
         .iter()
@@ -2975,7 +2975,7 @@ fn receipt_state(
     }
 }
 
-/// G755 (owner, 2026-11-16: busy people want to know at once when their change is on main):
+/// G755 (seen 2026-11-16: busy people want to know at once when their change is on main):
 /// an operation in the line names its place and how many live places are ahead of it, read from
 /// this store's queue refs with no call to the remote. When the line reaches it is the change's
 /// `eta` (G786), which replaced the pace of main this row once gave: that range held 6% of the
@@ -3211,7 +3211,7 @@ fn under_way(
     }
 }
 
-/// G757 (owner, 2026-11-16: a panel draws the head's check against the line's typical check
+/// G757 (seen 2026-11-16: a panel draws the head's check against the line's typical check
 /// time, and the operation's `elapsed_s` counts from its request, not its claim): seconds since
 /// the current runner claimed `op_id`, from that claim's commit in the change's chain as this
 /// store holds it.
@@ -3234,9 +3234,10 @@ fn claimed_s(repo: &Repo, change: &str, op_id: &str) -> Option<u64> {
     Some(crate::live::unix_now().saturating_sub(at))
 }
 
-/// G776 (a fleet finding, 2026-11-17: a change waited 171 minutes on another, and its status said
-/// only that it waits): each change `record` names in `after`, under an operation under way, read from this machine's records with no
-/// remote: its state, its latest operation's state and outcome, and its actor.
+/// G776 (seen 2026-11-17: a change waited 171 minutes on another, and its status said
+/// only that it waits): each change `record` names in `after`, under an operation under way, read
+/// from this machine's records with no remote: its state, its latest operation's state and outcome,
+/// and its actor.
 fn after_here(
     repo: &Repo,
     record: &ChangeRecord,
@@ -3377,7 +3378,7 @@ fn describe(
     Ok(live_fields(repo, record, landed, read, shared, row))
 }
 
-/// BACKLOG 431 (b): while a runner holds `op` (its `lease` is not null), the step of a red
+/// While a runner holds `op` (its `lease` is not null), the step of a red
 /// batch's search that its check is.
 fn bisect_step(
     repo: &Repo,

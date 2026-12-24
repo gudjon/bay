@@ -1,4 +1,4 @@
-//! G211: a merge fault never becomes a candidate (`DESIGN` § 6 step 2).
+//! G211: a merge fault never becomes a candidate.
 //!
 //! `git merge-tree` exits 0 for a clean merge and 1 for a conflict. Any other exit is a fault:
 //! bay returns an error and builds no candidate. It never retries on another base, and never

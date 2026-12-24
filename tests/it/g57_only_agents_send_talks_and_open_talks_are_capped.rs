@@ -1,5 +1,4 @@
-//! G57. Only agents send talks, and open talks are capped (`DESIGN` § 11c; ruling T10 in
-//! `plans/wave2.md`).
+//! G57. Only agents send talks, and open talks are capped.
 //!
 //! A talk is signed by the agent key of the registry actor it names as its sender: an executor-
 //! or producer-signed talk is refused (`TALK_REFUSED`), by the sender's bay and by the
@@ -143,7 +142,7 @@ fn the_twenty_first_open_talk_to_one_recipient_is_refused_naming_the_oldest() {
         &["--supersedes", &ids[0]],
     );
     assert_eq!(code, 0, "{replaced}");
-    // Superseded is replaced on the record (ruling T1): before agent-b closes it, it is no
+    // Superseded is replaced on the record: before agent-b closes it, it is no
     // longer an open ask, and the successor takes its place.
     let (code, early) = ask(&case, "agent", "Publish report 22", &[]);
     assert_eq!(code, 10, "{early}");
@@ -159,8 +158,8 @@ fn the_twenty_first_open_talk_to_one_recipient_is_refused_naming_the_oldest() {
 }
 
 /// Closed talks never lock a pair out of talk: with hundreds of closed talks to one recipient,
-/// the sender's bay, the host and the recipient's accept still read the open ones (ruling T6:
-/// compaction keeps the count small; a read cap must never stand in for it).
+/// the sender's bay, the host and the recipient's accept still read the open ones:
+/// compaction keeps the count small, and a read cap never stands in for it.
 #[test]
 fn many_closed_talks_never_lock_a_recipient_out() {
     let case = hosted_talk();

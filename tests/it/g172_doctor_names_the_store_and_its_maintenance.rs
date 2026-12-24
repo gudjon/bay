@@ -1,4 +1,4 @@
-//! G172: doctor names the store and its maintenance (`DESIGN` § 15.2).
+//! G172: doctor names the store and its maintenance.
 //!
 //! bay creates no store and runs no maintenance; the site does both. Doctor's `store` row says
 //! what the site chose: the promisor remote and its filter, the ref format, the views sharing

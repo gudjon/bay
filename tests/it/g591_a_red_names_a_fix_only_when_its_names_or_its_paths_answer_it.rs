@@ -1,4 +1,4 @@
-//! G591 (E68, a fleet finding, 2026-10-30: the fix of one red was named the fix of two more,
+//! G591 (E68, seen 2026-10-30: the fix of one red was named the fix of two more,
 //! because their suspect ranges held the merge its `Fixes:` named). A red names a landing its
 //! fix only when the landing names the red alone (its check, its owning change or its fix
 //! name), or names a landing of its suspect range or one it was seen failing on since, and

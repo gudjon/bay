@@ -1,4 +1,4 @@
-//! G1153 (a fleet reading, 2026-12-12: on bay 0.7.111 one machine's two runners started about 100
+//! G1153 (seen 2026-12-12: on bay 0.7.111 one machine's two runners started about 100
 //! `git ls-remote` calls a minute, one for each ref family in each pass, and each went to their
 //! origin on the same disk. Each call starts a second process, the origin's `upload-pack`, which
 //! lists every ref the origin holds, since Git sends no ref prefix for a pattern: 4,608 refs there.

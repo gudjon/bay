@@ -4,7 +4,7 @@
 //! note for a tree drops a record the old note had, or changes one, is refused with
 //! `EVIDENCE_WITHDRAWN`, and the host keeps the old note: a producer cannot hide its own
 //! `product_failure`. No retention cut of evidence notes exists yet, so every removal is
-//! refused (owner ruling Q1: only a registry-signed retention cut may remove one). Adding a
+//! refused (only a registry-signed retention cut may remove one). Adding a
 //! record still works. A note is not canonical bytes (it is the JSON list in append order), so a
 //! rewrite that keeps every record byte for byte, such as one in another order, is accepted.
 

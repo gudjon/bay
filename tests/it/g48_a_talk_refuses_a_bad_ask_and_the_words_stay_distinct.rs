@@ -1,5 +1,4 @@
-//! G48. A talk refuses a bad ask, and the words stay distinct (`DESIGN` § 11c; ruling R9 and
-//! BACKLOG 9b in `plans/wave2.md`).
+//! G48. A talk refuses a bad ask, and the words stay distinct.
 //!
 //! Built so far: a missing `what` or `who` is refused (a missing kind or `follow_up` is filled
 //! in since 0.6.0, G460); a `follow_up` not after
@@ -322,7 +321,7 @@ fn the_host_refuses_a_bad_ask_that_skips_the_senders_bay() {
 
 /// `owns`, `promises`, `needs` and `promise_evidence` are fields on the same talk; `target`,
 /// `forecast` and `commitment` are three words, of which a talk names at most one, and `done`
-/// or `ready` labels neither a target nor a forecast (`DESIGN` § 11c). The host takes what the
+/// or `ready` labels neither a target nor a forecast. The host takes what the
 /// sender's bay takes.
 #[test]
 fn the_talk_words_are_fields_and_stay_distinct() {

@@ -5,20 +5,19 @@
 //! network, its slowest Git commands, what a host said on each call tried again, and what it
 //! wrote (G893: how it chose its output, and its bytes on stdout and stderr), and (G1001) how
 //! old the view of the remote it answered with was, so the store alone says how stale each read
-//! was. BACKLOG 434 part B: and its network Git time by the ref families each call named
+//! was. And its network Git time by the ref families each call named
 //! (`network_by_refs`: `fetch queue+queue-done`), so a line says which reads and writes of the
-//! remote its time went to. BACKLOG 447: and that time by the tier each call went to
+//! remote its time went to. And that time by the tier each call went to
 //! (`network_by_tier`: `origin`, `origin-down` or `direct`), so a store's lines say what share of
-//! its calls the LAN tier served. G1062 (BACKLOG 491): a looping runner, which does not end,
-//! writes its line once an hour and as it returns (`crate::executor`'s `Roll`). G1187 (BACKLOG
-//! 447): and its cache lookups by tier (`cache`: `{"refs": [hits, misses]}`, [`crate::cache`]),
-//! which `bay doctor`'s `caches` row sums for the last day ([`lines_since`]); G1250: with its
-//! lookups that found new data apart (`cache_new`: `{"refs": new}`). G1222: and the
-//! actor whose command it was, so `bay status --otlp` names each actor's wait on this machine
-//! ([`crate::otlp::machine`]). One `write` of
-//! one line, so commands that end together never mix their lines. A day's file is removed after
-//! [`KEPT_DAYS`] days. Best effort: a store that cannot be written records nothing, and nothing
-//! ever reads it to decide.
+//! its calls the LAN tier served. G1062: a looping runner, which does not end,
+//! writes its line once an hour and as it returns (`crate::executor`'s `Roll`). G1187: and its
+//! cache lookups by tier (`cache`: `{"refs": [hits, misses]}`, [`crate::cache`]), which
+//! `bay doctor`'s `caches` row sums for the last day ([`lines_since`]); G1250: with its lookups
+//! that found new data apart (`cache_new`: `{"refs": new}`). G1222: and the actor whose command it
+//! was, so `bay status --otlp` names each actor's wait on this machine ([`crate::otlp::machine`]).
+//! One `write` of one line, so commands that end together never mix their lines. A day's file is
+//! removed after [`KEPT_DAYS`] days. Best effort: a store that cannot be written records nothing,
+//! and nothing ever reads it to decide.
 
 use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -35,7 +34,7 @@ const SLOWEST: usize = 5;
 /// The Git commands that ask the remote.
 const NETWORK: [&str; 3] = ["fetch", "push", "ls-remote"];
 
-/// BACKLOG 434 part B: how many network calls, by command and ref families, a line names.
+/// How many network calls, by command and ref families, a line names.
 const NETWORK_NAMED: usize = 8;
 
 /// In a test build, `BAY_TEST_SPENT=off` records nothing.
@@ -57,7 +56,7 @@ pub struct Output {
 }
 
 /// G1001: how old the view of the remote an answer was read from was, as its `detail` names it:
-/// `stale_s`, else (G1015, BACKLOG 436) the fleet map's `fetch_age_s`, since `bay status --all`
+/// `stale_s`, else (G1015) the fleet map's `fetch_age_s`, since `bay status --all`
 /// reads the store as its last fetch left it.
 #[must_use]
 pub fn stale_of(detail: &serde_json::Value) -> Option<u64> {
@@ -80,7 +79,7 @@ pub fn record(dir: &Path, command: &str, decision: &str, began: Instant, output:
 }
 
 /// [`record`], and, when `parts` is not null, the line carries it as `parts`: what the command's
-/// own steps took, as it names them. G1042 (BACKLOG 445): a host's `pre-receive` names its own
+/// own steps took, as it names them. G1042: a host's `pre-receive` names its own
 /// judgement (`judge_ms`) and its forward to the hosted remote (`forward_ms`).
 pub fn record_parts(
     dir: &Path,

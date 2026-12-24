@@ -1,4 +1,4 @@
-//! G984 (a fleet finding, 2026-11-29: a runner pass hung for 23 hours while its heartbeat
+//! G984 (seen 2026-11-29: a runner pass hung for 23 hours while its heartbeat
 //! thread still pushed a fresh presence, holding its operation, every second): work with a
 //! thread beside it that runs until the work ends, also when the work panics.
 

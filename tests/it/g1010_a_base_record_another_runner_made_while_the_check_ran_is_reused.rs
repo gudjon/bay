@@ -1,4 +1,4 @@
-//! G1010 (BACKLOG 432; a rate run, 2026-12-02: a head ran a post check on its base 4.5 s after
+//! G1010 (a rate run, 2026-12-02: a head ran a post check on its base 4.5 s after
 //! another runner's post run of that check on the base was recorded, and the line's p90 lead
 //! time stayed above its target). A check judged against the base reads the base's records
 //! again before it runs on the base, when those read before its run hold no answer; and a post

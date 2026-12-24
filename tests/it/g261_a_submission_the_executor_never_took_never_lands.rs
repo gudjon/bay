@@ -1,4 +1,4 @@
-//! G261. A submission the executor never took never lands (`INTERFACES` § 3a).
+//! G261. A submission the executor never took never lands.
 //!
 //! With `[runner] command` set, `bay merge` persists the request, then asks that executor to
 //! `submit` it. When the command cannot be started, or it refuses, the land fails naming the

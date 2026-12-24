@@ -1,4 +1,4 @@
-//! G1239 (a fleet reading, 2026-12-17: a check failed on a candidate, and its run on the base took
+//! G1239 (seen 2026-12-17: a check failed on a candidate, and its run on the base took
 //! 1320 s and 1593 s for the base's whole selection, where the failed units alone took 133 s and
 //! 35 s; the line waited). A check with `baseline = "base"` names the failed units in `only` on its
 //! run on the base, so an adapter may run them alone. The policy's minimum does not bind that run,

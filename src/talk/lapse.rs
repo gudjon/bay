@@ -1,4 +1,4 @@
-//! G1074 (BACKLOG 506, 468b): an open talk nobody writes to closes as `lapsed`, so a compaction
+//! G1074 (468b): an open talk nobody writes to closes as `lapsed`, so a compaction
 //! pass (G1034, [`super::compact`]) can move it. On 2026-12-06 one fleet's remote held 306 talks,
 //! 172 of them open with no entry for two weeks past their reply time: no close ever came, so they
 //! stayed refs for good.
@@ -165,7 +165,7 @@ pub(crate) fn run(
     })
 }
 
-/// G1084 (BACKLOG 515, a fleet finding, 2026-12-07: from 2026-12-06 17:59Z each lapse pass of the
+/// G1084 (seen 2026-12-07: from 2026-12-06 17:59Z each lapse pass of the
 /// two runner stores of one machine failed at `git mktree`, `entry '0001-ack.json' object <blob>
 /// is unavailable`, so no talk closed): the blob of each entry of `talks`, fetched by its id when
 /// this store lacks it. A close's tree lists every entry its talk holds

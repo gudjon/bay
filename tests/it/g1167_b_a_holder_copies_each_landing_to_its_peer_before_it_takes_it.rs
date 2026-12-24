@@ -1,4 +1,4 @@
-//! G1167 (BACKLOG 523, G1167b). A holder copies each landing to its peer before it takes it.
+//! G1167. A holder copies each landing to its peer before it takes it.
 //!
 //! The holder's hook pushes the refs a push moves to its peer, all or none, with the push option
 //! `bay.peerCopy=<epoch>`, after the forward and before it takes the push. The follower of that epoch

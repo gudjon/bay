@@ -1,4 +1,4 @@
-//! G950 (a fleet finding, 2026-11-27: on one machine a check's unit could not load a native
+//! G950 (seen 2026-11-27: on one machine a check's unit could not load a native
 //! addon, an `infra_failure`, while its other units passed; the run was `unknown` and named that
 //! unit, so it was never handed on as G915 hands a check with no answer: the same machine ran it
 //! again ten minutes later, and the change blocked `CHECK_UNKNOWN`). A gap whose units that did not

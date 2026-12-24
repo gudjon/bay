@@ -10,9 +10,10 @@
 //! `land`) brought its chain.
 //!
 //! A change is live while its chain says it is open, invalidated, repairing or ready and it
-//! published no operation, it holds no landed marker here, and it is in no sandbox lane (a lane change never lands, NEW-4). Two
-//! declared paths overlap when one holds the other (`crate::inputs::within`); a change that
-//! declares none covers the whole tree, named `.`. Each overlap names the narrower path.
+//! published no operation, it holds no landed marker here, and it is in no sandbox lane (a lane
+//! change never lands, NEW-4). Two declared paths overlap when one holds the other
+//! (`crate::inputs::within`); a change that declares none covers the whole tree, named `.`. Each
+//! overlap names the narrower path.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -97,9 +98,9 @@ pub fn counts_live<S: std::hash::BuildHasher>(
     !held.record.ended() && !landed.contains_key(&held.id) && !refused_as_merged(&held.record)
 }
 
-/// G701 (a fleet finding, 2026-11-12: `bay status` named a change merged 15 days before as the
+/// G701 (seen 2026-11-12: `bay status` named a change merged 15 days before as the
 /// oldest live one): a change whose newest operation was refused `CHANGE_ALREADY_MERGED` is on
-/// main, though its chain never recorded the landing; it is not live. BACKLOG 469: a runner's
+/// main, though its chain never recorded the landing; it is not live. A runner's
 /// idle pass ends such a change as landed ([`crate::publish::end_merged`]).
 pub(crate) fn refused_as_merged(record: &ChangeRecord) -> bool {
     record

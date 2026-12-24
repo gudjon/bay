@@ -1,4 +1,4 @@
-//! G428 (retired by G677, owner ruling 2026-11-07: no head waits on a red main; it runs the red
+//! G428 (retired by G677, decided 2026-11-07: no head waits on a red main; it runs the red
 //! check before its merge instead, so there is no wait for its providers to precede).
 //!
 //! G429, the same rule for a conflict: a head that does not merge onto main is refused before

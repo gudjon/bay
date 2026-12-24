@@ -1,4 +1,4 @@
-//! G1193 (a fleet reading, 2026-12-15: the presence of a runner last seen on 2026-11-27 was still
+//! G1193 (seen 2026-12-15: the presence of a runner last seen on 2026-11-27 was still
 //! on the remote, and a delete by hand on an origin came back from its hosted remote). A week
 //! after its runner's last pass a presence is dropped: the next pass of another runner deletes it
 //! on the remote, by compare-and-swap on the value it read, and `bay status --all` lists it no

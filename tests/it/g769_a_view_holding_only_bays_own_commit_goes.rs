@@ -1,4 +1,4 @@
-//! G769 (owner, 2026-11-16: "greatly optimizing for disk space for users"; a Mac held 5.2 GB in the
+//! G769 (seen 2026-11-16: "greatly optimizing for disk space for users"; a Mac held 5.2 GB in the
 //! views of 15 merged changes, each clean at an older draft bay itself wrote, so each read as
 //! holding newer work and stayed). A view of an ended change whose `HEAD` is a commit bay wrote,
 //! with nothing else in it (no edit, no untracked file, no ignored file), goes at the next start,

@@ -1,5 +1,4 @@
-//! G46. A talk crosses a firewall by the remote, and arrival is an ack (`DESIGN` § 11c; rulings
-//! R9, T6, T7 and T10 in `plans/wave2.md`).
+//! G46. A talk crosses a firewall by the remote, and arrival is an ack.
 //!
 //! Three clones of one host stand for three machines: none opens a connection to another, each
 //! pushes and fetches the host. Built so far: a push is not delivery and writes no ack; a fetch
@@ -11,9 +10,9 @@
 //! shape and a later commit only as the next entry, keeping every earlier file, from that entry's
 //! one writer, by that entry's rules (backbriefs among them), at most 64 per talk; nothing deletes
 //! a talk. A push is judged by the entries it adds, one signature check each, and a forged one
-//! among them is refused. Accept reports one outcome shape, and one talk it cannot ack never stops the others.
-//! Later parts of G46 (the `SessionStart`
-//! notice, the draft left alone) come with the hook notices.
+//! among them is refused. Accept reports one outcome shape, and one talk it cannot ack never stops
+//! the others. Later parts of G46 (the `SessionStart` notice, the draft left alone) come with the
+//! hook notices.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -239,7 +238,7 @@ fn an_unknown_actor_and_an_empty_action_are_refused_before_a_commit() {
     assert_eq!(refs, "", "nothing was committed");
 }
 
-/// Ruling T12: a recipient named like a verb is still a name.
+/// A recipient named like a verb is still a name.
 #[test]
 fn a_recipient_named_like_a_verb_is_an_actor() {
     let case = hosted_talk();
@@ -298,7 +297,7 @@ fn entry(kind: &str, id: &str, actor: &str, at: u64, more: &Value) -> Value {
     entry
 }
 
-/// A backbrief's three names (`DESIGN` § 11c), and `more`.
+/// A backbrief's three names, and `more`.
 fn backbrief(more: &Value) -> Value {
     let mut fields = json!({"outcome": "The release is tagged", "first_step": "Run the tag script",
         "unclear": "Which branch"});

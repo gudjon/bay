@@ -1,4 +1,4 @@
-//! G1279 (a fleet finding, 2026-12-22: a type error is a unit of its check only while it fails. A
+//! G1279 (seen 2026-12-22: a type error is a unit of its check only while it fails. A
 //! merge brought one, one merge above a whole pass of the check. No run had ever listed that unit
 //! with a pass, so the red read past each pass, 249 merges back, and ran the check on the oldest.
 //! That run was asked the unit, named it gone and passed, and still was no pass of it. The red

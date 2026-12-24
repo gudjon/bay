@@ -1,4 +1,4 @@
-//! G331 (hook contract H5, owner ruling 2026-10-22): the hook contract is tested over every
+//! G331 (hook contract H5): the hook contract is tested over every
 //! payload the agent products were recorded sending.
 //!
 //! For each recorded payload of a product (`tests/fixtures/<product>-<version>/`) whose event bay

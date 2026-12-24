@@ -1,4 +1,4 @@
-//! G86: a reader refuses a schema major it does not know (`INTERFACES` header).
+//! G86: a reader refuses a schema major it does not know (header).
 //!
 //! A record a later bay writes under `bay.evidence/2` may mean something this version cannot
 //! judge, so it never counts as evidence here, even when its producer signed it: unknown is

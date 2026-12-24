@@ -1,4 +1,4 @@
-//! The remote's own store (BACKLOG 66 E, owner rulings 2026-10-24 and 2026-10-25): large files
+//! The remote's own store: large files
 //! never go in Git, and their store is derived from the remote, so a clone that can push needs no
 //! store setup of its own.
 //!

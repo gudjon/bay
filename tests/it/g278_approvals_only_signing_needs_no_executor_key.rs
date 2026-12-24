@@ -1,4 +1,4 @@
-//! G278 (N-21): approvals-only signing needs no executor key (owner ruling 2026-10-21).
+//! G278 (N-21): approvals-only signing needs no executor key.
 //!
 //! `[policy] signing = "approvals"` at the accepted base lets a small team land with
 //! `bay merge --wait` on their own machines under a key registry, with no executor, producer or

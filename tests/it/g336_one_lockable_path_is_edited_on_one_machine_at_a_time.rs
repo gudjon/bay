@@ -1,4 +1,4 @@
-//! G336 (BACKLOG 57, owner ruling 2026-10-23: "57 approved, go ahead"): one lockable path is
+//! G336 (decided 2026-10-23: "57 approved, go ahead"): one lockable path is
 //! edited on one machine at a time.
 //!
 //! `[locks] paths` in `.bay/policy.toml` names paths that never merge (a binary, an image). At
@@ -201,7 +201,7 @@ fn a_bay_host_takes_the_lock_refs() {
     let first = test_box.repo_without_remote_any("repo");
     test_box.add_origin(&first, &host);
     test_box.seed_with_check(&first, &[("art/logo.bin", "logo\n")], &policy_files(30));
-    // A host with a registry judges every bay ref it is pushed (§ 10a).
+    // A host with a registry judges every bay ref it is pushed.
     let keys = test_box.keys();
     test_box.enroll(&first, &keys);
     // The lock is signed by the agent key enrolled for its actor (G361).

@@ -1,4 +1,4 @@
-//! G395 (a fleet finding, 2026-10-26: the head of the line was an operation that had ended,
+//! G395 (seen 2026-10-26: the head of the line was an operation that had ended,
 //! superseded and its change abandoned, and its place was never released; each runner "took"
 //! it after every one of its own operations, ran nothing, and said `ok`, for 25 minutes, while
 //! 128 changes waited). A runner releases a head whose operation already ended between its own

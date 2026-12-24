@@ -1,4 +1,4 @@
-//! G975 (BACKLOG 396, a measurement of a run at 20 landings a minute, 2026-11-28: one runner
+//! G975 (a measurement of a run at 20 landings a minute, 2026-11-28: one runner
 //! ran 8,480 Git calls in five minutes. A host hook asked Git for `bay.main` three times, and
 //! an absent file cost a failed `cat-file blob` and a `rev-parse`: most of them the registry's
 //! `removed` file, which a registry that never removed a key does not have). What a process

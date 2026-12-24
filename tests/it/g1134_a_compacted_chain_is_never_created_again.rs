@@ -1,10 +1,10 @@
-//! G1134 (a fleet finding, 2026-12-11: one desk sent compacted chains back to its origin by the
+//! G1134 (seen 2026-12-11: one desk sent compacted chains back to its origin by the
 //! origin's relay, one about every 50 s, in name order; the origin took each, as its registry
 //! signs only approvals, and a runner compacted each again). Two holes, one test each:
 //!
 //! - A host whose registry signs only approvals (N-21) judged only its registry and evidence refs,
 //!   so it took the create of a name its shard records. Create-only holds after compaction in
-//!   that mode too (§ 10a).
+//!   that mode too.
 //! - A status sweep sees only that the remote lacks a chain. The chains it saw deleted go from the
 //!   store before the sync, but only when every shard they need is fetched (G921): one shard the
 //!   remote lacks (a chain the remote lost, or one made here offline) failed that fetch, and the

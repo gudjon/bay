@@ -1,4 +1,4 @@
-//! G280: `bay waiting` lists what needs my approval (owner ruling 2026-10-21).
+//! G280: `bay waiting` lists what needs my approval.
 //!
 //! A person who approves never reads a change chain or a candidate commit. `bay waiting` lists
 //! the changes whose last operation is held `APPROVAL_PENDING` for an approval check this

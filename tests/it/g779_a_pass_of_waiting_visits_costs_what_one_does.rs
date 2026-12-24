@@ -1,4 +1,4 @@
-//! G779 (a fleet finding, 2026-11-18: a runner's visits to changes that only waited in line
+//! G779 (seen 2026-11-18: a runner's visits to changes that only waited in line
 //! took 15 to 83 s each, four to eight fetches and up to five pushes, 745 such visits a day on
 //! one box: at load one visit outlasted the 20 s a pass's reads stood (G438), so the next visit
 //! fetched main, the queue, the registry and the head's chain again). A pass's shared reads now

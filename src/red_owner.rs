@@ -1,19 +1,19 @@
-//! 0.6.3 (a fleet finding, 2026-10-29: a red post check held every change on its paths, and
+//! 0.6.3 (seen 2026-10-29: a red post check held every change on its paths, and
 //! nothing told the session whose merge first failed it; the fix waited until someone read
 //! `bay status`): the change that owns a red post check is told so, once.
 //!
 //! Each runner pass, after it reads the remote's post records, writes one `red_owner` event per
 //! red check of main and change that owns it to its log: the culprit when the evidence pins one,
 //! else each merge on its paths since it last passed (G634, below), which stay the same while the
-//! red stands. The event's id is a digest of the check, its environment and that change, so one red is one event
-//! however many runners see it, and a log that holds it is never written again. A new event asks
-//! the wake adapter once to wake that change's session (`cause: "red"`), and is told to the
-//! notify adapter; the session's hook tells it as a notice line (`crate::notice`). The event's
+//! red stands. The event's id is a digest of the check, its environment and that change, so one red
+//! is one event however many runners see it, and a log that holds it is never written again. A new
+//! event asks the wake adapter once to wake that change's session (`cause: "red"`), and is told to
+//! the notify adapter; the session's hook tells it as a notice line (`crate::notice`). The event's
 //! `line` names the check, where it failed and the exact fix to run. A red a fix already answers
 //! (its run not passed yet) tells no one, and a red whose failing landing names no change has no
 //! one to tell.
 //!
-//! G630 (a fleet finding, 2026-11-02: a red came back on another unit after a fix landed, and the
+//! G630 (seen 2026-11-02: a red came back on another unit after a fix landed, and the
 //! session of the merge that broke the new unit was told nothing, because the red's owner stays
 //! its first failure): a red that fails on units its first failure did not is told again, to the
 //! merges on the check's paths between the run where those units first failed and the failing run
@@ -21,24 +21,24 @@
 //! event with the units; the evidence does not prove which of them broke the units, and the line
 //! says so.
 //!
-//! G634 (a fleet finding, 2026-11-02: a red with no culprit was told to its first failure, a
+//! G634 (seen 2026-11-02: a red with no culprit was told to its first failure, a
 //! merge of three documents no path of the check names, and not to the one merge on its paths
 //! since it last passed): when the evidence pins no landing, the red is told to the merges on the
 //! check's paths since it last passed, up to its first failure, once each, or to that failure
 //! when none was on its paths. The line says how many there were, and that none is a proven
 //! cause.
 //!
-//! G826 (a fleet finding, 2026-11-20: 95 of 557 `red_owner` events in eight days were written
+//! G826 (seen 2026-11-20: 95 of 557 `red_owner` events in eight days were written
 //! again by a second or third runner, each before it could read the first one's log, and each
 //! woke the session again): one runner tells a red, chosen as G822 chooses the runner of a post
 //! check, while its presence reads live.
 //!
-//! G827 (a fleet finding, 2026-11-20: a bisection pinned the culprit of a red whose range was
+//! G827 (seen 2026-11-20: a bisection pinned the culprit of a red whose range was
 //! told, and the culprit was never told it broke the check, because its event's id was the one it
 //! had as a merge of the range): a culprit's event has its own id, so it is told once more, that
 //! it broke the check.
 //!
-//! G930 (a fleet finding, 2026-11-27: one runner wrote 4 of another's 5 `red_owner` events again
+//! G930 (seen 2026-11-27: one runner wrote 4 of another's 5 `red_owner` events again
 //! in 24 h, 35 to 50 s after it, with the same ids, each about 45 s after both had run the check
 //! and found it red): a runner read the logs once, before it read the owners, which took tens of
 //! seconds on a loaded machine, and wrote an event another runner had pushed meanwhile. The
@@ -47,7 +47,7 @@
 //! every runner on every pass while a red stands. A runner that does not serve the red's environment
 //! is never its teller while one that serves it reads live.
 //!
-//! G1051 (a fleet finding, 2026-12-04: a post check went red on the landing that added a failing
+//! G1051 (seen 2026-12-04: a post check went red on the landing that added a failing
 //! test, and the merge before it, which had edited the check's adapter, was told it was where the
 //! check was first seen failing; the landing that added the test was told nothing): when the
 //! evidence pins no landing and the range ends at a merge that changed the check (G947), that
@@ -56,7 +56,7 @@
 //! G634 tells a range (or that failure, when none was on its paths). The merge that changed the
 //! check stays the red's fix name ([`Red::fixes`]).
 //!
-//! G1077 (a fleet finding, 2026-12-06: a merge off the check's paths, the first failure after the
+//! G1077 (seen 2026-12-06: a merge off the check's paths, the first failure after the
 //! merge that changed the check, was told to fix the red with its own change): with no merge on
 //! the check's paths after the change of the check, that change alone is told. The first failure
 //! is told only when the merge that changed the check has no change, so that someone hears of it.
@@ -334,7 +334,7 @@ fn range_owners(git: &Git, red: &Red) -> Result<Option<Vec<(String, Owns)>>, Str
 
 /// G1051: the changes to tell of `red` when the evidence pins no landing and its range ends at
 /// `suspect.added`, a merge that changed the check (G947). `None` when that merge is the first
-/// failure, or a run of the new check failed on it (BACKLOG 348): it is then where the check was
+/// failure, or a run of the new check failed on it: it is then where the check was
 /// first seen failing, and [`red_owner`] tells it so.
 fn changed_owners(
     git: &Git,
@@ -344,7 +344,7 @@ fn changed_owners(
     let Some(added) = &suspect.added else {
         return Ok(None);
     };
-    // BACKLOG 348: the new check failed on `added` itself, so it is where it was first seen
+    // The new check failed on `added` itself, so it is where it was first seen
     // failing, and no merge after it is a cause.
     if suspect.base_failed.is_some() {
         return Ok(None);
@@ -380,7 +380,7 @@ fn changed_told<'m, 'c>(
 ) -> Vec<(String, Owns)> {
     let (to_tell, among) = on_paths(red, after, failed);
     let changer = added.change.as_ref();
-    // G1077 (a fleet finding, 2026-12-06: a change off the check's paths, the first failure after
+    // G1077 (seen 2026-12-06: a change off the check's paths, the first failure after
     // a merge that changed the check, was told to fix the red the changer owned, so two seats
     // were told to fix one red, the first with a fix that names its own change).
     let to_tell = if among == 0 && changer.is_some() {

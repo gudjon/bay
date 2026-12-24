@@ -1,4 +1,4 @@
-//! G1064 (BACKLOG 493, a fleet finding, 2026-12-05: talk refs a runner had compacted came back to
+//! G1064 (seen 2026-12-05: talk refs a runner had compacted came back to
 //! the host, about 1,300 a day). A talk accept pushes each talk to its actor whose tip here is not
 //! the remote's, and a talk a runner compacted is one the remote lacks: the accept pushed it back,
 //! the host had no bay hook to refuse it, and the next compaction moved it again. A talk the

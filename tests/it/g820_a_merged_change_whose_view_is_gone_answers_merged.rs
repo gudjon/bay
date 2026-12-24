@@ -1,4 +1,4 @@
-//! G820 (a fleet finding, 2026-11-20). bay removes a merged change's view once the change ends.
+//! G820 (seen 2026-11-20). bay removes a merged change's view once the change ends.
 //! A `bay merge <change> --wait` asked again after that (the first wait was cut off by a session
 //! restart, so asking again is the recovery) answered `VIEW_INCOMPLETE`, "an earlier step was
 //! interrupted", on a change already merged. An ended change is answered before its view is read

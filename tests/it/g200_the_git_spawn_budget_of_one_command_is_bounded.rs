@@ -162,7 +162,7 @@ fn a_status_never_pushes_a_chain_the_remote_moved_past() {
     );
 }
 
-/// A fleet finding (2026-10-26: 43 views, a named status took 5 minutes): `bay status <change>`
+/// Seen (2026-10-26: 43 views, a named status took 5 minutes): `bay status <change>`
 /// reads that change's own view and newest draft, never every view's chain state by state, so
 /// its git spawns are the same with two other views open as with six.
 #[test]

@@ -1,4 +1,4 @@
-//! G613 (a fleet finding, 2026-10-31: one `bay status` read and parsed all 3,052 change
+//! G613 (seen 2026-10-31: one `bay status` read and parsed all 3,052 change
 //! records five times, about 2 s). One process reads the record at each chain head once: a
 //! later read of every chain lists the chains again and batches only the heads that moved. Read
 //! from the trace a test build writes when `BAY_TEST_GIT_TRACE` names a file (G171): a read of

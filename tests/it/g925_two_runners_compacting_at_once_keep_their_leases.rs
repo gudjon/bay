@@ -1,7 +1,7 @@
 //! G925 (plan S4, CL-1: with chains and requests moving too, runners move three times the names
 //! they did, so two of them compact at once more often). Two runners whose passes run at once
-//! each take the first shard of their own order (BACKLOG 353), from the names each may move now:
-//! BACKLOG 397, one it owns among the runners the remote lists, or else the one the other's order
+//! each take the first shard of their own order, from the names each may move now:
+//! One it owns among the runners the remote lists, or else the one the other's order
 //! takes last, so neither loses its shard's lease to the other, and together they move every ref
 //! the cut changes leave. Each pass here moves one name: its record holds a slow push.
 //!

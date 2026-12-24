@@ -219,7 +219,7 @@ fn a_serve_pass_takes_what_another_writer_pushed_to_the_hosted_remote() {
     assert_eq!(mirrored["taken"], 2, "{served}");
     // Only the record is bay's own: the stray a move to `tail` waits for none of.
     assert_eq!(mirrored["strays"], 1, "{served}");
-    // BACKLOG 445: and names where it sits, so a reader sees which writer went around the origin.
+    // And names where it sits, so a reader sees which writer went around the origin.
     assert_eq!(mirrored["strays_by"]["test"], 1, "{served}");
     assert_eq!(
         value(&test_box, &origin, "refs/bay/test/peer"),
@@ -249,7 +249,7 @@ fn a_tailing_origin_sends_bays_refs_after_it_takes_them_and_stays_tailing() {
     test_box.git_bare(&origin, &["config", "bay.upstreamMode", "tail"]);
     let trunk = value(&test_box, &origin, "refs/heads/main").unwrap();
 
-    // BACKLOG 290: the origin tells the hosted remote it tails before it takes a push alone.
+    // The origin tells the hosted remote it tails before it takes a push alone.
     let served = serve_once(&test_box, &origin);
     assert_eq!(served["detail"]["mode"], "tail", "{served}");
     assert_eq!(served["detail"]["tails_mark"], "written", "{served}");
@@ -305,7 +305,7 @@ fn a_tailing_origin_sends_bays_refs_after_it_takes_them_and_stays_tailing() {
     );
     let served = serve_once(&test_box, &origin);
     assert_eq!(served["detail"]["tailed"]["strays"], 1, "{served}");
-    // G1073 (BACKLOG 505 R2): the origin keeps the other writer's value before it writes over it,
+    // G1073: the origin keeps the other writer's value before it writes over it,
     // never sends what it keeps, and its doctor is red until a person removes it.
     assert_eq!(served["detail"]["tailed"]["quarantined"], 1, "{served}");
     let kept = format!("refs/bay-origin/stray/{theirs}");

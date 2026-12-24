@@ -1,4 +1,4 @@
-//! G852 (a fleet finding, 2026-11-22: a code change was passed over as one that passes a head on
+//! G852 (seen 2026-11-22: a code change was passed over as one that passes a head on
 //! notes (G712), and the head's batch then took in three code changes from behind it; the
 //! batch's code check read the passer, so it could not pass that batch (G846). It waited the
 //! whole batch out and was checked alone after it: 63 minutes in the line). A change passed over

@@ -1,4 +1,4 @@
-//! G1181 (BACKLOG 523, the red-team's SHOULDs). A cut between two peer origins leaves one main.
+//! G1181 (the red-team's SHOULDs). A cut between two peer origins leaves one main.
 //!
 //! The link between the holder and its peer is cut while their clients and the hosted remote
 //! still reach both. The holder lands alone and its tail sends main to the hosted remote. A
@@ -9,7 +9,7 @@
 //! alone, says in its doctor that the peer DIVERGED once no comparison sent all for three sweeps,
 //! and stops once one does.
 //!
-//! Asked 2026-12-13 (BACKLOG 523, red-team): each writer that moves a holder's refs and sends its
+//! Asked 2026-12-13 (red-team): each writer that moves a holder's refs and sends its
 //! peer no copy ends in a state, not a retry loop; a takeover first moves the new holder's trunk
 //! to the hosted remote's; a test cuts the link between the origins while clients reach both.
 //!

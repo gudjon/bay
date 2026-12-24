@@ -11,7 +11,7 @@
 //! `waited` rule beside it (the busy runner claims it only after its pass and its wait); in
 //! `src/publish.rs` `read_line_fetched`, the fetch of the unread places (the batch lands alone).
 //!
-//! G1048 (BACKLOG 479): a check ahead of its turn that gave way to the head, which its own runner
+//! G1048: a check ahead of its turn that gave way to the head, which its own runner
 //! then landed, is visited again in that pass. Guard to mutate: in `src/executor.rs`, the visit
 //! again after the take (the change behind waits out the interval).
 

@@ -1,6 +1,6 @@
 //! G151. A release signed by any listed release key verifies, and by no other.
 //!
-//! `DESIGN` (the binary's lifecycle, `bay update`). `bay update` pins a list of release keys,
+//! `bay update` pins a list of release keys,
 //! so a rollover carries the old and the new key for a stated transition, and a later release
 //! drops the old one. The release is the local fixture (`BAY_TEST_RELEASE_URL`), and the list
 //! is passed through `BAY_TEST_RELEASE_KEY`, one key per line. The real release keys are never

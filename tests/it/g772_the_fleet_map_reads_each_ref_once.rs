@@ -1,4 +1,4 @@
-//! G772 (owner, 2026-11-17: a panel sat on "Reading bay…"; one `bay status --all` of a busy
+//! G772 (seen 2026-11-17: a panel sat on "Reading bay…"; one `bay status --all` of a busy
 //! repository ran 46 Git commands, 19 of them the same registry read and 5 the same trunk read).
 //! The fleet map moves no ref, so it reads each ref once: no one-ref read repeats within it. Read
 //! from the trace a test build writes (G171).

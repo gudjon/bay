@@ -1,4 +1,4 @@
-//! G350 (owner ruling 2026-10-24, BACKLOG 67 item 1a): an append-only list merges as the union
+//! G350: an append-only list merges as the union
 //! main names.
 //!
 //! Card lists, registries and baselines are lists each change appends to, so two open changes

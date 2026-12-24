@@ -1,5 +1,5 @@
 //! G58 and G53: the wake adapter's answer is recorded on the ack, a hung adapter is dropped
-//! after 5 s, and the sender sees the wake outcome after a fetch (ruling T4; the wake contract).
+//! after 5 s, and the sender sees the wake outcome after a fetch.
 //!
 //! The recipient's machine asks `[plugin.wake] command` once, at accept. A fake adapter that marks the
 //! session blocked answers `skipped` / `SESSION_BLOCKED`; one that hangs is recorded `uncertain` /

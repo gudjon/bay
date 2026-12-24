@@ -1,7 +1,5 @@
 //! G49. `bay status --all` fails closed without a fetch, and doctor checks the installed
 //! skill path.
-//!
-//! `ROADMAP` § 1; `DESIGN` § 11a, § 15.2, § 15.3, § 15.4.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -136,7 +134,7 @@ fn a_missing_copy_is_red_only_with_the_claude_adapter() {
     );
 }
 
-/// Doctor does not skip a mismatch where the Claude adapter is configured either (§ 15.2: "red
+/// Doctor does not skip a mismatch where the Claude adapter is configured either ("red
 /// on every box").
 #[test]
 fn a_mismatched_copy_is_red_with_the_claude_adapter() {
@@ -260,7 +258,7 @@ fn status_fleet_fails_closed_after_a_push_or_a_trunk_fetch() {
     assert_eq!(result["reason"], "REMOTE_NOT_FETCHED");
 }
 
-/// A fleet finding (2026-10-29, a local bare remote): the refusal said "check the network",
+/// Seen (2026-10-29, a local bare remote): the refusal said "check the network",
 /// though nothing was wrong with it. It names the one step that writes the record, a plain
 /// `bay status`, and after that step `--all` reads the fleet.
 #[test]
@@ -290,7 +288,7 @@ fn status_fleet_names_bay_status_as_the_fetch_and_reads_after_it() {
 fn status_fleet_passes_the_guard_only_for_a_fetch_of_this_remote() {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
-    // The trunk, with the config the map is read under (ruling: config location).
+    // The trunk, with the config the map is read under.
     test_box.seed_trunk(&repo, &[("README", "trunk\n")]);
     let url = test_box.git_ok(&repo, &["remote", "get-url", "origin"]);
     let record = repo.join(".git/bay/fleet/fetched.json");

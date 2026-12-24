@@ -1,4 +1,4 @@
-//! G638 (a fleet finding, 2026-11-02: a change blocked on a waivable check waited for its
+//! G638 (seen 2026-11-02: a change blocked on a waivable check waited for its
 //! approver; every landing on main before the approver came would have voided the waiver, since
 //! the author's retry rebuilt the change on the new main, and N-9 names one candidate): a
 //! waiver carries to a rebuilt candidate of the same change on another tree, when the change's

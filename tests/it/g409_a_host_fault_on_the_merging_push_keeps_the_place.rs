@@ -1,4 +1,4 @@
-//! G409 (B4; fleet findings, 2026-10-26/27: GitHub refused a passed head's merging push with a
+//! G409 (B4; seen 2026-10-26/27: GitHub refused a passed head's merging push with a
 //! bare "(failed)" and with GH009, both cleared on a retry, and bay released the head's place
 //! as `failed`, sending a passed change to the back of the line). A push the host refuses
 //! while main stood still, other than by bay's own judgement, is a fault of the push: the same

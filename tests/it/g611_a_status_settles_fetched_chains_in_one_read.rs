@@ -1,4 +1,4 @@
-//! G611 (a fleet finding, 2026-10-31: a status that refreshed 48 live changes ran three git
+//! G611 (seen 2026-10-31: a status that refreshed 48 live changes ran three git
 //! processes a change to settle them, about 2 s). A status reads the chains it fetched and this
 //! store's own in one read each, deletes the fetched refs in one transaction, and settles only
 //! a chain the remote moved. Six changes cost no more of those processes than one, read from

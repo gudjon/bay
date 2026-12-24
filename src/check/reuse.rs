@@ -1,4 +1,4 @@
-//! S5 (BACKLOG 447): a check with `reuse = "units"` does not run again the groups of units that
+//! S5: a check with `reuse = "units"` does not run again the groups of units that
 //! passed on the base. Its adapter gives each group of units a key (`unit_keys`): a group is
 //! every unit whose id starts with its prefix. bay keeps the keys in the signed record, offers the
 //! next run each group whose every unit passed there, with its key (the request's `reusable`),

@@ -1,4 +1,4 @@
-//! Shard indexes in tests (ruling R11, G921, G923): where a compacted name is recorded, the
+//! Shard indexes in tests (G921, G923): where a compacted name is recorded, the
 //! shards a runner moves next, two runners over a ref budget, shard commits written
 //! on a host directly, past its hook, as old compactions left them, and runner-signed appends
 //! forged for a host's hook to judge (G922, G1034).
@@ -58,7 +58,7 @@ pub fn movable(changes: &[Change], left: &BTreeSet<String>) -> Vec<String> {
 }
 
 /// The weight of shard `number` in the order of runner `runner` (its name): sha256 of its
-/// presence ref, a NUL and the shard number (BACKLOG 353).
+/// presence ref, a NUL and the shard number.
 fn weight(runner: &str, number: u8) -> [u8; 32] {
     let mut input = format!("refs/bay/executor/{runner}").into_bytes();
     input.extend([0, number]);
@@ -67,7 +67,7 @@ fn weight(runner: &str, number: u8) -> [u8; 32] {
     weight
 }
 
-/// The runner of `runners` (their names) that owns shard `number` (BACKLOG 397): its weight
+/// The runner of `runners` (their names) that owns shard `number`: its weight
 /// there is the highest.
 #[must_use]
 pub fn owner<'a>(runners: &[&'a str], number: u8) -> &'a str {
@@ -78,9 +78,8 @@ pub fn owner<'a>(runners: &[&'a str], number: u8) -> &'a str {
         .unwrap()
 }
 
-/// The shards of `names` in the order runner `runner` takes them among `runners` (BACKLOG 353,
-/// 397): its own first, by its weight, highest first; then the others, by their owner's weight,
-/// lowest first.
+/// The shards of `names` in the order runner `runner` takes them among `runners`: its own first, by
+/// its weight, highest first; then the others, by their owner's weight, lowest first.
 #[must_use]
 pub fn name_order(names: &[String], runner: &str, runners: &[&str]) -> Vec<u8> {
     let mut shards: Vec<u8> = names
@@ -102,7 +101,7 @@ pub fn name_order(names: &[String], runner: &str, runners: &[&str]) -> Vec<u8> {
 }
 
 /// Whether `taken` is what a push of at most `size` names by runner `runner` among `runners`
-/// takes from `names` (BACKLOG 397): whole shards in its order, the last of them perhaps in part,
+/// takes from `names`: whole shards in its order, the last of them perhaps in part,
 /// as many names as `size` and `names` allow; only its own shards when `own_only`. Says why
 /// not.
 pub fn takes(
@@ -161,7 +160,7 @@ pub fn batch_of(ran: &Value) -> Option<u64> {
 }
 
 /// Sets the compaction record of the runner in `clone` to one push of `names` names that took
-/// `ms` and ended `ago` seconds before now (BACKLOG 334, 397): a slow push sizes the next small,
+/// `ms` and ended `ago` seconds before now: a slow push sizes the next small,
 /// and one that ended inside the hold holds the next.
 pub fn record_push(clone: &Path, names: usize, ms: u64, ago: u64) {
     let now = std::time::SystemTime::now()

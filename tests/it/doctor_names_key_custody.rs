@@ -1,6 +1,6 @@
 //! G145. Doctor names a signing key that the account running agent sessions can read.
 //!
-//! `DESIGN` § 10a (key classes). A file-based release, producer, executor or registry private
+//! A file-based release, producer, executor or registry private
 //! key, or a token file beside it, that this OS user can read is red with `KEY_EXPOSED` when
 //! this machine's session records show agent sessions under this user, or when the user has
 //! passwordless sudo (`sudo -n true`). Doctor checks the path, mode and ownership only, never
@@ -85,7 +85,7 @@ fn a_producer_key_readable_where_agent_sessions_run_is_red() {
 }
 
 /// G75's reviewer key is a signing key like the others: readable where agent sessions run, it
-/// is red (the review dossier's correction K7).
+/// is red.
 #[test]
 fn a_reviewer_key_readable_where_agent_sessions_run_is_red() {
     let test_box = TestBox::new();

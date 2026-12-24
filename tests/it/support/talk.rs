@@ -1,5 +1,5 @@
-//! A bay host with a key registry and three agents on three clones, for the talk G-tests
-//! (`DESIGN` § 11c): `agent` on `a`, `agent-b` on `b`, `agent-c` on `c`. The machines share
+//! A bay host with a key registry and three agents on three clones, for the talk G-tests:
+//! `agent` on `a`, `agent-b` on `b`, `agent-c` on `c`. The machines share
 //! nothing but the host; each clone pushes and fetches it.
 
 use std::path::{Path, PathBuf};

@@ -1,4 +1,4 @@
-//! G1071 (BACKLOG 501, a fleet finding, 2026-12-06: `bay runner run --once --check <id>` from a
+//! G1071 (seen 2026-12-06: `bay runner run --once --check <id>` from a
 //! seat's shell, which lacks the variables the runner's service sets, ran the check without them
 //! and wrote an infrastructure failure for main's tip). A named post check whose policy entry
 //! declares a variable in `env` that the shell does not set is refused before it runs, with the

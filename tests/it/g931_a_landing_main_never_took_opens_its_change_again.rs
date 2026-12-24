@@ -1,4 +1,4 @@
-//! G931 (a fleet finding, 2026-11-27: one landing batch of six changes left every member's chain
+//! G931 (seen 2026-11-27: one landing batch of six changes left every member's chain
 //! saying landed, while main never held the batch and the remote held no landed marker of any
 //! member. Each change kept its intent: a new change for it was refused `CHANGE_SUPERSEDED`, and
 //! the old one answered `MERGE_OUTCOME_UNKNOWN` for ever).
@@ -12,7 +12,7 @@
 //! still land it); it ends the landing's operation failed and sets the change ready (keep the
 //! operation published, and the land answers `CHANGE_ALREADY_MERGED` again).
 //!
-//! G952 (a fleet finding, 2026-11-27, change 4ked73uh: `bay status` said such a change "is on
+//! G952 (seen 2026-11-27, change 4ked73uh: `bay status` said such a change "is on
 //! main", its receipt said it would recover by itself, and the age was read from the chain's
 //! head, which each answer's receipt moves). The age is the chain's newest state that is not a
 //! receipt (`recorded_at`: read the head again, and a receipt puts the reopen off); `merge

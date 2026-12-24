@@ -1,4 +1,4 @@
-//! G756 (owner, 2026-11-16: a panel for busy people must feel instant, and it waited 23 s on
+//! G756 (seen 2026-11-16: a panel for busy people must feel instant, and it waited 23 s on
 //! `bay queue` and 15 s on `bay doctor` while `bay status --deadline 0` answered in 0.03 s).
 //! `bay queue --deadline 0` lists the line from this machine's copy, with no call to the
 //! remote, and says so; `bay doctor --deadline 0` probes nothing and answers with this

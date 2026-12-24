@@ -1,4 +1,4 @@
-//! G593 (a fleet finding, 2026-10-30: a runner's judgement of main's red took 682 s after its
+//! G593 (seen 2026-10-30: a runner's judgement of main's red took 682 s after its
 //! update, its thread on a CPU for 12 s of them). In a blob-less clone an evidence read asks for
 //! each note at every depth of the notes tree, and the names the tree lacks are answered
 //! `missing` with the note blobs the store lacks. Each such name cost a `rev-parse` of its own

@@ -1,5 +1,4 @@
-//! G150: a site-defined completion dimension, such as `reviewed` (`DESIGN` § 7; the review
-//! dossier's correction K11).
+//! G150: a site-defined completion dimension, such as `reviewed`.
 //!
 //! A `[[dimension]]` table names a record kind and the producers whose records count. For a
 //! landing, `bay status` reports its state: `met` (only passes), `rejected` (a non-pass with no

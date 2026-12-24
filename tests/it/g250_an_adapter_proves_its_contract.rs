@@ -1,4 +1,4 @@
-//! G250: an adapter proves its contract (`INTERFACES` § 3, § 4, § 7).
+//! G250: an adapter proves its contract.
 //!
 //! `bay plugin test <kind> -- <command...>` runs a fixed set of contract cases against a
 //! connector, through bay's own invocation code, with bay's environment baseline and time

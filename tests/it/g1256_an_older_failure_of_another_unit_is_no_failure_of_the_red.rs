@@ -1,4 +1,4 @@
-//! G1256 (a fleet finding, 2026-12-21: a red of one unit read back through hours of failures of
+//! G1256 (seen 2026-12-21: a red of one unit read back through hours of failures of
 //! other units, took their first as its own first failure, and asked its pass to pass all of them,
 //! so its range held merges that broke nothing of it). An older failure of other units is the
 //! red's pass when its runs passed each unit the red fails; when none ran them, the walk reads

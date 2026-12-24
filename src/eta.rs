@@ -1,4 +1,4 @@
-//! G786 (owner, 2026-11-18: "I just want to know exactly when this will be on origin/dev, and
+//! G786 (seen 2026-11-18: "I just want to know exactly when this will be on origin/dev, and
 //! what to do for speeding that up"): when a live change will be on main, from the stage it is
 //! in, derived on read from the terminal records of the changes that landed in the last
 //! [`WINDOW_S`]. Never stored, never a model: each figure is a percentile of what happened, and
@@ -478,7 +478,7 @@ fn accuracy(judged: &[(Range, u64)]) -> Value {
     })
 }
 
-/// G786d (a fleet finding, 2026-11-18: changes waited 67 minutes for the one runner of a check
+/// G786d (seen 2026-11-18: changes waited 67 minutes for the one runner of a check
 /// environment, and nothing said how many waited or what it cost): the environments of the
 /// pre-merge checks a change declaring `record`'s paths may wake, by the policy's globs alone
 /// ([`crate::policy::Policy::pre_merge`]), each declared path read as a file or a folder; every

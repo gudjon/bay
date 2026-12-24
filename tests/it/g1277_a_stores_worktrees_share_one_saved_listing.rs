@@ -1,4 +1,4 @@
-//! G1277 (a fleet finding, 2026-12-22: a box had some fifteen linked worktrees of one store, and
+//! G1277 (seen 2026-12-22: a box had some fifteen linked worktrees of one store, and
 //! panels that read each as several actors. bay kept one saved listing for each worktree and actor,
 //! over a hundred, and 32 reads again in 90 s built the same few). A listing depends on its
 //! checkout only in a view, so the linked worktrees of one store share one saved listing per

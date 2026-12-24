@@ -1,5 +1,4 @@
-//! G140. A reviewer key signs only review records (ruled 2026-10-19, rulings-open-questions.md
-//! Q12).
+//! G140. A reviewer key signs only review records.
 //!
 //! The registry holds a fifth class file, `reviewer`. A record of kind `review` verifies only
 //! against it; every other kind verifies only against the producer file. So a `check` pass

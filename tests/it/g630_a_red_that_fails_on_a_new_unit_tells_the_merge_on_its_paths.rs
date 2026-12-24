@@ -1,4 +1,4 @@
-//! G630 (a fleet finding, 2026-11-02: a red came back on another unit after a fix landed, and the
+//! G630 (seen 2026-11-02: a red came back on another unit after a fix landed, and the
 //! session of the merge that broke it was told nothing). A red post check that fails on a unit its
 //! first failure did not is told to the merges on the check's paths since the failing run before,
 //! once each.

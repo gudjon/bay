@@ -1,4 +1,4 @@
-//! G540 (a fleet finding, 2026-10-29: a scripts check failed on 3 units and stayed red). A red post
+//! G540 (seen 2026-10-29: a scripts check failed on 3 units and stayed red). A red post
 //! check's request names the units that failed in its newest failing record (`rerun`), and a run
 //! that does not answer each of them is never green.
 //!
@@ -9,15 +9,15 @@
 //! `plan.gone` each one it no longer has. A run that reports a requested unit in neither is
 //! `unknown`, never a pass that clears the red.
 //!
-//! E39 (a fleet finding, 2026-10-29): a check whose fix waits for its run (`pending_fix`) is asked
+//! E39 (seen 2026-10-29): a check whose fix waits for its run (`pending_fix`) is asked
 //! the same, so the run that answers a `Fixes:` landing runs the failed units.
 //!
 //! Guards to mutate: in `src/bisect.rs` `tips`, `crate::red::holding` (`crate::red::red`: the
-//! check whose fix waits is not run on the fix, and stays `pending_fix`); the red check's `rerun` (an empty one: the
-//! fix answers no requested unit, and the deaf run's pass clears the red); `failing` keeping
-//! only the failed units (every unit: `rerun` names t2 as well); in `src/check.rs` `judge_units`, the
-//! unanswered-rerun refusal (the deaf run's pass clears the red), and `plan.gone` counting as an
-//! answer (the fix that deletes t3 stays `unknown`).
+//! check whose fix waits is not run on the fix, and stays `pending_fix`); the red check's `rerun`
+//! (an empty one: the fix answers no requested unit, and the deaf run's pass clears the red);
+//! `failing` keeping only the failed units (every unit: `rerun` names t2 as well); in
+//! `src/check.rs` `judge_units`, the unanswered-rerun refusal (the deaf run's pass clears the red),
+//! and `plan.gone` counting as an answer (the fix that deletes t3 stays `unknown`).
 
 #![cfg(unix)]
 

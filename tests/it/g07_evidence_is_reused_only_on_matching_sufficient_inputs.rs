@@ -1,14 +1,14 @@
-//! G7. Evidence is reused only on matching, sufficient inputs (`DESIGN` § 7 Reuse and Tree
-//! equality; `INTERFACES` § 6, § 7; ruling R18, BACKLOG 28).
+//! G7. Evidence is reused only on matching, sufficient inputs (Reuse and Tree
+//! equality).
 //!
 //! With `[policy] evidence_reuse = "exact-inputs"` on a trunk with a producer registry, an
 //! operation reuses another operation's producer-signed record, from any producer, when it is
 //! about the same tree on the same base under the same policy, fixtures and (for a check that
 //! reads the commit) commit, and runs nothing for that check. Anything else runs again: reuse
 //! off, no registry (an unsigned record is never evidence), another base, another commit for a
-//! commit-keyed check, another fixture digest, a request that carries named inputs. A refusal that rests on a reused failure names
-//! it. An input bay cannot identify makes the policy invalid, so nothing runs and nothing is
-//! reused. Each adapter run appends its request to a marker file.
+//! commit-keyed check, another fixture digest, a request that carries named inputs. A refusal that
+//! rests on a reused failure names it. An input bay cannot identify makes the policy invalid, so
+//! nothing runs and nothing is reused. Each adapter run appends its request to a marker file.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -229,7 +229,7 @@ fn with_reuse_off_the_same_tree_and_base_is_rechecked() {
     assert_eq!(added, 1, "rechecked, not reused: {:?}", trunk.requests());
 }
 
-/// `DESIGN` § 7: an unsigned record never counts as evidence, so without a producer registry
+/// An unsigned record never counts as evidence, so without a producer registry
 /// nothing stands for a run.
 #[test]
 fn without_a_producer_registry_nothing_is_reused() {
@@ -322,7 +322,7 @@ fn the_same_tree_under_another_fixture_digest_runs_again() {
 }
 
 /// The same tree on another base: the adapter was given other `changed_paths`, so the first
-/// candidate's record does not stand for the second (`INTERFACES` § 3). Two changes make the
+/// candidate's record does not stand for the second. Two changes make the
 /// same two edits; executor E1 checks the first and dies before it publishes. A third change
 /// then lands one of the two edits, so the second change's candidate has the first one's tree
 /// on a base with another tree. (A tree already on trunk would end `no_effect`, G213.)
@@ -351,7 +351,7 @@ fn the_same_tree_on_another_base_is_rechecked() {
     assert_ne!(ran[0]["changed_paths"], ran[2]["changed_paths"]);
 }
 
-/// A refusal that rests on a reused `product_failure` says what to repair (§ 8), as one that
+/// A refusal that rests on a reused `product_failure` says what to repair, as one that
 /// ran the check does.
 #[test]
 fn a_refusal_on_a_reused_failure_names_the_check() {
@@ -377,7 +377,7 @@ fn a_refusal_on_a_reused_failure_names_the_check() {
     }
 }
 
-/// BACKLOG 28: an input bay cannot identify is never reused and never a pass. The policy is
+/// An input bay cannot identify is never reused and never a pass. The policy is
 /// invalid, so the check never runs.
 #[test]
 fn an_input_bay_cannot_identify_runs_nothing_and_reuses_nothing() {

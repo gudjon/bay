@@ -1,4 +1,4 @@
-//! G727, BACKLOG 238 (a fleet finding, 2026-11-14). A landed change merged again, on a main read
+//! G727 (seen 2026-11-14). A landed change merged again, on a main read
 //! before its landing reached it, was submitted again: 3xq4d7ow landed e403611 on 2026-11-12,
 //! and its next `bay merge` read main at 02e12cc, found no publication there, and wrote
 //! operation .2 and the change `ready`. No runner answers that operation (a merged operation
@@ -6,7 +6,7 @@
 //! counted it live. The record decides, as for another revision (G682): a merged operation of
 //! this revision is never submitted again, whatever main the process read, and writes nothing.
 //!
-//! G875 (a fleet finding, 2026-11-23: two changes whose records said landed, on commits main never
+//! G875 (seen 2026-11-23: two changes whose records said landed, on commits main never
 //! held, were answered merged): a record alone does not prove a landing, so the answer is
 //! `merged` once main holds the commit, as this box's main shows it or the remote's, fetched once.
 //! With neither (this box's main is from before the landing and the remote cannot be asked) it is

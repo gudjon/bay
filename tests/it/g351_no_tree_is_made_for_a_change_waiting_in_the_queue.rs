@@ -1,4 +1,4 @@
-//! G351 (owner ruling 2026-10-24, BACKLOG 67 item 6): no tree is made for a change waiting in
+//! G351: no tree is made for a change waiting in
 //! the queue.
 //!
 //! A fleet's merge queue made each run's tree when the run joined the queue: 21 waiting trees

@@ -1,4 +1,4 @@
-//! G578 (BACKLOG 143, a fleet finding, 2026-10-30: `bay start <change> --paths` kept the change's
+//! G578 (seen 2026-10-30: `bay start <change> --paths` kept the change's
 //! old paths, so a change that needed one more path was given up for a new change at the back of
 //! the line). A pick-up with `--paths` declares each path the change does not cover yet: its view
 //! holds them, beside the work it had, and the change merges with a file under one.

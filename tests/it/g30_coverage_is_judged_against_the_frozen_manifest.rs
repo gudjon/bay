@@ -153,7 +153,7 @@ fn a_quarantined_check_is_not_required_and_is_reported_as_a_coverage_gap() {
     assert_eq!(overdue("lint"), true, "{status}");
     assert_eq!(overdue("docs"), false, "{status}");
 
-    // `bay doctor` shows the overdue quarantine too (DESIGN § 7), as a row that is not red.
+    // `bay doctor` shows the overdue quarantine too, as a row that is not red.
     let (_, doctor) = result_json(test_box.bay(&repo).arg("doctor"));
     let row = doctor["detail"]["rows"]
         .as_array()
@@ -169,7 +169,7 @@ fn a_quarantined_check_is_not_required_and_is_reported_as_a_coverage_gap() {
 #[test]
 fn a_candidate_cannot_quarantine_the_check_it_fails() {
     // The candidate's own policy sets `lint` and `docs` aside, but it is judged by the base's
-    // policy, which requires both: no candidate can quarantine the check it fails (DESIGN § 7).
+    // policy, which requires both: no candidate can quarantine the check it fails.
     let (test_box, repo, remote) = red_on_trunk("");
     let trunk = test_box.git_bare(&remote, &["rev-parse", "main"]);
     let started = test_box.bay_ok(&repo, &["start", "QUARANTINE-1", "--paths", ".bay/"]);
@@ -228,7 +228,7 @@ fn a_policy_change_reports_the_gaps_of_its_own_policy_too() {
     let base = format!("revision = 1\n{}{}", entry("tests", 1), entry("more", 1));
     let (test_box, repo) = mapped_trunk(&base);
     // The candidate's own policy adds `mapped`, which passes on an empty selection, and sets
-    // `more` aside. Both policies must pass (INTERFACES § 7): `mapped` passed untested under
+    // `more` aside. Both policies must pass: `mapped` passed untested under
     // the own policy, so it is a gap; the base's policy required `more` and it passed, so
     // `more` was tested and is no gap.
     let started = test_box.bay_ok(&repo, &["start", "POLICY-2", "--paths", ".bay/"]);
@@ -272,7 +272,7 @@ fn a_quarantine_that_names_no_check_or_has_no_valid_end_makes_the_policy_invalid
 #[test]
 fn a_quarantined_check_does_not_count_toward_the_above_zero_rule() {
     // The only check with a minimum above zero is set aside, so every required check may
-    // collect nothing: the policy is invalid (INTERFACES § 7, ruling 8c).
+    // collect nothing: the policy is invalid.
     let policy = format!(
         "revision = 1\n{}{}\n[[quarantine]]\nid = \"tests\"\nenvironment = \"local\"\nreason = \"red on trunk\"\nend = \"2999-01-01\"\n",
         entry("tests", 1),

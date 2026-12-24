@@ -1,4 +1,4 @@
-//! G1027 (BACKLOG 461; a fleet finding, 2026-12-03: `bay start <intent>` watched another
+//! G1027 (seen 2026-12-03: `bay start <intent>` watched another
 //! actor's change for the whole takeover window and took it over while its operation waited in
 //! the queue). A change in the queue makes no edits, so its quiet is no sign its actor left: a
 //! start by intent never takes over another actor's change whose operation waits, and answers

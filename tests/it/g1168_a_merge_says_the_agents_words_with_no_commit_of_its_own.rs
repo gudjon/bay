@@ -1,4 +1,4 @@
-//! G1168 (a fleet finding, 2026-12-13): a merge says the agent's words with no commit of its own.
+//! G1168 (seen 2026-12-13): a merge says the agent's words with no commit of its own.
 //!
 //! An agent committed its change's edits in its view so that main's commit said what it did
 //! (G344), under a seat identity it named with `git -c user.name=...`. An agent's permission

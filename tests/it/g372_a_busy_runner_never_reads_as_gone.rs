@@ -1,4 +1,4 @@
-//! G372 (a fleet finding, 2026-10-25: a runner landing a long queue read as stale for twenty
+//! G372 (seen 2026-10-25: a runner landing a long queue read as stale for twenty
 //! minutes, and seats were told no runner was running). A busy runner never reads as gone.
 //!
 //! One runner pass carries the queue as far as it can, so it can run long. Its presence beats

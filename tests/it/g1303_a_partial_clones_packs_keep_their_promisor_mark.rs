@@ -7,8 +7,8 @@
 //! its mark keeps the copies coming, so doctor names each one with the command that marks it.
 //!
 //! Guards to mutate: in `src/doctor.rs`, have `unmarking` return `None` (the first case fails),
-//! or read no `maintenance.incremental-repack.enabled` (the second case fails); in `src/packs.rs` `unmarked`,
-//! keep each mark that exists (the packs case fails).
+//! or read no `maintenance.incremental-repack.enabled` (the second case fails); in `src/packs.rs`
+//! `unmarked`, keep each mark that exists (the packs case fails).
 
 #![cfg(unix)]
 

@@ -1,4 +1,4 @@
-//! G1223 (BACKLOG 2026-12-17, the owner's 11:06Z ask: measure the flow of work as
+//! G1223 (the owner's 11:06Z ask: measure the flow of work as
 //! OpenTelemetry measures software). Each check process starts with the W3C trace context of
 //! the change it checks in `TRACEPARENT`, the environment carrier OpenTelemetry names, so the
 //! spans a test tool exports join the change's trace. The trace id is derived from the change

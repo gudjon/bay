@@ -1,4 +1,4 @@
-//! G909 (a fleet finding, 2026-11-25: two runners of one remote removed the same finished queue
+//! G909 (seen 2026-11-25: two runners of one remote removed the same finished queue
 //! pairs, and the second one's push was refused on every ref, `stale info`, four times in 6 h).
 //! A retention push refused because another runner removed some of its pairs first removes the
 //! rest, and reports every pair as removed.

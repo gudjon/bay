@@ -1,5 +1,5 @@
 //! G166. `bay status --all` shows, per session, how far its view's trunk is behind trunk, and
-//! the session's age (`plans/wave2.md` G166; `DESIGN` § 11a, `INTERFACES` § 5a).
+//! the session's age.
 //!
 //! A session's entry counts the trunk commits its change's base lacks (`behind_commits`), from
 //! local refs only: the trunk tracking ref the last fetch left and the change chain this cache

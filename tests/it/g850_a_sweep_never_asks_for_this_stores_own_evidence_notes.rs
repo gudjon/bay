@@ -1,4 +1,4 @@
-//! G850 (a fleet finding, 2026-11-21: in a store whose runner had stopped, each status sweep
+//! G850 (seen 2026-11-21: in a store whose runner had stopped, each status sweep
 //! took 63 to 72 s and added about 140 MB of packs, the same objects each time). The store's own
 //! evidence notes were three commits ahead of the remote's: the runner wrote them in passes that
 //! published nothing, and stopped. A sweep asked for every notes ref, its own too, though no read

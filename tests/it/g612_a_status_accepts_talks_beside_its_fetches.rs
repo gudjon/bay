@@ -1,4 +1,4 @@
-//! G612 (a fleet finding, 2026-10-31: after its other fetches had ended, a `bay status` accepted
+//! G612 (seen 2026-10-31: after its other fetches had ended, a `bay status` accepted
 //! its actor's talks in three round trips one after another, about 4 s of a 15 s read). A status
 //! accepts talks beside its other work with the remote, and a `bay status --since` beside its
 //! other fetches; the accept fetches the actor's own talks and the ones it sent in one fetch, and

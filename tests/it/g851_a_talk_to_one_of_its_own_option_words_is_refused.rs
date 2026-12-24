@@ -1,4 +1,4 @@
-//! G851 (a fleet finding, 2026-11-21): `bay talk show <id>`, the reading verb of an older bay
+//! G851 (seen 2026-11-21): `bay talk show <id>`, the reading verb of an older bay
 //! (today `--show <id>`), sent a discovery talk to an agent named `show` with the id as its
 //! question, and pushed it. No agent is named `show`, so nothing acked or closed it, and its
 //! sender has no verb to take it back. `bay talk` now refuses a recipient named as one of its own

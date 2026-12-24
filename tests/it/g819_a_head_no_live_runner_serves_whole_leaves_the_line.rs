@@ -1,4 +1,4 @@
-//! G819 (a fleet finding, 2026-11-20: for 14 minutes nothing merged while the queue's head
+//! G819 (seen 2026-11-20: for 14 minutes nothing merged while the queue's head
 //! needed checks in two environments that no live runner served together. Each runner served
 //! one of them, found the other served by a live runner elsewhere, and left the head in its
 //! place for that runner, which did the same, so no runner took it). A runner leaves the head to

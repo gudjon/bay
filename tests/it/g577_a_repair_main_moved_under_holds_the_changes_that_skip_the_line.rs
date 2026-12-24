@@ -1,4 +1,4 @@
-//! G577 (BACKLOG 139, a fleet finding, 2026-10-30: the repair 3t7jrfsw of a red post check was
+//! G577 (seen 2026-10-30: the repair 3t7jrfsw of a red post check was
 //! refused "main moved" on four tries while documents and changes past the red's places landed
 //! under it). Once main moved under a running repair, a change that needs no check keeps its
 //! place until the repair lands, as G552 holds it for the head.

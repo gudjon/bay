@@ -1,4 +1,4 @@
-//! G912 (a fleet finding, 2026-11-25: one project's runners fetched its 97 offloaded files
+//! G912 (seen 2026-11-25: one project's runners fetched its 97 offloaded files
 //! through the assets plugin for every check, about 2 s a file, so each check began 168 to 177 s
 //! after its runner took it). A box keeps the bytes a `get` brought back, under their hash, and
 //! its next tree takes them from disk: a second check asks the store nothing. Each copy is hashed

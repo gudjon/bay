@@ -1,4 +1,4 @@
-//! G596 (BACKLOG 157; a fleet finding, 2026-10-30: an operation waited on a change no merge was
+//! G596 (seen 2026-10-30: an operation waited on a change no merge was
 //! asked for, and 39% of one runner's journal lines were that wait, each saying only that it
 //! waits). A change it lands after that has no operation under way is not submitted: the wait's
 //! `say`, its `next_step`, its `detail.pending` and the runner's journal line name that change

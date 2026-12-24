@@ -1,4 +1,4 @@
-//! G3x: a repository made on Git 3.0's defaults lands (`GIT-FEATURES` § 5).
+//! G3x: a repository made on Git 3.0's defaults lands.
 //!
 //! The box's global config sets every Git 3.0 default that Git 2.x can emulate: `main` as the
 //! initial branch, SHA-256 objects, the reftable backend and `safe.bareRepository=explicit`.

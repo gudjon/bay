@@ -1,4 +1,4 @@
-//! G1238 (a fleet finding, 2026-12-17: an agent submitted a change and watched it with
+//! G1238 (seen 2026-12-17: an agent submitted a change and watched it with
 //! `bay merge <change> --wait=3600`; its `bay abandon` answered "Given up", the abandon ended the
 //! watched operation, and the watch read the outcome again through the merge's submit, which
 //! wrote a new operation: the abandoned change was back in line, `ready`, until a second

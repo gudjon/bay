@@ -1,4 +1,4 @@
-//! G645: `bay waiting` reads every change in one git call (a fleet finding, 2026-11-04).
+//! G645: `bay waiting` reads every change in one git call (seen 2026-11-04).
 //!
 //! On a store with 3,701 changes the one command a person needs ran for minutes, one git call per
 //! change for a record it mostly set aside. Its git calls now do not grow with the changes.

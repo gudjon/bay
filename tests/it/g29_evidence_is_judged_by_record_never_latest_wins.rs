@@ -176,10 +176,10 @@ struct TwoRuns {
 
 /// Two changes make the same edit on one trunk, so the second candidate has the first one's
 /// tree and base. A first run that passes stops before it publishes (a tree on trunk would end
-/// `no_effect`, G213); one that fails is refused, as before. The one required check `tests` answers `first` (shell that prints a result,
-/// or exits with none) on its first run and `second` on the next; `extra` is appended to its
-/// `[[check]]` table. Reuse is off, so the second change runs the check again, and its verdict
-/// is judged over every record on the tree.
+/// `no_effect`, G213); one that fails is refused, as before. The one required check `tests` answers
+/// `first` (shell that prints a result, or exits with none) on its first run and `second` on the
+/// next; `extra` is appended to its `[[check]]` table. Reuse is off, so the second change runs the
+/// check again, and its verdict is judged over every record on the tree.
 fn two_runs_on_one_tree(first: &str, second: &str, extra: &str) -> TwoRuns {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");

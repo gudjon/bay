@@ -1,4 +1,4 @@
-//! G933 (the scale plan § 5, its hook row: a fleet at volume measured each push's host hooks at
+//! G933 (the scale plan, its hook row: a fleet at volume measured each push's host hooks at
 //! p99 357 ms, where a push that lands a batch moves seven refs and the `update` hook ran a bay
 //! process for each of them).
 //!

@@ -6,7 +6,7 @@
 //! once and said the change could not be pushed; it now tries twice more, a second and three
 //! seconds apart, and a host that refuses every time is still named with its own line.
 //!
-//! BACKLOG 257: the command's spent line keeps what the host said on the try it refused, so a
+//! The command's spent line keeps what the host said on the try it refused, so a
 //! site can read why its pushes are tried again.
 //!
 //! Guards to mutate, in `src/git.rs`: `host_refused` returning `false` (the first case fails);

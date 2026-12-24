@@ -1,4 +1,4 @@
-//! G1040 (BACKLOG 443; a finding, 2026-12-02: the hook judged a push against the trunk of the
+//! G1040 (a finding, 2026-12-02: the hook judged a push against the trunk of the
 //! session's cwd, also when `git -C <dir>` pushed another repository, so from a tree whose trunk
 //! is `dev` a push of another repository's `main` ran). A push is judged in the repository it
 //! runs in: the cwd, moved by `git -C <dir>` and by a literal `cd <dir>` earlier in the line.

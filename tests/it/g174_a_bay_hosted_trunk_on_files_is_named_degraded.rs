@@ -1,4 +1,4 @@
-//! G174: a bay-hosted trunk on the `files` ref backend is named degraded (`DESIGN` § 15.2).
+//! G174: a bay-hosted trunk on the `files` ref backend is named degraded.
 //!
 //! `bay host` makes a reftable repository, where a multi-ref update is one atomic write.
 //! On `files` a reader can see half of one. Doctor names that on the host, with the remedy,

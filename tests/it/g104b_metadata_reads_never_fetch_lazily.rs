@@ -1,4 +1,4 @@
-//! G104b. Metadata reads never fetch lazily (`GIT-FEATURES` § 2 row 6).
+//! G104b. Metadata reads never fetch lazily (the row 6).
 //!
 //! On a blob-less cache, Git never fetches an object on its own inside a call `bay status` or
 //! `bay status --since` runs: every such call runs with lazy fetch off. A file of bay's own that trunk
