@@ -125,9 +125,63 @@ pub fn moves(
     (found.moved.len() <= MOST).then_some(found)
 }
 
+/// One local ref to write: the id it holds now, and the one it is to hold; `None` is no ref.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// The ref.
+    pub name: String,
+    /// The id it held when the fetch read it.
+    pub held: Option<String>,
+    /// The id it is to hold.
+    pub to: Option<String>,
+}
+
+/// The refs that `moved` writes and `gone` deletes.
+#[must_use]
+pub fn steps(moved: &[&Move], gone: &[(String, String)]) -> Vec<Step> {
+    let written = moved.iter().flat_map(|one| {
+        one.writes.iter().map(|(name, held)| Step {
+            name: name.clone(),
+            held: held.clone(),
+            to: Some(one.id.clone()),
+        })
+    });
+    let deleted = gone.iter().map(|(name, held)| Step {
+        name: name.clone(),
+        held: Some(held.clone()),
+        to: None,
+    });
+    written.chain(deleted).collect()
+}
+
+/// G1308: the steps of `steps` still to do, given the refs the store holds `now`: another process
+/// that fetched into it at the same time did the others.
+#[must_use]
+pub fn left(steps: &[Step], now: &BTreeMap<String, String>) -> Vec<Step> {
+    steps
+        .iter()
+        .filter(|step| now.get(&step.name) != step.to.as_ref())
+        .cloned()
+        .collect()
+}
+
+/// The input of `git update-ref --stdin` that does `steps`, all or none, each on the id it held.
+#[must_use]
+pub fn transaction(steps: &[Step]) -> String {
+    steps
+        .iter()
+        .map(|Step { name, held, to }| match (held, to) {
+            (Some(held), Some(to)) => format!("update {name} {to} {held}\n"),
+            (None, Some(to)) => format!("create {name} {to}\n"),
+            (Some(held), None) => format!("delete {name} {held}\n"),
+            (None, None) => String::new(),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{MOST, Move, Moves, moves};
+    use super::{MOST, Move, Moves, left, moves, steps, transaction};
     use crate::fetch_unchanged::{Configured, Spec, plan};
     use std::collections::BTreeMap;
 
@@ -161,6 +215,36 @@ mod tests {
         let kept = moves(&queue, &Configured::default(), false, &remote, &local).unwrap();
         let gone = Vec::new();
         assert_eq!(kept, Moves { gone, ..found });
+    }
+
+    /// G1308: a ref that another process moved to its id, or deleted, meanwhile is done; one it
+    /// moved elsewhere is not, and keeps the id this fetch read.
+    #[test]
+    fn a_ref_another_process_wrote_meanwhile_is_no_step_left() {
+        let one = Move {
+            id: "2".to_owned(),
+            specs: Vec::new(),
+            writes: vec![
+                ("refs/bay/q/a".to_owned(), Some("1".to_owned())),
+                ("refs/bay/q/b".to_owned(), None),
+                ("refs/bay/q/c".to_owned(), Some("1".to_owned())),
+            ],
+            placeable: true,
+        };
+        let gone = [
+            ("refs/bay/q/d".to_owned(), "4".to_owned()),
+            ("refs/bay/q/e".to_owned(), "5".to_owned()),
+        ];
+        let all = steps(&[&one], &gone);
+        let now = named(&[
+            ("refs/bay/q/a", "2"),
+            ("refs/bay/q/c", "3"),
+            ("refs/bay/q/e", "5"),
+        ]);
+        assert_eq!(
+            transaction(&left(&all, &now)),
+            "create refs/bay/q/b 2\nupdate refs/bay/q/c 2 1\ndelete refs/bay/q/e 5\n"
+        );
     }
 
     #[test]

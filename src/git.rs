@@ -2117,8 +2117,6 @@ impl Git {
         route: &Route,
         timeout: std::time::Duration,
     ) -> Option<()> {
-        // Written as a string, not a stream.
-        use std::fmt::Write as _;
         let placeable: Vec<&str> = moves
             .moved
             .iter()
@@ -2163,29 +2161,43 @@ impl Git {
             let spent = began.elapsed();
             record_time(&fetch, spent);
             record_tier(&fetch, true, unreached_by(true, &fetched).is_none(), spent);
-            fetched.ok().filter(|out| out.status.success())?;
-        }
-        let mut updates = String::new();
-        for moved in placed {
-            for (name, held) in &moved.writes {
-                match held {
-                    Some(held) => {
-                        let _ = writeln!(updates, "update {name} {} {held}", moved.id);
-                    }
-                    None => {
-                        let _ = writeln!(updates, "create {name} {}", moved.id);
-                    }
-                }
+            if !fetched.is_ok_and(|out| out.status.success())
+                && !self
+                    .steps_left(&crate::fetch_moved::steps(&wanted, &[]))?
+                    .is_empty()
+            {
+                return None;
             }
         }
-        for (name, held) in &moves.gone {
-            let _ = writeln!(updates, "delete {name} {held}");
-        }
-        if updates.is_empty() {
+        self.write_refs(&crate::fetch_moved::steps(&placed, &moves.gone))
+    }
+
+    /// G1308: writes the refs of `steps`, all or none. When another process that fetches into this
+    /// store wrote some of them first, that refuses the whole, so the others are written then.
+    fn write_refs(&self, steps: &[crate::fetch_moved::Step]) -> Option<()> {
+        let write = |steps: &[crate::fetch_moved::Step]| {
+            let updates = crate::fetch_moved::transaction(steps);
+            updates.is_empty()
+                || self
+                    .quick_read(&["update-ref", "--stdin"], &updates)
+                    .is_some()
+        };
+        if write(steps) {
             return Some(());
         }
-        self.quick_read(&["update-ref", "--stdin"], &updates)
-            .map(|_| ())
+        let left = self.steps_left(steps)?;
+        (left.len() < steps.len() && write(&left)).then_some(())
+    }
+
+    /// G1308: the steps of `steps` that this store's refs do not show as done.
+    fn steps_left(
+        &self,
+        steps: &[crate::fetch_moved::Step],
+    ) -> Option<Vec<crate::fetch_moved::Step>> {
+        let mut reading = vec!["for-each-ref", "--format=%(objectname)%09%(refname)"];
+        reading.extend(steps.iter().map(|step| step.name.as_str()));
+        let now = crate::fetch_unchanged::refs(self.quick_read(&reading, "")?.as_bytes());
+        Some(crate::fetch_moved::left(steps, &now))
     }
 
     /// G1307: the ids of `ids` whose objects this store holds, with all they reach that its refs
@@ -6448,6 +6460,42 @@ mod tests {
         store.run(&fetch).unwrap();
         assert_eq!(git(&client, &["rev-parse", change("c").as_str()]), b);
         assert!(!fetch_head.exists(), "a fetch of bay's wrote FETCH_HEAD");
+    }
+
+    /// G1308: two processes fetch into one store at once. The refs the first wrote do not stop the
+    /// second from writing the others; a ref that a third value holds does.
+    #[test]
+    fn refs_another_process_wrote_first_do_not_stop_the_others() {
+        use crate::fetch_moved::Step;
+        let dir = tempfile::TempDir::new().unwrap();
+        let at = dir.path();
+        git_at(at, &["init", "-q", "-b", "main"]);
+        let commit = |words: &str| {
+            git_at(at, &["commit", "-q", "--allow-empty", "-m", words]);
+            git_at(at, &["rev-parse", "HEAD"])
+        };
+        let (old, new) = (commit("old"), commit("new"));
+        let step = |name: &str, held: Option<&String>, to: Option<&String>| Step {
+            name: format!("refs/bay/q/{name}"),
+            held: held.cloned(),
+            to: to.cloned(),
+        };
+        let steps = [
+            step("raced", Some(&old), Some(&new)),
+            step("mine", None, Some(&new)),
+            step("gone", Some(&old), None),
+        ];
+        git_at(at, &["update-ref", "refs/bay/q/raced", &new]);
+        let store = Git::new(at);
+        assert_eq!(store.write_refs(&steps), Some(()));
+        assert_eq!(git_at(at, &["rev-parse", "refs/bay/q/mine"]), new);
+        assert_eq!(git_at(at, &["rev-parse", "refs/bay/q/raced"]), new);
+        git_at(at, &["update-ref", "-d", "refs/bay/q/mine"]);
+        let other = commit("other");
+        git_at(at, &["update-ref", "refs/bay/q/raced", &other]);
+        assert_eq!(store.write_refs(&steps), None);
+        assert_eq!(git_at(at, &["rev-parse", "refs/bay/q/raced"]), other);
+        assert_eq!(git_at(at, &["for-each-ref", "refs/bay/q/mine"]), "");
     }
 }
 
