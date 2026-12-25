@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.174
+
+- An origin drops old reflog entries itself, in small parts, so no push runs out of time on them.
+- `bay doctor` and the origin's log name a ref lock that a killed write left.
+- `bay start` says when a locked remote refused the claim, and which command finds the lock.
+- When two fetches share one store, the one whose ref write is refused now writes what is left.
+- An origin that goes on alone says why in the commit of its epoch.
+
 ## 0.7.173
 
 - Correction to 0.7.172: a fetch of a new record did not yet use less CPU. Now it does.
