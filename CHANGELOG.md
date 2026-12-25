@@ -4,6 +4,7 @@
 
 - Correction to 0.7.172: a fetch of a new record did not yet use less CPU. Now it does.
 - Such a fetch leaves one small pack in the store. bay joins the packs in the background.
+- With two origins, two pushes of one record at once no longer stop the copy to the second origin.
 
 ## 0.7.172
 

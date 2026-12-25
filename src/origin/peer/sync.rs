@@ -188,6 +188,10 @@ fn copy(
     heard(&pushed)?;
     let left = until.saturating_duration_since(Instant::now());
     let again = leased_again(git, dir, peer, sent, left)?;
+    let moved = again
+        .iter()
+        .zip(sent)
+        .any(|(now, before)| now.old != before.old && !(absent(&now.old) && absent(&before.old)));
     let left = until
         .saturating_duration_since(Instant::now())
         .max(Duration::from_secs(1));
@@ -196,6 +200,10 @@ fn copy(
         return Ok(());
     }
     heard(&pushed)?;
+    if !moved && !says_moved(&pushed) {
+        // No ref moved there, so the peer cannot write one: a lock no push holds, for example.
+        return Err(Failed::Down(pushed.refusals()));
+    }
     Err(Failed::Refused(format!(
         "{SAYS} moved on the peer (stale info): {}",
         pushed.refusals()
@@ -211,13 +219,26 @@ fn heard(pushed: &Pushed) -> Result<(), Failed> {
             pushed.refusals()
         )));
     }
-    let rejected = || pushed.rejected.iter().map(|(_, why)| why.as_str());
-    if rejected().any(crate::git::ref_moved)
-        && rejected().all(|why| crate::git::ref_moved(why) || collateral(why))
+    // G1310: a ref that moves after the peer listed it fails the whole transaction: each ref is then
+    // refused as `atomic transaction failed`, and only a `remote:` line says why.
+    let raced = pushed.said.iter().any(|line| crate::git::ref_moved(line));
+    let collateral =
+        |why: &str| collateral(why) || (raced && why.contains("atomic transaction failed"));
+    let mut rejected = pushed.rejected.iter().map(|(_, why)| why.as_str());
+    if (raced || says_moved(pushed))
+        && rejected.all(|why| crate::git::ref_moved(why) || collateral(why))
     {
         return Ok(());
     }
     Err(Failed::Down(pushed.refusals()))
+}
+
+/// Whether a refused ref's own words say it moved.
+fn says_moved(pushed: &Pushed) -> bool {
+    pushed
+        .rejected
+        .iter()
+        .any(|(_, why)| crate::git::ref_moved(why))
 }
 
 /// The updates of `sent` again, each on the peer's value of its ref: only when here each ref still
