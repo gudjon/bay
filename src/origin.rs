@@ -2311,7 +2311,7 @@ struct Due {
 /// last written before `went`. A ref write that ran when the directory went away failed at its
 /// commit and left its lock in the moved directory; bay unlinks no lock (G128), so the serve names
 /// each one.
-fn locks_from_before(path: &Path, went: SystemTime) -> Vec<PathBuf> {
+pub(crate) fn locks_from_before(path: &Path, went: SystemTime) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut folders = vec![path.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -2337,6 +2337,52 @@ fn locks_from_before(path: &Path, went: SystemTime) -> Vec<PathBuf> {
     }
     found.sort();
     found
+}
+
+/// How long a ref lock stays before bay calls it left behind: a ref write holds its lock for well
+/// under a second, and one of a very large store for a few.
+const REF_LOCK_LEFT: Duration = Duration::from_secs(60);
+
+/// G1312 (seen 2026-12-25: a ref write killed as it wrote left `tables.list.lock`, and an origin
+/// took no ref write for ten minutes while each caller read "cannot lock references"): each ref
+/// lock of the repository at `path` that [`REF_LOCK_LEFT`] has passed over, with its age in
+/// seconds. bay unlinks none (G128): it names them.
+pub(crate) fn left_ref_locks(path: &Path) -> Vec<(PathBuf, u64)> {
+    let now = SystemTime::now();
+    let Some(before) = now.checked_sub(REF_LOCK_LEFT) else {
+        return Vec::new();
+    };
+    locks_from_before(path, before)
+        .into_iter()
+        .filter(|lock| {
+            lock.parent() != Some(path)
+                || lock.ends_with("packed-refs.lock")
+                || lock.ends_with("HEAD.lock")
+        })
+        .filter_map(|lock| {
+            let written = lock.metadata().and_then(|meta| meta.modified()).ok()?;
+            let age = now.duration_since(written).ok()?;
+            Some((lock, age.as_secs()))
+        })
+        .collect()
+}
+
+/// G1312: `why` a round of the origin at `path` failed; when a ref lock stopped it, with each
+/// lock a killed writer left.
+fn with_left_locks(path: &Path, why: String) -> String {
+    if !why.contains("cannot lock ref") {
+        return why;
+    }
+    left_ref_locks(path)
+        .iter()
+        .fold(why, |mut why, (lock, age)| {
+            let _ = write!(
+                why,
+                "; {} is {age} s old: a ref write that was killed left it, and git takes no ref write it covers until it is removed, once no git writes here",
+                lock.display()
+            );
+            why
+        })
 }
 
 fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
@@ -2409,7 +2455,8 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
             &mut tail,
             &mut due,
             &mut pass,
-        );
+        )
+        .map_err(|why| with_left_locks(path, why));
         if once {
             round?;
             return Ok(BayResult::ok(pass.detail(path, &upstream)));

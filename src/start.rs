@@ -870,6 +870,7 @@ fn open(repo: &Repo, request: &StartRequest) -> Result<BayResult, String> {
     }
     let hash = claim_hash(&intent, request);
     // One intent, one change, by claim. A lost race re-reads the claims.
+    let mut locked = false;
     for _ in 0..5 {
         let claims = remote_claims(repo, &hash)?;
         let (generation, supersedes) = match claims.last_key_value() {
@@ -949,12 +950,26 @@ fn open(repo: &Repo, request: &StartRequest) -> Result<BayResult, String> {
             claim,
             supersedes,
             taken_in.as_ref(),
+            &mut locked,
         )?;
         if let Some(result) = opened {
             return Ok(result);
         }
     }
-    Err(format!("the claim on {intent} kept moving; try again"))
+    Err(unopened(&intent, locked))
+}
+
+/// Why no try of a start opened a change for `intent`. G1312: with `locked`, no other start took
+/// the claim; the remote took no ref write at all.
+fn unopened(intent: &str, locked: bool) -> String {
+    if locked {
+        return format!(
+            "the claim on {intent} was not written: the last try found the remote's refs locked. \
+             A writer that was killed leaves such a lock: bay doctor, run in the remote's \
+             repository, names it"
+        );
+    }
+    format!("the claim on {intent} kept moving; try again")
 }
 
 /// G152: a policy at `base` that requires a named actor refuses a name from a default, before
@@ -2042,8 +2057,9 @@ fn declared_inputs(request: &StartRequest) -> Vec<DeclaredInput> {
 }
 
 /// Creates the change and its claim in one atomic push, so a crash never leaves a claim
-/// without a change. Returns `None` when another start claimed the generation first. A change
-/// that takes in an outside branch (G268) starts from its draft rather than from `base`.
+/// without a change. Returns `None` when another start claimed the generation first, or, with
+/// `locked` set (G1312), when the remote's refs were locked. A change that takes in an outside
+/// branch (G268) starts from its draft rather than from `base`.
 #[allow(clippy::too_many_arguments)]
 fn create(
     repo: &Repo,
@@ -2054,6 +2070,7 @@ fn create(
     claim: IntentClaim,
     supersedes: Option<String>,
     taken_in: Option<&TakenIn>,
+    locked: &mut bool,
 ) -> Result<Option<BayResult>, String> {
     let id = new_change_id().map_err(|error| error.to_string())?;
     let mut intent_ref = claim.intent_ref();
@@ -2131,19 +2148,7 @@ fn create(
             }
         } else {
             let _ = repo.git.run(&["update-ref", "-d", &name, &head]);
-            if remote_has(repo, &intent_ref)? {
-                return Ok(None);
-            }
-            // The remote's ref lock was held by a writer that has not committed yet: the claim
-            // is undecided, never a fault. Re-read the claims after a short wait.
-            if error.message().contains("cannot lock ref") {
-                std::thread::sleep(CLAIM_LOCK_WAIT);
-                return Ok(None);
-            }
-            return Err(format!(
-                "the change and its claim could not be pushed: {}",
-                error.message()
-            ));
+            return unwon(repo, &intent_ref, &error.message(), locked);
         }
     }
     // The claim is the remote's now; its local copy is created, never moved (G198).
@@ -2166,6 +2171,31 @@ fn create(
         "pushed": true,
     });
     Ok(Some(BayResult::ok(detail).with_change(id)))
+}
+
+/// What a create push that `refused` without leaving its chain on the remote says of the claim
+/// `intent_ref`: `None` when another start holds it, or, with `locked` set, when the remote's ref
+/// lock was held.
+fn unwon(
+    repo: &Repo,
+    intent_ref: &str,
+    refused: &str,
+    locked: &mut bool,
+) -> Result<Option<BayResult>, String> {
+    *locked = false;
+    if remote_has(repo, intent_ref)? {
+        return Ok(None);
+    }
+    // The remote's ref lock was held by a writer that has not committed yet: the claim
+    // is undecided, never a fault. Re-read the claims after a short wait.
+    if refused.contains("cannot lock ref") {
+        *locked = true;
+        std::thread::sleep(CLAIM_LOCK_WAIT);
+        return Ok(None);
+    }
+    Err(format!(
+        "the change and its claim could not be pushed: {refused}"
+    ))
 }
 
 /// The view of a new change, made at `draft`; none for a viewless change (G1070).

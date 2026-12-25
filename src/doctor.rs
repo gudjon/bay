@@ -622,7 +622,8 @@ const LOCK_LEFT_S: u64 = 3600;
 /// killed on day one left `maintenance.lock` behind and every later run found it taken; 2,340
 /// packs and 240,000 loose objects followed, and an empty ref file left by a killed write stopped
 /// `git gc` itself): a store whose maintenance cannot run says why. Present only when one is so.
-/// Item 325: so does a store with a ref whose object it does not hold.
+/// Item 325: so does a store with a ref whose object it does not hold. G1312: so does one with a
+/// ref lock a killed write left.
 fn stuck_store_row(git: &Git, report: &mut Report) {
     let Ok(common) = git.run(&["rev-parse", "--path-format=absolute", "--git-common-dir"]) else {
         return;
@@ -644,6 +645,17 @@ fn stuck_store_row(git: &Git, report: &mut Report) {
         }));
         recoveries.push(format!(
             "when no git maintenance runs, remove {}",
+            lock.display()
+        ));
+    }
+    for (lock, held_s) in crate::origin::left_ref_locks(common) {
+        findings.push(json!({
+            "lock": lock.display().to_string(),
+            "held_s": held_s,
+            "note": "a ref lock left by a write that was killed: git takes no ref write it covers",
+        }));
+        recoveries.push(format!(
+            "when no git process writes this store, remove {}",
             lock.display()
         ));
     }
