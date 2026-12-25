@@ -68,6 +68,7 @@
 mod adopted;
 mod intake;
 pub mod peer;
+mod reflog;
 mod relayed;
 pub mod trunk;
 
@@ -2303,6 +2304,8 @@ struct Due {
     relay: Option<Instant>,
     /// G1120: the answers the hosted remote refused, each waiting before it goes again.
     declined: relayed::Declined,
+    /// G1313: when a part of the reflogs was last expired.
+    reflogs: Option<Instant>,
     /// G1166: what the reads of the epoch found, and when they are due.
     peer: peer::Peering,
 }
@@ -2403,6 +2406,11 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
         Ok(false) => {}
         Err(why) => crate::stderr_line!("bay origin: {ANY_WANT} stays unset: {why}"),
     }
+    match reflog::off_pushes(&git) {
+        Ok(true) => crate::stderr_line!("bay origin: expires old reflog entries itself"),
+        Ok(false) => {}
+        Err(why) => crate::stderr_line!("bay origin: a push still expires reflogs: {why}"),
+    }
     let mut tail = Tail::default();
     let mut due = Due::default();
     // G892: a serving origin moves to a new bay between passes, as a runner does.
@@ -2457,6 +2465,7 @@ fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
             &mut pass,
         )
         .map_err(|why| with_left_locks(path, why));
+        reflog::pass(&git, once, &mut due.reflogs);
         if once {
             round?;
             return Ok(BayResult::ok(pass.detail(path, &upstream)));
