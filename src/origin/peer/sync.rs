@@ -136,13 +136,16 @@ pub fn send(git: &Git, dir: &Path, input: &str, within: Duration) -> Result<(), 
         // The mark stays until the origin takes the push, so the holder waits for it.
         return Ok(());
     }
+    let started = Instant::now();
     let why = match copy(git, dir, &peer, &epoch, &sent, deadline) {
         Ok(()) => return Ok(()),
         Err(Failed::Refused(refused)) => {
             mark.remove();
             return Err(refused);
         }
-        Err(Failed::Down(why)) => why,
+        Err(Failed::Down(why)) => {
+            format!("after {:.1} s: {why}", started.elapsed().as_secs_f64())
+        }
     };
     if resumes {
         // Before the epoch moves: a holder that read the state then waits for this push.
@@ -294,7 +297,7 @@ fn alone(git: &Git, dir: &Path, epoch: &Epoch, why: &str, deadline: Instant) -> 
         let left = deadline
             .saturating_duration_since(Instant::now())
             .max(Duration::from_secs(2));
-        match rewrite(&outside, dir, &url, &me, &base, true, left) {
+        match rewrite(&outside, dir, &url, &me, &base, Some(why), left) {
             Ok(_) => return Ok(()),
             Err(Rewrite::Failed(hosted)) => {
                 return Err(format!(
@@ -327,15 +330,15 @@ enum Rewrite {
 }
 
 /// Moves the epoch `base`, which this origin `me` holds, to a commit of the same epoch that says
-/// whether its holder took a landing `alone`, by compare-and-swap on the hosted remote `url`, and
-/// stores it.
+/// whether its holder took a landing `alone` and why, by compare-and-swap on the hosted remote
+/// `url`, and stores it.
 fn rewrite(
     git: &Git,
     dir: &Path,
     url: &str,
     me: &str,
     base: &Epoch,
-    alone: bool,
+    alone: Option<&str>,
     within: Duration,
 ) -> Result<Epoch, Rewrite> {
     let fence = fence_of(git, base);
@@ -360,7 +363,7 @@ fn rewrite(
     let epoch = Epoch {
         oid: commit,
         fence_s: Some(fence.as_secs()),
-        alone,
+        alone: alone.is_some(),
         ..base.clone()
     };
     settle(git, dir, me, read_stored(dir).as_ref(), Some(epoch.clone()))
@@ -531,7 +534,7 @@ fn resume(
     }
     let url = config(git, UPSTREAM_KEY)?.ok_or_else(|| format!("{UPSTREAM_KEY} is not set"))?;
     let me = own_url(git)?;
-    match rewrite(git, dir, &url, &me, epoch, false, GIT_NETWORK_TIMEOUT) {
+    match rewrite(git, dir, &url, &me, epoch, None, GIT_NETWORK_TIMEOUT) {
         Ok(_) => {
             let _ = std::fs::remove_file(dir.join(RESUMING_FILE));
             peering.waiting = None;

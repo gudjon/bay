@@ -3295,7 +3295,7 @@ fn stderr_tail(stderr: &str) -> String {
 /// word that names a credential (`Bearer`, `token=`, `password:`), the user part of a URL and
 /// a word in a known token shape (`ghp_…`, `github_pat_…`, `glpat-…`, `xoxb-…`, `sk-…`,
 /// `AKIA…`) become `***`.
-fn masked(text: &str) -> String {
+pub(crate) fn masked(text: &str) -> String {
     text.lines()
         .map(|line| {
             if line.contains("PRIVATE KEY") {

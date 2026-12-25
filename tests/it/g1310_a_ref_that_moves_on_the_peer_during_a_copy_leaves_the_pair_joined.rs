@@ -10,6 +10,8 @@
 //! before: 5 times after a copy past its bound, else after a quick refusal, mostly beside another
 //! push of the same records.
 //!
+//! G1311: an epoch that says `alone` says why in its commit, so the next such spell names its cause.
+//!
 //! The guards to mutate, in `src/origin/peer/sync.rs`: `heard`'s `raced` (drop it, and the first
 //! test's holder says `alone`); `copy`'s `moved` (drop it, and the second test's push is refused).
 
@@ -83,7 +85,7 @@ fn a_ref_that_moves_on_the_peer_during_a_copy_is_copied_again() {
 #[test]
 fn a_peer_that_cannot_write_a_ref_leaves_the_holder_to_take_the_push_alone() {
     let test_box = TestBox::new();
-    let (_, origin, peer, repo) = pair(&test_box, true);
+    let (hosted, origin, peer, repo) = pair(&test_box, true);
     let first = value(&test_box, &origin, MAIN).unwrap();
 
     // A lock no process holds: the peer writes no ref, and none moved there.
@@ -96,4 +98,12 @@ fn a_peer_that_cannot_write_a_ref_leaves_the_holder_to_take_the_push_alone() {
     assert_eq!(value(&test_box, &origin, INDEX), Some(first));
     assert_eq!(value(&test_box, &peer, INDEX), None);
     assert!(alone(&test_box, &origin), "{said}");
+    let epoch = test_box.git_bare(
+        &hosted,
+        &["log", "-1", "--format=%B", "refs/bay-origin/epoch"],
+    );
+    let why = epoch
+        .lines()
+        .find_map(|line| line.strip_prefix("why after "));
+    assert!(why.is_some_and(|why| why.contains(INDEX)), "{epoch}");
 }

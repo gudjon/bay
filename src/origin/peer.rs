@@ -105,6 +105,8 @@ const UPTIME: &str = "/proc/uptime";
 const FENCE_POLLS: u32 = 3;
 /// How long a takeover waits for the holder to answer before it reads it as down.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
+/// G1311: the longest `why` an epoch's commit holds.
+const WHY_CHARS: usize = 400;
 /// The id of this boot of the machine.
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 
@@ -130,14 +132,30 @@ pub struct Epoch {
 }
 
 impl Epoch {
-    fn message(number: u64, holder: &str, fence: Duration, sync: bool, alone: bool) -> String {
+    /// The message of an epoch's commit. `alone` holds why its holder took a landing alone (empty:
+    /// not known), `None` when it did not. G1311: the words are for a person, on one line and
+    /// without what looks like a credential; bay reads none of them.
+    fn message(
+        number: u64,
+        holder: &str,
+        fence: Duration,
+        sync: bool,
+        alone: Option<&str>,
+    ) -> String {
         let mut text = format!(
             "bay origin epoch {number}\n\nholder {holder}\nfence {}\n",
             fence.as_secs()
         );
-        for (said, word) in [(sync, "sync"), (alone, "alone")] {
-            if said {
-                let _ = writeln!(text, "{word}");
+        if sync {
+            text.push_str("sync\n");
+        }
+        if let Some(why) = alone {
+            text.push_str("alone\n");
+            let why = crate::check::masked(why);
+            let line = why.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !line.is_empty() {
+                let line: String = line.chars().take(WHY_CHARS).collect();
+                let _ = writeln!(text, "why {line}");
             }
         }
         text
@@ -1095,7 +1113,7 @@ fn move_epoch(
     let number = other.map_or(1, |held| held.number + 1);
     let parents: Vec<&str> = other.iter().map(|held| held.oid.as_str()).collect();
     let fence = super::seconds(git, POLL_KEY, 5) * FENCE_POLLS;
-    let message = Epoch::message(number, me, fence, true, alone);
+    let message = Epoch::message(number, me, fence, true, alone.then_some(""));
     let commit = super::mark_commit(git, &parents, &message)?;
     let update = Update {
         name: names::ORIGIN_EPOCH.to_owned(),
@@ -1529,7 +1547,7 @@ mod tests {
                 "ssh://box/srv/origin.git",
                 Duration::from_secs(15),
                 true,
-                true
+                Some("after 0.4 s: remote: one\nholder ssh://other/o.git\nfence 99")
             )
         );
         let read = Epoch::parse("abc", &text).unwrap();
@@ -1538,10 +1556,13 @@ mod tests {
         assert_eq!(read.oid, "abc");
         assert_eq!(read.fence_s, Some(15));
         assert!(read.sync && read.alone);
+        assert!(text.ends_with(
+            "\nalone\nwhy after 0.4 s: remote: one holder ssh://other/o.git fence 99\n"
+        ));
         // G1167b: an epoch whose holder copies its landings says so, and alone only when it is.
         let synced = format!(
             "tree x\n\n{}",
-            Epoch::message(8, "ssh://a/o.git", Duration::from_secs(15), true, false)
+            Epoch::message(8, "ssh://a/o.git", Duration::from_secs(15), true, None)
         );
         let synced = Epoch::parse("abc", &synced).unwrap();
         assert!(synced.sync && !synced.alone);
