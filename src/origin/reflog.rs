@@ -6,19 +6,23 @@
 //! past the 180 s bay gives a push: the push was killed in mid-write and left the ref lock and the
 //! maintenance lock behind. The task was due again after each 100 old entries of the trunk.
 //!
-//! So a serve turns that task off for pushes ([`off_pushes`]) and each [`EVERY`] expires
-//! [`PART`] reflogs, all of them in turn ([`pass`]), by Git's own `gc.reflogExpire` rules. A part
-//! is done in a few seconds, far under the bound of a call.
-
-use std::time::{Duration, Instant};
+//! So a serve turns that task off for pushes ([`off_pushes`]) and expires the reflogs itself
+//! ([`pass`]), by Git's own `gc.reflogExpire` rules: a day has [`SLOTS`] slots, and each reflog
+//! has one of them by its name. One call takes at most [`PART`] reflogs, a few seconds of work, far
+//! under the bound of a call.
+//!
+//! G1314 (seen 2026-12-26: entries stayed after their turn): the slot of a reflog reads its name
+//! alone. A turn by its place in the list moved each time the number of refs did.
 
 use crate::git::Git;
 
 /// How many old entries of `HEAD` make Git's auto maintenance expire reflogs; 0 is never.
 const AUTO: &str = "maintenance.reflog-expire.auto";
-/// How often a serve expires a part of the reflogs.
-const EVERY: Duration = Duration::from_mins(15);
-/// The reflogs of one part.
+/// The slots of a day; a serve expires the reflogs of one slot in each.
+const SLOTS: u64 = 96;
+/// The length of a slot, in seconds.
+const SLOT_S: u64 = 24 * 60 * 60 / SLOTS;
+/// The most reflogs of one call.
 const PART: usize = 50;
 
 /// Turns the reflog task off for the pushes of the origin at `git`, unless its config says a
@@ -35,53 +39,56 @@ pub(super) fn off_pushes(git: &Git) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Expires the part of the reflogs whose turn it is, when `last` is [`EVERY`] ago or `once`.
-pub(super) fn pass(git: &Git, once: bool, last: &mut Option<Instant>) {
-    if !once && last.is_some_and(|at| at.elapsed() < EVERY) {
+/// Expires the reflogs of the slot that runs now, unless `last` is that slot; all of them at
+/// `once`.
+pub(super) fn pass(git: &Git, once: bool, last: &mut Option<u64>) {
+    let now = super::unix_now() / SLOT_S;
+    if !once && *last == Some(now) {
         return;
     }
-    *last = Some(Instant::now());
-    if let Err(why) = expire(git, super::unix_now()) {
+    *last = Some(now);
+    if let Err(why) = expire(git, (!once).then_some(now % SLOTS)) {
         crate::stderr_line!("bay origin: old reflog entries stay: {why}");
     }
 }
 
-fn expire(git: &Git, now: u64) -> Result<(), String> {
+fn expire(git: &Git, turn: Option<u64>) -> Result<(), String> {
     let listed = git
         .run(&["reflog", "list"])
         .map_err(|error| error.message())?;
-    let names: Vec<&str> = listed.lines().collect();
-    let part = turn(&names, now);
-    if part.is_empty() {
-        return Ok(());
+    let names: Vec<&str> = listed
+        .lines()
+        .filter(|name| turn.is_none_or(|turn| slot(name) == turn))
+        .collect();
+    for part in names.chunks(PART) {
+        let mut args = vec!["reflog", "expire"];
+        args.extend(part);
+        git.run(&args).map_err(|error| error.message())?;
     }
-    let mut args = vec!["reflog", "expire"];
-    args.extend(part);
-    git.run(&args).map_err(|error| error.message())?;
     Ok(())
 }
 
-/// The part of `names` whose turn it is at `now`, in Unix seconds: the parts go round with the
-/// clock, so a serve that starts again goes on where it was.
-fn turn<'a>(names: &'a [&'a str], now: u64) -> &'a [&'a str] {
-    let parts = names.chunks(PART).len().max(1);
-    let at = usize::try_from(now / EVERY.as_secs()).unwrap_or(0) % parts;
-    names.chunks(PART).nth(at).unwrap_or_default()
+/// The slot of the day of the reflog `name`: FNV-1a over its bytes, the same in every build, so a
+/// serve that starts again or moves to a new bay keeps each turn.
+fn slot(name: &str) -> u64 {
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    hash % SLOTS
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{EVERY, PART, turn};
+    use super::{SLOTS, slot};
 
     #[test]
-    fn every_reflog_has_its_turn_once_in_a_round() {
-        let names: Vec<String> = (0..PART * 2 + 7).map(|n| format!("refs/x/{n}")).collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let start = 1_800_000_000 / (3 * EVERY.as_secs()) * (3 * EVERY.as_secs());
-        let round: Vec<&str> = (0..3)
-            .flat_map(|n| turn(&names, start + n * EVERY.as_secs()).to_vec())
-            .collect();
-        assert_eq!(round, names);
-        assert_eq!(turn(&[], start), [""; 0]);
+    fn the_slot_of_a_reflog_reads_its_name_alone_and_the_slots_share_the_names() {
+        // A value of another build: a new one would move every turn at an upgrade.
+        assert_eq!(slot("refs/heads/main"), 61);
+        let mut held = vec![0_usize; usize::try_from(SLOTS).unwrap()];
+        for n in 0..4_800 {
+            held[usize::try_from(slot(&format!("refs/bay/changes/{n}"))).unwrap()] += 1;
+        }
+        assert!(held.iter().all(|&n| (15..=100).contains(&n)), "{held:?}");
     }
 }

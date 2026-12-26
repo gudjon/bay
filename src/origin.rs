@@ -2304,8 +2304,8 @@ struct Due {
     relay: Option<Instant>,
     /// G1120: the answers the hosted remote refused, each waiting before it goes again.
     declined: relayed::Declined,
-    /// G1313: when a part of the reflogs was last expired.
-    reflogs: Option<Instant>,
+    /// G1314: the slot whose reflogs were last expired.
+    reflogs: Option<u64>,
     /// G1166: what the reads of the epoch found, and when they are due.
     peer: peer::Peering,
 }
