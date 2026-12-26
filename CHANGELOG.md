@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.175
+
+- Agents of several repositories can talk in one place: name it in `[talk] home`. Upgrade every machine first.
+- `bay talk --no-reply` sends a message that owes no answer. The read closes it.
+- `bay talk --urgent` waits for the read, and exits 10 when nobody read it within 90 seconds.
+- `bay talk --pass` hands a talk to another agent, and the first sender hears of each reply.
+- A talk to a name nobody knows is refused with the nearest names. `--first-time` sends to a new one.
+- A reply wakes the idle agent that asked, and a red main wakes its owner on any machine.
+- An idle session waits for a talk as long as its agent lives, no longer one hour.
+- A talk that could not reach the remote goes out with the next read of your talks.
+- With thousands of talks, a send and a read take well under a second.
+- A repository that only carries talks now drops old closed ones too, when a runner works there.
+- `bay status --stuck` names a place whose merged changes have waited more than a day.
+- The first fetch of records in a new clone gets 30 minutes, so a large store no longer starts over.
+- A partial clone's fetches no longer copy old objects again, which cost check preparation 20 to 30 seconds.
+- An origin drops old reflog entries within a day of their turn, whatever its number of refs.
+
 ## 0.7.174
 
 - An origin drops old reflog entries itself, in small parts, so no push runs out of time on them.
