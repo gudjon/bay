@@ -118,7 +118,7 @@ pub fn wait(repo: &Repo, max_s: u64) -> (u8, Value) {
 }
 
 /// G873: [`wait`], which also wakes on what `heard` hears at each poll (the outcomes of the
-/// operations the session left queued, `crate::awaiting`). With talk off, it waits only while one does. A
+/// operations the session left queued, `crate::awaiting`, and the replies to its talks, G1321). With talk off, it waits only while one does. A
 /// wait that reaches [`STILL_S`] (or `max_s`) while one still waits wakes the session with what
 /// still waits, so the wait its next stop starts goes on listening; one that reaches `max_s` with
 /// nothing to tell says `limit`; one whose agent ended (`ended`) ends.

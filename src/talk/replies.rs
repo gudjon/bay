@@ -41,6 +41,10 @@ pub struct Reply {
     /// backbrief's status word (A6), or who a talk was passed on to and as which talk (G1319):
     /// never the talk's text.
     pub value: Option<String>,
+    /// Whether it wakes an idle asker (G1321): a reply, a hand-on, or an ask that nobody read
+    /// before its `expires`. An ack asks nothing of it, and any other close follows a reply or the
+    /// asker's own act.
+    pub wakes: bool,
 }
 
 /// What this machine told each actor of its sent talks.
@@ -108,17 +112,47 @@ pub fn pending(repo: &Repo, actor: &str, now: u64) -> Result<Pending, String> {
     let talks = talks_where(&repo.git, TALK_PREFIX, |talk| {
         sent_by(talk, actor) && recent(talk.sent(), now)
     })?;
-    let all = entries(&repo.git, &talks);
-    let recent: Vec<String> = all.iter().map(|reply| reply.key.clone()).collect();
-    let replies = all
-        .into_iter()
-        .filter(|reply| told.is_none_or(|told| !told.keys.contains(&reply.key)))
-        .collect();
+    let told = told.map_or(&[][..], |told| &told.keys);
+    let (replies, recent) = entries(&repo.git, &talks, told);
     Ok(Pending {
         replies,
         refs,
         recent,
     })
+}
+
+/// The most replies one wake tells, a line each.
+const WAKE_LINES: usize = 10;
+
+/// G1321: the lines that wake an idle session of `actor`: every reply not yet told, once one of
+/// them wakes it ([`Reply::wakes`]), and they are told. Empty when none does, which leaves the
+/// others to the next prompt's notice.
+#[must_use]
+pub fn wake(repo: &Repo, actor: &str, now: u64) -> String {
+    let Ok(pending) = pending(repo, actor, now) else {
+        return String::new();
+    };
+    if !pending.replies.iter().any(|reply| reply.wakes) {
+        return String::new();
+    }
+    let (waking, rest): (Vec<&Reply>, Vec<&Reply>) =
+        pending.replies.iter().partition(|reply| reply.wakes);
+    let mut lines: String = waking
+        .iter()
+        .chain(&rest)
+        .take(WAKE_LINES)
+        .map(|reply| line(reply))
+        .collect();
+    let more = pending.replies.len().saturating_sub(WAKE_LINES);
+    if more > 0 {
+        use std::fmt::Write as _;
+        let _ = writeln!(
+            lines,
+            "bay: and {more} more replies to your talks: `bay status --since` lists them"
+        );
+    }
+    mark(repo, actor, pending);
+    lines
 }
 
 /// Records that `pending`'s replies were told to `actor` (or counted over its budget), so no
@@ -144,33 +178,40 @@ pub fn mark(repo: &Repo, actor: &str, pending: Pending) {
     }
 }
 
-fn entries(git: &crate::git::Git, talks: &[Talk]) -> Vec<Reply> {
-    talks
-        .iter()
-        .flat_map(|talk| {
-            talk.entries.iter().filter_map(|entry| {
-                let kind = TOLD_KINDS
-                    .iter()
-                    .copied()
-                    .find(|kind| entry.kind == *kind)?;
-                let value = match kind {
-                    "answer" => answer_value(git, &entry.blob),
-                    "backbrief" => status_word(git, &entry.blob),
-                    "close" => passed_on(git, &entry.blob),
-                    _ => None,
-                };
-                Some(Reply {
-                    key: format!("{}/{}", talk.id, entry.path),
-                    id: talk.id.clone(),
-                    who: crate::names::operator_name(&talk.who)
-                        .is_ok()
-                        .then(|| talk.who.clone()),
-                    kind,
-                    value,
-                })
-            })
-        })
-        .collect()
+/// The entries of `talks` a sender is told of that are not in `told`, and the keys of all of them.
+/// Only an entry not told is read, so a poll costs nothing for the ones that are.
+fn entries(git: &crate::git::Git, talks: &[Talk], told: &[String]) -> (Vec<Reply>, Vec<String>) {
+    let mut replies = Vec::new();
+    let mut keys = Vec::new();
+    for talk in talks {
+        for entry in &talk.entries {
+            let Some(kind) = TOLD_KINDS.iter().copied().find(|kind| entry.kind == *kind) else {
+                continue;
+            };
+            let key = format!("{}/{}", talk.id, entry.path);
+            keys.push(key.clone());
+            if told.contains(&key) {
+                continue;
+            }
+            let (value, wakes) = match kind {
+                "answer" => (answer_value(git, &entry.blob), true),
+                "backbrief" => (status_word(git, &entry.blob), true),
+                "close" => closed(git, &entry.blob),
+                _ => (None, false),
+            };
+            replies.push(Reply {
+                key,
+                id: talk.id.clone(),
+                who: crate::names::operator_name(&talk.who)
+                    .is_ok()
+                    .then(|| talk.who.clone()),
+                kind,
+                value,
+                wakes,
+            });
+        }
+    }
+    (replies, keys)
 }
 
 /// The `value` of the answer entry `blob`, only when it is a short plain token.
@@ -197,11 +238,17 @@ fn status_word(git: &crate::git::Git, blob: &str) -> Option<String> {
         .then(|| status.to_owned())
 }
 
-/// G1319: `<agent> as talk <id>` of the close entry `blob` that passed its talk on.
-fn passed_on(git: &crate::git::Git, blob: &str) -> Option<String> {
-    let text = git.run(&["cat-file", "blob", blob]).ok()?;
-    let (to, by) = super::passed_to(&serde_json::from_str(&text).ok()?)?;
-    Some(format!("{to} as talk {by}"))
+/// Of the close entry `blob`: `<agent> as talk <id>` when it passed its talk on (G1319), and
+/// whether it wakes the asker.
+fn closed(git: &crate::git::Git, blob: &str) -> (Option<String>, bool) {
+    let close: serde_json::Value = git
+        .run(&["cat-file", "blob", blob])
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let next = super::passed_to(&close).map(|(to, by)| format!("{to} as talk {by}"));
+    let wakes = next.is_some() || close["state"] == "expired";
+    (next, wakes)
 }
 
 /// `value` as a notice may print it: a short plain token in the name grammar, else nothing.
@@ -249,6 +296,7 @@ mod tests {
             who: Some("beta".to_owned()),
             kind,
             value: None,
+            wakes: true,
         };
         assert_eq!(
             super::line(&reply("answer")),
@@ -277,6 +325,7 @@ mod tests {
             who: Some("beta".to_owned()),
             kind: "answer",
             value: value.and_then(super::shown_value),
+            wakes: true,
         };
         assert_eq!(
             super::line(&answer(Some("json"))),
@@ -297,6 +346,7 @@ mod tests {
             who: Some("beta".to_owned()),
             kind: "backbrief",
             value: value.map(str::to_owned),
+            wakes: true,
         };
         assert_eq!(
             super::line(&backbrief(Some("blocked"))),

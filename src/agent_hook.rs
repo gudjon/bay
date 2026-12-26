@@ -1066,7 +1066,8 @@ const WAITED: &str = "BAY_WAITED_S";
 
 /// `bay hook talk-wait` (G54): poll this actor's talks on the poll schedule while its agent
 /// lives; exit 2 with one line per accepted talk when one arrives. G873: and one line per
-/// operation the session left queued that ended (`crate::awaiting`).
+/// operation the session left queued that ended (`crate::awaiting`). G1321: and one per reply to
+/// a talk this actor sent, which only its next prompt told it before.
 ///
 /// G1315: it waited an hour at most, so a session idle for longer was woken by no talk. It now
 /// waits up to [`MAX_WAIT_S`], and between polls moves to a bay installed meanwhile, as a runner
@@ -1118,10 +1119,16 @@ fn talk_wait(dir: &Path, input: &str) -> Outcome {
                 ..crate::awaiting::Heard::default()
             };
         }
-        actor
-            .as_deref()
-            .map(|actor| crate::awaiting::hear(&repo, actor, session.as_deref()))
-            .unwrap_or_default()
+        let Some(actor) = actor.as_deref() else {
+            return crate::awaiting::Heard::default();
+        };
+        let mut heard = crate::awaiting::hear(&repo, actor, session.as_deref());
+        // G1321: and the replies to the talks this actor sent.
+        let now = crate::live::unix_now();
+        heard
+            .lines
+            .push_str(&crate::talk::replies::wake(&repo, actor, now));
+        heard
     };
     let (exit, outcome) =
         crate::talk::poll::wait_for(&repo, longest.saturating_sub(waited), &mut heard);
