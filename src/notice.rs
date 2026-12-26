@@ -313,36 +313,11 @@ pub fn deliver(repo: &Repo, scope: Scope<'_>, state_dir: &Path) -> Delivery {
         && let Ok(read) = crate::log::events_since(&repo.git, &cursor.logs, &tips, MAX_READ)
     {
         cursor.logs = read.tips;
-        let chain = crate::change::Chain::new(&repo.git);
-        // An actor is a machine's user, shared by every agent on it, so another
-        // change of the actor is told only to the session that holds it while that session is
-        // live on this machine; to any session of the actor once it is not.
-        let me = state_dir.file_name().and_then(|name| name.to_str());
-        let live = live_sessions(repo);
-        let owns = |id: &str| {
-            chain.read(id).is_ok_and(|(_, change)| {
-                change.actor.name == scope.actor
-                    && (me == Some(change.actor.session.as_str())
-                        || !live.contains(&change.actor.session))
-            })
-        };
-        let merged = |event: &Value| merged_since(&chain, event);
-        // G1251: main is judged at most once a hook, and only for a red owner in scope.
-        let judged = std::cell::OnceCell::new();
-        let red = |event: &Value| {
-            stands(
-                judged.get_or_init(|| main_judged(repo)).as_ref().ok(),
-                event,
-            )
-        };
-        delivery = tell(
-            &mut cursor,
+        delivery = tell_events(
+            repo,
             scope,
-            &owns,
-            &Since {
-                merged: &merged,
-                red: &red,
-            },
+            state_dir,
+            &mut cursor,
             &read.events,
             budget,
             now,
@@ -396,6 +371,135 @@ pub fn deliver(repo: &Repo, scope: Scope<'_>, state_dir: &Path) -> Delivery {
         };
     }
     delivery
+}
+
+/// The notices of `events`, read from the runner logs, for `scope`: the session's of `state_dir`.
+fn tell_events(
+    repo: &Repo,
+    scope: Scope<'_>,
+    state_dir: &Path,
+    cursor: &mut Cursor,
+    events: &[Value],
+    budget: u64,
+    now: u64,
+) -> Delivery {
+    let chain = crate::change::Chain::new(&repo.git);
+    // An actor is a machine's user, shared by every agent on it, so another
+    // change of the actor is told only to the session that holds it while that session is
+    // live on this machine; to any session of the actor once it is not.
+    let me = state_dir.file_name().and_then(|name| name.to_str());
+    let live = live_sessions(repo);
+    let owns = |id: &str| {
+        chain.read(id).is_ok_and(|(_, change)| {
+            change.actor.name == scope.actor
+                && (me == Some(change.actor.session.as_str())
+                    || !live.contains(&change.actor.session))
+        })
+    };
+    let merged = |event: &Value| merged_since(&chain, event);
+    // G1251: main is judged at most once a hook, and only for a red owner in scope.
+    let judged = std::cell::OnceCell::new();
+    let red = |event: &Value| {
+        !holds_run(repo, event)
+            || stands(
+                judged.get_or_init(|| main_judged(repo)).as_ref().ok(),
+                event,
+            )
+    };
+    let since = Since {
+        merged: &merged,
+        red: &red,
+    };
+    tell(cursor, scope, &owns, &since, events, budget, now)
+}
+
+/// G1315: the reds an idle session has not been told, which its wait (`bay hook talk-wait`)
+/// wakes it for. A runner asks its own machine's wake adapter to wake a red's owner, and an owner
+/// on another machine heard of the red at its next prompt only.
+///
+/// It reads on from where the session's hooks stopped, and leaves their place in the logs to them:
+/// the other notices are told at the next turn. A red it tells is told in the session's cursor, so
+/// no hook tells it again.
+#[derive(Debug, Default)]
+pub struct Reds {
+    /// The tip of each log this wait read to; none before its first read.
+    logs: Option<BTreeMap<String, String>>,
+}
+
+impl Reds {
+    /// The lines of the reds of `session`, of `actor`, written since the last call. The hour's
+    /// budget withholds none: a red holds the changes on its paths until it is fixed.
+    pub fn hear(&mut self, repo: &Repo, actor: &str, session: &str) -> String {
+        let Some(session) = crate::session::SessionId::parse(session) else {
+            return String::new();
+        };
+        let state_dir = crate::session::state_dir(repo, &session);
+        // A session with no cursor yet was told nothing, and its first hook sets where it starts.
+        let Ok(mut cursor) = read(&state_dir) else {
+            return String::new();
+        };
+        let Ok(tips) = crate::log::tips(&repo.git) else {
+            return String::new();
+        };
+        let from = self.logs.as_ref().unwrap_or(&cursor.logs);
+        if tips == *from {
+            return String::new();
+        }
+        let Ok(found) = crate::log::events_since(&repo.git, from, &tips, MAX_READ) else {
+            return String::new();
+        };
+        self.logs = Some(found.tips);
+        let reds: Vec<Value> = found
+            .events
+            .into_iter()
+            .filter(|event| {
+                [crate::red_owner::KIND, crate::red_undo::KIND]
+                    .iter()
+                    .any(|kind| event["kind"] == **kind)
+            })
+            .collect();
+        if reds.is_empty() {
+            return String::new();
+        }
+        let scope = Scope::new(None, actor);
+        let told = tell_events(
+            repo,
+            scope,
+            &state_dir,
+            &mut cursor,
+            &reds,
+            u64::MAX,
+            now_s(),
+        );
+        // A cursor that cannot be written leaves the red to the next hook, which tells it.
+        if told.text.is_empty() || write(&state_dir, &cursor).is_err() {
+            return String::new();
+        }
+        told.text
+    }
+}
+
+/// Whether this store holds a run of the check of `event`, a red owner, on the landing that
+/// failed it. Without one, its judgement of main is older than the red, and says nothing of it
+/// (G1315: a clone fetches the logs without the evidence). An event that names neither is read as
+/// one it holds.
+fn holds_run(repo: &Repo, event: &Value) -> bool {
+    let (Some(check), Some(landing)) = (event["check"].as_str(), event["landing"].as_str()) else {
+        return true;
+    };
+    if landing.len() < 40 || !landing.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return true;
+    }
+    repo.git
+        .run(&[
+            "rev-parse",
+            "--verify",
+            "-q",
+            &format!("{landing}^{{tree}}"),
+        ])
+        .ok()
+        .and_then(|tree| crate::evidence::records_for(&repo.git, tree.trim()).ok())
+        .is_some_and(|records| records.iter().any(|record| record.check.id == check))
 }
 
 /// The sessions live on this machine in this repository: a line newer than the takeover

@@ -117,6 +117,30 @@ impl Suite {
         start: &[&str],
         edit: &dyn Fn(&Path),
     ) -> String {
+        self.land_in(&self.repo, session, start, edit)
+    }
+
+    /// A clone of the trunk's remote, as another machine holds it.
+    pub(crate) fn elsewhere(&self) -> PathBuf {
+        let away = self.test_box.clone_of(&self.remote, "elsewhere");
+        for key in ["bay.producerName", "bay.executorName"] {
+            self.test_box.git_ok(&away, &["config", key, "elsewhere"]);
+        }
+        away
+    }
+
+    pub(crate) const fn test_box(&self) -> &TestBox {
+        &self.test_box
+    }
+
+    /// [`Suite::land_as`], from the clone `repo`.
+    pub(crate) fn land_in(
+        &self,
+        repo: &Path,
+        session: Option<&str>,
+        start: &[&str],
+        edit: &dyn Fn(&Path),
+    ) -> String {
         let bay = |dir: &Path, args: &[&str]| {
             let mut command = self.test_box.bay(dir);
             command
@@ -126,7 +150,7 @@ impl Suite {
         };
         let mut args = vec!["start"];
         args.extend(start);
-        let (code, started) = bay(&self.repo, &args);
+        let (code, started) = bay(repo, &args);
         assert_eq!(code, 0, "bay {args:?}: {started}");
         let id = started["change"].as_str().unwrap().to_owned();
         let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());

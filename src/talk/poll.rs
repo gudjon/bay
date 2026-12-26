@@ -88,6 +88,24 @@ pub fn registry_due(repo: &Repo, now: u64) -> bool {
     once_in(&path, now, BAY_TALK_POLL_S, false)
 }
 
+/// G1315: how often the idle waits of one clone, together, fetch the runners' logs.
+const LOGS_POLL_S: u64 = 300;
+
+/// G1315: fetches the runners' logs, which name the owner of each red of main, when no wait of
+/// this clone did in the last [`LOGS_POLL_S`].
+pub fn logs(repo: &Repo, now: u64) {
+    let path = repo.common_dir.join("bay").join("logs-poll.json");
+    // A test that scales the schedule scales this too.
+    let every = if tick() < Duration::from_secs(1) {
+        1
+    } else {
+        LOGS_POLL_S
+    };
+    if once_in(&path, now, every, false) {
+        crate::log::fetch(repo);
+    }
+}
+
 /// Whether a live session's poll ([`live`]) is due at `now`. Reads only.
 #[must_use]
 pub fn due(repo: &Repo, now: u64) -> bool {
