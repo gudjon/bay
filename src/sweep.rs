@@ -110,6 +110,8 @@ impl Swept {
 pub fn sweep(git: &Git, remote: &str, refspecs: &[String]) -> Result<Swept, GitError> {
     let unix = crate::live::unix_now();
     let at = crate::clock::rfc3339_of(unix);
+    let common = git.common_dir().ok().map(PathBuf::from);
+    let first = common.as_deref().filter(|dir| !swept_once(dir).exists());
     let ask = |refspecs: &[String]| -> Result<BTreeMap<String, Move>, GitError> {
         let mut args = vec![
             "fetch",
@@ -120,6 +122,9 @@ pub fn sweep(git: &Git, remote: &str, refspecs: &[String]) -> Result<Swept, GitE
             remote,
         ];
         args.extend(refspecs.iter().map(String::as_str));
+        if let Some(common) = first {
+            crate::fetch_bound::keep(common, &args, crate::fetch_bound::MOST);
+        }
         git.run(&args).map(|listed| parse(&listed))
     };
     // G1085: the origin's share and the hosted remote's are asked side by side; each call prunes
@@ -140,7 +145,19 @@ pub fn sweep(git: &Git, remote: &str, refspecs: &[String]) -> Result<Swept, GitE
             moves
         }
     };
+    if let Some(common) = first {
+        let _ = std::fs::write(swept_once(common), "");
+    }
     Ok(Swept { moves, at, unix })
+}
+
+/// G1328 (seen 2026-12-26: a new clone had 594 MB of records to fetch, and its sweep was cut at
+/// [`GIT_NETWORK_TIMEOUT`](crate::result::GIT_NETWORK_TIMEOUT) for 40 minutes, each try from zero:
+/// one cut on the way through an origin is taken as a stall, which lengthens no bound): the file
+/// that says a sweep of this store has ended. Until one has, each gets
+/// [`MOST`](crate::fetch_bound::MOST); the quick ones after it give that time back.
+fn swept_once(common: &Path) -> PathBuf {
+    common.join("bay").join("swept-once")
 }
 
 /// In a test build, the window `BAY_TEST_SWEPT_S` sets, in seconds after the sweep's end,
@@ -164,11 +181,11 @@ fn span(took: u64) -> u64 {
     took.saturating_mul(2).clamp(BAY_SWEPT_S, BAY_SWEPT_MAX_S)
 }
 
-/// The longest a sweep serves after it began, in seconds: its fetch's bound and the longest
+/// The longest a sweep serves after it began, in seconds: its fetch's longest bound and the longest
 /// window after it. The push marks are kept this long, so a window never outlives them.
 fn served_s() -> u64 {
     let window = test_window_s().unwrap_or(0).max(BAY_SWEPT_MAX_S);
-    crate::result::GIT_NETWORK_TIMEOUT.as_secs() + window
+    crate::fetch_bound::MOST.as_secs() + window
 }
 
 /// The record of the last listing's sweep of the store whose common directory is `common`.
@@ -598,6 +615,34 @@ mod tests {
         assert_eq!(span(12), 24);
         assert_eq!(span(34), BAY_SWEPT_MAX_S);
         assert_eq!(span(u64::MAX), BAY_SWEPT_MAX_S);
+    }
+
+    /// G1328: until one sweep of a store ended, each gets the longest bound.
+    #[test]
+    fn the_first_sweep_of_a_store_gets_the_longest_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = dir.path().join("remote");
+        std::fs::create_dir(&remote).unwrap();
+        let git = Git::new(dir.path());
+        git.run(&["init", "-q"]).unwrap();
+        let common = PathBuf::from(git.common_dir().unwrap());
+        std::fs::create_dir_all(common.join("bay")).unwrap();
+        let url = remote.display().to_string();
+        git.run(&["remote", "add", "origin", &url]).unwrap();
+        let specs = ["+refs/bay/changes/*:refs/bay/changes/*".to_owned()];
+        let args = ["fetch", "--dry-run", "--porcelain", "--prune", "--no-tags"];
+        let args = [&args[..], &["origin", &specs[0]]].concat();
+        let bound = || crate::fetch_bound::of(&common, &args);
+
+        // One that fails leaves the next the same time.
+        assert!(sweep(&git, "origin", &specs).is_err());
+        assert_eq!(bound(), crate::fetch_bound::MOST);
+        // A quick one that ends gives half back; from then on the bound is learned as any is.
+        Git::new(&remote).run(&["init", "-q"]).unwrap();
+        for part in [2, 4] {
+            sweep(&git, "origin", &specs).unwrap();
+            assert_eq!(bound(), crate::fetch_bound::MOST / part);
+        }
     }
 
     #[test]
