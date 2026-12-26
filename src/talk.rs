@@ -55,6 +55,7 @@ mod accept;
 mod backbrief;
 pub(crate) mod compact;
 mod judge;
+mod known;
 mod lander;
 pub(crate) mod lapse;
 mod open;

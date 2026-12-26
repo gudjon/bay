@@ -108,3 +108,60 @@ fn the_sentence_says_so_too() {
     let say = sent["say"].as_str().unwrap();
     assert!(say.contains("check the name"), "{sent}");
 }
+
+/// G1320: `bay talk <args>` as `agent`, with no test name let through.
+fn strict(case: &Plain, args: &[&str]) -> (i32, Value) {
+    support::result_json(
+        case.test_box
+            .bay(&case.a)
+            .env_remove("BAY_TEST_TALK_ANY_NAME")
+            .env("BAY_ACTOR", "agent")
+            .env("BAY_SESSION", "s-agent")
+            .arg("talk")
+            .args(args),
+    )
+}
+
+/// G1320: a name no record names is refused, dry run or not, with the nearest known names, and
+/// nothing is sent; `--first-time` sends it. A name only the remote's talks name is known. Guards
+/// to mutate: in `src/talk/send.rs`, `refuse_unknown` (return Ok first); in `src/talk/known.rs`,
+/// the talk names `read` lists (the talk to `agent-c` from another clone names it here).
+#[test]
+fn an_unknown_name_is_refused_with_the_nearest_names() {
+    let case = Plain::approvals();
+    let (code, told) = case.talk("agent-b", &["agent-c", "The gate is open"]);
+    assert_eq!(code, 0, "{told}");
+    for args in [
+        &["agent-cc", "Pick"][..],
+        &["agent-cc", "Pick", "--dry-run"],
+        &["--to", "agent-c", "--to", "agent-cc", "Pick"],
+        &["agent-c", "Pick", "--decides", "agent-cc"],
+    ] {
+        let (code, refused) = strict(&case, args);
+        assert_eq!(code, 10, "{refused}");
+        assert_eq!(refused["reason"], "TALK_REFUSED", "{refused}");
+        assert_eq!(refused["detail"]["unknown"], "agent-cc", "{refused}");
+        assert_eq!(refused["detail"]["near"], json!(["agent-c"]), "{refused}");
+    }
+    assert_eq!(case.remote_talks().len(), 1);
+
+    let (code, known) = strict(&case, &["agent-c", "Pick the port"]);
+    assert_eq!(code, 0, "{known}");
+    assert_eq!(known["state"], "sent", "{known}");
+    let (code, first) = strict(&case, &["agent-new", "Welcome", "--first-time"]);
+    assert_eq!(code, 0, "{first}");
+    assert_eq!(first["state"], "sent", "{first}");
+    assert_eq!(unseen(&first), json!(["agent-new"]), "{first}");
+}
+
+/// G1320: with the remote out of reach no name can be called unknown: the talk is kept here.
+#[test]
+fn an_unreachable_remote_refuses_no_name() {
+    let case = Plain::approvals();
+    let away = case.remote.with_extension("away");
+    std::fs::rename(&case.remote, &away).unwrap();
+    let (code, kept) = strict(&case, &["agent-cc", "Pick"]);
+    std::fs::rename(&away, &case.remote).unwrap();
+    assert_eq!(code, 0, "{kept}");
+    assert_eq!(kept["state"], "not_pushed", "{kept}");
+}

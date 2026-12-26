@@ -284,6 +284,8 @@ impl TestBox {
             .env("BAY_TEST_TALK_COMMAND_UNBOUNDED", "1")
             // Every status read asks the remote: only G617 opens the window a sweep serves.
             .env("BAY_TEST_SWEPT_S", "0")
+            // A talk goes to any name: only G464 drops this to read the refusal (G1320).
+            .env("BAY_TEST_TALK_ANY_NAME", "1")
             // A read past its window waits for its sweep: only G732 answers from an older one.
             .env("BAY_TEST_SERVE_STALE_S", "0")
             // A read waits for its sweep: only G619 reads past a deadline.
@@ -311,6 +313,8 @@ impl TestBox {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CEILING_DIRECTORIES", self.path())
             .env("BAY_TEST_SWEPT_S", "0")
+            // A talk goes to any name: only G464 drops this to read the refusal (G1320).
+            .env("BAY_TEST_TALK_ANY_NAME", "1")
             // A read past its window waits for its sweep: only G732 answers from an older one.
             .env("BAY_TEST_SERVE_STALE_S", "0")
             .env("BAY_TEST_STATUS_DEADLINE_S", "600")
@@ -331,6 +335,8 @@ impl TestBox {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CEILING_DIRECTORIES", self.path())
             .env("BAY_TEST_SWEPT_S", "0")
+            // A talk goes to any name: only G464 drops this to read the refusal (G1320).
+            .env("BAY_TEST_TALK_ANY_NAME", "1")
             // A read past its window waits for its sweep: only G732 answers from an older one.
             .env("BAY_TEST_SERVE_STALE_S", "0")
             .env("BAY_TEST_STATUS_DEADLINE_S", "600")

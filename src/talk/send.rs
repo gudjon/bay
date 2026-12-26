@@ -7,7 +7,8 @@
 //! The sender's bay runs every refusal before it commits anything ([`plan`]), and `--dry-run`
 //! stops there. The same ask as an open talk from the sender's name to the same `who` is that
 //! talk, `already_sent` (T15, [`open_same`]); a closed talk does not hold it ([`past_closed`]).
-//! Under approvals a name no record here names is sent, and the result says so (H4, [`unseen`]).
+//! Under approvals a name no record names is refused with the nearest names, unless `--first-time`
+//! sends it (G1320, [`super::known`]); the result then says so (H4, [`unseen`]).
 //! It fetches the recipient's talk refs first, so a retry, a body conflict, a closed talk and the
 //! open-talk cap are judged against what the host holds; the host hook judges the same rules
 //! again on the push. A talk committed here that the remote cannot take now stays here, and the
@@ -63,6 +64,8 @@ pub struct Ask {
     pub urgent: bool,
     /// The talk tells `who` something and owes no reply (G1316).
     pub no_reply: bool,
+    /// Send to a name that no record names yet (G1320).
+    pub first_time: bool,
     pub dry_run: bool,
     /// A change id or a trunk commit whose lander is the recipient (G77), in place of `who`.
     pub to_change: Option<String>,
@@ -381,6 +384,8 @@ fn send(dir: &Path, ask: &Ask) -> Result<BayResult, Stop> {
     let lander = super::lander::resolve(&repo, to_change)??;
     let addressed = Ask {
         who: Some(lander.who.clone()),
+        // Main names the lander, so its name is no typo.
+        first_time: true,
         ..ask.clone()
     };
     let mut result = deliver(&repo, &trust, &sender, &addressed)?;
@@ -541,6 +546,9 @@ pub(super) fn plan(
         .into());
     }
     let unseen = unseen(repo, trust, &body)?;
+    if !ask.first_time {
+        refuse_unknown(repo, &unseen)?;
+    }
     Ok(Plan::New { body, key, unseen })
 }
 
@@ -686,6 +694,34 @@ fn unseen(repo: &Repo, trust: &Trust, body: &Value) -> Result<Vec<String>, Strin
         }
     }
     Ok(unseen)
+}
+
+/// G1320: refuses a send to one of `unseen` that no record on the remote names either, with the
+/// names nearest to it. With the remote out of reach nothing is refused: the talk is kept here.
+fn refuse_unknown(repo: &Repo, unseen: &[String]) -> Result<(), Refusal> {
+    if unseen.is_empty() || super::known::any() {
+        return Ok(());
+    }
+    let Some(names) = super::known::names(repo) else {
+        return Ok(());
+    };
+    let Some(name) = unseen.iter().find(|name| !names.contains(*name)) else {
+        return Ok(());
+    };
+    let near = super::known::near(name, names);
+    let nearest = if near.is_empty() {
+        String::new()
+    } else {
+        format!("; the nearest: {}", near.join(", "))
+    };
+    Err(Refusal::new(
+        Reason::TalkRefused,
+        format!(
+            "no talk, change or live session names {name:?}{nearest}. Give the right name, or --first-time when the name is new"
+        ),
+    )
+    .with("unknown", json!(name))
+    .with("near", json!(near)))
 }
 
 /// Carries out a judged send: [`resend`] for the talk the ask already is; else the new talk's

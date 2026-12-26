@@ -36,9 +36,9 @@ Many people who edit with you have never used Git. Keep bay invisible to them:
 
 Run `bay talk --help` for the fields of each kind. One talk asks for one thing. The same ask again while
 its talk is open is that talk (`state: already_sent`); once it is closed, asking again starts a new one.
-A name is lower-case letters, digits and `-`. Under `signing = "approvals"` any such name is sent, and a
-name no record names comes back in `detail.unseen` with a `detail.warning`: check it for a typo. Under
-`signing = "all"`, `who` and `--decides` are an enrolled agent or approver.
+A name is lower-case letters, digits and `-`. Under `signing = "approvals"` a name that no talk,
+change or live session names is refused, with the nearest names in `detail.near`: send to the right one, or
+add `--first-time` when the name is new. Under `signing = "all"`, `who` and `--decides` are an enrolled agent or approver.
 
 - The notice of a talk to you names its one reply command: `--answer` for a discovery talk,
   `--backbrief` for a delivery or reliability talk. Send a new backbrief when the status changes;

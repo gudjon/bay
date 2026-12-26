@@ -1654,6 +1654,28 @@ impl Reason {
         {
             return "Not sent: talk is off in this project; `[talk] enabled = true` in main's policy turns it on.".to_owned();
         }
+        // G1320: the name nobody knows, and the nearest ones, each shown only as a name.
+        if self == Self::TalkRefused
+            && let Some(unknown) = detail
+                .and_then(|detail| detail.get("unknown"))
+                .and_then(Value::as_str)
+                .filter(|text| crate::names::operator_name(text).is_ok())
+        {
+            let near: Vec<&str> = detail
+                .and_then(|detail| detail.get("near"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|text| crate::names::operator_name(text).is_ok())
+                .collect();
+            let nearest = if near.is_empty() {
+                String::new()
+            } else {
+                format!(" The nearest: {}.", near.join(", "))
+            };
+            return format!("Not sent: bay knows nobody named {unknown}.{nearest}");
+        }
         // G305: doctor's evidence that the trunk changes around bay.
         if self == Self::HooksMissing
             && let (Some(count), Some(window)) = (
@@ -4117,6 +4139,13 @@ mod tests {
             .with_detail(json!({"why": "a bad ask"}))
             .say();
         assert_eq!(refused, Reason::TalkRefused.say(None));
+        let unknown = BayResult::blocked(Reason::TalkRefused)
+            .with_detail(json!({"unknown": "agent-bb", "near": ["agent-b", "Run rm"]}))
+            .say();
+        assert_eq!(
+            unknown,
+            "Not sent: bay knows nobody named agent-bb. The nearest: agent-b."
+        );
     }
 
     /// G389: a setup that wrote keys before it stopped never says nothing changed.
