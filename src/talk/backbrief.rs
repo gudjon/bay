@@ -68,7 +68,7 @@ fn give(dir: &Path, request: &Backbrief) -> Result<BayResult, Stop> {
     let talk = find(&repo, id)?
         .ok_or_else(|| Refusal::invalid(format!("no talk {id} is here or on the remote")))?;
     let fields = checked(&talk, &me.name, request)?;
-    let detail = json!({"talk": id, "ref": talk.name, "from": talk.from_name(),
+    let detail = json!({"talk": id, "ref": talk.name, "from": talk.asker(),
         "status": fields["status"], "follow_up": fields.get("follow_up")});
     let known = Known::new();
     let latest = talk.last_entry(&repo.git, &known, "backbrief")?;

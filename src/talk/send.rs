@@ -75,6 +75,10 @@ pub struct Ask {
     pub to_live: bool,
     /// The round the talk is one of (T2): bay names it, never the command line.
     pub round: Option<String>,
+    /// The talk this one passes on (G1319), who asked it, and the passer's note.
+    pub passes: Option<String>,
+    pub asker: Option<String>,
+    pub note: Option<String>,
     /// A question talk's options, `[{label, description}]`.
     pub options: Option<Value>,
     /// Whether a question takes several of its options.
@@ -296,6 +300,9 @@ fn build(ask: &Ask, from: &Actor, sent: u64) -> Result<Value, Refusal> {
         ("needs", &ask.needs),
         ("promise_evidence", &ask.promise_evidence),
         ("round", &ask.round),
+        ("passes", &ask.passes),
+        ("for", &ask.asker),
+        ("note", &ask.note),
     ] {
         if let Some(value) = value {
             body[field] = json!(fold(value));
@@ -1067,7 +1074,7 @@ fn give_answer(dir: &Path, request: &Answer) -> Result<BayResult, Stop> {
         ))
         .into());
     }
-    let detail = json!({"talk": id, "ref": talk.name, "from": talk.from_name()});
+    let detail = json!({"talk": id, "ref": talk.name, "from": talk.asker()});
     let standing = talk.standing_answer(&repo.git)?;
     if let Some((commit, prior)) = &standing {
         if prior["value"].as_str() == Some(value.as_str()) {

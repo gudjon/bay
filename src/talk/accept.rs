@@ -828,10 +828,16 @@ const SENT_FETCH_MAX: usize = 64;
 /// G1064: each sent talk is asked by a pattern of its name, which matches nothing once a runner
 /// compacted the talk. A name the remote lacks fails the whole fetch, this actor's own talks with
 /// it: no talk to this actor arrived while a talk it sent was compacted before its close came here.
+/// The talks it sent are those it asked: one passed on for it (G1319) is fetched as its own is.
 fn fetch_talks(repo: &Repo, own: &str, me: &str) -> Result<(), String> {
-    let mut sent = talks_where(&repo.git, TALK_PREFIX, |talk| {
-        !talk.name.starts_with(own) && talk.from_name() == me && !talk.has("close")
+    let now = crate::live::unix_now();
+    let asked = talks_where(&repo.git, TALK_PREFIX, |talk| {
+        !talk.name.starts_with(own)
+            && talk.asker() == me
+            && (!talk.has("close") || super::replies::recent(talk.sent(), now))
     })?;
+    let (closed, mut sent): (Vec<Talk>, Vec<Talk>) =
+        asked.into_iter().partition(|talk| talk.has("close"));
     sent.sort_by(|a, b| (b.sent(), &b.id).cmp(&(a.sent(), &a.id)));
     let mut refspecs = vec![format!("{own}*:{own}*")];
     refspecs.extend(
@@ -839,6 +845,21 @@ fn fetch_talks(repo: &Repo, own: &str, me: &str) -> Result<(), String> {
             .take(SENT_FETCH_MAX)
             .map(|talk| format!("{0}*:{0}*", talk.name)),
     );
+    // G1319: a talk passed on goes on as another one, which its asker learns of from the close.
+    for talk in &closed {
+        let Some((to, by)) = talk.passed_to(&repo.git)? else {
+            continue;
+        };
+        let next = super::talk_ref(&to, &by);
+        if repo
+            .git
+            .ref_target(&next)
+            .map_err(|error| error.message())?
+            .is_none()
+        {
+            refspecs.push(format!("{next}*:{next}*"));
+        }
+    }
     let mut args = vec!["fetch", "-q", "--no-tags", repo.remote()];
     args.extend(refspecs.iter().map(String::as_str));
     let _ = repo.git.run(&args);

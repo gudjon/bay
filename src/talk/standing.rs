@@ -119,7 +119,7 @@ pub fn standing(
 ///
 /// A ref that is not a talk, or a git fault.
 pub fn rows(git: &Git, me: &str, now: u64) -> Result<Vec<Value>, String> {
-    open_where(git, now, |talk| talk.from_name() == me || talk.who == me)
+    open_where(git, now, |talk| talk.asker() == me || talk.who == me)
 }
 
 /// Every open talk this cache holds, oldest first, as [`rows`] lists them: the fleet map's talks.
@@ -190,7 +190,7 @@ pub fn followed(
     held: Option<&BTreeMap<String, String>>,
 ) -> Result<Vec<Followed>, String> {
     let mine = talks_where(git, TALK_PREFIX, |talk| {
-        (talk.from_name() == me || talk.who == me)
+        (talk.asker() == me || talk.who == me)
             && (!talk.closed() || held.is_none_or(|held| held.contains_key(&talk.id)))
     })?;
     preload(git, &mine)?;
@@ -334,6 +334,8 @@ fn read_row(git: &Git, talk: &Talk, now: u64) -> Result<(Value, Option<Value>), 
         "talk": talk.id,
         "kind": talk.body["kind"],
         "from": talk.from_name(),
+        // G1319: who asked first, for a talk its first recipient passed on.
+        "for": talk.body["for"],
         // G445: whether a key signed the sender, or `from` is a name it claims (`approvals`);
         // null for a talk read from its compacted record (G1034).
         "signed": talk.signed(git)?,

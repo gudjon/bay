@@ -168,6 +168,13 @@ fn text(detail: &Value) -> String {
         out.push_str(" (compacted)");
     }
     let _ = write!(out, "\n  {}", word(&detail["what"]));
+    // G1319: whose ask a passed-on talk is, and what its passer added.
+    if let Some(asker) = detail["body"]["for"].as_str() {
+        let _ = write!(out, "\n  passed on for {asker}, who hears the replies");
+        if let Some(note) = detail["body"]["note"].as_str() {
+            let _ = write!(out, ": {note}");
+        }
+    }
     let entries = detail["entries"].as_array().map_or(&[][..], Vec::as_slice);
     let standing = entries.iter().rposition(|entry| entry["kind"] == "answer");
     for (at, entry) in entries.iter().enumerate() {
@@ -188,7 +195,12 @@ fn text(detail: &Value) -> String {
                         Some(evidence) => format!("{status} (evidence {evidence})"),
                         None => status.to_owned(),
                     }),
-                Some("close") => entry["state"].as_str().map(str::to_owned),
+                Some("close") => entry["state"]
+                    .as_str()
+                    .map(|state| match entry["to"].as_str() {
+                        Some(to) => format!("{state} to {to}"),
+                        None => state.to_owned(),
+                    }),
                 _ => None,
             };
         if let Some(said) = said {
@@ -224,7 +236,7 @@ pub fn contract() -> Value {
             "one commit chain per talk: the root commit holds {TALK_FILE}, the body; each later commit adds one {ENTRIES_DIR}/<nnnn>-<entry>.json and keeps every earlier file"
         ),
         "max_bytes": BAY_TALK_MAX_BYTES,
-        "body": FIELDS,
+        "body": FIELDS.as_slice(),
         "kinds": KINDS
             .iter()
             .map(|(kind, targets)| json!({"kind": kind, "targets": targets}))

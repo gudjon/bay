@@ -598,7 +598,13 @@ fn arrived_from(repo: &Repo, actor: &str, refs: &[(String, String)]) -> Vec<Arri
                     .iter()
                     .copied()
                     .find(|kind| talk.body["kind"] == *kind),
-                from: shown_name(talk.from_name()),
+                // G1319: a talk passed on says who asked it first.
+                from: shown_name(talk.from_name()).map(|from| {
+                    match talk.body["for"].as_str().and_then(shown_name) {
+                        Some(asker) => format!("{from} for {asker}"),
+                        None => from,
+                    }
+                }),
                 claimed,
                 follow_up: talk.body["follow_up"].as_str().and_then(shown_time),
                 tell: (expired || read || !talk.closed()) && talk.from_name() != actor,

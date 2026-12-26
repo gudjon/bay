@@ -667,6 +667,9 @@ fn create(push: &Push, new: &str, who: &str, id: &str) -> Result<(), String> {
     if let Some(old) = supersedes {
         may_supersede(push, &talk_ref(who, id), old, from)?;
     }
+    if let Some(old) = body["passes"].as_str() {
+        may_pass(push, &talk_ref(who, id), old, &body)?;
+    }
     // Only this sender's talks count, and any talk's `supersedes` replaces one of them.
     let counted = |talk: &Talk| talk.from_name() == from || talk.supersedes().is_some();
     let held = talks_where(git, &format!("{TALK_PREFIX}{who}/"), counted)?;
@@ -705,6 +708,35 @@ fn held_talk(push: &Push, name: &str, old: &str) -> Result<Option<Talk>, String>
         return Ok(Some(talk));
     }
     Ok(push.created(name).find(|talk| talk.id == old).cloned())
+}
+
+/// G1319: only `who` of the open talk `old` passes it on, with the same ask, for the agent who
+/// asked it, and the same push closes `old` as passed on by this talk: so a talk is passed on once.
+fn may_pass(push: &Push, name: &str, old: &str, body: &Value) -> Result<(), String> {
+    let refused = Reason::TalkRefused.code();
+    let Some(talk) = held_talk(push, name, old)? else {
+        return Err(format!(
+            "{refused}: `passes` names talk {old}, which this host does not hold"
+        ));
+    };
+    super::pass::passable(&talk, body["from"]["name"].as_str().unwrap_or_default())
+        .map_err(|refusal| refusal.text())?;
+    if body["for"].as_str() != Some(talk.asker()) || !super::same_ask(&talk.body, body) {
+        return Err(format!(
+            "{refused}: a talk that passes {old} on asks the same, `for` {}",
+            talk.asker()
+        ));
+    }
+    let closed = match (push.after)(&talk.name)? {
+        Some(tip) => Talk::read(push.git, &talk.name, &tip)?.passed_to(push.git)?,
+        None => None,
+    };
+    if closed.is_none_or(|(to, by)| talk_ref(&to, &by) != name) {
+        return Err(format!(
+            "{refused}: talk {old} is passed on by the push that closes it"
+        ));
+    }
+    Ok(())
 }
 
 /// Only the sender or `decides` of `old` supersedes it, once, and not once it is closed.
@@ -921,6 +953,12 @@ fn close(
     if entry["state"] == "expired" {
         return expired(push, talk, entry, known);
     }
+    if entry["state"] == super::PASSED {
+        return passed(push, talk, entry);
+    }
+    if entry.get("to").is_some() {
+        return Err("only a passed close names `to`".to_owned());
+    }
     // G1316: a talk that owes no reply is done with once it was read.
     if entry["state"] == super::READ {
         if !super::owes_no_reply(&talk.body) || !talk.has("ack") || entry.get("by").is_some() {
@@ -958,6 +996,31 @@ fn close(
     let successor = Talk::read(push.git, &name, &tip)?;
     if successor.supersedes() != Some(talk.id.as_str()) {
         return Err(format!("talk {by} does not supersede {}", talk.id));
+    }
+    Ok(())
+}
+
+/// G1319: a `passed` close names the agent `to` whom its recipient passed the talk on and the
+/// talk `by` which: that talk is `who`'s own and names this one in `passes`.
+fn passed(push: &Push, talk: &Talk, entry: &Value) -> Result<(), String> {
+    let Some((to, by)) = super::passed_to(entry) else {
+        return Err("a passed close names the agent `to` and the talk `by`".to_owned());
+    };
+    if talk.closed() {
+        return Err(format!("talk {} is answered; it is not passed on", talk.id));
+    }
+    let name = talk_ref(&to, &by);
+    let next = match (push.after)(&name)? {
+        Some(tip) => Some(Talk::read(push.git, &name, &tip)?),
+        None => None,
+    };
+    if next.is_none_or(|next| {
+        next.body["passes"].as_str() != Some(talk.id.as_str()) || next.from_name() != talk.who
+    }) {
+        return Err(format!(
+            "talk {} closes as passed on by {by}, which is no talk of {}'s to {to} that passes it on",
+            talk.id, talk.who
+        ));
     }
     Ok(())
 }

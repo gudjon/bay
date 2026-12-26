@@ -32,6 +32,7 @@ Many people who edit with you have never used Git. Keep bay invisible to them:
 | See a round: one row per recipient, its standing and its answer | `bay talk --round <id>` |
 | Answer a discovery talk addressed to you (one decision) | `bay talk --answer <id> <value>` |
 | Reply to a delivery or reliability talk addressed to you: its status and what shows it | `bay talk --backbrief <id> ready\|blocked\|validated\|done [--evidence <ref>]` (`blocked` also takes `--reason <CODE> --follow-up <time>`) |
+| Hand a talk addressed to you on to another agent; that agent owes the reply, and the agent who asked hears it | `bay talk --pass <id> <agent> ["<note>"]` |
 | Read a talk and every reply to it, in order: who wrote each, when, an answer's value, a backbrief's status | `bay talk --show <id>` |
 
 Run `bay talk --help` for the fields of each kind. One talk asks for one thing. The same ask again while
@@ -49,6 +50,8 @@ add `--first-time` when the name is new. Under `signing = "all"`, `who` and `--d
   commit your evidence names is a bay merge.
 - A talk sent with `--no-reply` closes when it is read (`state: read`): write no answer to it. The sender
   sees the read as `talk_closed`. One sender holds at most 200 unread ones to one recipient.
+- A talk you hand on with `--pass` closes (`state: passed`) and goes on as a new talk that names the old one
+  in `passes` and who asked in `for`. Pass it once; to add something, give a note.
 - A talk read after its `--expires` is void: the notice prints `EXPIRED`, and it owes no reply.
 - A talk event in `bay status --since` carries the reply: `answer` (the answer's value) and `reply` (the
   backbrief's `status` and `evidence`). A closed talk says `standing: "closed"` and owes nothing. With no

@@ -274,7 +274,8 @@ enum Command {
     ///
     /// The recipient replies with one command per kind: a discovery talk with
     /// `bay talk --answer <id> <value>`; a delivery or reliability talk with
-    /// `bay talk --backbrief <id> <status>`, the status ready, blocked, validated or done.
+    /// `bay talk --backbrief <id> <status>`, the status ready, blocked, validated or done; or it
+    /// hands the talk on with `bay talk --pass <id> <agent>`.
     Talk(Box<TalkArgs>),
     /// Keep this worktree on main: move it now, and at each session's start, to the newest main
     /// this clone has fetched, when that loses nothing: HEAD detached, no Git operation in
@@ -629,6 +630,14 @@ struct TalkArgs {
         "target", "forecast", "commitment", "owns", "promises", "needs", "promise_evidence",
         "urgent", "no_reply", "first_time", "dry_run", "option", "multi_select", "answer", "to", "to_live", "round"])]
     backbrief: Option<String>,
+    /// Hand the talk with this id on to another agent: `bay talk --pass <id> <agent> ["<note>"]`.
+    /// That agent owes the reply, and the agent who asked hears it; you owe nothing more
+    #[arg(long, value_name = "ID", conflicts_with_all = ["to", "to_live", "to_change", "kind",
+        "change", "artifact", "decision", "check", "decides", "context", "evidence", "supersedes",
+        "expires", "target", "forecast", "commitment", "owns", "promises", "needs",
+        "promise_evidence", "urgent", "no_reply", "option", "multi_select", "answer", "value",
+        "show", "round", "backbrief"])]
+    pass: Option<String>,
     /// With --backbrief: the outcome as you read the ask (default: the status)
     #[arg(long, requires = "backbrief")]
     outcome: Option<String>,
@@ -1762,7 +1771,8 @@ fn evidence(dir: &std::path::Path, action: EvidenceAction) -> BayResult {
     }
 }
 
-/// `bay talk`: an answer with `--answer`, a backbrief with `--backbrief`, a round's table with
+/// `bay talk`: an answer with `--answer`, a backbrief with `--backbrief`, a hand-on with `--pass`,
+/// a round's table with
 /// `--round`, one talk and its replies with `--show`, else one ask. The argument after a reply's
 /// id is its value or its status.
 fn talk(dir: &std::path::Path, args: TalkArgs) -> BayResult {
@@ -1771,6 +1781,19 @@ fn talk(dir: &std::path::Path, args: TalkArgs) -> BayResult {
     }
     if let Some(talk) = args.show {
         return bay::talk::show(dir, &talk);
+    }
+    if let Some(talk) = args.pass {
+        return bay::talk::pass(
+            dir,
+            &bay::talk::Pass {
+                talk,
+                who: args.actor,
+                note: args.what,
+                follow_up: args.follow_up,
+                first_time: args.first_time,
+                dry_run: args.dry_run,
+            },
+        );
     }
     if let Some(talk) = args.answer {
         return bay::talk::answer(

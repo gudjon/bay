@@ -139,8 +139,10 @@ use support::TestBox;
 ///   now the read closes it.
 /// - 0.7.175, one flag (`talk --first-time`, G1320): a talk to a mistyped name was sent and read
 ///   by nobody; now bay refuses it with the nearest names, and this flag sends to a new name.
+/// - 0.7.175, one flag (`talk --pass`, G1319): an agent asked for another's work answered "ask X",
+///   and the asker sent it again; now it hands the talk on, and the asker hears the reply.
 const COMMANDS: usize = 40;
-const FLAGS: usize = 124;
+const FLAGS: usize = 125;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`): an edit of a file that never merges,

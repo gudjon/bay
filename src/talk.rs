@@ -59,6 +59,7 @@ mod known;
 mod lander;
 pub(crate) mod lapse;
 mod open;
+mod pass;
 pub mod poll;
 pub mod replies;
 mod round;
@@ -72,6 +73,7 @@ pub use accept::{end_questions, receive};
 pub use backbrief::{Backbrief, backbrief};
 pub use judge::{Push, judge};
 pub use open::{name_open_talks, open_on};
+pub use pass::{Pass, pass};
 pub use round::round;
 pub use send::{Answer, Ask, answer, talk};
 pub use show::show;
@@ -137,7 +139,7 @@ const RESULT_WORDS: [&str; 3] = ["target", "forecast", "commitment"];
 const PROMISE_FIELDS: [&str; 4] = ["owns", "promises", "needs", "promise_evidence"];
 /// The only status words.
 pub const STATUS_WORDS: [&str; 4] = ["ready", "blocked", "validated", "done"];
-const FIELDS: [&str; 31] = [
+const FIELDS: [&str; 34] = [
     "schema",
     "id",
     "from",
@@ -169,6 +171,9 @@ const FIELDS: [&str; 31] = [
     "repeats",
     "round",
     "no_reply",
+    "passes",
+    "for",
+    "note",
 ];
 /// The prefix of a question talk's `decision`: `question:<tool_use_id>:<n>`, the
 /// n-th question of one question tool call. Structure bay judges, never the prose.
@@ -308,7 +313,7 @@ pub fn asks_a_person(body: &Value) -> bool {
 /// The most options a question carries, as the question tool takes them.
 const MAX_OPTIONS: usize = 4;
 /// The fields the id is the digest of: not `sent`, so a retry is the same id.
-const ID_FIELDS: [&str; 11] = [
+const ID_FIELDS: [&str; 12] = [
     "from",
     "who",
     "kind",
@@ -320,6 +325,7 @@ const ID_FIELDS: [&str; 11] = [
     "decision",
     "check",
     "repeats",
+    "passes",
 ];
 /// The fields that make two asks one ask (T15): the kind, the action and the target. The
 /// sender's name and `who` are the talk list's; the session, `follow_up` and the other fields
@@ -372,6 +378,7 @@ const ENTRY_FIELDS: [(&str, &[&str]); 4] = [
             "evidence",
             "taken",
             "reason",
+            "to",
         ],
     ),
 ];
@@ -647,6 +654,39 @@ fn check_no_reply(map: &Map<String, Value>) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The close state of a talk its recipient passed on to another agent (G1319).
+pub const PASSED: &str = "passed";
+
+/// G1319: a talk that passes another on names it in `passes` and the agent who first asked in
+/// `for`, who hears its replies. Only such a talk carries a `note`, the passer's own words.
+fn check_passes(map: &Map<String, Value>) -> Result<(), Refusal> {
+    let (Some(_), Some(asker)) = (text_field(map, "passes")?, text_field(map, "for")?) else {
+        return match ["passes", "for", "note"]
+            .iter()
+            .find(|field| map.contains_key(**field))
+        {
+            None => Ok(()),
+            Some(field) => Err(Refusal::invalid(format!(
+                "`{field}` belongs to a talk that passes another on: it names that talk in `passes` and who asked it in `for`"
+            ))),
+        };
+    };
+    crate::names::operator_name(asker).map_err(|why| Refusal::invalid(format!("`for`: {why}")))?;
+    text_field(map, "note")?;
+    let body = Value::Object(map.clone());
+    if map.get("who").and_then(Value::as_str) == Some(asker) {
+        return Err(Refusal::invalid(
+            "a talk is not passed on to the agent who asked it: reply to it",
+        ));
+    }
+    if owes_no_reply(&body) || asks_a_person(&body) {
+        return Err(Refusal::invalid(
+            "only a talk that owes an agent's reply is passed on",
+        ));
+    }
+    Ok(())
+}
+
 /// `sent`, `follow_up` after it (none in a talk that owes no reply), and `expires` after `sent`
 /// and no later than `follow_up`.
 fn check_times(map: &Map<String, Value>) -> Result<(), Refusal> {
@@ -747,7 +787,8 @@ pub fn check_body(body: &Value) -> Result<(), Refusal> {
     text_field(map, "context")?;
     text_field(map, "evidence")?;
     check_words(map)?;
-    for field in ["supersedes", "repeats", "round"] {
+    check_passes(map)?;
+    for field in ["supersedes", "repeats", "round", "passes"] {
         if let Some(id) = text_field(map, field)?
             && !is_talk_id(id)
         {
@@ -1096,6 +1137,15 @@ pub struct Entry {
     pub blob: String,
 }
 
+/// The agent and the talk a `passed` close names, each only as bay writes one.
+pub(crate) fn passed_to(close: &Value) -> Option<(String, String)> {
+    let to = close["to"]
+        .as_str()
+        .filter(|name| crate::names::operator_name(name).is_ok())?;
+    let by = close["by"].as_str().filter(|id| is_talk_id(id))?;
+    (close["state"] == PASSED).then(|| (to.to_owned(), by.to_owned()))
+}
+
 /// One talk as a chain tip holds it.
 #[derive(Clone, Debug)]
 pub struct Talk {
@@ -1157,6 +1207,28 @@ impl Talk {
     #[must_use]
     pub fn from_name(&self) -> &str {
         self.body["from"]["name"].as_str().unwrap_or_default()
+    }
+
+    /// Who asked, and so hears the replies: the agent a passed-on talk is `for` (G1319), over any
+    /// number of hands, else the sender.
+    #[must_use]
+    pub fn asker(&self) -> &str {
+        self.body["for"]
+            .as_str()
+            .unwrap_or_else(|| self.from_name())
+    }
+
+    /// G1319: the agent this talk was passed on to and the talk that agent holds, when its close
+    /// says so.
+    ///
+    /// # Errors
+    ///
+    /// A git fault, or a close entry that is not JSON.
+    pub fn passed_to(&self, git: &Git) -> Result<Option<(String, String)>, String> {
+        Ok(self
+            .last_entry(git, &Known::new(), "close")?
+            .as_ref()
+            .and_then(passed_to))
     }
 
     #[must_use]
@@ -1249,10 +1321,11 @@ impl Talk {
         self.who == actor || self.body["decides"].as_str() == Some(actor)
     }
 
-    /// Whether `actor` may supersede this talk: its sender's name, or its `decides`.
+    /// Whether `actor` may supersede this talk: its sender's name, who asked it, or its `decides`.
     #[must_use]
     pub fn superseded_by_allowed(&self, actor: &str) -> bool {
-        self.from_name() == actor || self.body["decides"].as_str() == Some(actor)
+        [self.from_name(), self.asker()].contains(&actor)
+            || self.body["decides"].as_str() == Some(actor)
     }
 
     /// The talk this one supersedes, if any.

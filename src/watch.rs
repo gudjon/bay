@@ -45,7 +45,7 @@
 //! the cursor's `talks` holds each open talk this actor sent or must answer, by id, as
 //! `<standing>/<replies>`. A watch lists `talk_arrived` for a talk to this actor it did not hold,
 //! `talk_answered` when a talk gained a backbrief or an answer, `talk_lost` and `talk_stale`
-//! when it turns lost or stale, and `talk_closed` (with `state`: `answered`, `superseded` or
+//! when it turns lost or stale, and `talk_closed` (with `state`: `answered`, `passed`, `superseded` or
 //! `expired`) once for a talk it held that closed or expired. Each is the talk's `bay status` row
 //! with the event's `schema`, `id` and `kind`, the talk's own kind as `talk_kind`, and the reply
 //! (G450): `answer`, the latest answer's value as recorded, and `reply`, the latest backbrief's

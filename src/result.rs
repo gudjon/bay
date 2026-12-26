@@ -3082,6 +3082,14 @@ fn talk_say(result: &BayResult) -> Option<String> {
             "Kept here, not sent yet: main could not be reached. Run the same command again to send it."
                 .to_owned()
         }
+        ("passed", by) => {
+            let asker = shown("for").unwrap_or("the agent who asked");
+            let by = by.map_or_else(String::new, |by| format!(" by {by}"));
+            format!("Passed on to {who}, who owes {asker} the reply{by}; you owe nothing more.")
+        }
+        ("already_passed", _) => {
+            format!("Already passed on to {who}; nothing new was sent.")
+        }
         ("answered", _) => format!("Answered; {from}, who asked, is told."),
         ("already_answered", _) => {
             "Already answered with that value; nothing new was sent.".to_owned()

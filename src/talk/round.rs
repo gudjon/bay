@@ -249,6 +249,7 @@ fn rows(repo: &Repo, trust: &Trust, talks: Vec<Talk>) -> Result<Vec<Value>, Stri
         .values()
         .map(|talk| {
             let mut row = super::standing::row(&repo.git, talk, now)?;
+            row["passed_to"] = json!(talk.passed_to(&repo.git)?.map(|(to, _)| to));
             row["answer"] = json!(verified_answer(&repo.git, trust, talk));
             row["reply"] = talk
                 .last_entry(&repo.git, &Known::new(), "backbrief")?
@@ -269,6 +270,11 @@ fn human(id: &str, rows: &[Value]) -> String {
                 row["reply"]
                     .as_str()
                     .map(|status| format!("backbrief {status}"))
+            })
+            .or_else(|| {
+                row["passed_to"]
+                    .as_str()
+                    .map(|to| format!("passed on to {to}"))
             })
             .unwrap_or_else(|| "no reply yet".to_owned());
         let _ = write!(

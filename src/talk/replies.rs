@@ -37,8 +37,9 @@ pub struct Reply {
     pub who: Option<String>,
     /// The entry's kind, as a fixed word: `ack`, `backbrief`, `answer` or `close`.
     pub kind: &'static str,
-    /// An answer's value, only when it is a short plain token (the name grammar, H2), or a
-    /// backbrief's status word (A6): never the talk's text.
+    /// An answer's value, only when it is a short plain token (the name grammar, H2), a
+    /// backbrief's status word (A6), or who a talk was passed on to and as which talk (G1319):
+    /// never the talk's text.
     pub value: Option<String>,
 }
 
@@ -155,6 +156,7 @@ fn entries(git: &crate::git::Git, talks: &[Talk]) -> Vec<Reply> {
                 let value = match kind {
                     "answer" => answer_value(git, &entry.blob),
                     "backbrief" => status_word(git, &entry.blob),
+                    "close" => passed_on(git, &entry.blob),
                     _ => None,
                 };
                 Some(Reply {
@@ -195,6 +197,13 @@ fn status_word(git: &crate::git::Git, blob: &str) -> Option<String> {
         .then(|| status.to_owned())
 }
 
+/// G1319: `<agent> as talk <id>` of the close entry `blob` that passed its talk on.
+fn passed_on(git: &crate::git::Git, blob: &str) -> Option<String> {
+    let text = git.run(&["cat-file", "blob", blob]).ok()?;
+    let (to, by) = super::passed_to(&serde_json::from_str(&text).ok()?)?;
+    Some(format!("{to} as talk {by}"))
+}
+
 /// `value` as a notice may print it: a short plain token in the name grammar, else nothing.
 #[must_use]
 pub fn shown_value(value: &str) -> Option<String> {
@@ -204,7 +213,7 @@ pub fn shown_value(value: &str) -> Option<String> {
 }
 
 fn sent_by(talk: &Talk, actor: &str) -> bool {
-    talk.from_name() == actor && talk.who != actor
+    talk.asker() == actor && talk.who != actor
 }
 
 /// The one line for `reply`: bay's words, the talk's id, the recipient's name, and where to read
@@ -218,6 +227,7 @@ pub fn line(reply: &Reply) -> String {
         ("backbrief", None) => "has a backbrief".to_owned(),
         ("answer", Some(value)) => format!("is answered with {value}"),
         ("answer", None) => "is answered".to_owned(),
+        ("close", Some(next)) => format!("was passed on to {next}, and you hear its replies"),
         _ => "is closed".to_owned(),
     };
     let id = &reply.id;
