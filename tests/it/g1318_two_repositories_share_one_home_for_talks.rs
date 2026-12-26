@@ -9,6 +9,7 @@
 //! - `src/talk/accept.rs` `receive_with`: the accept of the old place left out.
 //! - `src/talk/accept.rs` `accept`: `kept::send` left out (a talk kept here is never sent).
 //! - `src/talk/poll.rs` `state_file`: one file for every actor of the box.
+//! - `src/talk/replies.rs` `heard_file`: the clone's file though a home is named (told twice).
 //! - `src/talk/judge.rs` `elsewhere`: return false (the host refuses the close of a talk about
 //!   another repository's change).
 
@@ -337,6 +338,63 @@ fn a_talk_of_the_time_before_the_home_is_still_read_and_answered() {
     assert_eq!(talks(test_box, &remote).len(), 1, "the old talk moved");
     let shown = ok(test_box, &a, "agent", &["talk", "--show", &old]);
     assert!(shown.to_string().contains("taken"), "{shown}");
+}
+
+/// T10: one actor waits in both repositories on one box: a talk to it wakes one of the two waits,
+/// and the reply to a talk it sent wakes one wait, once.
+#[test]
+fn one_actor_in_two_repositories_is_woken_once() {
+    let home = Plain::approvals();
+    let test_box = &home.test_box;
+    let two = two(test_box, &home.remote);
+    let asked = id_of(&ok(
+        test_box,
+        &two.b,
+        "agent-b",
+        &["talk", "agent", "Pick the codec", "--decision", "codec"],
+    ));
+    let wait = |dir: &Path, session: &str, limit: &str| {
+        test_box
+            .bay_process(dir)
+            .env("BAY_ACTOR", "agent")
+            .env("BAY_SESSION", session)
+            .env("BAY_TEST_TALK_POLL_MS", "1")
+            .env("BAY_TEST_TALK_WAIT_S", limit)
+            .args(["hook", "talk-wait"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let both = |limit: &str| {
+        let waits = [wait(&two.a, "s-one", limit), wait(&two.b, "s-two", limit)];
+        waits.map(|wait| String::from_utf8(wait.wait_with_output().unwrap().stderr).unwrap())
+    };
+    let told = |said: &[String; 2], id: &str| said.iter().filter(|one| one.contains(id)).count();
+
+    // Long enough for several polls of each wait: the one not woken ends at its limit.
+    let said = both("300");
+    assert_eq!(told(&said, &asked), 1, "{said:?}");
+
+    let sent = id_of(&ok(
+        test_box,
+        &two.a,
+        "agent",
+        &["talk", "agent-b", "Pick the rate", "--decision", "rate"],
+    ));
+    ok(test_box, &two.b, "agent-b", &["status"]);
+    ok(
+        test_box,
+        &two.b,
+        "agent-b",
+        &["talk", "--answer", &sent, "fast"],
+    );
+    let said = wait(&two.a, "s-one", "300").wait_with_output().unwrap();
+    let said = String::from_utf8(said.stderr).unwrap();
+    assert!(said.contains(&sent), "{said}");
+    let said = both("300");
+    assert_eq!(told(&said, &sent), 0, "told again: {said:?}");
 }
 
 /// T9: two actors of one box share the home's clone, and the poll of one does not hold back the
