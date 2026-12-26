@@ -272,9 +272,10 @@ const RECORDS: EntryShape = EntryShape {
     rewakes: false,
 };
 
-/// The `timeout` of the `talk-wait` entry: above the hour `bay hook talk-wait` waits, so bay
-/// ends the wait itself.
-const TALK_WAIT_TIMEOUT_S: u64 = 3700;
+/// The `timeout` of the `talk-wait` entry: a day above the longest wait of `bay hook talk-wait`
+/// ([`crate::agent_hook::MAX_WAIT_S`]), so bay ends the wait itself. The product kills the entry
+/// at its timeout and wakes no one, so a shorter one is the session's real limit (G1315).
+const TALK_WAIT_TIMEOUT_S: u64 = crate::agent_hook::MAX_WAIT_S + 86_400;
 
 /// The shape of bay's entry for the Claude event `event`.
 #[must_use]

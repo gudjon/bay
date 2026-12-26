@@ -415,23 +415,26 @@ pub fn reexec(result: &BayResult) {
     else {
         return;
     };
-    exec_in_place(Path::new(path), "runner");
+    exec_in_place(Path::new(path), "runner", &[]);
 }
 
 /// Replaces this process with the binary at `path`, under the same pid and with the same
-/// arguments. Its open readers end first (G803): the exec keeps this process's children, and
+/// arguments, and `envs` set beside its environment. Its open readers end first (G803): the exec keeps this process's children, and
 /// the new binary waits for none of them. Returns only when it cannot, after saying why.
-fn exec_in_place(path: &Path, who: &str) {
+fn exec_in_place(path: &Path, who: &str, envs: &[(&str, String)]) {
     let _ = std::io::Write::flush(&mut std::io::stdout());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
         crate::git::close_open_readers();
-        let error = Command::new(path).args(std::env::args_os().skip(1)).exec();
+        let error = Command::new(path)
+            .args(std::env::args_os().skip(1))
+            .envs(envs.iter().map(|(name, value)| (name, value)))
+            .exec();
         crate::stderr_line!("bay {who}: cannot start {}: {error}", path.display());
     }
     #[cfg(not(unix))]
-    let _ = (path, who);
+    let _ = (path, who, envs);
 }
 
 /// G892: a long-running process that is not a runner (`bay host serve`) moves to a new
@@ -476,9 +479,33 @@ impl OwnBinary {
         }
         if let Some(path) = self.binary.path.clone() {
             crate::stderr_line!("bay {who}: moves to bay {next}");
-            exec_in_place(&path, who);
+            exec_in_place(&path, who, &[]);
         }
         self.binary.accept();
+    }
+
+    /// G1315: as [`Self::between_passes`], for a process whose stderr an agent reads: it says
+    /// nothing, and hands the new binary `envs`.
+    pub(crate) fn move_quietly(&mut self, envs: &[(&str, String)]) {
+        if !self.binary.changed() {
+            return;
+        }
+        let next = self
+            .binary
+            .version()
+            .filter(|_| MOVES && self.binary.takes_arguments());
+        match next.map(|next| pinned_elsewhere(&next)) {
+            Some(Some(_)) => {
+                self.binary.hold();
+            }
+            Some(None) => {
+                if let Some(path) = self.binary.path.clone() {
+                    exec_in_place(&path, self.who, envs);
+                }
+                self.binary.accept();
+            }
+            None => self.binary.accept(),
+        }
     }
 }
 

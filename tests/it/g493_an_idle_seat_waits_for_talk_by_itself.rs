@@ -52,7 +52,7 @@ fn bay_install_wires_talk_wait_as_a_background_wake_at_each_stop() {
         })
         .unwrap_or_else(|| panic!("no talk-wait entry under Stop: {settings}"));
     assert_eq!(wait["asyncRewake"], true, "{wait}");
-    assert_eq!(wait["timeout"], 3700, "{wait}");
+    assert_eq!(wait["timeout"], 8 * 86_400, "{wait}");
     assert!(
         hooks.iter().any(|hook| hook["command"]
             .as_str()

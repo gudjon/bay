@@ -1053,11 +1053,25 @@ fn poll_notice(product: Product, input: &str, dir: &Path, command: &str) -> Opti
     })
 }
 
-/// `bay hook talk-wait` (G54): poll this actor's talks for at most an hour, on the poll schedule;
-/// exit 2 with one line per accepted talk when one arrives, exit 0 when none did. G873: and one
-/// line per operation the session left queued that ended (`crate::awaiting`).
+/// The longest one idle wait goes on. A product's timer counts milliseconds in 32 bits (about 24
+/// days), so a wait has an end; at that end it wakes the session once, whose next stop starts the
+/// next wait (G1315).
+pub(crate) const MAX_WAIT_S: u64 = 7 * 86_400;
+
+/// The longest wait of one that cannot see its agent's process: it would outlive the agent.
+const UNSEEN_WAIT_S: u64 = 3600;
+
+/// G1315: how long the wait went on before it moved to a new bay in place, in seconds.
+const WAITED: &str = "BAY_WAITED_S";
+
+/// `bay hook talk-wait` (G54): poll this actor's talks on the poll schedule while its agent
+/// lives; exit 2 with one line per accepted talk when one arrives. G873: and one line per
+/// operation the session left queued that ended (`crate::awaiting`).
+///
+/// G1315: it waited an hour at most, so a session idle for longer was woken by no talk. It now
+/// waits up to [`MAX_WAIT_S`], and between polls moves to a bay installed meanwhile, as a runner
+/// does, so no session listens with an old bay.
 fn talk_wait(dir: &Path, input: &str) -> Outcome {
-    const MAX_WAIT_S: u64 = 3600;
     let Ok(repo) = crate::repo::Repo::open(dir) else {
         return Outcome::default();
     };
@@ -1077,7 +1091,24 @@ fn talk_wait(dir: &Path, input: &str) -> Outcome {
         .ok()
         .map(|me| me.name);
     let agent = crate::agent_pid::agent();
+    let waited = std::env::var(WAITED)
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok())
+        .unwrap_or(0);
+    let longest = if agent.is_some() {
+        test_limit().unwrap_or(MAX_WAIT_S)
+    } else {
+        UNSEEN_WAIT_S
+    };
+    let began = std::time::Instant::now();
+    let mut binary = crate::executor::OwnBinary::now("talk-wait");
     let mut heard = || {
+        // The payload on stdin is read once, so the new bay takes the session from its environment.
+        let mut carried = vec![(WAITED, (waited + began.elapsed().as_secs()).to_string())];
+        if let Some(session) = &session {
+            carried.push(("BAY_SESSION", session.clone()));
+        }
+        binary.move_quietly(&carried);
         if agent
             .as_ref()
             .is_some_and(|(pid, start)| !crate::agent_pid::alive(*pid, start))
@@ -1092,7 +1123,16 @@ fn talk_wait(dir: &Path, input: &str) -> Outcome {
             .map(|actor| crate::awaiting::hear(&repo, actor, session.as_deref()))
             .unwrap_or_default()
     };
-    let (exit, outcome) = crate::talk::poll::wait_for(&repo, MAX_WAIT_S, &mut heard);
+    let (exit, outcome) =
+        crate::talk::poll::wait_for(&repo, longest.saturating_sub(waited), &mut heard);
+    if agent.is_some() && outcome["limit"] == true {
+        return Outcome {
+            exit: 2,
+            stdout: outcome.to_string(),
+            stderr: "bay: no talk came in this whole wait; nothing to do, the next wait goes on\n"
+                .to_owned(),
+        };
+    }
     let stderr = if exit == 2 {
         let talks: Vec<String> = outcome["accepted"]["acked"]
             .as_array()
@@ -1118,6 +1158,14 @@ fn talk_wait(dir: &Path, input: &str) -> Outcome {
         stdout: outcome.to_string(),
         stderr,
     }
+}
+
+/// The longest wait a test build is told, in seconds of the poll schedule.
+fn test_limit() -> Option<u64> {
+    std::env::var("BAY_TEST_TALK_WAIT_S")
+        .ok()
+        .filter(|_| crate::version::TEST_HOOKS)
+        .and_then(|text| text.parse().ok())
 }
 
 /// The lock that makes this process the one `talk-wait` of its actor in this clone
