@@ -87,7 +87,7 @@ fn poll_lock(test_box: &TestBox, clone: &Path) -> PathBuf {
     );
     PathBuf::from(common.trim())
         .join("bay")
-        .join("hook-poll.lock")
+        .join(bay::hook_poll::talk_lock_name("agent-b"))
 }
 
 /// Waits until no poll runs in `clone`.

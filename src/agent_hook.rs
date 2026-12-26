@@ -1082,18 +1082,24 @@ fn talk_wait(dir: &Path, input: &str) -> Outcome {
     let Ok(repo) = crate::repo::Repo::open(dir) else {
         return Outcome::default();
     };
+    // G873: the session this wait wakes, the payload's or else the environment's.
+    let session = serde_json::from_str::<serde_json::Value>(input)
+        .ok()
+        .and_then(|payload| payload["session_id"].as_str().map(str::to_owned))
+        .or_else(|| std::env::var("BAY_SESSION").ok())
+        .and_then(|session| crate::session::SessionId::parse(&session));
+    // G1330: before anything reads the actor. A session resumed with no `BAY_ACTOR` had a wait
+    // that listened as the account's user, so no talk to the session's name woke it.
+    if let Some(session) = &session {
+        crate::session::act_as_kept(session);
+    }
+    let session = session.map(|session| session.as_str().to_owned());
     // I1: the product starts this entry at every stop and runs each start apart, with no
     // de-duplication. One wait per actor and clone polls; a second start ends at once.
     let Some(_held) = one_wait(&repo) else {
         return Outcome::default();
     };
-    // G873: the session this wait wakes, the payload's or else the environment's, and its
-    // agent's process: a wait whose agent ended wakes no one, and leaves its markers to the next.
-    let session = serde_json::from_str::<serde_json::Value>(input)
-        .ok()
-        .and_then(|payload| payload["session_id"].as_str().map(str::to_owned))
-        .or_else(|| std::env::var("BAY_SESSION").ok())
-        .filter(|session| crate::session::SessionId::parse(session).is_some());
+    // G873: a wait whose agent ended wakes no one, and leaves its markers to the next.
     let actor = crate::change::current_actor(&repo.common_dir)
         .ok()
         .map(|me| me.name);

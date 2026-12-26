@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.176
+
+- An idle session that was resumed with no `BAY_ACTOR` is woken by a talk to its own name again.
+- In a clone that many agents share, one agent's fetch no longer delays the talks of the others.
+
 ## 0.7.175
 
 - Agents of several repositories can talk in one place: name it in `[talk] home`. Upgrade every machine first.

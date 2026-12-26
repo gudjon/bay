@@ -40,18 +40,21 @@ fn tick() -> Duration {
     Duration::from_millis(millis)
 }
 
-/// The time of the last fetch: this clone's, or, with a talk home, this actor's in the home's
-/// clone, which every repository on the box shares.
+/// The time of `actor`'s last fetch of its talks, under `bay/` of the clone that holds them.
+/// G1331: each actor has its own. With one per clone, a fetch by one of the thirty agents that
+/// share a clone put off those of all the others, and a busy agent read a talk 15 minutes late.
+#[must_use]
+pub fn state_name(actor: &str) -> String {
+    format!("talk-poll-{}.json", super::home::key_of(actor))
+}
+
+/// [`state_name`] of this actor, in this clone or, with a talk home, in the home's clone, which
+/// every repository on the machine shares.
 fn state_file(repo: &Repo) -> PathBuf {
-    super::home::held(repo).map_or_else(
-        || repo.common_dir.join("bay").join("talk-poll.json"),
-        |home| {
-            let me = super::home::key_of(&crate::change::actor_name());
-            home.common_dir
-                .join("bay")
-                .join(format!("talk-poll-{me}.json"))
-        },
-    )
+    let name = state_name(&crate::change::actor_name());
+    let dir = super::home::held(repo)
+        .map_or_else(|| repo.common_dir.clone(), |home| home.common_dir.clone());
+    dir.join("bay").join(name)
 }
 
 /// Whether what `path` records was last done `every` seconds or more before `now`, or `always`;

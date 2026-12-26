@@ -92,7 +92,9 @@ fn a_talk_that_arrives_is_one_notice_and_never_again() {
     // so this hook does not accept it either.
     let now = bay::live::unix_now();
     std::fs::write(
-        case.b.join(".git/bay/talk-poll.json"),
+        case.b
+            .join(".git/bay")
+            .join(bay::talk::poll::state_name("agent-b")),
         format!("{{\"last\": {now}}}"),
     )
     .unwrap();

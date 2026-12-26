@@ -51,7 +51,11 @@ fn fixture(name: &str, session: &str, cwd: &Path) -> Value {
 
 /// A prompt's hook as `actor` on `clone`, its talk poll made due first: what it printed.
 fn prompt(test_box: &TestBox, clone: &Path, actor: &str) -> String {
-    let _ = std::fs::remove_file(clone.join(".git/bay/talk-poll.json"));
+    let _ = std::fs::remove_file(
+        clone
+            .join(".git/bay")
+            .join(bay::talk::poll::state_name(actor)),
+    );
     let payload = fixture("02-UserPromptSubmit.json", &format!("s-{actor}"), clone);
     let mut child = test_box
         .bay_process(clone)

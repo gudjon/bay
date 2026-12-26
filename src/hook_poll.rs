@@ -6,7 +6,8 @@
 //! One slow remote held the hook past the product's timeout, and the product dropped what the
 //! hook said. Now the hook starts `bay live poll` detached and waits for it at most [`JOIN`]: a
 //! poll that ends in time is told on this hook, as before; a later one is told at a later hook
-//! (G147). One poll runs at a time in a clone, so a slow remote never piles them up.
+//! (G147). One poll of an actor's talks runs at a time in a clone, and one of the fleet, so a slow
+//! remote never piles them up.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -48,11 +49,25 @@ fn join(event: &str) -> Duration {
         .map_or(Duration::MAX, Duration::from_secs)
 }
 
-/// The lock of the one poll a clone runs, and the age after which a lock is stale: a poll makes
-/// at most four calls to the remote, each with its own bound.
-fn lock_of(repo: &Repo) -> (PathBuf, Duration) {
-    let stale = GIT_NETWORK_TIMEOUT * 4 + Duration::from_secs(60);
-    (repo.common_dir.join("bay").join("hook-poll.lock"), stale)
+/// The age after which a poll's lock is stale: a poll makes at most four calls to the remote,
+/// each with its own bound.
+const STALE: Duration = Duration::from_secs(GIT_NETWORK_TIMEOUT.as_secs() * 4 + 60);
+
+/// The lock of the one poll of the fleet's presence a clone runs.
+fn fleet_lock(repo: &Repo) -> PathBuf {
+    repo.common_dir.join("bay").join("hook-poll.lock")
+}
+
+/// The lock of the one poll of `actor`'s talks a clone runs. G1331: the agents of a shared clone
+/// do not wait for one another.
+#[must_use]
+pub fn talk_lock_name(actor: &str) -> String {
+    format!("{}.lock", crate::talk::poll::state_name(actor))
+}
+
+fn talk_lock(repo: &Repo) -> PathBuf {
+    let name = talk_lock_name(&crate::change::actor_name());
+    repo.common_dir.join("bay").join(name)
 }
 
 /// Whether the fleet's presence record is older than the presence window (G427), at the two
@@ -73,15 +88,14 @@ pub fn start(dir: &Path, event: &str, questions: &[(String, bool)]) {
         return;
     };
     let mut args = vec!["--json".to_owned(), "live".to_owned(), "poll".to_owned()];
-    let (lock, stale) = lock_of(&repo);
-    if !crate::live::lock_is_held(&lock, stale) {
-        let now = crate::live::unix_now();
-        if matches!(event, "turn.start" | "step.end") && crate::talk::poll::due(&repo, now) {
-            args.push("--talks".to_owned());
-        }
-        if fleet_due(&repo, event) {
-            args.push("--fleet".to_owned());
-        }
+    if matches!(event, "turn.start" | "step.end")
+        && crate::talk::poll::due(&repo, crate::live::unix_now())
+        && !crate::live::lock_is_held(&talk_lock(&repo), STALE)
+    {
+        args.push("--talks".to_owned());
+    }
+    if fleet_due(&repo, event) && !crate::live::lock_is_held(&fleet_lock(&repo), STALE) {
+        args.push("--fleet".to_owned());
     }
     for (talk, taken) in questions {
         args.extend(["--end-question".to_owned(), talk.clone()]);
@@ -124,7 +138,7 @@ pub fn start(dir: &Path, event: &str, questions: &[(String, bool)]) {
 /// `bay live poll`: the poll a hook started. `talks` accepts this actor's talks (G54), `fleet`
 /// fetches the fleet's presence (G427) and `questions` are closed as `ended`, those
 /// in `taken` as ones whose answer the question tool took (G1131). The talks and the fleet wait
-/// for no other poll: while one runs, this one leaves them to it.
+/// for no other poll: while one of the same runs, this one leaves it to that one.
 #[must_use]
 pub fn run(
     dir: &Path,
@@ -143,21 +157,30 @@ pub fn run(
     if !talks && !fleet {
         return BayResult::ok(json!({"polled": false, "ended": questions}));
     }
-    let (lock, stale) = lock_of(&repo);
     let _ = std::fs::create_dir_all(repo.common_dir.join("bay"));
-    if !crate::live::acquire(&lock, stale) {
+    let mut polled = false;
+    let mut accepted = None;
+    let lock = talk_lock(&repo);
+    if talks && crate::live::acquire(&lock, STALE) {
+        polled = true;
+        accepted = crate::talk::poll::live(&repo, crate::live::unix_now());
+        let _ = std::fs::remove_file(&lock);
+    }
+    let mut fetched = false;
+    let lock = fleet_lock(&repo);
+    if fleet && crate::live::acquire(&lock, STALE) {
+        polled = true;
+        fetched = fleet_due(&repo, "turn.start");
+        if fetched {
+            crate::fleet::fetch(&repo);
+        }
+        let _ = std::fs::remove_file(&lock);
+    }
+    if !polled {
         return BayResult::ok(
             json!({"polled": false, "ended": questions, "why": "another poll is running"}),
         );
     }
-    let accepted = talks
-        .then(|| crate::talk::poll::live(&repo, crate::live::unix_now()))
-        .flatten();
-    let fetched = fleet && fleet_due(&repo, "turn.start");
-    if fetched {
-        crate::fleet::fetch(&repo);
-    }
-    let _ = std::fs::remove_file(&lock);
     BayResult::ok(
         json!({"polled": true, "accepted": accepted, "fleet_fetched": fetched,
         "ended": questions}),

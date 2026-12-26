@@ -115,7 +115,10 @@ fn a_live_session_fetches_at_most_once_per_interval() {
     hook("step.end");
     assert!(!acked(&case, &id), "a second fetch inside one interval");
     // The interval passed (the state file says the last fetch was long ago).
-    let state = case.clone_of("agent-b").join(".git/bay/talk-poll.json");
+    let state = case
+        .clone_of("agent-b")
+        .join(".git/bay")
+        .join(bay::talk::poll::state_name("agent-b"));
     std::fs::write(&state, r#"{"last": 0}"#).unwrap();
     hook("step.end");
     assert!(

@@ -38,7 +38,9 @@ fn hook(case: &TalkCase, event: &str, name: &str) -> String {
     let now = bay::live::unix_now();
     std::fs::create_dir_all(case.b.join(".git/bay")).unwrap();
     std::fs::write(
-        case.b.join(".git/bay/talk-poll.json"),
+        case.b
+            .join(".git/bay")
+            .join(bay::talk::poll::state_name("agent-b")),
         format!("{{\"last\": {now}}}"),
     )
     .unwrap();

@@ -37,7 +37,11 @@ fn fixture(name: &str, session: &str, cwd: &Path) -> Value {
 /// made due first, so each prompt polls.
 fn hook(case: &TalkCase, actor: &str, session: &str, event: &str, name: &str) -> String {
     let clone = case.clone_of(actor);
-    let _ = std::fs::remove_file(clone.join(".git/bay/talk-poll.json"));
+    let _ = std::fs::remove_file(
+        clone
+            .join(".git/bay")
+            .join(bay::talk::poll::state_name(actor)),
+    );
     let payload = fixture(name, session, clone);
     let mut child = case
         .test_box
