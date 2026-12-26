@@ -72,7 +72,7 @@
 //! agent is told: a subagent shares the session id, and a notice in its context would never
 //! reach the agent that owns the change.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -106,6 +106,8 @@ const MAX_READ: usize = 100;
 /// The most ids the cursor keeps: two executors may log one event, and its second copy is not
 /// a second notice.
 const MAX_TOLD: usize = 256;
+/// G1316: how long after its read a talk that owes no reply is still told to a session.
+const TOLD_READ_S: u64 = 3600;
 
 /// The longest notice line, in characters.
 pub(crate) const MAX_LINE: usize = 300;
@@ -347,7 +349,7 @@ pub fn deliver(repo: &Repo, scope: Scope<'_>, state_dir: &Path) -> Delivery {
         );
         moved = true;
     }
-    let arrived = arrived(repo, scope.actor, &cursor);
+    let arrived = arrived(repo, scope.actor, &mut cursor);
     if !arrived.is_empty() {
         tell_talks(
             &mut cursor,
@@ -495,18 +497,34 @@ struct Arrived {
     /// When the reply is owed, as bay writes a time: never the sender's text.
     follow_up: Option<String>,
     tell: bool,
-    /// Closed as `expired`: read after its `expires` (G52).
-    expired: bool,
+    owes: Owes,
 }
 
-/// The talks to `actor` this repository holds that `cursor` has not passed, read at most
-/// [`MAX_READ`] at a time; those with no ack yet are left for a later hook.
-fn arrived(repo: &Repo, actor: &str, cursor: &Cursor) -> Vec<Arrived> {
-    let new: Vec<(String, String)> = talk_refs(repo, actor)
-        .into_iter()
-        .filter(|(_, id, _)| !cursor.talks.iter().any(|told| told == id))
+/// What a talk asks of the session it is told to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owes {
+    Reply,
+    /// It owes no reply (G1316): told although the accept that read it closed it.
+    Nothing,
+    /// Closed as `expired`: read after its `expires` (G52).
+    Expired,
+}
+
+/// The talks to `actor` this repository holds that `cursor` has not passed, the latest written
+/// first, read at most [`MAX_READ`] at a time; those with no ack yet are left for a later hook.
+/// The cursor forgets each talk this repository holds no longer.
+fn arrived(repo: &Repo, actor: &str, cursor: &mut Cursor) -> Vec<Arrived> {
+    let held = talk_refs(repo, actor);
+    let ids: HashSet<&str> = held.iter().map(|(_, id, _)| id.as_str()).collect();
+    if !ids.is_empty() {
+        cursor.talks.retain(|told| ids.contains(told.as_str()));
+    }
+    let told: HashSet<&str> = cursor.talks.iter().map(String::as_str).collect();
+    let new: Vec<(String, String)> = held
+        .iter()
+        .filter(|(_, id, _)| !told.contains(id.as_str()))
         .take(MAX_READ)
-        .map(|(name, _, tip)| (name, tip))
+        .map(|(name, _, tip)| (name.clone(), tip.clone()))
         .collect();
     arrived_from(repo, actor, &new)
 }
@@ -534,10 +552,12 @@ fn talk_refs(repo: &Repo, actor: &str) -> Vec<(String, String, String)> {
         return Vec::new();
     }
     let prefix = format!("{}{actor}/", crate::talk::TALK_PREFIX);
-    let Ok(listed) = repo
-        .git
-        .run(&["for-each-ref", "--format=%(refname) %(objectname)", &prefix])
-    else {
+    let Ok(listed) = repo.git.run(&[
+        "for-each-ref",
+        "--sort=-committerdate",
+        "--format=%(refname) %(objectname)",
+        &prefix,
+    ]) else {
         return Vec::new();
     };
     listed
@@ -555,6 +575,7 @@ fn arrived_from(repo: &Repo, actor: &str, refs: &[(String, String)]) -> Vec<Arri
     if refs.is_empty() {
         return Vec::new();
     }
+    let now = now_s();
     let claimed = matches!(
         crate::registry::signing_mode(&repo.git),
         Ok(crate::policy::Signing::Approvals)
@@ -565,6 +586,13 @@ fn arrived_from(repo: &Repo, actor: &str, refs: &[(String, String)]) -> Vec<Arri
         .map(|talk| {
             let expired = talk.has("close")
                 && talk.closed_as(&repo.git).ok().flatten().as_deref() == Some("expired");
+            let no_reply = crate::talk::owes_no_reply(&talk.body);
+            // G1316: closed by its read, it is told while that read is recent, so a session that
+            // starts later is not told a week of them.
+            let read = no_reply
+                && talk.closed()
+                && crate::talk::standing::closed_within(&repo.git, &talk, now, TOLD_READ_S)
+                    .unwrap_or(false);
             Arrived {
                 kind: TALK_KINDS
                     .iter()
@@ -573,8 +601,14 @@ fn arrived_from(repo: &Repo, actor: &str, refs: &[(String, String)]) -> Vec<Arri
                 from: shown_name(talk.from_name()),
                 claimed,
                 follow_up: talk.body["follow_up"].as_str().and_then(shown_time),
-                tell: (expired || !talk.closed()) && talk.from_name() != actor,
-                expired,
+                tell: (expired || read || !talk.closed()) && talk.from_name() != actor,
+                owes: if expired {
+                    Owes::Expired
+                } else if no_reply {
+                    Owes::Nothing
+                } else {
+                    Owes::Reply
+                },
                 id: talk.id,
             }
         })
@@ -887,8 +921,6 @@ fn tell_talks(
         }
     }
     over_budget_line(cursor, delivery, withheld);
-    let excess = cursor.talks.len().saturating_sub(MAX_TOLD);
-    cursor.talks.drain(..excess);
 }
 
 /// `name` as a notice may print it: only a valid name, never a record's other text (R13).
@@ -921,10 +953,12 @@ fn talk_line(actor: &str, talk: &Arrived) -> String {
         crate::talk::TALK_FILE,
     );
     let kind = talk.kind.unwrap_or("a talk");
-    let line = if talk.expired {
+    let line = if talk.owes == Owes::Expired {
         format!(
             "bay: EXPIRED: talk {id} ({kind}){from} arrived for {actor} after its `expires`, so it owes no reply: {read}"
         )
+    } else if talk.owes == Owes::Nothing {
+        format!("bay: talk {id} ({kind}){from} arrived for {actor} and owes no reply: {read}")
     } else {
         let owed = talk
             .follow_up
@@ -1897,7 +1931,7 @@ mod tests {
             claimed: false,
             follow_up: None,
             tell,
-            expired: false,
+            owes: super::Owes::Reply,
         };
         let mut cursor = Cursor::default();
         let mut delivery = super::Delivery::default();
@@ -1914,7 +1948,7 @@ mod tests {
         assert_eq!(again, super::Delivery::default());
         // G52: a talk read after its `expires` is told as EXPIRED.
         let expired = [super::Arrived {
-            expired: true,
+            owes: super::Owes::Expired,
             ..talk("t3", true)
         }];
         let mut late = super::Delivery::default();
@@ -1935,7 +1969,7 @@ mod tests {
             claimed: false,
             follow_up: Some("2026-10-28T19:00:00Z".to_owned()),
             tell: true,
-            expired: false,
+            owes: super::Owes::Reply,
         };
         assert_eq!(
             super::talk_line("alpha", &talk),
@@ -1951,7 +1985,7 @@ mod tests {
             follow_up: talk.follow_up.clone(),
             id: talk.id.clone(),
             tell: true,
-            expired: false,
+            owes: super::Owes::Reply,
         };
         assert!(
             super::talk_line("alpha", &claimed).starts_with(
@@ -1978,6 +2012,19 @@ mod tests {
                 )
             );
         }
+        // G1316: a talk that owes no reply says so, and names no command.
+        let told = super::Arrived {
+            id: talk.id.clone(),
+            from: talk.from.clone(),
+            follow_up: None,
+            owes: super::Owes::Nothing,
+            ..talk
+        };
+        assert_eq!(
+            super::talk_line("alpha", &told),
+            "bay: talk t1 (discovery) from beta arrived for alpha and owes no reply: \
+             read it with `git show refs/bay/talk/alpha/t1:talk.json`\n"
+        );
         // A kind bay does not know names no command.
         let unknown = super::Arrived { kind: None, ..talk };
         assert!(
@@ -2009,7 +2056,7 @@ mod tests {
             claimed: true,
             follow_up: Some("2026-10-28T19:00:00Z".to_owned()),
             tell: true,
-            expired: false,
+            owes: super::Owes::Reply,
         };
         let line = super::talk_line(&"b".repeat(32), &talk);
         assert_eq!(line.chars().count(), 335, "{line}");

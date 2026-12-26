@@ -663,7 +663,9 @@ fn talk_events(
             event["reply"] = talk.reply.clone();
             event
         };
-        if before.is_none() && talk.closed.is_none() && talk.row["who"] == me.as_str() {
+        // G1316: a talk that owes no reply is closed by the accept that read it, and still arrived.
+        let open = talk.closed.is_none() || talk.closed.as_deref() == Some(crate::talk::READ);
+        if before.is_none() && open && talk.row["who"] == me.as_str() {
             events.push(event("talk_arrived"));
         }
         if talk.replies > before.map_or(0, |(_, replies)| replies) {

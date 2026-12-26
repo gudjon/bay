@@ -207,7 +207,7 @@ pub fn followed(
 
 /// Whether `talk` closed within `window` seconds of `now`: by the `at` of its first close entry
 /// or, a discovery talk, of its first answer.
-fn closed_within(git: &Git, talk: &Talk, now: u64, window: u64) -> Result<bool, String> {
+pub(crate) fn closed_within(git: &Git, talk: &Talk, now: u64, window: u64) -> Result<bool, String> {
     let discovery = talk.body["kind"] == "discovery";
     let Some(closing) = talk
         .entries
@@ -317,7 +317,9 @@ fn read_row(git: &Git, talk: &Talk, now: u64) -> Result<(Value, Option<Value>), 
     } else {
         standing(sent, acked, replied, due, talk.expires(), now)
     };
-    let owes = if matches!(held, Standing::Expired | Standing::Closed) {
+    let owes = if matches!(held, Standing::Expired | Standing::Closed)
+        || super::owes_no_reply(&talk.body)
+    {
         Value::Null
     } else {
         json!(
@@ -344,6 +346,7 @@ fn read_row(git: &Git, talk: &Talk, now: u64) -> Result<(Value, Option<Value>), 
         "ack_age_s": acked.map(age),
         "reply_age_s": replied.map(age),
         "follow_up": follow_up,
+        "no_reply": super::owes_no_reply(&talk.body),
         "wake": wake,
         "expires": talk.body["expires"],
         "standing": held.as_str(),

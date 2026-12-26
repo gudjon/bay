@@ -135,6 +135,12 @@ fn checked(talk: &Talk, me: &str, request: &Backbrief) -> Result<Map<String, Val
             talk.who
         )));
     }
+    if super::owes_no_reply(&talk.body) {
+        return Err(Refusal::invalid(format!(
+            "talk {id} owes no reply and takes none; to say something back, send {} a talk",
+            talk.from_name()
+        )));
+    }
     if talk.closed() {
         return Err(Refusal::invalid(format!(
             "talk {id} is closed; it owes no reply and takes no backbrief"

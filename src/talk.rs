@@ -97,6 +97,11 @@ pub const ENTRIES_DIR: &str = "entries";
 pub const BAY_TALK_MAX_BYTES: usize = 8192;
 /// The most open talks one sender holds to one recipient.
 pub const BAY_TALK_OPEN_MAX: usize = 20;
+/// G1316: the most talks that owe no reply (`no_reply`) one sender holds unread at one recipient.
+/// They close when they are read, so only a recipient that is away lets them add up.
+pub const BAY_TALK_UNREAD_MAX: usize = 200;
+/// G1316: the state a talk that owes no reply closes in, once its recipient read it.
+pub(crate) const READ: &str = "read";
 /// How long a talk sent with no `--follow-up` is owed a reply when the policy names no
 /// `[talk] follow_up_s` (0.6.0, the two-word send): one hour.
 pub const BAY_TALK_FOLLOW_UP_S: u64 = 3600;
@@ -130,7 +135,7 @@ const RESULT_WORDS: [&str; 3] = ["target", "forecast", "commitment"];
 const PROMISE_FIELDS: [&str; 4] = ["owns", "promises", "needs", "promise_evidence"];
 /// The only status words.
 pub const STATUS_WORDS: [&str; 4] = ["ready", "blocked", "validated", "done"];
-const FIELDS: [&str; 30] = [
+const FIELDS: [&str; 31] = [
     "schema",
     "id",
     "from",
@@ -161,6 +166,7 @@ const FIELDS: [&str; 30] = [
     "context_truncated",
     "repeats",
     "round",
+    "no_reply",
 ];
 /// The prefix of a question talk's `decision`: `question:<tool_use_id>:<n>`, the
 /// n-th question of one question tool call. Structure bay judges, never the prose.
@@ -608,17 +614,54 @@ fn check_target(map: &Map<String, Value>, kind: &str) -> Result<(), Refusal> {
     }
 }
 
-/// `sent`, `follow_up` after it, and `expires` after `sent` and no later than `follow_up`.
+/// G1316: whether `body` owes no reply: it tells its recipient something, and closes when read.
+#[must_use]
+pub fn owes_no_reply(body: &Value) -> bool {
+    body["no_reply"] == true
+}
+
+/// G1316: `no_reply` is true or absent, and such a talk names no reply time, no one who decides
+/// and no question to a person.
+fn check_no_reply(map: &Map<String, Value>) -> Result<(), Refusal> {
+    let Some(no_reply) = map.get("no_reply") else {
+        return Ok(());
+    };
+    if *no_reply != Value::Bool(true) {
+        return Err(Refusal::invalid("`no_reply` is true or absent"));
+    }
+    if let Some(field) = ["follow_up", "decides"]
+        .iter()
+        .find(|field| map.contains_key(**field))
+    {
+        return Err(Refusal::invalid(format!(
+            "a talk that owes no reply names no `{field}`"
+        )));
+    }
+    if asks_a_person(&Value::Object(map.clone())) {
+        return Err(Refusal::invalid(
+            "a question to a person owes a reply: send it without `no_reply`",
+        ));
+    }
+    Ok(())
+}
+
+/// `sent`, `follow_up` after it (none in a talk that owes no reply), and `expires` after `sent`
+/// and no later than `follow_up`.
 fn check_times(map: &Map<String, Value>) -> Result<(), Refusal> {
     let sent = required(map, "sent")?;
     let sent_at = time_of("sent", sent)?;
-    let follow_up = required(map, "follow_up")?;
-    let follow_up_at = time_of("follow_up", follow_up)?;
-    if follow_up_at <= sent_at {
-        return Err(Refusal::invalid(format!(
-            "`follow_up` {follow_up} is not after `sent` {sent}"
-        )));
-    }
+    let follow_up = if map.contains_key("no_reply") {
+        None
+    } else {
+        let text = required(map, "follow_up")?;
+        let at = time_of("follow_up", text)?;
+        if at <= sent_at {
+            return Err(Refusal::invalid(format!(
+                "`follow_up` {text} is not after `sent` {sent}"
+            )));
+        }
+        Some((text, at))
+    };
     if let Some(expires) = text_field(map, "expires")? {
         let expires_at = time_of("expires", expires)?;
         if expires_at <= sent_at {
@@ -626,7 +669,9 @@ fn check_times(map: &Map<String, Value>) -> Result<(), Refusal> {
                 "`expires` {expires} is not after `sent` {sent}"
             )));
         }
-        if expires_at > follow_up_at {
+        if let Some((follow_up, at)) = follow_up
+            && expires_at > at
+        {
             return Err(Refusal::invalid(format!(
                 "`expires` {expires} is after `follow_up` {follow_up}"
             )));
@@ -692,6 +737,7 @@ pub fn check_body(body: &Value) -> Result<(), Refusal> {
         ));
     }
     check_target(map, required(map, "kind")?)?;
+    check_no_reply(map)?;
     check_times(map)?;
     if text_field(map, "decides")?.is_some_and(|name| name.trim().is_empty()) {
         return Err(Refusal::invalid("`decides` is empty"));
@@ -1167,7 +1213,8 @@ impl Talk {
             .and_then(|close| close["state"].as_str().map(str::to_owned)))
     }
 
-    /// Closed: a close entry (superseded, answered, done, or read after its `expires`, G52), or a
+    /// Closed: a close entry (superseded, answered, done, read after its `expires`, G52, or a talk
+    /// that owes no reply and was read, G1316), or a
     /// discovery talk with an answer. A reliability talk closes on the trunk commit
     /// its latest `done` or `validated` backbrief names as evidence, a delivery talk
     /// on the landing that names its change (G148) or on a landing that backbrief names as
@@ -1619,9 +1666,20 @@ fn read_all(git: &Git, refs: &[(String, String)]) -> Result<Vec<Talk>, String> {
     Ok(talks)
 }
 
+/// The limit on one sender's open talks to one recipient, by name and value: of the talks that owe
+/// no reply, or of those that owe one.
+pub(crate) fn open_max(no_reply: bool) -> (&'static str, usize) {
+    if no_reply {
+        ("BAY_TALK_UNREAD_MAX", BAY_TALK_UNREAD_MAX)
+    } else {
+        ("BAY_TALK_OPEN_MAX", BAY_TALK_OPEN_MAX)
+    }
+}
+
 /// The open talks `sender` holds among `talks` (and `more`, the other talks one push brings), a
 /// new talk that supersedes `replacing` aside, oldest first, and whether they reach
-/// [`BAY_TALK_OPEN_MAX`]: the count and the oldest id. A talk that another one supersedes is
+/// `max`: the count and the oldest id. Talks that owe no reply (`no_reply`) and talks that owe one
+/// are counted apart (G1316), each by its own limit ([`open_max`]). A talk that another one supersedes is
 /// replaced on the record, so it is not open even before its recipient closes it.
 #[must_use]
 pub fn backlog(
@@ -1629,6 +1687,7 @@ pub fn backlog(
     more: &[Talk],
     sender: &str,
     replacing: Option<&str>,
+    no_reply: bool,
 ) -> Option<(usize, String)> {
     let replaced: Vec<&str> = talks
         .iter()
@@ -1640,11 +1699,12 @@ pub fn backlog(
         .iter()
         .chain(more)
         .filter(|talk| talk.from_name() == sender && !talk.closed())
+        .filter(|talk| owes_no_reply(&talk.body) == no_reply)
         .filter(|talk| !replaced.contains(&talk.id.as_str()))
         .collect();
     open.sort_by(|a, b| (a.sent(), &a.id).cmp(&(b.sent(), &b.id)));
     let count = open.len();
-    (count >= BAY_TALK_OPEN_MAX).then(|| {
+    (count >= open_max(no_reply).1).then(|| {
         (
             count,
             open.first().map(|talk| talk.id.clone()).unwrap_or_default(),

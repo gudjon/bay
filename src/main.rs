@@ -521,7 +521,7 @@ struct TalkArgs {
     #[arg(long, value_name = "ID", conflicts_with_all = ["actor", "what", "to", "to_live",
         "to_change", "kind", "change", "artifact", "decision", "check", "follow_up", "decides",
         "context", "evidence", "supersedes", "expires", "target", "forecast", "commitment",
-        "owns", "promises", "needs", "promise_evidence", "urgent", "dry_run", "option",
+        "owns", "promises", "needs", "promise_evidence", "urgent", "no_reply", "dry_run", "option",
         "multi_select", "answer", "show"])]
     round: Option<String>,
     /// delivery (one change or artifact), discovery (one decision) or reliability (one check);
@@ -593,6 +593,10 @@ struct TalkArgs {
     /// Mark the talk urgent
     #[arg(long)]
     urgent: bool,
+    /// Tell the recipient something that owes no reply: the talk closes once it was read, and it
+    /// does not count among the open talks that wait for a reply
+    #[arg(long, conflicts_with_all = ["follow_up", "decides", "option"])]
+    no_reply: bool,
     /// Run every refusal and commit nothing
     #[arg(long)]
     dry_run: bool,
@@ -600,7 +604,7 @@ struct TalkArgs {
     #[arg(long, value_name = "ID", conflicts_with_all = ["what", "to_change", "kind", "change",
         "artifact", "decision", "check", "follow_up", "decides", "context", "evidence",
         "expires", "target", "forecast", "commitment", "owns", "promises", "needs",
-        "promise_evidence", "urgent", "dry_run", "option", "multi_select", "backbrief"])]
+        "promise_evidence", "urgent", "no_reply", "dry_run", "option", "multi_select", "backbrief"])]
     answer: Option<String>,
     /// With --answer: the decision value, in place of the argument
     #[arg(long, requires = "answer")]
@@ -610,7 +614,7 @@ struct TalkArgs {
     #[arg(long, value_name = "ID", conflicts_with_all = ["actor", "what", "to_change", "kind",
         "change", "artifact", "decision", "check", "follow_up", "decides", "context", "evidence",
         "supersedes", "expires", "target", "forecast", "commitment", "owns", "promises", "needs",
-        "promise_evidence", "urgent", "dry_run", "option", "multi_select", "answer", "value", "to",
+        "promise_evidence", "urgent", "no_reply", "dry_run", "option", "multi_select", "answer", "value", "to",
         "to_live", "backbrief"])]
     show: Option<String>,
     /// Reply to the delivery or reliability talk with this id: `bay talk --backbrief <id>
@@ -618,7 +622,7 @@ struct TalkArgs {
     #[arg(long, value_name = "ID", conflicts_with_all = ["what", "to_change", "kind", "change",
         "artifact", "decision", "check", "decides", "context", "supersedes", "expires",
         "target", "forecast", "commitment", "owns", "promises", "needs", "promise_evidence",
-        "urgent", "dry_run", "option", "multi_select", "answer", "to", "to_live", "round"])]
+        "urgent", "no_reply", "dry_run", "option", "multi_select", "answer", "to", "to_live", "round"])]
     backbrief: Option<String>,
     /// With --backbrief: the outcome as you read the ask (default: the status)
     #[arg(long, requires = "backbrief")]
@@ -1828,6 +1832,7 @@ fn talk(dir: &std::path::Path, args: TalkArgs) -> BayResult {
             needs: args.needs,
             promise_evidence: args.promise_evidence,
             urgent: args.urgent,
+            no_reply: args.no_reply,
             dry_run: args.dry_run,
             to_change: args.to_change,
             to: args.to,

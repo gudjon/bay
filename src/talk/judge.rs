@@ -34,10 +34,10 @@
 use serde_json::Value;
 
 use super::{
-    ANSWERS, BAY_TALK_CLOCK_SKEW_S, BAY_TALK_MAX_BYTES, BAY_TALK_OPEN_MAX, ENTRIES_MAX,
-    ENTRY_COMMON, File, Known, STATUS_WORDS, TALK_FILE, TALK_PREFIX, Talk, backlog, check_actors,
-    check_body, check_entry, entry_name, files, is_talk_id, open_findings, talk_ref,
-    talks_matching, talks_where, trailer_values,
+    ANSWERS, BAY_TALK_CLOCK_SKEW_S, BAY_TALK_MAX_BYTES, ENTRIES_MAX, ENTRY_COMMON, File, Known,
+    STATUS_WORDS, TALK_FILE, TALK_PREFIX, Talk, backlog, check_actors, check_body, check_entry,
+    entry_name, files, is_talk_id, open_findings, talk_ref, talks_matching, talks_where,
+    trailer_values,
 };
 use crate::canonical::canonical;
 use crate::clock::unix_of;
@@ -476,6 +476,9 @@ impl Chain {
         };
         let by_person = class != KeyClass::Agent;
         let talk = &self.talk;
+        if super::owes_no_reply(&talk.body) && matches!(kind.as_str(), "backbrief" | "answer") {
+            return Err(format!("talk {} owes no reply and takes none", talk.id));
+        }
         match kind.as_str() {
             "ack" => ack(talk, actor, &entry),
             "backbrief" => backbrief(push, talk, actor, &entry, &self.known),
@@ -672,9 +675,11 @@ fn create(push: &Push, new: &str, who: &str, id: &str) -> Result<(), String> {
         .filter(|talk| talk.who == who)
         .cloned()
         .collect();
-    if let Some((open, oldest)) = backlog(&held, &pushed, from, supersedes) {
+    let no_reply = super::owes_no_reply(&body);
+    if let Some((open, oldest)) = backlog(&held, &pushed, from, supersedes, no_reply) {
+        let (limit, max) = super::open_max(no_reply);
         return Err(format!(
-            "TALK_REFUSED: {from} holds {open} open talks to {who} (BAY_TALK_OPEN_MAX {BAY_TALK_OPEN_MAX}); the oldest open one is {oldest}"
+            "TALK_REFUSED: {from} holds {open} open talks to {who} ({limit} {max}); the oldest open one is {oldest}"
         ));
     }
     if super::sender_class(push.registry, &body) == Some(KeyClass::Reviewer) {
@@ -915,6 +920,16 @@ fn close(
     }
     if entry["state"] == "expired" {
         return expired(push, talk, entry, known);
+    }
+    // G1316: a talk that owes no reply is done with once it was read.
+    if entry["state"] == super::READ {
+        if !super::owes_no_reply(&talk.body) || !talk.has("ack") || entry.get("by").is_some() {
+            return Err(format!(
+                "talk {} does not close as read: only an acked talk that owes no reply does",
+                talk.id
+            ));
+        }
+        return Ok(());
     }
     // A question talk ends where it was asked, when the question tool ended there
     // (answered at the terminal, or the session went on).

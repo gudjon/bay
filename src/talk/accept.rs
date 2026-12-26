@@ -273,6 +273,7 @@ fn accept(repo: &Repo, trust: &Trust) -> Result<Outcome, String> {
     }
     close_superseded(repo, &prefix, key, &me, &mut outcome)?;
     close_expired(repo, &prefix, key, &me, &mut outcome)?;
+    close_read(repo, &prefix, key, &me, &mut outcome)?;
     close_answered(repo, &prefix, key, &me, &mut outcome)?;
     close_evidenced(repo, &prefix, key, &me, &mut outcome)?;
     outcome.pushed = push_moved(repo, &prefix, &remote)?;
@@ -518,6 +519,33 @@ fn close_expired(
             Ok(()) => outcome.closed.push(
                 json!({"talk": talk.id, "state": "expired", "expires": talk.body["expires"]}),
             ),
+            Err(why) => outcome.failed.push(json!({"talk": talk.id, "why": why})),
+        }
+    }
+    Ok(())
+}
+
+/// G1316: closes each acked, open talk of this recipient that owes no reply, as [`super::READ`],
+/// beside its ack and in the same push.
+fn close_read(
+    repo: &Repo,
+    prefix: &str,
+    key: Option<&std::path::Path>,
+    me: &Actor,
+    outcome: &mut Outcome,
+) -> Result<(), String> {
+    let talks = talks_matching(&repo.git, prefix)?;
+    for talk in talks
+        .iter()
+        .filter(|talk| talk.has("ack") && !talk.closed() && super::owes_no_reply(&talk.body))
+    {
+        let close = json!({"schema": TALK_SCHEMA, "entry": "close", "talk": talk.id,
+            "actor": {"name": me.name, "session": me.session}, "state": super::READ,
+            "at": now_rfc3339()});
+        match append(repo, talk, &close, key, &me.name) {
+            Ok(()) => outcome
+                .closed
+                .push(json!({"talk": talk.id, "state": super::READ})),
             Err(why) => outcome.failed.push(json!({"talk": talk.id, "why": why})),
         }
     }

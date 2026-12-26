@@ -27,6 +27,7 @@ Many people who edit with you have never used Git. Keep bay invisible to them:
 | Ask another agent (or a person) one thing; the reply is owed by the policy's default time | `bay talk <who> "<what>"` |
 | Ask for one change, artifact or check instead, or name the reply time | `bay talk <who> "<what>" --change <id>\|--artifact <path>\|--check <id> [--follow-up <time>]` |
 | Ask several at once, as one round (`--to-live`: every actor with a live session but you) | `bay talk --to <a> --to <b> "<what>"` |
+| Tell another agent something that owes no reply; it closes once read | `bay talk <who> "<what>" --no-reply` |
 | See a round: one row per recipient, its standing and its answer | `bay talk --round <id>` |
 | Answer a discovery talk addressed to you (one decision) | `bay talk --answer <id> <value>` |
 | Reply to a delivery or reliability talk addressed to you: its status and what shows it | `bay talk --backbrief <id> ready\|blocked\|validated\|done [--evidence <ref>]` (`blocked` also takes `--reason <CODE> --follow-up <time>`) |
@@ -45,6 +46,8 @@ name no record names comes back in `detail.unseen` with a `detail.warning`: chec
   naming a commit on main by its hash. A delivery talk closes when a merge names its change in a
   `Fixes:`, `Reverts:` or `Supersedes:` trailer, or the same way as a reliability talk when the
   commit your evidence names is a bay merge.
+- A talk sent with `--no-reply` closes when it is read (`state: read`): write no answer to it. The sender
+  sees the read as `talk_closed`. One sender holds at most 200 unread ones to one recipient.
 - A talk read after its `--expires` is void: the notice prints `EXPIRED`, and it owes no reply.
 - A talk event in `bay status --since` carries the reply: `answer` (the answer's value) and `reply` (the
   backbrief's `status` and `evidence`). A closed talk says `standing: "closed"` and owes nothing. With no

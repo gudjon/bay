@@ -61,6 +61,8 @@ pub struct Ask {
     pub needs: Option<String>,
     pub promise_evidence: Option<String>,
     pub urgent: bool,
+    /// The talk tells `who` something and owes no reply (G1316).
+    pub no_reply: bool,
     pub dry_run: bool,
     /// A change id or a trunk commit whose lander is the recipient (G77), in place of `who`.
     pub to_change: Option<String>,
@@ -246,9 +248,20 @@ fn build(ask: &Ask, from: &Actor, sent: u64) -> Result<Value, Refusal> {
         "who": need("who", &ask.who, "the actor who owes the reply, the first argument")?,
         "what": need("what", &ask.what, "the action, the second argument")?,
         "kind": need("kind", &ask.kind, "--kind delivery, discovery or reliability")?,
-        "follow_up": need("follow_up", &ask.follow_up, "--follow-up <time>, when the reply is owed")?,
         "sent": rfc3339_of(sent),
     });
+    if ask.no_reply {
+        body["no_reply"] = json!(true);
+        if let Some(follow_up) = &ask.follow_up {
+            body["follow_up"] = json!(fold(follow_up));
+        }
+    } else {
+        body["follow_up"] = json!(need(
+            "follow_up",
+            &ask.follow_up,
+            "--follow-up <time>, when the reply is owed"
+        )?);
+    }
     for (field, values) in [
         ("change", &ask.change),
         ("artifact", &ask.artifact),
@@ -413,7 +426,8 @@ pub(super) fn talk_policy(repo: &Repo) -> Result<TalkPolicy, Stop> {
 /// The two-word send (T1): `ask` with what it leaves out filled in. With no `--kind`, the kind
 /// whose target is given (`--change` or `--artifact` delivery, `--check` reliability), else
 /// discovery; a discovery talk with no target asks for the decision its `what` names; with no
-/// `--follow-up`, the reply is owed `follow_up_s` after `sent`. A field given stays as given.
+/// `--follow-up`, the reply is owed `follow_up_s` after `sent`, unless the talk owes none
+/// (`--no-reply`). A field given stays as given.
 pub(super) fn with_defaults(ask: &Ask, sent: u64, follow_up_s: u64) -> Ask {
     let targets = [
         ("change", &ask.change),
@@ -442,7 +456,7 @@ pub(super) fn with_defaults(ask: &Ask, sent: u64, follow_up_s: u64) -> Ask {
         follow_up: ask
             .follow_up
             .clone()
-            .or_else(|| Some(rfc3339_of(sent + follow_up_s))),
+            .or_else(|| (!ask.no_reply).then(|| rfc3339_of(sent + follow_up_s))),
         ..ask.clone()
     }
 }
@@ -507,18 +521,18 @@ pub(super) fn plan(
     if let Some(old) = supersedes {
         may_supersede(repo, old, &sender.name, &talk_ref(&who, &id))?;
     }
-    if let Some((open, oldest)) = backlog(&talks, &[], &sender.name, supersedes) {
+    if let Some((open, oldest)) = backlog(&talks, &[], &sender.name, supersedes, ask.no_reply) {
+        let (limit, max) = super::open_max(ask.no_reply);
         return Err(Refusal::new(
             Reason::TalkRefused,
             format!(
-                "{} holds {open} open talks to {who} (BAY_TALK_OPEN_MAX {}); the oldest open one is {oldest}: close or supersede one first",
-                sender.name,
-                super::BAY_TALK_OPEN_MAX
+                "{} holds {open} open talks to {who} ({limit} {max}); the oldest open one is {oldest}: close or supersede one first",
+                sender.name
             ),
         )
         .with("oldest", json!(oldest))
         .with("open", json!(open))
-        .with("max", json!(super::BAY_TALK_OPEN_MAX))
+        .with("max", json!(max))
         .into());
     }
     let unseen = unseen(repo, trust, &body)?;
@@ -988,6 +1002,13 @@ fn give_answer(dir: &Path, request: &Answer) -> Result<BayResult, Stop> {
     let talk = find(&repo, id)?
         .ok_or_else(|| Refusal::invalid(format!("no talk {id} is here or on the remote")))?;
     let (key, me, by_person) = answerer(&repo, &trust, &talk, me)?;
+    if super::owes_no_reply(&talk.body) {
+        return Err(Refusal::invalid(format!(
+            "talk {id} owes no reply and takes none; to say something back, send {} a talk",
+            talk.from_name()
+        ))
+        .into());
+    }
     if talk.body["kind"] != "discovery" {
         return Err(Refusal::invalid(format!(
             "only a discovery talk takes an answer; {id} is a {} talk",

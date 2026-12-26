@@ -134,8 +134,11 @@ use support::TestBox;
 ///   once, and the time it waited is summed by what it waited for.
 /// - 0.7.171, one flag (`status --stuck`, G1298): an agent that keeps a group of agents working
 ///   put four reads together to find what stood still; now one read says it, with its exit code.
+/// - 0.7.175, one flag (`talk --no-reply`, G1316): an agent that only tells another something
+///   made that agent write an answer to close the talk, or held one of its 20 open talks to it;
+///   now the read closes it.
 const COMMANDS: usize = 40;
-const FLAGS: usize = 122;
+const FLAGS: usize = 123;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`): an edit of a file that never merges,
