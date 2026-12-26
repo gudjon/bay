@@ -183,7 +183,9 @@ const FLAGS: usize = 123;
 ///   nothing, and names the clone.
 /// - 0.7.171, one reason (`WORK_STOPPED`, G1298): what `status --stuck` exits 10 with, so a
 ///   timer acts only when something stands still.
-const REASONS: usize = 74;
+/// - 0.7.175, one reason (`TALK_UNREAD`, G1317): an urgent talk to an agent whose session had
+///   ended read as sent, and its sender waited for nothing; now the send says nobody read it.
+const REASONS: usize = 75;
 const WORDS: usize = 7;
 
 /// The commands of the contract that are not hidden, nor under a hidden command.

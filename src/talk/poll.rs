@@ -14,10 +14,9 @@ use crate::repo::Repo;
 pub const BAY_TALK_POLL_S: u64 = 30;
 /// Empty polls before an idle wait doubles its interval.
 pub const BACKOFF_AFTER: u32 = 10;
-/// The longest interval of an idle wait.
-pub const MAX_POLL_S: u64 = 300;
-/// G873: the longest interval of an idle wait while an operation its session left queued waits.
-pub const AWAIT_POLL_S: u64 = 60;
+/// The longest interval of an idle wait. An urgent send waits longer than this
+/// ([`super::urgent`], G1317), so an idle agent reads it in time.
+pub const MAX_POLL_S: u64 = 60;
 /// The longest an idle wait goes on without a word while an operation its session left queued
 /// waits: then it wakes the session with what still waits.
 pub const STILL_S: u64 = 3600;
@@ -119,8 +118,7 @@ pub fn wait(repo: &Repo, max_s: u64) -> (u8, Value) {
 }
 
 /// G873: [`wait`], which also wakes on what `heard` hears at each poll (the outcomes of the
-/// operations the session left queued, `crate::awaiting`), and polls at least every
-/// [`AWAIT_POLL_S`] while one of them waits. With talk off, it waits only while one does. A
+/// operations the session left queued, `crate::awaiting`). With talk off, it waits only while one does. A
 /// wait that reaches [`STILL_S`] (or `max_s`) while one still waits wakes the session with what
 /// still waits, so the wait its next stop starts goes on listening; one that reaches `max_s` with
 /// nothing to tell says `limit`; one whose agent ended (`ended`) ends.
@@ -162,10 +160,7 @@ pub fn wait_for(
             return (0, json!({"woken": false, "polls": polls, "off": true}));
         }
         empty += 1;
-        let mut step = interval(empty);
-        if now.waiting > 0 {
-            step = step.min(AWAIT_POLL_S);
-        }
+        let step = interval(empty);
         let bound = if now.waiting > 0 {
             max_s.min(STILL_S)
         } else {
@@ -195,7 +190,6 @@ mod tests {
         assert_eq!(interval(0), BAY_TALK_POLL_S);
         assert_eq!(interval(BACKOFF_AFTER - 1), BAY_TALK_POLL_S);
         assert_eq!(interval(BACKOFF_AFTER), BAY_TALK_POLL_S * 2);
-        assert_eq!(interval(BACKOFF_AFTER * 2), BAY_TALK_POLL_S * 4);
         assert_eq!(interval(BACKOFF_AFTER * 10), MAX_POLL_S);
     }
 }

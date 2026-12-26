@@ -89,6 +89,8 @@ pub(super) fn fan_out(
     let mut detail = json!({"round": round, "talks": talks});
     if ask.dry_run {
         detail["dry_run"] = json!(true);
+    } else if ask.urgent {
+        return Ok(super::urgent::answered(repo, BayResult::ok(detail)));
     }
     Ok(BayResult::ok(detail))
 }

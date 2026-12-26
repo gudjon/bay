@@ -202,6 +202,8 @@ reasons! {
     // different body under one id, closed, a supersede only its sender or `decides` may make, a
     // second answer, a sender who is no actor, or too many open talks).
     TalkRefused => "TALK_REFUSED", ["read", "repair"], "after_fix", false;
+    // G1317: an urgent talk was sent, and its recipient's session did not read it in the wait.
+    TalkUnread => "TALK_UNREAD", ["read", "wait"], "after_wait", false;
     // G77: `bay talk --to-change` names a
     // trunk commit that is no executor-signed bay publication, so no lander can be read from it.
     UnattributedLanding => "OUTSIDE_MERGE", ["read"], "never", false;
@@ -1363,6 +1365,9 @@ impl Reason {
             Self::UpdatePinned => {
                 "Keep this version: `bay update` moves only after this machine's pin moves."
             }
+            Self::TalkUnread => {
+                "The talk stays sent. Ask someone else, or run the same command again: it sends nothing new and waits again."
+            }
             Self::TalkRefused => {
                 "Read `detail.why`, correct or supersede the talk as it says, then `bay talk` again."
             }
@@ -1571,6 +1576,9 @@ impl Reason {
                 "Not updated: the bay update could not be verified, so it was not installed."
             }
             Self::UpdatePinned => "Not updated: this project keeps bay at a fixed version.",
+            Self::TalkUnread => {
+                "Sent, but not read yet: that agent may not be running. It stays sent and is read when the agent is back."
+            }
             Self::TalkRefused => {
                 "Not sent: read why in the detail, fix the message, then send it again."
             }
@@ -3022,6 +3030,14 @@ fn talk_say(result: &BayResult) -> Option<String> {
         );
     }
     let who = shown("who").unwrap_or("the recipient");
+    if detail.get("no_reply") == Some(&Value::Bool(true)) && result.state.as_deref() == Some("sent")
+    {
+        return Some(if detail.get("unseen").is_some() {
+            format!("Sent to {who}, but no record here names {who}: check the name.")
+        } else {
+            format!("Sent to {who}; no reply is owed.")
+        });
+    }
     let from = shown("from").unwrap_or("the sender");
     let status = shown("status").filter(|word| crate::talk::STATUS_WORDS.contains(word));
     let by = detail
@@ -3767,7 +3783,7 @@ mod tests {
             );
             assert!(!reason.retry_when().is_empty(), "{code} has no retry_when");
         }
-        assert_eq!(Reason::ALL.len(), 74);
+        assert_eq!(Reason::ALL.len(), 75);
     }
 
     #[test]

@@ -590,7 +590,8 @@ struct TalkArgs {
     /// The evidence that will show the promise kept
     #[arg(long)]
     promise_evidence: Option<String>,
-    /// Mark the talk urgent
+    /// Wait up to 90 s until the recipient read it; exit 10 (`TALK_UNREAD`) when it did not. The
+    /// talk stays sent either way
     #[arg(long)]
     urgent: bool,
     /// Tell the recipient something that owes no reply: the talk closes once it was read, and it

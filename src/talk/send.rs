@@ -466,7 +466,12 @@ fn deliver(repo: &Repo, trust: &Trust, sender: &Actor, ask: &Ask) -> Result<BayR
     let sent = crate::live::unix_now();
     let filled = with_defaults(ask, sent, talk_policy(repo)?.follow_up_s());
     let plan = plan(repo, trust, sender, &filled, sent, ask.follow_up.is_some())?;
-    carry_out(repo, sender, plan, ask.dry_run)
+    let result = carry_out(repo, sender, plan, ask.dry_run)?;
+    Ok(if ask.urgent && !ask.dry_run {
+        super::urgent::answered(repo, result)
+    } else {
+        result
+    })
 }
 
 /// A send judged by every refusal: the talk the ask already is, or a new talk.
@@ -729,7 +734,8 @@ fn commit_new(
         .run(&["update-ref", &name, &commit, ""])
         .map_err(|error| error.message())?;
     let detail = json!({"talk": id, "short": &id[..8], "ref": name, "who": who,
-        "kind": body["kind"], "follow_up": body["follow_up"]});
+        "kind": body["kind"], "follow_up": body["follow_up"],
+        "no_reply": super::owes_no_reply(body)});
     let refspecs = with_predecessor(repo, body, format!("{commit}:{name}"))?;
     match push(repo, &refspecs) {
         Pushed::Yes => Ok(sent_result(detail, "sent", None)),
@@ -830,7 +836,8 @@ fn resend(repo: &Repo, body: &Value, existing: &Talk, dry_run: bool) -> Result<B
         .into());
     }
     let detail = json!({"talk": id, "short": &id[..8], "ref": existing.name, "who": existing.who,
-        "kind": existing.body["kind"], "follow_up": existing.body["follow_up"]});
+        "kind": existing.body["kind"], "follow_up": existing.body["follow_up"],
+        "no_reply": super::owes_no_reply(body)});
     if dry_run {
         let mut detail = detail;
         detail["dry_run"] = json!(true);
