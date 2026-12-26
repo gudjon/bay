@@ -9,10 +9,16 @@
 //! `git repack -d --geometric=2 --write-midx`: it merges only the small packs, so it stays cheap
 //! and keeps the count near the logarithm of the store's size. One starts at most every
 //! [`EVERY_S`] per store (a stamp in `bay/repack.stamp`), detached and at the lowest priority,
-//! never in a command's path; it keeps every object.
+//! never in a command's path; it keeps every object. In a partial clone the hidden `bay tidy`
+//! runs it, and then drops the copies that make each fetch copy again ([`tidy`], G1304).
 
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+pub mod tidy;
+
+/// The compaction's own command, for `git`.
+const REPACK: [&str; 5] = ["repack", "-d", "-q", "--geometric=2", "--write-midx"];
 
 /// How many packs a store holds before bay compacts it.
 pub const PACK_LIMIT: usize = 50;
@@ -101,15 +107,16 @@ pub fn bound(common: &Path) {
         return;
     }
     let git_dir = common.display().to_string();
-    start(&[
-        "--git-dir",
-        git_dir.as_str(),
-        "repack",
-        "-d",
-        "-q",
-        "--geometric=2",
-        "--write-midx",
-    ]);
+    if tidy::is_partial(common)
+        && let Some(bay) = crate::update::own_binary()
+        && let Some(bay) = bay.to_str()
+    {
+        start(bay, &["-C", git_dir.as_str(), "tidy"]);
+        return;
+    }
+    let mut args = vec!["--git-dir", git_dir.as_str()];
+    args.extend(REPACK);
+    start("git", &args);
 }
 
 /// G782 (a measurement, 2026-11-18: one small fetch into a store of 120,000 refs took 28.7 s
@@ -172,7 +179,10 @@ fn refs_bound(common: &Path) {
         return;
     }
     let git_dir = common.display().to_string();
-    start(&["--git-dir", git_dir.as_str(), "pack-refs", "--all"]);
+    start(
+        "git",
+        &["--git-dir", git_dir.as_str(), "pack-refs", "--all"],
+    );
 }
 
 /// Whether the stamp `name` in the store's `bay` folder names a start within [`EVERY_S`].
@@ -202,10 +212,10 @@ fn claim(common: &Path, name: &str) -> bool {
     true
 }
 
-/// Starts `git <args>` detached, at the lowest priority ([`low`]), with no input or output, as
+/// Starts `<program> <args>` detached, at the lowest priority ([`low`]), with no input or output, as
 /// a process this one never waits for ([`orphaned`]).
-fn start(args: &[&str]) {
-    let mut cmd = orphaned(low(args, ionice()));
+fn start(program: &str, args: &[&str]) {
+    let mut cmd = orphaned(low(program, args, ionice()));
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -235,20 +245,20 @@ fn orphaned(cmd: Command) -> Command {
 /// (Seen 2026-12-02: a geometric repack at nice 10 took 161 % CPU for
 /// 15 s on a box whose own work was in a measured window, load 54): the command [`start`] runs.
 /// On Unix `nice -n 19`, and with `ionice` on the system the idle I/O class too (`ionice -c3`),
-/// so a compaction takes only the time the box leaves over; elsewhere bare `git`.
-fn low(args: &[&str], ionice: bool) -> Command {
+/// so a compaction takes only the time the box leaves over; elsewhere the bare program.
+fn low(program: &str, args: &[&str], ionice: bool) -> Command {
     if cfg!(unix) {
         let mut nice = Command::new("nice");
         nice.args(["-n", "19"]);
         if ionice {
             nice.args(["ionice", "-c3"]);
         }
-        nice.arg("git").args(args);
+        nice.arg(program).args(args);
         nice
     } else {
-        let mut git = Command::new("git");
-        git.args(args);
-        git
+        let mut bare = Command::new(program);
+        bare.args(args);
+        bare
     }
 }
 
@@ -264,7 +274,7 @@ mod tests {
     #[test]
     fn a_compaction_starts_at_the_lowest_priority() {
         let argv = |ionice: bool| {
-            let cmd = super::low(&["repack", "-d"], ionice);
+            let cmd = super::low("git", &["repack", "-d"], ionice);
             let mut argv = vec![cmd.get_program().to_string_lossy().into_owned()];
             argv.extend(cmd.get_args().map(|arg| arg.to_string_lossy().into_owned()));
             argv

@@ -329,6 +329,10 @@ enum Command {
     /// for that read
     #[command(hide = true)]
     Sweep { change: Option<String> },
+    /// The compaction of a partial clone's packs, which bay starts by itself in the background;
+    /// `-C` names the store
+    #[command(hide = true)]
+    Tidy,
     /// The tree of a commit, mounted read-only for one command, and the read set of what the
     /// command found, missed, listed and read there (`bay.read-set/1`)
     #[command(hide = true)]
@@ -965,6 +969,7 @@ fn config_refusal(cli: &Cli) -> Option<BayResult> {
             | Command::Update { .. }
             | Command::Hook { .. }
             | Command::Sweep { .. }
+            | Command::Tidy
             | Command::VirtualTree { .. }
             | Command::Plugin { .. }
             | Command::Objects { .. }
@@ -1108,12 +1113,16 @@ fn executor_run(dir: &std::path::Path, json: bool, once: bool, interval_s: u64) 
 }
 
 /// `bay approve` or `bay reject`: the approval its arguments ask for.
-/// A command whose answer is its own exit code, never a bay result: the sweep's child, and a
+/// A command whose answer is its own exit code, never a bay result: the sweep's child, the packs' compaction, and a
 /// virtual tree's command (125 when the view failed).
 fn own_exit(dir: &std::path::Path, command: Command) -> ExitCode {
     match command {
         Command::Sweep { change } => {
             bay::status::sweep_child(dir, change.as_deref());
+            ExitCode::SUCCESS
+        }
+        Command::Tidy => {
+            bay::packs::tidy::run(dir);
             ExitCode::SUCCESS
         }
         Command::VirtualTree {
@@ -1461,7 +1470,7 @@ fn main() -> ExitCode {
             action: RunnerAction::Drain { cancel, hold },
         } => bay::executor::drain(&cli.dir, cancel, hold),
         Command::Live { action } => live(&cli.dir, action),
-        command @ (Command::Sweep { .. } | Command::VirtualTree { .. }) => {
+        command @ (Command::Sweep { .. } | Command::Tidy | Command::VirtualTree { .. }) => {
             return own_exit(&cli.dir, command);
         }
         command @ Command::Status { .. } => status(&cli.dir, command),
