@@ -816,7 +816,7 @@ fn answering_landing(repo: &Repo, change: &str, trunk: &str) -> Result<Option<An
 }
 
 /// Pushes every chain under `prefix` whose local tip is not the remote's, but a talk a runner
-/// compacted ([`compacted_talks`]). Whether all went.
+/// compacted ([`compacted_talks`]) or one kept with the talk that passes it on. Whether all went.
 fn push_moved(
     repo: &Repo,
     prefix: &str,
@@ -832,10 +832,11 @@ fn push_moved(
         .filter(|(name, tip)| remote.get(*name).is_none_or(|held| held != tip))
         .collect();
     let compacted = compacted_talks(repo, &moved, remote);
+    let passing = super::kept::passing(repo);
     let moved: Vec<&str> = moved
         .into_iter()
         .map(|(name, _)| name)
-        .filter(|name| !compacted.contains(*name))
+        .filter(|name| !compacted.contains(*name) && !passing.contains(*name))
         .collect();
     if moved.is_empty() {
         return Ok(true);
@@ -892,15 +893,15 @@ const SENT_FETCH_MAX: usize = 64;
 /// The talks it sent are those it asked: one passed on for it (G1319) is fetched as its own is.
 fn fetch_talks(repo: &Repo, own: &str, me: &str) -> Result<(), String> {
     let now = crate::live::unix_now();
-    let recent = |sent: u64| super::replies::recent(sent, now);
+    let recent = |moved: u64| super::replies::recent(moved, now);
     let asked = talks_but(
         &repo.git,
         TALK_PREFIX,
-        |closed| closed.asker != me || (closed.close && !recent(closed.sent)),
+        |closed| closed.asker != me || (closed.close && !recent(closed.moved)),
         |talk| {
             !talk.name.starts_with(own)
                 && talk.asker() == me
-                && (!talk.has("close") || recent(talk.sent()))
+                && (!talk.has("close") || recent(talk.moved(&repo.git)))
         },
     )?;
     let (closed, mut sent): (Vec<Talk>, Vec<Talk>) =

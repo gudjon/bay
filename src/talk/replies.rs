@@ -21,11 +21,15 @@ use crate::repo::Repo;
 
 use super::{TALK_PREFIX, Talk, talks_but};
 
-/// How long after it was sent a talk's replies are still told: a week.
+/// How long after its last entry a talk's replies are still told: a week.
 pub const RECENT_S: u64 = 7 * 24 * 3600;
 
 /// The entries a sender is told of.
 const TOLD_KINDS: [&str; 4] = ["ack", "backbrief", "answer", "close"];
+
+/// The kind of a [`Reply`] that is no entry: the host refused the talk after `bay talk` kept it for
+/// a later push ([`super::kept`]).
+const REFUSED: &str = "refused";
 
 /// One entry on a talk this actor sent, as a notice tells it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +39,7 @@ pub struct Reply {
     pub id: String,
     /// The recipient, only when it is a valid name.
     pub who: Option<String>,
-    /// The entry's kind, as a fixed word: `ack`, `backbrief`, `answer` or `close`.
+    /// The entry's kind, as a fixed word: `ack`, `backbrief`, `answer` or `close`; or [`REFUSED`].
     pub kind: &'static str,
     /// An answer's value, only when it is a short plain token (the name grammar, H2), a
     /// backbrief's status word (A6), or who a talk was passed on to and as which talk (G1319):
@@ -97,10 +101,10 @@ fn read_heard(repo: &Repo, actor: &str) -> Heard {
         .unwrap_or_default()
 }
 
-/// Whether a talk sent at `sent` still has its replies told at `now`.
+/// Whether a talk that last moved at `moved` still has its replies told at `now`.
 #[must_use]
-pub fn recent(sent: u64, now: u64) -> bool {
-    now.saturating_sub(sent) <= RECENT_S
+pub fn recent(moved: u64, now: u64) -> bool {
+    now.saturating_sub(moved) <= RECENT_S
 }
 
 /// The replies on the recent talks `actor` sent that this machine has not told it yet. When the
@@ -110,7 +114,7 @@ pub fn recent(sent: u64, now: u64) -> bool {
 ///
 /// A ref that is not a talk, or a git fault.
 pub fn pending(repo: &Repo, actor: &str, now: u64) -> Result<Pending, String> {
-    let listed = super::home::each(repo, |place| {
+    let mut listed = super::home::each(repo, |place| {
         place.git.run(&[
             "for-each-ref",
             "--format=%(refname) %(objectname)",
@@ -121,6 +125,11 @@ pub fn pending(repo: &Repo, actor: &str, now: u64) -> Result<Pending, String> {
     .collect::<Result<Vec<_>, _>>()
     .map_err(|error| error.message())?
     .concat();
+    // A talk the host refused after its command ended is on no ref.
+    let refused = super::home::each(repo, |place| super::kept::refused(place, actor)).concat();
+    for (id, ..) in &refused {
+        listed.push_str(id);
+    }
     let refs = crate::agent_settings::hex(&Sha256::digest(listed.as_bytes()));
     let heard = read_heard(repo, actor);
     let told = heard.actors.get(actor);
@@ -130,22 +139,42 @@ pub fn pending(repo: &Repo, actor: &str, now: u64) -> Result<Pending, String> {
     let told = told.map_or(&[][..], |told| &told.keys);
     let mut found = Pending {
         refs,
+        replies: refused.into_iter().map(unsent).collect(),
         ..Pending::default()
     };
     for place in super::home::each(repo, |place| {
         let talks = talks_but(
             &place.git,
             TALK_PREFIX,
-            |closed| closed.asker != actor || !recent(closed.sent, now),
-            |talk| sent_by(talk, actor) && recent(talk.sent(), now),
+            |closed| closed.asker != actor || !recent(closed.moved, now),
+            |talk| {
+                sent_by(talk, actor)
+                    && (recent(talk.sent(), now) || recent(talk.moved(&place.git), now))
+            },
         )?;
-        Ok::<_, String>(entries(&place.git, &talks, told))
+        Ok::<_, String>(entries(&place.git, &talks, told, now))
     }) {
         let (replies, recent) = place?;
         found.replies.extend(replies);
         found.recent.extend(recent);
     }
     Ok(found)
+}
+
+/// What the sender of a refused talk is told: the only word of it, so it wakes an idle one.
+fn unsent((id, who, code): (String, String, Option<String>)) -> Reply {
+    Reply {
+        key: format!("{id}/{REFUSED}"),
+        id,
+        who: crate::names::operator_name(&who).is_ok().then_some(who),
+        kind: REFUSED,
+        value: code.filter(|code| {
+            crate::result::Reason::ALL
+                .iter()
+                .any(|reason| reason.code() == code)
+        }),
+        wakes: true,
+    }
 }
 
 /// The most replies one wake tells, a line each.
@@ -188,6 +217,9 @@ pub fn mark(repo: &Repo, actor: &str, pending: Pending) {
     if pending.refs.is_empty() {
         return;
     }
+    for reply in pending.replies.iter().filter(|reply| reply.kind == REFUSED) {
+        super::home::each(repo, |place| super::kept::forget(place, &reply.id));
+    }
     let mut heard = read_heard(repo, actor);
     heard.actors.insert(
         actor.to_owned(),
@@ -210,7 +242,12 @@ pub fn mark(repo: &Repo, actor: &str, pending: Pending) {
 
 /// The entries of `talks` a sender is told of that are not in `told`, and the keys of all of them.
 /// Only an entry not told is read, so a poll costs nothing for the ones that are.
-fn entries(git: &crate::git::Git, talks: &[Talk], told: &[String]) -> (Vec<Reply>, Vec<String>) {
+fn entries(
+    git: &crate::git::Git,
+    talks: &[Talk],
+    told: &[String],
+    now: u64,
+) -> (Vec<Reply>, Vec<String>) {
     let mut replies = Vec::new();
     let mut keys = Vec::new();
     for talk in talks {
@@ -220,7 +257,8 @@ fn entries(git: &crate::git::Git, talks: &[Talk], told: &[String]) -> (Vec<Reply
             };
             let key = format!("{}/{}", talk.id, entry.path);
             keys.push(key.clone());
-            if told.contains(&key) {
+            // The word that an old talk arrived is no news, whatever came after it.
+            if told.contains(&key) || (kind == "ack" && !recent(talk.sent(), now)) {
                 continue;
             }
             let (value, wakes) = match kind {
@@ -298,6 +336,13 @@ fn sent_by(talk: &Talk, actor: &str) -> bool {
 #[must_use]
 pub fn line(reply: &Reply) -> String {
     let who = reply.who.as_deref().unwrap_or("its recipient");
+    if reply.kind == REFUSED {
+        let (id, code) = (&reply.id, reply.value.as_deref());
+        let code = code.map(|code| format!(" ({code})")).unwrap_or_default();
+        return format!(
+            "bay: your talk {id} to {who} was kept for a later push, and the host refused it{code}: it is not sent\n"
+        );
+    }
     let said = match (reply.kind, &reply.value) {
         ("ack", _) => "arrived".to_owned(),
         ("backbrief", Some(status)) => format!("reports {status}"),

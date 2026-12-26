@@ -106,13 +106,7 @@ fn the_next_agent_answers_and_the_first_asker_is_told() {
         assert_eq!(code, 0, "{status}");
     }
     assert_eq!(case.local_tip(&case.a, &name), case.host_tip(&name));
-    let repo = bay::repo::Repo::open(&case.a).unwrap();
-    let told: Vec<String> = bay::talk::replies::pending(&repo, "agent", bay::live::unix_now())
-        .unwrap()
-        .replies
-        .iter()
-        .map(bay::talk::replies::line)
-        .collect();
+    let told = told(&case.a, "agent");
     assert!(
         told.iter().any(|line| line.contains(&id)
             && line.contains(&format!("was passed on to agent-c as talk {next}"))),
@@ -151,6 +145,142 @@ fn over_two_hands_the_first_asker_still_hears_it() {
     }
     let name = talk_ref("agent", &third);
     assert_eq!(case.local_tip(&case.c, &name), case.host_tip(&name));
+}
+
+/// While the host is away: `agent-b` passes `id` on to `agent-c`; the next talk's id.
+fn passed_while_away(case: &TalkCase, id: &str) -> String {
+    let away = case.host.with_extension("away");
+    std::fs::rename(&case.host, &away).unwrap();
+    let (code, kept) = case.talk("agent-b", &["--pass", id, "agent-c"]);
+    std::fs::rename(&away, &case.host).unwrap();
+    assert_eq!(code, 0, "{kept}");
+    assert_eq!(kept["state"], "not_pushed", "{kept}");
+    kept["detail"]["talk"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_hand_on_made_while_the_host_is_away_goes_whole_with_the_next_read() {
+    let case = hosted_talk();
+    let id = asked(&case);
+    let next = passed_while_away(&case, &id);
+    let (code, status) = case.status("agent-b");
+    assert_eq!(code, 0, "{status}");
+    let old = talk_ref("agent-b", &id);
+    assert_eq!(
+        case.host_tip(&old),
+        case.local_tip(&case.b, &old),
+        "{status}"
+    );
+    assert!(
+        case.host_tip(&talk_ref("agent-c", &next)).is_some(),
+        "{status}"
+    );
+    let (code, status) = case.status("agent-c");
+    assert_eq!(code, 0, "{status}");
+    let (code, answered) = case.talk("agent-c", &["--answer", &next, "av1"]);
+    assert_eq!(code, 0, "{answered}");
+}
+
+#[test]
+fn a_hand_on_the_host_refuses_later_is_undone_and_the_passer_is_told() {
+    let case = hosted_talk();
+    let id = asked(&case);
+    let next = passed_while_away(&case, &id);
+    // The same agent passed it on from another clone first.
+    let other = case.test_box.clone_of(&case.host, "b-other");
+    let key = case.b_key.display().to_string();
+    case.test_box
+        .git_ok(&other, &["config", "bay.agentKey", &key]);
+    let run = |args: &[&str]| {
+        let mut bay = case.test_box.bay(&other);
+        bay.env("BAY_ACTOR", "agent-b").env("BAY_SESSION", "s-b2");
+        let (code, out) = support::result_json(bay.args(args));
+        assert_eq!(code, 0, "{out}");
+        out
+    };
+    run(&["status"]);
+    let first = run(&["talk", "--pass", &id, "agent-c", "You own the encoder"]);
+    assert_eq!(first["state"], "passed", "{first}");
+    for _ in 0..2 {
+        let (code, status) = case.status("agent-b");
+        assert_eq!(code, 0, "{status}");
+    }
+    let old = talk_ref("agent-b", &id);
+    assert_eq!(case.local_tip(&case.b, &old), case.host_tip(&old));
+    let name = talk_ref("agent-c", &next);
+    assert_eq!(case.host_tip(&name), None);
+    assert_eq!(case.local_tip(&case.b, &name), None);
+    let told = told(&case.b, "agent-b");
+    assert!(
+        told.iter()
+            .any(|line| line.contains(&next) && line.contains("it is not sent")),
+        "{told:?}"
+    );
+}
+
+/// The lines of the replies `actor` is not told yet.
+fn told(clone: &std::path::Path, actor: &str) -> Vec<String> {
+    let repo = bay::repo::Repo::open(clone).unwrap();
+    bay::talk::replies::pending(&repo, actor, bay::live::unix_now())
+        .unwrap()
+        .replies
+        .iter()
+        .map(bay::talk::replies::line)
+        .collect()
+}
+
+/// A talk sent over a week ago and passed on now is one its asker still hears of.
+#[test]
+fn the_asker_of_an_old_talk_hears_the_reply_of_the_next_agent() {
+    let case = hosted_talk();
+    let sent = bay::live::unix_now() - 8 * 24 * 3600;
+    let (code, dry) = case.talk(
+        "agent",
+        &[
+            "agent-b",
+            "Pick the codec",
+            "--decision",
+            "codec",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(code, 0, "{dry}");
+    let id = dry["detail"]["talk"].as_str().unwrap();
+    let mut body = dry["detail"]["body"].clone();
+    body["sent"] = json!(bay::clock::rfc3339_of(sent));
+    let old = talk_ref("agent-b", id);
+    let files = [("talk.json", &*canonical(&body))];
+    let tip = forge(&case.a, &case.keys.agent, "agent", None, &files, sent);
+    let from = case.a.display().to_string();
+    case.test_box.git_ok(&case.a, &["update-ref", &old, &tip]);
+    case.test_box
+        .git_bare(&case.host, &["fetch", "-q", &from, &format!("{old}:{old}")]);
+
+    let (code, status) = case.status("agent-b");
+    assert_eq!(code, 0, "{status}");
+    let next = passed(&case, "agent-b", id, "agent-c");
+    let (code, answered) = case.talk("agent-c", &["--answer", &next, "av1"]);
+    assert_eq!(code, 0, "{answered}");
+    for _ in 0..2 {
+        let (code, status) = case.status("agent");
+        assert_eq!(code, 0, "{status}");
+    }
+    let told = told(&case.a, "agent");
+    assert!(
+        told.iter().any(|line| line.contains("was passed on")),
+        "{told:?}"
+    );
+    assert!(
+        told.iter()
+            .any(|line| line.contains(&next) && line.contains("av1")),
+        "{told:?}"
+    );
+    assert!(
+        !told
+            .iter()
+            .any(|line| line.contains("arrived") && line.contains(id)),
+        "{told:?}"
+    );
 }
 
 #[test]

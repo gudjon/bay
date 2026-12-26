@@ -1247,6 +1247,15 @@ impl Talk {
         self.body["sent"].as_str().and_then(unix_of).unwrap_or(0)
     }
 
+    /// When its last entry was written, in Unix seconds, or it was sent: its tip's commit time.
+    pub(crate) fn moved(&self, git: &Git) -> u64 {
+        git.run_bytes(&["cat-file", "commit", &self.tip], &[], None)
+            .ok()
+            .and_then(|commit| closed::committed(&commit))
+            .unwrap_or(0)
+            .max(self.sent())
+    }
+
     /// The talk's `expires`, in Unix seconds (G52).
     #[must_use]
     pub fn expires(&self) -> Option<u64> {
@@ -1503,7 +1512,7 @@ fn talks_but(
     let mut kept = Vec::new();
     for chunk in refs.chunks(TALKS_READ_CHUNK) {
         let talks = read_all(git, chunk)?;
-        index.add(&talks);
+        index.add(git, &talks);
         kept.extend(talks.into_iter().filter(|talk| keep(talk)));
     }
     Ok(kept)

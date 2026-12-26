@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::PathBuf;
 
-use super::{TALK_PREFIX, Talk};
+use super::{TALK_PREFIX, Talk, batch};
 use crate::git::Git;
 
 /// The largest file kept. Past it the file is dropped, and the next read writes it again.
@@ -24,7 +24,8 @@ pub(super) struct Closed<'a> {
     pub id: &'a str,
     pub from: &'a str,
     pub asker: &'a str,
-    pub sent: u64,
+    /// When its last entry was written ([`Talk::moved`]).
+    pub moved: u64,
     /// It holds a close entry; a discovery talk an answer closed holds none.
     pub close: bool,
     /// It superseded another talk.
@@ -61,7 +62,7 @@ impl Index {
     pub(super) fn get<'a>(&'a self, name: &'a str, tip: &str) -> Option<Closed<'a>> {
         let (who, id) = name.strip_prefix(TALK_PREFIX)?.split_once('/')?;
         let fields: Vec<&str> = self.lines.get(tip)?.split('\t').collect();
-        let [close, supersedes, sent, from, asker, END] = fields.as_slice() else {
+        let [close, supersedes, moved, from, asker, END] = fields.as_slice() else {
             return None;
         };
         Some(Closed {
@@ -69,22 +70,30 @@ impl Index {
             id,
             from,
             asker,
-            sent: sent.parse().ok()?,
+            moved: moved.parse().ok()?,
             close: *close == "1",
             supersedes: *supersedes == "1",
         })
     }
 
     /// Adds the closed ones of `talks` that the file lacks. Best effort.
-    pub(super) fn add(&self, talks: &[Talk]) {
-        let new: String = talks
+    pub(super) fn add(&self, git: &Git, talks: &[Talk]) {
+        let lacked: Vec<&Talk> = talks
             .iter()
             .filter(|talk| talk.closed() && !self.lines.contains_key(&talk.tip))
-            .filter_map(line)
             .collect();
-        let Some(path) = self.path.as_ref().filter(|_| !new.is_empty()) else {
+        let Some(path) = self.path.as_ref().filter(|_| !lacked.is_empty()) else {
             return;
         };
+        let tips: Vec<String> = lacked.iter().map(|talk| talk.tip.clone()).collect();
+        let Ok(commits) = batch(git, &tips) else {
+            return;
+        };
+        let new: String = lacked
+            .iter()
+            .zip(commits)
+            .filter_map(|(talk, commit)| line(talk, committed(&commit?.1)?))
+            .collect();
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -101,15 +110,25 @@ impl Index {
     }
 }
 
+/// The committer time of the commit object `commit`, in Unix seconds.
+pub(super) fn committed(commit: &[u8]) -> Option<u64> {
+    commit
+        .split(|byte| *byte == b'\n')
+        .take_while(|line| !line.is_empty())
+        .find_map(|line| line.strip_prefix(b"committer "))
+        .and_then(|line| line.rsplit(|byte| *byte == b' ').nth(1))
+        .and_then(|time| std::str::from_utf8(time).ok()?.parse().ok())
+}
+
 /// The line of one closed talk; `None` for a name that would break the line.
-fn line(talk: &Talk) -> Option<String> {
+fn line(talk: &Talk, committed: u64) -> Option<String> {
     let flag = |set: bool| if set { "1" } else { "0" };
-    let sent = talk.sent().to_string();
+    let moved = committed.max(talk.sent()).to_string();
     let fields = [
         talk.tip.as_str(),
         flag(talk.has("close")),
         flag(talk.supersedes().is_some()),
-        &sent,
+        &moved,
         talk.from_name(),
         talk.asker(),
         END,
@@ -185,7 +204,9 @@ mod tests {
         let noted = index.get("refs/bay/talk/b/one", &ended).unwrap();
         assert_eq!((noted.who, noted.id), ("b", "one"));
         assert_eq!((noted.from, noted.asker), ("a", "a"));
-        assert!(noted.close && !noted.supersedes && noted.sent > 0);
+        assert!(noted.close && !noted.supersedes);
+        // Its last entry was written now, long after the talk was sent.
+        assert!(noted.moved.abs_diff(crate::live::unix_now()) < 600);
 
         // The reads after it give the same, and add no line.
         assert_eq!(ids(&open_talks(&git, ALL, |_| true).unwrap()), ["two"]);

@@ -106,7 +106,8 @@ const MAX_READ: usize = 100;
 /// The most ids the cursor keeps: two executors may log one event, and its second copy is not
 /// a second notice.
 const MAX_TOLD: usize = 256;
-/// G1316: how long after its read a talk that owes no reply is still told to a session.
+/// G1316: how long before a session began a talk that owes no reply was read at most, when that
+/// session is still told it. One read after it began is told however late its next hook is.
 const TOLD_READ_S: u64 = 3600;
 
 /// The longest notice line, in characters.
@@ -126,6 +127,8 @@ const OVER_BUDGET: &str =
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 struct Cursor {
+    /// When this cursor began, in Unix seconds.
+    since_s: Option<u64>,
     /// The tip of each executor log read to.
     logs: BTreeMap<String, String>,
     /// The ids already told or counted, newest last.
@@ -238,6 +241,7 @@ fn cursor_path(state_dir: &Path) -> PathBuf {
 /// notes that stand on the view's `change`.
 fn fresh(repo: &Repo, change: Option<&str>) -> Cursor {
     Cursor {
+        since_s: Some(crate::talk::standing::reader_now()),
         logs: crate::log::tips(&repo.git).unwrap_or_default(),
         conflicts: change
             .map(|change| conflicts(repo, change))
@@ -636,7 +640,7 @@ fn arrived(repo: &Repo, actor: &str, cursor: &mut Cursor) -> Vec<Arrived> {
             .take(MAX_READ)
             .map(|(name, _, tip)| (name, tip))
             .collect();
-        arrived_from(place, actor, &new)
+        arrived_from(place, actor, &new, cursor.since_s)
     })
     .into_iter()
     .flatten()
@@ -653,7 +657,7 @@ pub fn talk_lines(repo: &Repo, actor: &str, ids: &[String]) -> String {
             .filter(|(_, id, _)| ids.contains(id))
             .map(|(name, _, tip)| (name, tip))
             .collect();
-        arrived_from(place, actor, &refs)
+        arrived_from(place, actor, &refs, None)
     })
     .iter()
     .flatten()
@@ -687,12 +691,19 @@ fn talk_refs(repo: &Repo, actor: &str) -> Vec<(String, String, String)> {
         .collect()
 }
 
-/// The acked talks of `refs` (ref, tip) as a notice tells them.
-fn arrived_from(repo: &Repo, actor: &str, refs: &[(String, String)]) -> Vec<Arrived> {
+/// The acked talks of `refs` (ref, tip) as a notice tells them to a session that began at `since`,
+/// or now.
+fn arrived_from(
+    repo: &Repo,
+    actor: &str,
+    refs: &[(String, String)],
+    since: Option<u64>,
+) -> Vec<Arrived> {
     if refs.is_empty() {
         return Vec::new();
     }
-    let now = now_s();
+    let now = crate::talk::standing::reader_now();
+    let window = since.map_or(0, |since| now.saturating_sub(since)) + TOLD_READ_S;
     let claimed = matches!(
         crate::registry::signing_mode(&repo.git),
         Ok(crate::policy::Signing::Approvals)
@@ -704,11 +715,11 @@ fn arrived_from(repo: &Repo, actor: &str, refs: &[(String, String)]) -> Vec<Arri
             let expired = talk.has("close")
                 && talk.closed_as(&repo.git).ok().flatten().as_deref() == Some("expired");
             let no_reply = crate::talk::owes_no_reply(&talk.body);
-            // G1316: closed by its read, it is told while that read is recent, so a session that
-            // starts later is not told a week of them.
+            // G1316: closed by its read, it is told to each session that read is new to, and a
+            // session that starts later is not told a week of them.
             let read = no_reply
                 && talk.closed()
-                && crate::talk::standing::closed_within(&repo.git, &talk, now, TOLD_READ_S)
+                && crate::talk::standing::closed_within(&repo.git, &talk, now, window)
                     .unwrap_or(false);
             Arrived {
                 kind: TALK_KINDS

@@ -54,8 +54,11 @@ fn the_clone_is_compacted_by_the_commands_that_use_it() {
     };
     // One object in the folder Git samples counts as 256, so the first use has a high limit.
     status("100000");
-    let mut homes = std::fs::read_dir(state.join("bay/homes")).unwrap();
-    let kept: PathBuf = homes.next().unwrap().unwrap().path();
+    let kept: PathBuf = std::fs::read_dir(state.join("bay/homes"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_dir())
+        .unwrap();
 
     // GIVEN thousands of loose objects in the clone, and a last look an hour ago
     let loose = home.remote.parent().unwrap().join("loose");

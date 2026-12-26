@@ -302,6 +302,88 @@ fn a_talk_kept_while_the_home_is_away_is_sent_by_the_next_read() {
     assert_eq!(talks(test_box, &home.remote), Vec::<String>::new());
 }
 
+/// Sends a talk from `agent` to `agent-b` while the home is out of reach: its id.
+fn kept(test_box: &TestBox, home: &Path, two: &Two) -> String {
+    ok(test_box, &two.a, "agent", &["status"]);
+    let away = home.with_extension("away");
+    std::fs::rename(home, &away).unwrap();
+    let args = ["talk", "agent-b", "Read the note"];
+    let kept = ok(test_box, &two.a, "agent", &args);
+    assert_eq!(kept["state"], "not_pushed", "{kept}");
+    std::fs::rename(&away, home).unwrap();
+    id_of(&kept)
+}
+
+/// The home refuses every push with `why`, until the hook at the returned path is removed.
+#[cfg(unix)]
+fn refusing(home: &Path, why: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let hook = home.join("hooks/pre-receive");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, format!("#!/bin/sh\necho '{why}' >&2\nexit 1\n")).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    hook
+}
+
+/// T11: a fault of the home that judges no talk loses none: the talk goes with a later read.
+#[cfg(unix)]
+#[test]
+fn a_kept_talk_outlives_a_fault_of_the_home() {
+    let home = Plain::approvals();
+    let test_box = &home.test_box;
+    let two = two(test_box, &home.remote);
+    let id = kept(test_box, &home.remote, &two);
+    let hook = refusing(&home.remote, "cannot lock ref");
+    ok(test_box, &two.a, "agent", &["status"]);
+    assert_eq!(talks(test_box, &home.remote), Vec::<String>::new());
+    std::fs::remove_file(hook).unwrap();
+    ok(test_box, &two.a, "agent", &["status"]);
+    let name = format!("refs/bay/talk/agent-b/{id}");
+    assert_eq!(talks(test_box, &home.remote), [name]);
+}
+
+/// T12: another actor's read may be the one that learns the home refuses a kept talk: its sender
+/// is told, once.
+#[cfg(unix)]
+#[test]
+fn the_sender_hears_that_its_kept_talk_was_refused() {
+    let home = Plain::approvals();
+    let test_box = &home.test_box;
+    let two = two(test_box, &home.remote);
+    let id = kept(test_box, &home.remote, &two);
+    let hook = refusing(&home.remote, "TALK_REFUSED: the recipient is not known");
+    ok(test_box, &two.b, "agent-c", &["status"]);
+    std::fs::remove_file(hook).unwrap();
+
+    let lines = |dir: &Path, actor: &str| -> Vec<String> {
+        let wait = test_box
+            .bay_process(dir)
+            .env("BAY_ACTOR", actor)
+            .env("BAY_SESSION", format!("s-{actor}"))
+            .env("BAY_TEST_TALK_POLL_MS", "1")
+            .env("BAY_TEST_TALK_WAIT_S", "20")
+            .args(["hook", "talk-wait"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        String::from_utf8(wait.stderr)
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains(&id))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(lines(&two.b, "agent-c").len(), 0, "told to another actor");
+    let told = lines(&two.a, "agent");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains("(TALK_REFUSED): it is not sent"),
+        "{told:?}"
+    );
+    assert_eq!(lines(&two.a, "agent").len(), 0, "told twice");
+    assert_eq!(talks(test_box, &home.remote), Vec::<String>::new());
+}
+
 /// T8: a talk open when the repository named its home is read, answered and seen where it is.
 #[test]
 fn a_talk_of_the_time_before_the_home_is_still_read_and_answered() {

@@ -7,6 +7,7 @@
 //! Guards to mutate (each makes a case here fail):
 //! - `src/talk/accept.rs` `accept`: `close_read` left out (the talk stays open).
 //! - `src/notice.rs` `arrived_from`: `read` left out of `tell` (no session is told).
+//! - `src/notice.rs` `arrived_from`: `window` as `TOLD_READ_S` alone (a late hook tells nothing).
 //! - `src/watch.rs` `talk_events`: the `READ` state left out (no `talk_arrived`).
 //! - `src/talk.rs` `backlog`: the `owes_no_reply` filter left out (it takes a place of the 20).
 //! - `src/talk/judge.rs` `close`: the `READ` branch without its `owes_no_reply` test (the host
@@ -39,6 +40,11 @@ fn fixture(name: &str, session: &str, cwd: &Path) -> Value {
 
 /// `bay hook <event>` as `agent-b` on its clone: its stderr, where a notice goes.
 fn hook(case: &TalkCase, event: &str, name: &str) -> String {
+    hook_at(case, event, name, "s-b", 0)
+}
+
+/// [`hook`] in `session`, `skew` seconds from now.
+fn hook_at(case: &TalkCase, event: &str, name: &str, session: &str, skew: u64) -> String {
     // The live poll (G54) ran a moment ago, so the hook only tells what accept already acked.
     let now = bay::live::unix_now();
     std::fs::create_dir_all(case.b.join(".git/bay")).unwrap();
@@ -47,11 +53,12 @@ fn hook(case: &TalkCase, event: &str, name: &str) -> String {
         format!("{{\"last\": {now}}}"),
     )
     .unwrap();
-    let payload = fixture(name, "s-b", &case.b);
+    let payload = fixture(name, session, &case.b);
     let mut child = case
         .test_box
         .bay_process(&case.b)
         .env("BAY_ACTOR", "agent-b")
+        .env("BAY_TEST_TALK_CLOCK_SKEW_S", skew.to_string())
         .args(["hook", event])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -123,6 +130,24 @@ fn the_read_closes_it_and_the_recipient_is_told_once_with_no_reply_command() {
             "{refused}"
         );
     }
+}
+
+/// A session is told of a talk read since it began, however late its next hook is; one that begins
+/// long after the read is not.
+#[test]
+fn a_session_hears_of_a_read_hours_ago_and_a_later_one_does_not() {
+    let case = hosted_talk();
+    hook(&case, "session.start", "01-SessionStart.json");
+    let id = send(&case, "The store was compacted at noon", &["--no-reply"]);
+    let (code, status) = case.status("agent-b");
+    assert_eq!(code, 0, "{status}");
+    let late = 5 * 3600;
+    let (start, step) = ("01-SessionStart.json", "08-PostToolBatch.json");
+    hook_at(&case, "session.start", start, "s-late", late);
+    let other = hook_at(&case, "step.end", step, "s-late", late);
+    assert!(!other.contains(&id), "{other}");
+    let told = hook_at(&case, "step.end", step, "s-b", late);
+    assert!(told.contains(&id), "not told: {told}");
 }
 
 #[test]

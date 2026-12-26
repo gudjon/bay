@@ -57,7 +57,7 @@ add `--first-time` when the name is new. Under `signing = "all"`, `who` and `--d
   whose own policy turns talk on, and one `bay runner` works there: it closes quiet talks and moves old closed
   ones off their refs. A talk that was open before is still read and answered where it is.
 - A talk sent while the remote does not answer is kept (`state: not_pushed`), and the next read of your
-  talks on that machine sends it.
+  talks on that machine sends it. When the remote refuses it then, you are told: `it is not sent`.
 - A talk read after its `--expires` is void: the notice prints `EXPIRED`, and it owes no reply.
 - A talk event in `bay status --since` carries the reply: `answer` (the answer's value) and `reply` (the
   backbrief's `status` and `evidence`). A closed talk says `standing: "closed"` and owes nothing. With no

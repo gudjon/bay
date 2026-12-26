@@ -1011,19 +1011,31 @@ fn may_supersede(repo: &Repo, old: &str, sender: &str, name: &str) -> Result<(),
     }
 }
 
+/// The talk `id` as this clone holds it.
+pub(super) fn find_here(repo: &Repo, id: &str) -> Result<Option<Talk>, String> {
+    let held = talks_matching(&repo.git, &format!("{TALK_PREFIX}*/{id}"))?;
+    Ok(held.into_iter().next())
+}
+
 /// `refspec`, and the talk `body` supersedes when it is this machine's and the remote does not
-/// hold it yet: the host judges a successor against what the same push brings.
+/// hold it yet: the host judges a successor against what the same push brings. So it does a talk
+/// that passes another on, which goes with that one's close (G1319).
 pub(super) fn with_predecessor(
     repo: &Repo,
     body: &Value,
     refspec: String,
 ) -> Result<Vec<String>, Stop> {
     let mut refspecs = vec![refspec];
+    if let Some(old) = body["passes"].as_str()
+        && let Some(talk) = find_here(repo, old)?
+        && talk.closed()
+    {
+        refspecs.push(format!("{}:{}", talk.tip, talk.name));
+    }
     let Some(old) = body["supersedes"].as_str() else {
         return Ok(refspecs);
     };
-    let local = talks_matching(&repo.git, &format!("{TALK_PREFIX}*/{old}"))?;
-    let Some(talk) = local.first() else {
+    let Some(talk) = find_here(repo, old)? else {
         return Ok(refspecs);
     };
     let held = repo

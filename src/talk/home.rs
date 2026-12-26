@@ -6,8 +6,10 @@
 //! box keeps one clone of the home, under bay's state directory, that all its repositories share.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use crate::git::Git;
+use crate::fetch_bound::Ended;
+use crate::git::{Git, GitError};
 use crate::policy::TalkPolicy;
 use crate::repo::Repo;
 
@@ -27,15 +29,7 @@ pub fn named(repo: &Repo, policy: &TalkPolicy) -> Result<Option<String>, String>
     let Some(home) = one_of(policy.home.as_deref(), boxed.as_deref())? else {
         return Ok(None);
     };
-    let own = repo
-        .git
-        .remote_url(repo.remote())
-        .map_err(|error| error.message())?;
-    let origin = repo.config.origin.as_ref().map(|origin| origin.url.clone());
-    let here = [own, origin]
-        .into_iter()
-        .flatten()
-        .any(|url| identity(&url) == identity(&home));
+    let here = names(repo).contains(&identity(&home));
     Ok((!here).then_some(home))
 }
 
@@ -197,12 +191,22 @@ pub(super) fn key_of(text: &str) -> String {
 /// when that is the mailbox itself.
 #[must_use]
 pub fn source(mailbox: &Repo) -> Option<String> {
-    mailbox.is_home().then(|| of(mailbox.caller())).flatten()
+    if !mailbox.is_home() {
+        return None;
+    }
+    names(mailbox.caller()).into_iter().next()
 }
 
-fn of(repo: &Repo) -> Option<String> {
-    let url = repo.git.remote_url(repo.remote()).ok().flatten()?;
-    Some(identity(&url))
+/// What `repo` is called: by the `[origin]` its main names, the same in every clone, when it has
+/// one, and by this clone's own way to it, which may be an alias only this machine knows.
+fn names(repo: &Repo) -> Vec<String> {
+    let origin = repo.config.origin.as_ref().map(|origin| origin.url.clone());
+    let own = repo.git.remote_url(repo.remote()).ok().flatten();
+    called(origin.as_deref(), own.as_deref())
+}
+
+fn called(origin: Option<&str>, own: Option<&str>) -> Vec<String> {
+    [origin, own].into_iter().flatten().map(identity).collect()
 }
 
 /// The repository here that holds the changes `talk` is about: `mailbox` for a talk of its own,
@@ -214,7 +218,10 @@ pub fn about<'a>(mailbox: &'a Repo, talk: &super::Talk) -> Option<&'a Repo> {
         return Some(mailbox);
     };
     let caller = mailbox.caller();
-    (of(caller).as_deref() == Some(source)).then_some(caller)
+    names(caller)
+        .iter()
+        .any(|name| name == source)
+        .then_some(caller)
 }
 
 /// Where this box keeps its clone of `home`, under the bay state directory `state`.
@@ -226,12 +233,15 @@ pub fn clone_dir(state: &Path, home: &str) -> PathBuf {
     state.join("homes").join(&digest[..16])
 }
 
-/// This box's clone of `home`, made when there is none. Two commands may make it at once: each
-/// clones aside, the first to finish keeps its own, and the other uses that.
+/// How long a command waits for another one that clones the same home.
+const CLONE_WAIT: Duration = Duration::from_mins(1);
+
+/// This box's clone of `home`, made when there is none, by one command at a time. A clone that ran
+/// out of time is given longer the next time ([`crate::fetch_bound`]), as a fetch is.
 ///
 /// # Errors
 ///
-/// The home cannot be cloned, or its clone cannot be put in place.
+/// The home cannot be cloned, its clone cannot be put in place, or another command still makes it.
 pub fn ensure(state: &Path, home: &str) -> Result<PathBuf, String> {
     let dir = clone_dir(state, home);
     if dir.join(".git").is_dir() {
@@ -240,16 +250,41 @@ pub fn ensure(state: &Path, home: &str) -> Result<PathBuf, String> {
     let parent = state.join("homes");
     let why = |error: std::io::Error| format!("the clone of the talk home {home}: {error}");
     std::fs::create_dir_all(&parent).map_err(why)?;
-    let aside = aside_of(&parent, &dir);
-    let cloned = Git::new(&parent).run(&[
-        "clone",
-        "-q",
-        "--no-checkout",
-        "--no-tags",
-        "--",
-        home,
-        &aside.to_string_lossy(),
-    ]);
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    let aside = format!(".{name}-");
+    let lock = parent.join(format!(".{name}.lock"));
+    let Some(_lock) = one_clone(&lock, CLONE_WAIT).map_err(why)? else {
+        return Err(format!(
+            "another bay command is cloning the talk home {home}"
+        ));
+    };
+    if dir.join(".git").is_dir() {
+        return Ok(dir);
+    }
+    // This command holds the lock, so a clone still aside is one that was stopped.
+    for left in std::fs::read_dir(&parent).map_err(why)?.flatten() {
+        if left.file_name().to_string_lossy().starts_with(&aside) {
+            let _ = std::fs::remove_dir_all(left.path());
+        }
+    }
+    let aside = parent.join(format!("{aside}{}", std::process::id()));
+    let args = ["clone", "-q", "--no-checkout", "--no-tags", "--", home];
+    let bound = crate::fetch_bound::of(&parent, &args);
+    let began = Instant::now();
+    let cloned = Git::new(&parent).run_bytes_for(
+        &[&args[..], &[&*aside.to_string_lossy()]].concat(),
+        &[],
+        None,
+        bound,
+    );
+    let ended = match &cloned {
+        Ok(_) => Some(Ended::In(began.elapsed())),
+        Err(GitError::Timeout { .. }) => Some(Ended::OutOfTime),
+        Err(_) => None,
+    };
+    if let Some(ended) = ended {
+        crate::fetch_bound::learn(&parent, &args, bound, ended);
+    }
     if let Err(error) = cloned {
         let _ = std::fs::remove_dir_all(&aside);
         return Err(format!(
@@ -257,24 +292,29 @@ pub fn ensure(state: &Path, home: &str) -> Result<PathBuf, String> {
             error.message()
         ));
     }
-    let placed = crate::durable::rename_dir(&aside, &dir);
-    if placed.is_err() {
-        let _ = std::fs::remove_dir_all(&aside);
-    }
-    if dir.join(".git").is_dir() {
-        return Ok(dir);
-    }
-    placed.map_err(why)?;
+    crate::durable::rename_dir(&aside, &dir).map_err(why)?;
     Ok(dir)
 }
 
-/// A name beside `dir` no other command uses: this process's id and the time.
-fn aside_of(parent: &Path, dir: &Path) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    let name = dir.file_name().unwrap_or_default().to_string_lossy();
-    parent.join(format!(".{name}-{}-{nanos}", std::process::id()))
+/// The lock at `path`, held by this process until it is dropped; `None` when another one still
+/// holds it after `wait`.
+fn one_clone(path: &Path, wait: Duration) -> std::io::Result<Option<std::fs::File>> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    let began = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) if began.elapsed() < wait => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -320,7 +360,13 @@ mod tests {
         std::fs::create_dir(&source).unwrap();
         Git::new(&source).run(&["init", "-q"]).unwrap();
         let home = source.to_string_lossy().into_owned();
+        // A clone that was stopped is taken away by the next one.
+        let place = clone_dir(state.path(), &home);
+        let name = place.file_name().unwrap().to_string_lossy();
+        let left = place.with_file_name(format!(".{name}-1"));
+        std::fs::create_dir_all(left.join("objects")).unwrap();
         let first = ensure(state.path(), &home).unwrap();
+        assert!(!left.exists(), "the stopped clone stayed behind");
         std::fs::write(first.join("kept"), "").unwrap();
         assert_eq!(ensure(state.path(), &home).unwrap(), first);
         assert!(first.join("kept").exists(), "the second use cloned again");
@@ -329,7 +375,27 @@ mod tests {
         assert!(ensure(state.path(), &gone).is_err());
         let held = std::fs::read_dir(state.path().join("homes"))
             .unwrap()
+            .filter(|entry| entry.as_ref().unwrap().path().is_dir())
             .count();
         assert_eq!(held, 1, "a failed clone stayed behind");
+    }
+
+    #[test]
+    fn one_command_at_a_time_clones_a_home() {
+        let state = tempfile::tempdir().unwrap();
+        let lock = state.path().join("lock");
+        let first = one_clone(&lock, Duration::ZERO).unwrap();
+        assert!(first.is_some());
+        assert!(one_clone(&lock, Duration::ZERO).unwrap().is_none());
+        drop(first);
+        assert!(one_clone(&lock, Duration::ZERO).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_repository_is_called_by_its_origin_first_and_by_this_machines_way_to_it() {
+        // The one name every clone knows is written; a machine's own alias is still its own.
+        let names = called(Some("git@host:acme/w.git"), Some("w-alias:acme/w.git"));
+        assert_eq!(names, ["host/acme/w", "w-alias/acme/w"]);
+        assert_eq!(called(None, Some("host:w")), ["host/w"]);
     }
 }
