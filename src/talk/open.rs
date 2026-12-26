@@ -7,7 +7,7 @@
 
 use serde_json::{Value, json};
 
-use super::{TALK_PREFIX, Talk, Trust, talks_where};
+use super::{TALK_PREFIX, Talk, Trust, open_talks};
 use crate::repo::Repo;
 use crate::result::BayResult;
 
@@ -27,8 +27,8 @@ pub fn open_on(repo: &Repo, change: &str) -> Vec<Value> {
             return Vec::new();
         }
         super::send::fetch_matching(place, &format!("{prefix}*"));
-        talks_where(&place.git, &prefix, |talk| {
-            talk.who == me && !talk.closed() && talk.about_change() == Some(change)
+        open_talks(&place.git, &prefix, |talk| {
+            talk.who == me && talk.about_change() == Some(change)
         })
         .unwrap_or_default()
     });

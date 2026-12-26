@@ -21,8 +21,8 @@ use serde_json::{Value, json};
 
 use super::{
     Refusal, TALK_PREFIX, TALK_SCHEMA, Talk, Trust, backlog, check_body, check_parties,
-    entry_commit_as, fold, is_talk_id, plain, root_commit_as, talk_id, talk_ref, talks_matching,
-    talks_where,
+    entry_commit_as, fold, is_talk_id, plain, root_commit_as, talk_id, talk_ref, talks_but,
+    talks_matching,
 };
 use crate::change::Actor;
 use crate::clock::rfc3339_of;
@@ -554,9 +554,7 @@ pub(super) fn plan(
     if reviewer {
         body = later_finding(repo, ask, sender, sent, body)?;
     }
-    let talks = talks_where(&repo.git, &format!("{TALK_PREFIX}{who}/"), |talk| {
-        talk.from_name() == sender.name || talk.supersedes().is_some()
-    })?;
+    let talks = super::sent_to(&repo.git, &who, &sender.name)?;
     if let Some(open) = open_same(&talks, &body, &sender.name) {
         return held(open, &body, follow_up_given);
     }
@@ -854,9 +852,7 @@ fn later_finding(
     body: Value,
 ) -> Result<Value, Stop> {
     let who = body["who"].as_str().unwrap_or_default();
-    let talks = talks_where(&repo.git, &format!("{TALK_PREFIX}{who}/"), |talk| {
-        talk.from_name() == sender.name || talk.supersedes().is_some()
-    })?;
+    let talks = super::sent_to(&repo.git, who, &sender.name)?;
     let all: Vec<&Talk> = talks.iter().collect();
     let Some(open) = super::open_findings(&all, &body).first().copied() else {
         return Ok(body);
@@ -1000,9 +996,12 @@ fn may_supersede(repo: &Repo, old: &str, sender: &str, name: &str) -> Result<(),
     }
     let prefix = format!("{TALK_PREFIX}{}/", talk.who);
     fetch_matching(repo, &format!("{prefix}*"));
-    let rivals = talks_where(&repo.git, &prefix, |other| {
-        other.supersedes() == Some(old) && other.name != name
-    })?;
+    let rivals = talks_but(
+        &repo.git,
+        &prefix,
+        |closed| !closed.supersedes,
+        |other| other.supersedes() == Some(old) && other.name != name,
+    )?;
     match rivals.first() {
         Some(rival) => Err(refused(format!(
             "talk {old} is already superseded by {}; a talk takes one successor: supersede {} instead",

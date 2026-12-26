@@ -100,9 +100,46 @@ pub fn unmarked(common: &Path) -> Vec<std::path::PathBuf> {
 /// (G782). Best effort: any fault starts nothing.
 pub fn bound(common: &Path) {
     refs_bound(common);
-    if count(common) <= limit() {
-        return;
+    if count(common) > limit() {
+        repack(common);
     }
+}
+
+/// How many loose objects the clone of a talk home holds before bay compacts it.
+const LOOSE_OBJECTS: usize = 2000;
+
+/// [`LOOSE_OBJECTS`]; a test build honours `BAY_TEST_LOOSE_OBJECTS`.
+fn loose_objects_limit() -> usize {
+    if crate::version::TEST_HOOKS
+        && let Some(limit) = std::env::var("BAY_TEST_LOOSE_OBJECTS")
+            .ok()
+            .and_then(|text| text.parse().ok())
+    {
+        return limit;
+    }
+    LOOSE_OBJECTS
+}
+
+/// About how many loose objects the store at `common` holds: Git's own estimate, one of its 256
+/// folders counted.
+fn loose_objects(common: &Path) -> usize {
+    std::fs::read_dir(common.join("objects").join("17")).map_or(0, |files| files.count() * 256)
+}
+
+/// G1327 (a measurement, 2026-12-26: the clone of a talk home held 29,589 loose objects and no
+/// pack, so each fetch and each push there read them all again, 0.24 s of a send of 0.7 s, against
+/// 0.01 s once packed): [`bound`] for the clone of a talk home, whose fetches bring a few objects
+/// at a time, which Git keeps loose. No runner and no status sweep reads that clone, so the
+/// commands that use it start this.
+pub fn bound_home(common: &Path) {
+    bound(common);
+    if loose_objects(common) > loose_objects_limit() {
+        repack(common);
+    }
+}
+
+/// Starts one compaction of the store at `common`, unless one started within [`EVERY_S`].
+fn repack(common: &Path) {
     if !claim(common, "repack.stamp") {
         return;
     }

@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::replies::RECENT_S;
-use super::{Entry, TALK_PREFIX, Talk, read_after_expiry, talks_where};
+use super::{Entry, TALK_PREFIX, Talk, open_talks, read_after_expiry, talks_but};
 use crate::clock::unix_of;
 use crate::git::Git;
 
@@ -133,7 +133,7 @@ pub fn open_rows(git: &Git, now: u64) -> Result<Vec<Value>, String> {
 }
 
 fn open_where(git: &Git, now: u64, keep: impl Fn(&Talk) -> bool) -> Result<Vec<Value>, String> {
-    let mut talks = talks_where(git, TALK_PREFIX, |talk| !talk.closed() && keep(talk))?;
+    let mut talks = open_talks(git, TALK_PREFIX, keep)?;
     talks.sort_by_key(Talk::sent);
     preload(git, &talks)?;
     talks.iter().map(|talk| row(git, talk, now)).collect()
@@ -189,10 +189,14 @@ pub fn followed(
     now: u64,
     held: Option<&BTreeMap<String, String>>,
 ) -> Result<Vec<Followed>, String> {
-    let mine = talks_where(git, TALK_PREFIX, |talk| {
-        (talk.asker() == me || talk.who == me)
-            && (!talk.closed() || held.is_none_or(|held| held.contains_key(&talk.id)))
-    })?;
+    let of_me = |asker: &str, who: &str| asker == me || who == me;
+    let followed = |id: &str| held.is_none_or(|held| held.contains_key(id));
+    let mine = talks_but(
+        git,
+        TALK_PREFIX,
+        |closed| !of_me(closed.asker, closed.who) || !followed(closed.id),
+        |talk| of_me(talk.asker(), &talk.who) && (!talk.closed() || followed(&talk.id)),
+    )?;
     preload(git, &mine)?;
     let mut talks = Vec::with_capacity(mine.len());
     for talk in mine {

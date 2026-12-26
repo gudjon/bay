@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 
 use crate::repo::Repo;
 
-use super::{TALK_PREFIX, Talk, talks_where};
+use super::{TALK_PREFIX, Talk, talks_but};
 
 /// How long after it was sent a talk's replies are still told: a week.
 pub const RECENT_S: u64 = 7 * 24 * 3600;
@@ -133,9 +133,12 @@ pub fn pending(repo: &Repo, actor: &str, now: u64) -> Result<Pending, String> {
         ..Pending::default()
     };
     for place in super::home::each(repo, |place| {
-        let talks = talks_where(&place.git, TALK_PREFIX, |talk| {
-            sent_by(talk, actor) && recent(talk.sent(), now)
-        })?;
+        let talks = talks_but(
+            &place.git,
+            TALK_PREFIX,
+            |closed| closed.asker != actor || !recent(closed.sent, now),
+            |talk| sent_by(talk, actor) && recent(talk.sent(), now),
+        )?;
         Ok::<_, String>(entries(&place.git, &talks, told))
     }) {
         let (replies, recent) = place?;

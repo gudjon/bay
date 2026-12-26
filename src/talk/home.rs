@@ -84,8 +84,9 @@ pub fn identity(url: &str) -> String {
     bare(&format!("{}/{path}", host.to_ascii_lowercase()))
 }
 
-/// How often a box fetches the home's main, whose policy says whether talk is on there: no landing
-/// and no other command fetches it in that clone.
+/// How often a box fetches the home's main, whose policy says whether talk is on there, and looks
+/// whether its clone needs a compaction (G1327): no landing and no other command does either in
+/// that clone.
 const MAIN_S: u64 = 3600;
 
 /// The state directory the clones of talk homes are under.
@@ -117,6 +118,7 @@ fn opened(repo: &Repo, clone: bool) -> Result<Option<Repo>, String> {
     if clone && super::poll::once_in(&seen, crate::live::unix_now(), MAIN_S, false) {
         // Best effort: out of reach, the policy last fetched still says whether talk is on.
         let _ = home.fetch_trunk();
+        crate::packs::bound_home(&home.common_dir);
     }
     Ok(Some(home.called_from(caller)))
 }
@@ -178,8 +180,8 @@ pub fn old_due(repo: &Repo, now: u64) -> bool {
         .common_dir
         .join("bay")
         .join(format!("talk-old-{}.json", key_of(&me)));
-    let open = super::talks_where(&repo.git, super::TALK_PREFIX, |talk| {
-        !talk.closed() && (talk.who == me || talk.from_name() == me)
+    let open = super::open_talks(&repo.git, super::TALK_PREFIX, |talk| {
+        talk.who == me || talk.from_name() == me
     })
     .is_ok_and(|open| !open.is_empty());
     super::poll::once_in(&path, now, OLD_PLACE_S, open)

@@ -42,8 +42,8 @@ use serde_json::{Value, json};
 use super::send::{Pushed, agent_key, fetch_matching, push};
 use super::{
     ANSWERS, Known, TALK_PREFIX, TALK_SCHEMA, Talk, Trust, check_body, check_parties,
-    entry_commit_as, evidence_on_trunk, files, open_findings, split_values, talks_matching,
-    talks_where,
+    entry_commit_as, evidence_on_trunk, files, open_findings, open_talks, split_values, talks_but,
+    talks_matching,
 };
 use crate::change::{Actor, Chain, change_ref};
 use crate::clock::{now_rfc3339, unix_of};
@@ -563,11 +563,8 @@ fn close_expired(
     me: &Actor,
     outcome: &mut Outcome,
 ) -> Result<(), String> {
-    let talks = talks_matching(&repo.git, prefix)?;
-    for talk in talks
-        .iter()
-        .filter(|talk| talk.has("ack") && !talk.closed() && talk.expires().is_some())
-    {
+    let talks = open_talks(&repo.git, prefix, |talk| talk.has("ack"))?;
+    for talk in talks.iter().filter(|talk| talk.expires().is_some()) {
         match talk.expired_known(&repo.git, &Known::new()) {
             Ok(true) => {}
             Ok(false) => continue,
@@ -598,11 +595,8 @@ fn close_read(
     me: &Actor,
     outcome: &mut Outcome,
 ) -> Result<(), String> {
-    let talks = talks_matching(&repo.git, prefix)?;
-    for talk in talks
-        .iter()
-        .filter(|talk| talk.has("ack") && !talk.closed() && super::owes_no_reply(&talk.body))
-    {
+    let talks = open_talks(&repo.git, prefix, |talk| talk.has("ack"))?;
+    for talk in talks.iter().filter(|talk| super::owes_no_reply(&talk.body)) {
         let close = json!({"schema": TALK_SCHEMA, "entry": "close", "talk": talk.id,
             "actor": {"name": me.name, "session": me.session}, "state": super::READ,
             "at": now_rfc3339()});
@@ -629,10 +623,9 @@ fn close_answered(
 ) -> Result<(), String> {
     // G1318: the merges are in the repository the talk is about, which this command runs in.
     let about = repo.caller();
-    let talks = talks_matching(&repo.git, prefix)?;
+    let talks = open_talks(&repo.git, prefix, |talk| talk.has("ack"))?;
     let open: Vec<(&Talk, &str)> = talks
         .iter()
-        .filter(|talk| talk.has("ack") && !talk.closed())
         .filter(|talk| super::home::about(repo, talk).is_some_and(|its| std::ptr::eq(its, about)))
         .filter_map(|talk| {
             talk.about_change()
@@ -694,14 +687,12 @@ fn close_evidenced(
     outcome: &mut Outcome,
 ) -> Result<(), String> {
     let about = repo.caller();
-    let talks = talks_matching(&repo.git, prefix)?;
+    let talks = open_talks(&repo.git, prefix, |talk| talk.has("ack"))?;
     let known = Known::new();
     let ended: Vec<(&Talk, String)> = talks
         .iter()
         .filter(|talk| {
             matches!(talk.body["kind"].as_str(), Some("reliability" | "delivery"))
-                && talk.has("ack")
-                && !talk.closed()
                 && super::home::about(repo, talk).is_some_and(|its| std::ptr::eq(its, about))
         })
         .filter_map(|talk| match talk.end_evidence(&repo.git, &known) {
@@ -901,11 +892,17 @@ const SENT_FETCH_MAX: usize = 64;
 /// The talks it sent are those it asked: one passed on for it (G1319) is fetched as its own is.
 fn fetch_talks(repo: &Repo, own: &str, me: &str) -> Result<(), String> {
     let now = crate::live::unix_now();
-    let asked = talks_where(&repo.git, TALK_PREFIX, |talk| {
-        !talk.name.starts_with(own)
-            && talk.asker() == me
-            && (!talk.has("close") || super::replies::recent(talk.sent(), now))
-    })?;
+    let recent = |sent: u64| super::replies::recent(sent, now);
+    let asked = talks_but(
+        &repo.git,
+        TALK_PREFIX,
+        |closed| closed.asker != me || (closed.close && !recent(closed.sent)),
+        |talk| {
+            !talk.name.starts_with(own)
+                && talk.asker() == me
+                && (!talk.has("close") || recent(talk.sent()))
+        },
+    )?;
     let (closed, mut sent): (Vec<Talk>, Vec<Talk>) =
         asked.into_iter().partition(|talk| talk.has("close"));
     sent.sort_by(|a, b| (b.sent(), &b.id).cmp(&(a.sent(), &a.id)));

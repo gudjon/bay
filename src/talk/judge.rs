@@ -36,7 +36,7 @@ use serde_json::Value;
 use super::{
     ANSWERS, BAY_TALK_CLOCK_SKEW_S, BAY_TALK_MAX_BYTES, ENTRIES_MAX, ENTRY_COMMON, File, Known,
     STATUS_WORDS, TALK_FILE, TALK_PREFIX, Talk, backlog, check_actors, check_body, check_entry,
-    entry_name, files, is_talk_id, open_findings, talk_ref, talks_matching, talks_where,
+    entry_name, files, is_talk_id, open_findings, talk_ref, talks_but, talks_matching,
     trailer_values,
 };
 use crate::canonical::canonical;
@@ -671,8 +671,7 @@ fn create(push: &Push, new: &str, who: &str, id: &str) -> Result<(), String> {
         may_pass(push, &talk_ref(who, id), old, &body)?;
     }
     // Only this sender's talks count, and any talk's `supersedes` replaces one of them.
-    let counted = |talk: &Talk| talk.from_name() == from || talk.supersedes().is_some();
-    let held = talks_where(git, &format!("{TALK_PREFIX}{who}/"), counted)?;
+    let held = super::sent_to(git, who, from)?;
     let pushed: Vec<Talk> = push
         .created(&talk_ref(who, id))
         .filter(|talk| talk.who == who)
@@ -758,9 +757,12 @@ fn may_supersede(push: &Push, name: &str, old: &str, from: &str) -> Result<(), S
             "{refused}: talk {old} is closed; a closed talk takes no successor"
         ));
     }
-    let mut rivals = talks_where(push.git, &format!("{TALK_PREFIX}{}/", talk.who), |other| {
-        other.supersedes() == Some(old) && other.name != name
-    })?;
+    let mut rivals = talks_but(
+        push.git,
+        &format!("{TALK_PREFIX}{}/", talk.who),
+        |closed| !closed.supersedes,
+        |other| other.supersedes() == Some(old) && other.name != name,
+    )?;
     rivals.extend(
         push.created(name)
             .filter(|other| other.supersedes() == Some(old))

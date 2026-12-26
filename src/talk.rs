@@ -53,6 +53,7 @@
 
 mod accept;
 mod backbrief;
+mod closed;
 pub(crate) mod compact;
 pub mod home;
 mod judge;
@@ -1484,6 +1485,66 @@ pub fn talks_matching(git: &Git, pattern: &str) -> Result<Vec<Talk>, String> {
     talks_where(git, pattern, |_| true)
 }
 
+/// [`talks_where`] without the closed talks `skip` names, which are not read (G1327). `skip` names
+/// only talks that `keep` would leave out.
+///
+/// # Errors
+///
+/// A ref that is not a talk, or a git fault.
+fn talks_but(
+    git: &Git,
+    pattern: &str,
+    skip: impl Fn(&closed::Closed) -> bool,
+    keep: impl Fn(&Talk) -> bool,
+) -> Result<Vec<Talk>, String> {
+    let index = closed::Index::open(git);
+    let mut refs = refs_of(git, pattern)?;
+    refs.retain(|(name, tip)| !index.get(name, tip).is_some_and(|closed| skip(&closed)));
+    let mut kept = Vec::new();
+    for chunk in refs.chunks(TALKS_READ_CHUNK) {
+        let talks = read_all(git, chunk)?;
+        index.add(&talks);
+        kept.extend(talks.into_iter().filter(|talk| keep(talk)));
+    }
+    Ok(kept)
+}
+
+/// The open talks whose refs match `pattern` and that `keep` keeps.
+///
+/// # Errors
+///
+/// A ref that is not a talk, or a git fault.
+fn open_talks(git: &Git, pattern: &str, keep: impl Fn(&Talk) -> bool) -> Result<Vec<Talk>, String> {
+    talks_but(git, pattern, |_| true, |talk| !talk.closed() && keep(talk))
+}
+
+/// The talks `from` sent to `who`, and each other one to `who` that superseded a talk: it may
+/// have replaced one of them.
+///
+/// # Errors
+///
+/// A ref that is not a talk, or a git fault.
+fn sent_to(git: &Git, who: &str, from: &str) -> Result<Vec<Talk>, String> {
+    talks_but(
+        git,
+        &format!("{TALK_PREFIX}{who}/"),
+        |closed| closed.from != from && !closed.supersedes,
+        |talk| talk.from_name() == from || talk.supersedes().is_some(),
+    )
+}
+
+/// Each ref that matches `pattern`, and its tip.
+fn refs_of(git: &Git, pattern: &str) -> Result<Vec<(String, String)>, String> {
+    let listed = git
+        .run(&["for-each-ref", "--format=%(refname) %(objectname)", pattern])
+        .map_err(|error| error.message())?;
+    Ok(listed
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(name, tip)| (name.to_owned(), tip.to_owned()))
+        .collect())
+}
+
 /// The talks whose refs match `pattern` and that `keep` keeps, read [`TALKS_READ_CHUNK`] at a
 /// time: only the kept ones are held.
 ///
@@ -1495,19 +1556,7 @@ pub fn talks_where(
     pattern: &str,
     keep: impl Fn(&Talk) -> bool,
 ) -> Result<Vec<Talk>, String> {
-    let listed = git
-        .run(&["for-each-ref", "--format=%(refname) %(objectname)", pattern])
-        .map_err(|error| error.message())?;
-    let refs: Vec<(String, String)> = listed
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        .map(|(name, tip)| (name.to_owned(), tip.to_owned()))
-        .collect();
-    let mut kept = Vec::new();
-    for chunk in refs.chunks(TALKS_READ_CHUNK) {
-        kept.extend(read_all(git, chunk)?.into_iter().filter(|talk| keep(talk)));
-    }
-    Ok(kept)
+    talks_but(git, pattern, |_| false, keep)
 }
 
 /// The objects `objects` names, by one `git cat-file --batch`: each one's type and content, or
