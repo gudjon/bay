@@ -681,6 +681,8 @@ fn answered(payload: &Payload, value: &Value, talks: &[String]) -> Option<Value>
         return None;
     }
     let actor = crate::change::current_actor(&repo.common_dir).ok()?;
+    // G1318: the questions went to the talk home, when there is one.
+    let repo = crate::talk::home::held(&repo).unwrap_or(repo);
     let prefix = format!("{}{}/", crate::talk::TALK_PREFIX, actor.name);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait);
     loop {

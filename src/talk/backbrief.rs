@@ -20,7 +20,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use super::send::{Pushed, Stop, agent_key, find, finish, open, push, repeated, sent_result};
+use super::send::{Pushed, Stop, agent_key, find, finish, open_for, push, repeated, sent_result};
 use super::{
     BAY_TALK_MAX_BYTES, Known, Refusal, STATUS_WORDS, TALK_SCHEMA, Talk, Trust, entry_commit_as,
     fold, plain,
@@ -63,8 +63,8 @@ pub fn backbrief(dir: &Path, request: &Backbrief) -> BayResult {
 }
 
 fn give(dir: &Path, request: &Backbrief) -> Result<BayResult, Stop> {
-    let (repo, trust, me) = open(dir)?;
     let id = request.talk.as_str();
+    let (repo, trust, me) = open_for(dir, id)?;
     let talk = find(&repo, id)?
         .ok_or_else(|| Refusal::invalid(format!("no talk {id} is here or on the remote")))?;
     let fields = checked(&talk, &me.name, request)?;
@@ -81,7 +81,7 @@ fn give(dir: &Path, request: &Backbrief) -> Result<BayResult, Stop> {
     }
     blocked(talk.follow_up_known(&repo.git, &known)?.as_deref(), &fields)?;
     let key = match &trust {
-        Trust::Keys(registry) => Some(agent_key(&repo.git, registry, &me.name)?),
+        Trust::Keys(registry) => Some(agent_key(&repo.caller().git, registry, &me.name)?),
         Trust::Names => None,
     };
     let mut entry = fields;

@@ -70,7 +70,40 @@ pub fn receive_polled(repo: &Repo) -> Option<Value> {
     receive_with(repo, true)
 }
 
+/// G1318: in the talk home when the repository names one, and in the repository itself while a
+/// talk of the time before is open there ([`super::home::old_due`]).
 fn receive_with(repo: &Repo, discover: bool) -> Option<Value> {
+    let home = match super::home::polled(repo) {
+        Ok(Some(home)) => home,
+        Ok(None) => return receive_in(repo, discover),
+        Err(why) => return Some(Outcome::new("error").why(why).value()),
+    };
+    let mut outcome = receive_in(&home, discover);
+    if super::home::old_due(repo, crate::live::unix_now())
+        && let Some(old) = receive_in(repo, discover).filter(|old| old["state"] == "accepted")
+    {
+        outcome = Some(match outcome {
+            Some(new) => both(new, &old),
+            None => old,
+        });
+    }
+    outcome
+}
+
+/// `new` with what the accept of the old place, `old`, did.
+fn both(mut new: Value, old: &Value) -> Value {
+    for list in ["acked", "closed", "refused", "failed"] {
+        if let (Some(new), Some(old)) = (new[list].as_array_mut(), old[list].as_array()) {
+            new.extend(old.iter().cloned());
+        }
+    }
+    if old["pushed"] == true {
+        new["pushed"] = json!(true);
+    }
+    new
+}
+
+fn receive_in(repo: &Repo, discover: bool) -> Option<Value> {
     let trust = match Trust::current(&repo.git) {
         Ok(Some(trust)) => trust,
         Ok(None) if discover && super::poll::registry_due(repo, crate::live::unix_now()) => {
@@ -187,7 +220,7 @@ fn remote_tips(repo: &Repo, prefix: &str) -> Option<(BTreeMap<String, String>, O
 }
 
 fn accept(repo: &Repo, trust: &Trust) -> Result<Outcome, String> {
-    let me = crate::change::current_actor(&repo.common_dir)?;
+    let me = crate::change::current_actor(&repo.caller().common_dir)?;
     if let Err(why) = crate::names::operator_name(&me.name) {
         return Ok(
             Outcome::new("skipped").why(format!("the actor name is not a talk recipient: {why}"))
@@ -195,7 +228,7 @@ fn accept(repo: &Repo, trust: &Trust) -> Result<Outcome, String> {
     }
     // G445: under approvals no key signs the ack; the recipient is its actor name.
     if let Trust::Keys(registry) = trust
-        && let Err(refusal) = agent_key(&repo.git, registry, &me.name)
+        && let Err(refusal) = agent_key(&repo.caller().git, registry, &me.name)
     {
         return Ok(Outcome::new("skipped").why(refusal.why));
     }
@@ -225,9 +258,10 @@ fn accept(repo: &Repo, trust: &Trust) -> Result<Outcome, String> {
     };
     let trust = refreshed(repo, trust.clone(), registry_tip.as_deref())?;
     let mut outcome = Outcome::new("accepted");
+    outcome.failed = super::kept::send(repo);
     let talks = talks_matching(&repo.git, &prefix)?;
     let key = match &trust {
-        Trust::Keys(registry) => match agent_key(&repo.git, registry, &me.name) {
+        Trust::Keys(registry) => match agent_key(&repo.caller().git, registry, &me.name) {
             Ok(key) => Some(key),
             Err(refusal) => return Ok(Outcome::new("skipped").why(refusal.why)),
         },
@@ -254,7 +288,7 @@ fn accept(repo: &Repo, trust: &Trust) -> Result<Outcome, String> {
                 // ack, so the sender sees whether its talk woke the recipient. Under `[talk] wake
                 // = false` talks arrive and nothing is woken.
                 let wake = if table.wakes() {
-                    super::wake::wake(repo, talk, &me)
+                    super::wake::wake(repo.caller(), talk, &me)
                 } else {
                     json!({"result": "not_attempted", "reason": "TALK_WAKE_OFF"})
                 };
@@ -311,14 +345,33 @@ fn append(
 /// already, or one this clone does not hold, is passed. Best effort: a close that cannot be written
 /// now is written by no later run, and the talk stays open on the remote until its `follow_up`.
 pub fn end_questions(repo: &Repo, ids: &[String], taken: &[String]) {
+    if let Some(home) = super::home::held(repo) {
+        let me = crate::change::actor_name();
+        let (new, old): (Vec<String>, Vec<String>) = ids.iter().cloned().partition(|id| {
+            matches!(
+                home.git.ref_target(&crate::talk::talk_ref(&me, id)),
+                Ok(Some(_))
+            )
+        });
+        end_in(&home, &new, taken);
+        end_in(repo, &old, taken);
+    } else {
+        end_in(repo, ids, taken);
+    }
+}
+
+fn end_in(repo: &Repo, ids: &[String], taken: &[String]) {
+    if ids.is_empty() {
+        return;
+    }
     let Ok(Some(trust)) = Trust::current(&repo.git) else {
         return;
     };
-    let Ok(me) = crate::change::current_actor(&repo.common_dir) else {
+    let Ok(me) = crate::change::current_actor(&repo.caller().common_dir) else {
         return;
     };
     let key = match &trust {
-        Trust::Keys(registry) => match agent_key(&repo.git, registry, &me.name) {
+        Trust::Keys(registry) => match agent_key(&repo.caller().git, registry, &me.name) {
             Ok(key) => Some(key),
             Err(_) => return,
         },
@@ -431,9 +484,20 @@ fn signed_by_sender(
         // The reviewer's record is on its own notes ref, which this box may not hold yet. A
         // reviewer's name is never a producer's or an agent's (Q12), so this is never this
         // box's own ref.
-        let _ = repo.fetch_refs(&[crate::evidence::notes_ref(from)]);
-        super::reviewed(git, registry, &repo.trunk_tracking_ref(), &talk.body)
-            .map_err(|refusal| refusal.text())?;
+        let Some(about) = super::home::about(repo, talk) else {
+            return Err(format!(
+                "{}: a reviewer's talk about another repository is read there",
+                talk.name
+            ));
+        };
+        let _ = about.fetch_refs(&[crate::evidence::notes_ref(from)]);
+        super::reviewed(
+            &about.git,
+            registry,
+            &about.trunk_tracking_ref(),
+            &talk.body,
+        )
+        .map_err(|refusal| refusal.text())?;
         // G149b: one open talk per reviewer and change. Of two that a host without bay's hook let
         // through, the one this box already acked, or else the earlier one, stands.
         let all: Vec<&Talk> = talks.iter().collect();
@@ -563,10 +627,13 @@ fn close_answered(
     me: &Actor,
     outcome: &mut Outcome,
 ) -> Result<(), String> {
+    // G1318: the merges are in the repository the talk is about, which this command runs in.
+    let about = repo.caller();
     let talks = talks_matching(&repo.git, prefix)?;
     let open: Vec<(&Talk, &str)> = talks
         .iter()
         .filter(|talk| talk.has("ack") && !talk.closed())
+        .filter(|talk| super::home::about(repo, talk).is_some_and(|its| std::ptr::eq(its, about)))
         .filter_map(|talk| {
             talk.about_change()
                 .filter(|change| is_change_id(change))
@@ -576,16 +643,13 @@ fn close_answered(
     if open.is_empty() {
         return Ok(());
     }
-    let Ok(trunk) = repo
-        .git
-        .run(&["rev-parse", "--verify", "-q", &repo.trunk_tracking_ref()])
-    else {
+    let Some(trunk) = trunk_of(about) else {
         return Ok(());
     };
     let mut answers: BTreeMap<&str, Option<Answer>> = BTreeMap::new();
     for (talk, change) in open {
         if !answers.contains_key(change) {
-            let found = answering_landing(repo, change, &trunk)?;
+            let found = answering_landing(about, change, &trunk)?;
             answers.insert(change, found);
         }
         let Some(Some(answer)) = answers.get(change) else {
@@ -608,6 +672,13 @@ fn close_answered(
     Ok(())
 }
 
+/// The tip of main, as `repo` last fetched it.
+fn trunk_of(repo: &Repo) -> Option<String> {
+    repo.git
+        .run(&["rev-parse", "--verify", "-q", &repo.trunk_tracking_ref()])
+        .ok()
+}
+
 /// Closes each acked open reliability talk to `me` as `done` once its latest
 /// backbrief says `done` or `validated` and its `evidence` names a commit on trunk, naming that
 /// commit in full (`evidence`). A reliability talk names a check, not a change, so no landing
@@ -622,6 +693,7 @@ fn close_evidenced(
     me: &Actor,
     outcome: &mut Outcome,
 ) -> Result<(), String> {
+    let about = repo.caller();
     let talks = talks_matching(&repo.git, prefix)?;
     let known = Known::new();
     let ended: Vec<(&Talk, String)> = talks
@@ -630,6 +702,7 @@ fn close_evidenced(
             matches!(talk.body["kind"].as_str(), Some("reliability" | "delivery"))
                 && talk.has("ack")
                 && !talk.closed()
+                && super::home::about(repo, talk).is_some_and(|its| std::ptr::eq(its, about))
         })
         .filter_map(|talk| match talk.end_evidence(&repo.git, &known) {
             Ok(Some(evidence)) => Some((talk, evidence)),
@@ -639,17 +712,14 @@ fn close_evidenced(
     if ended.is_empty() {
         return Ok(());
     }
-    let Ok(trunk) = repo
-        .git
-        .run(&["rev-parse", "--verify", "-q", &repo.trunk_tracking_ref()])
-    else {
+    let Some(trunk) = trunk_of(about) else {
         return Ok(());
     };
     for (talk, evidence) in ended {
-        let Ok(Some(commit)) = evidence_on_trunk(&repo.git, &evidence, &trunk) else {
+        let Ok(Some(commit)) = evidence_on_trunk(&about.git, &evidence, &trunk) else {
             continue;
         };
-        if talk.body["kind"] == "delivery" && !matches!(is_merge(repo, &commit), Ok(true)) {
+        if talk.body["kind"] == "delivery" && !matches!(is_merge(about, &commit), Ok(true)) {
             continue;
         }
         let close = json!({"schema": TALK_SCHEMA, "entry": "close", "talk": talk.id,

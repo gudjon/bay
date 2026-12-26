@@ -54,7 +54,9 @@
 mod accept;
 mod backbrief;
 pub(crate) mod compact;
+pub mod home;
 mod judge;
+mod kept;
 mod known;
 mod lander;
 pub(crate) mod lapse;
@@ -139,7 +141,7 @@ const RESULT_WORDS: [&str; 3] = ["target", "forecast", "commitment"];
 const PROMISE_FIELDS: [&str; 4] = ["owns", "promises", "needs", "promise_evidence"];
 /// The only status words.
 pub const STATUS_WORDS: [&str; 4] = ["ready", "blocked", "validated", "done"];
-const FIELDS: [&str; 34] = [
+const FIELDS: [&str; 35] = [
     "schema",
     "id",
     "from",
@@ -174,6 +176,7 @@ const FIELDS: [&str; 34] = [
     "passes",
     "for",
     "note",
+    "in",
 ];
 /// The prefix of a question talk's `decision`: `question:<tool_use_id>:<n>`, the
 /// n-th question of one question tool call. Structure bay judges, never the prose.
@@ -313,7 +316,7 @@ pub fn asks_a_person(body: &Value) -> bool {
 /// The most options a question carries, as the question tool takes them.
 const MAX_OPTIONS: usize = 4;
 /// The fields the id is the digest of: not `sent`, so a retry is the same id.
-const ID_FIELDS: [&str; 12] = [
+const ID_FIELDS: [&str; 13] = [
     "from",
     "who",
     "kind",
@@ -326,11 +329,14 @@ const ID_FIELDS: [&str; 12] = [
     "check",
     "repeats",
     "passes",
+    "in",
 ];
 /// The fields that make two asks one ask (T15): the kind, the action and the target. The
 /// sender's name and `who` are the talk list's; the session, `follow_up` and the other fields
 /// are not the ask.
-const ASK_FIELDS: [&str; 6] = ["kind", "what", "change", "artifact", "decision", "check"];
+const ASK_FIELDS: [&str; 7] = [
+    "kind", "what", "change", "artifact", "decision", "check", "in",
+];
 
 /// Whether two bodies ask the same: the same kind, `what` and target ([`ASK_FIELDS`]).
 #[must_use]
@@ -786,6 +792,10 @@ pub fn check_body(body: &Value) -> Result<(), Refusal> {
     }
     text_field(map, "context")?;
     text_field(map, "evidence")?;
+    // G1318: the repository the talk is about, when that is not the one that holds it.
+    if text_field(map, "in")?.is_some_and(|source| source.trim().is_empty()) {
+        return Err(Refusal::invalid("`in` is empty"));
+    }
     check_words(map)?;
     check_passes(map)?;
     for field in ["supersedes", "repeats", "round", "passes"] {

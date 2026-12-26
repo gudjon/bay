@@ -84,7 +84,7 @@ struct PolicyFile {
 /// (the most recipients of one fan-out) and `wake = false` (talks arrive, nothing is woken).
 /// `follow_up_s` is how long a talk sent with no `--follow-up` is owed a reply,
 /// [`crate::talk::BAY_TALK_FOLLOW_UP_S`] when unnamed; 0, a reply owed at once, is
-/// `POLICY_INVALID`.
+/// `POLICY_INVALID`. `home` is the repository the talks live in, when it is another one (G1318).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TalkPolicy {
@@ -102,6 +102,9 @@ pub struct TalkPolicy {
     pub wake: Option<bool>,
     #[serde(default)]
     pub follow_up_s: Option<u64>,
+    /// G1318: the repository the talks live in, a URL ([`crate::talk::home`]).
+    #[serde(default)]
+    pub home: Option<String>,
     /// G564: why main's policy is `POLICY_INVALID`, when no earlier valid policy judges talk.
     #[serde(skip)]
     pub invalid: Option<String>,
@@ -130,6 +133,17 @@ impl TalkPolicy {
             "kinds": kinds,
             "policy_invalid": self.invalid,
         })
+    }
+
+    /// Whether git can take `home` as a URL, when it is given.
+    fn home_is_a_url(&self) -> Result<(), String> {
+        let bad = |home: &String| {
+            home.trim().is_empty() || home.starts_with('-') || home.chars().any(char::is_control)
+        };
+        if self.home.as_ref().is_some_and(bad) {
+            return Err("[talk] home is not a URL: name the repository the talks live in, or leave the key out".to_owned());
+        }
+        Ok(())
     }
 
     /// Whether talk is on: only `enabled = true` turns it on.
@@ -2232,6 +2246,7 @@ fn read_at(git: &Git, commit: &str, ran_git: &mut bool) -> Result<Option<Policy>
             "[talk] follow_up_s is 0: a reply owed at once is owed before any talk arrives; name the seconds after sending it is owed".to_owned(),
         ));
     }
+    file.talk.home_is_a_url().map_err(invalid)?;
     validate_inputs(git, commit, &file.input).map_err(invalid)?;
     let dimensions = crate::completion::site_dimensions(file.dimension).map_err(invalid)?;
     let profiles = crate::completion::requirements(file.profile, &dimensions).map_err(invalid)?;

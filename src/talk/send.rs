@@ -79,6 +79,8 @@ pub struct Ask {
     pub passes: Option<String>,
     pub asker: Option<String>,
     pub note: Option<String>,
+    /// G1318: the repository the talk is about, when its talks live in another one.
+    pub source: Option<String>,
     /// A question talk's options, `[{label, description}]`.
     pub options: Option<Value>,
     /// Whether a question takes several of its options.
@@ -137,8 +139,26 @@ pub fn answer(dir: &Path, answer: &Answer) -> BayResult {
 
 /// The repository, the trust its talks are judged by, and the acting actor. Under
 /// `signing = "all"` the registry is fetched first; under `approvals` (G445) none is read.
+///
+/// G1318: the repository is the clone of the talk home, when the one at `dir` names one.
 pub(super) fn open(dir: &Path) -> Result<(Repo, Trust, Actor), Stop> {
-    let repo = Repo::open(dir)?;
+    trusted(super::home::mailbox(Repo::open(dir)?)?)
+}
+
+/// [`open`] for a command about the talk `id`. A talk sent before the repository had a home is
+/// still answered where it is.
+pub(super) fn open_for(dir: &Path, id: &str) -> Result<(Repo, Trust, Actor), Stop> {
+    trusted(holding(super::home::mailbox(Repo::open(dir)?)?, id)?)
+}
+
+/// `mailbox`, or its caller when only that one holds the talk `id`.
+pub(super) fn holding(mailbox: Repo, id: &str) -> Result<Repo, Stop> {
+    let away =
+        mailbox.is_home() && find(&mailbox, id)?.is_none() && find(mailbox.caller(), id)?.is_some();
+    Ok(if away { mailbox.into_caller() } else { mailbox })
+}
+
+fn trusted(repo: Repo) -> Result<(Repo, Trust, Actor), Stop> {
     allowed(&repo, None)?;
     if crate::registry::signing_mode(&repo.git)? == crate::policy::Signing::All {
         repo.fetch_registry();
@@ -149,7 +169,7 @@ pub(super) fn open(dir: &Path) -> Result<(Repo, Trust, Actor), Stop> {
             crate::names::REGISTRY
         ))
     })?;
-    let actor = crate::change::current_actor(&repo.common_dir)?;
+    let actor = crate::change::current_actor(&repo.caller().common_dir)?;
     Ok((repo, trust, actor))
 }
 
@@ -303,6 +323,7 @@ fn build(ask: &Ask, from: &Actor, sent: u64) -> Result<Value, Refusal> {
         ("passes", &ask.passes),
         ("for", &ask.asker),
         ("note", &ask.note),
+        ("in", &ask.source),
     ] {
         if let Some(value) = value {
             body[field] = json!(fold(value));
@@ -376,6 +397,10 @@ fn ask_of(body: &Value) -> Value {
 fn send(dir: &Path, ask: &Ask) -> Result<BayResult, Stop> {
     option_word(ask)?;
     let (repo, trust, sender) = open(dir)?;
+    let ask = &Ask {
+        source: super::home::source(&repo),
+        ..ask.clone()
+    };
     if !ask.to.is_empty() || ask.to_live {
         return super::round::fan_out(dir, &repo, &trust, &sender, ask);
     }
@@ -388,7 +413,7 @@ fn send(dir: &Path, ask: &Ask) -> Result<BayResult, Stop> {
         )
         .into());
     }
-    let lander = super::lander::resolve(&repo, to_change)??;
+    let lander = super::lander::resolve(repo.caller(), to_change)??;
     let addressed = Ask {
         who: Some(lander.who.clone()),
         // Main names the lander, so its name is no typo.
@@ -435,6 +460,16 @@ pub(super) fn talk_policy(repo: &Repo) -> Result<TalkPolicy, Stop> {
     crate::policy::talk_at(&repo.git, &main).map_err(Into::into)
 }
 
+/// The most characters of a talk's text its default decision repeats.
+const SUBJECT_CHARS: usize = 200;
+
+/// The decision a text with no `--decision` names: its first line, cut at [`SUBJECT_CHARS`]. The
+/// whole text is the talk's `what`; held twice, it left a talk half of its bytes.
+fn subject(what: &str) -> String {
+    let line = what.lines().map(str::trim).find(|line| !line.is_empty());
+    line.unwrap_or(what).chars().take(SUBJECT_CHARS).collect()
+}
+
 /// The two-word send (T1): `ask` with what it leaves out filled in. With no `--kind`, the kind
 /// whose target is given (`--change` or `--artifact` delivery, `--check` reliability), else
 /// discovery; a discovery talk with no target asks for the decision its `what` names; with no
@@ -458,7 +493,7 @@ pub(super) fn with_defaults(ask: &Ask, sent: u64, follow_up_s: u64) -> Ask {
             .to_owned()
     });
     let decision = if kind == "discovery" && given.is_none() {
-        ask.what.iter().cloned().collect()
+        ask.what.iter().map(|what| subject(what)).collect()
     } else {
         ask.decision.clone()
     };
@@ -572,11 +607,19 @@ fn signer(
     };
     if super::sender_class(registry, body) == Some(KeyClass::Reviewer) {
         // G149: a reviewer talks only about a landing it reviewed, under its reviewer key.
-        let _ = repo.fetch_trunk();
-        super::reviewed(&repo.git, registry, &repo.trunk_tracking_ref(), body)?;
-        return Ok((true, Some(reviewer_key(&repo.git, registry, &sender.name)?)));
+        // The landing is on the main of the repository the command runs in, not on the home's.
+        let about = repo.caller();
+        let _ = about.fetch_trunk();
+        super::reviewed(&about.git, registry, &about.trunk_tracking_ref(), body)?;
+        return Ok((
+            true,
+            Some(reviewer_key(&repo.caller().git, registry, &sender.name)?),
+        ));
     }
-    Ok((false, Some(agent_key(&repo.git, registry, &sender.name)?)))
+    Ok((
+        false,
+        Some(agent_key(&repo.caller().git, registry, &sender.name)?),
+    ))
 }
 
 /// T15: the open talk `sender` holds among `talks` (to one `who`) that asks what `body` asks
@@ -686,7 +729,7 @@ fn unseen(repo: &Repo, trust: &Trust, body: &Value) -> Result<Vec<String>, Strin
             continue;
         }
         if actors.is_none() {
-            let chains = crate::change::Chain::new(&repo.git)
+            let chains = crate::change::Chain::new(&repo.caller().git)
                 .read_all()
                 .map_err(|error| error.message())?;
             actors = Some(
@@ -792,7 +835,10 @@ fn commit_new(
             .with("talk", json!(id))
             .into())
         }
-        Pushed::NotNow(why) => Ok(sent_result(detail, "not_pushed", Some(why))),
+        Pushed::NotNow(why) => {
+            super::kept::keep(repo, &name);
+            Ok(sent_result(detail, "not_pushed", Some(why)))
+        }
     }
 }
 
@@ -855,7 +901,7 @@ pub(super) fn sent_result(mut detail: Value, state: &str, not_pushed: Option<Str
     detail["pushed"] = json!(not_pushed.is_none());
     if let Some(why) = not_pushed {
         detail["why"] = json!(format!(
-            "the talk is committed here and is not on the recipient: {why}; the same bay talk pushes it"
+            "the talk is committed here and is not on the recipient: {why}; bay pushes it when it next reads this agent's talks, and the same bay talk pushes it now"
         ));
     }
     let mut result = BayResult::ok(detail);
@@ -968,7 +1014,11 @@ fn may_supersede(repo: &Repo, old: &str, sender: &str, name: &str) -> Result<(),
 
 /// `refspec`, and the talk `body` supersedes when it is this machine's and the remote does not
 /// hold it yet: the host judges a successor against what the same push brings.
-fn with_predecessor(repo: &Repo, body: &Value, refspec: String) -> Result<Vec<String>, Stop> {
+pub(super) fn with_predecessor(
+    repo: &Repo,
+    body: &Value,
+    refspec: String,
+) -> Result<Vec<String>, Stop> {
     let mut refspecs = vec![refspec];
     let Some(old) = body["supersedes"].as_str() else {
         return Ok(refspecs);
@@ -1000,11 +1050,12 @@ fn answerer(
     me: Actor,
 ) -> Result<(Option<PathBuf>, Actor, bool), Stop> {
     let person = match trust {
-        Trust::Keys(registry) => approver_key(&repo.git, registry)
+        Trust::Keys(registry) => approver_key(&repo.caller().git, registry)
             .filter(|(_, name)| super::asks_a_person(&talk.body) || talk.party(name)),
         Trust::Names if super::asks_a_person(&talk.body) => {
             repo.fetch_registry();
-            Registry::current(&repo.git)?.and_then(|registry| approver_key(&repo.git, &registry))
+            Registry::current(&repo.git)?
+                .and_then(|registry| approver_key(&repo.caller().git, &registry))
         }
         Trust::Names => None,
     };
@@ -1016,7 +1067,7 @@ fn answerer(
         return Ok((Some(key), person, true));
     }
     let key = match trust {
-        Trust::Keys(registry) => Some(agent_key(&repo.git, registry, &me.name)?),
+        Trust::Keys(registry) => Some(agent_key(&repo.caller().git, registry, &me.name)?),
         Trust::Names => None,
     };
     Ok((key, me, false))
@@ -1046,9 +1097,9 @@ fn answer_value(request: &Answer) -> Result<String, Refusal> {
 }
 
 fn give_answer(dir: &Path, request: &Answer) -> Result<BayResult, Stop> {
-    let (repo, trust, me) = open(dir)?;
-    let value = answer_value(request)?;
     let id = request.talk.as_str();
+    let (repo, trust, me) = open_for(dir, id)?;
+    let value = answer_value(request)?;
     let talk = find(&repo, id)?
         .ok_or_else(|| Refusal::invalid(format!("no talk {id} is here or on the remote")))?;
     let (key, me, by_person) = answerer(&repo, &trust, &talk, me)?;

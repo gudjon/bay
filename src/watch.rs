@@ -322,7 +322,7 @@ pub fn collect(
     );
     let (reds, pending, judged, red_unread) =
         red_judged(git, &reached, since, record.as_ref(), &mut events)?;
-    let (said, talks, talks_unread) = talk_events(git, since);
+    let (said, talks, talks_unread) = talk_events(repo, since);
     events.extend(said);
     // NEW-5: promotions are about the trunk's targets, not one change, so a view lists none.
     let (said, targets, targets_unread) = target_events(repo, &reached, since);
@@ -628,15 +628,18 @@ fn target_events(
 /// talk ref that cannot be read lists no talk event, the cursor keeps the talks it held, and
 /// the third value says why.
 fn talk_events(
-    git: &Git,
+    repo: &Repo,
     since: Option<&Cursor>,
 ) -> (Vec<Value>, BTreeMap<String, String>, Option<String>) {
     let held = since.map(|cursor| cursor.talks.clone()).unwrap_or_default();
     let me = crate::change::actor_name();
     let now = crate::talk::standing::reader_now();
     let cursor = since.map(|cursor| &cursor.talks);
-    let followed = match crate::talk::standing::followed(git, &me, now, cursor) {
-        Ok(followed) => followed,
+    let places = crate::talk::home::each(repo, |place| {
+        crate::talk::standing::followed(&place.git, &me, now, cursor)
+    });
+    let followed = match places.into_iter().collect::<Result<Vec<_>, _>>() {
+        Ok(followed) => followed.into_iter().flatten(),
         Err(why) => return (Vec::new(), held, Some(why)),
     };
     let mut events = Vec::new();

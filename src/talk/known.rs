@@ -39,14 +39,14 @@ fn read(repo: &Repo) -> Option<BTreeSet<String>> {
         .map(|(who, _)| who.to_owned())
         .collect();
     names.extend(
-        Chain::new(&repo.git)
+        Chain::new(&repo.caller().git)
             .read_all()
             .ok()?
             .into_iter()
             .map(|held| held.record.actor.name),
     );
-    crate::fleet::fetch(repo);
-    let map = crate::fleet::fleet(&repo.opened_in);
+    crate::fleet::fetch(repo.caller());
+    let map = crate::fleet::fleet(&repo.caller().opened_in);
     names.extend(
         map.detail
             .as_ref()

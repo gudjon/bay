@@ -1715,8 +1715,16 @@ fn talk_rows(repo: &Repo) -> Value {
     let Ok(me) = crate::change::current_actor(&repo.common_dir) else {
         return json!([]);
     };
-    crate::talk::standing::rows(&repo.git, &me.name, crate::talk::standing::reader_now())
-        .map_or_else(|why| json!({"unread": why}), Value::from)
+    let now = crate::talk::standing::reader_now();
+    crate::talk::home::each(repo, |place| {
+        crate::talk::standing::rows(&place.git, &me.name, now)
+    })
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()
+    .map_or_else(
+        |why| json!({"unread": why}),
+        |rows| Value::from(rows.concat()),
+    )
 }
 
 /// G650: the ids of the open talks in `rows` whose reply this reader owes.

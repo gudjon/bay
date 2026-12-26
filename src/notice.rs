@@ -514,35 +514,48 @@ enum Owes {
 /// first, read at most [`MAX_READ`] at a time; those with no ack yet are left for a later hook.
 /// The cursor forgets each talk this repository holds no longer.
 fn arrived(repo: &Repo, actor: &str, cursor: &mut Cursor) -> Vec<Arrived> {
-    let held = talk_refs(repo, actor);
-    let ids: HashSet<&str> = held.iter().map(|(_, id, _)| id.as_str()).collect();
+    // G1318: one place's list alone would make the cursor forget the talks of the other.
+    let places = crate::talk::home::each(repo, |place| talk_refs(place, actor));
+    let ids: HashSet<&str> = places
+        .iter()
+        .flatten()
+        .map(|(_, id, _)| id.as_str())
+        .collect();
     if !ids.is_empty() {
         cursor.talks.retain(|told| ids.contains(told.as_str()));
     }
     let told: HashSet<&str> = cursor.talks.iter().map(String::as_str).collect();
-    let new: Vec<(String, String)> = held
-        .iter()
-        .filter(|(_, id, _)| !told.contains(id.as_str()))
-        .take(MAX_READ)
-        .map(|(name, _, tip)| (name.clone(), tip.clone()))
-        .collect();
-    arrived_from(repo, actor, &new)
+    crate::talk::home::each(repo, |place| {
+        let new: Vec<(String, String)> = talk_refs(place, actor)
+            .into_iter()
+            .filter(|(_, id, _)| !told.contains(id.as_str()))
+            .take(MAX_READ)
+            .map(|(name, _, tip)| (name, tip))
+            .collect();
+        arrived_from(place, actor, &new)
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// The lines, as a prompt's notice gives them, of the talks `ids` to `actor` that this
 /// repository holds acked: what `bay hook talk-wait` prints when it accepts them (H3).
 #[must_use]
 pub fn talk_lines(repo: &Repo, actor: &str, ids: &[String]) -> String {
-    let refs: Vec<(String, String)> = talk_refs(repo, actor)
-        .into_iter()
-        .filter(|(_, id, _)| ids.contains(id))
-        .map(|(name, _, tip)| (name, tip))
-        .collect();
-    arrived_from(repo, actor, &refs)
-        .iter()
-        .filter(|talk| talk.tell)
-        .map(|talk| talk_line(actor, talk))
-        .collect()
+    crate::talk::home::each(repo, |place| {
+        let refs: Vec<(String, String)> = talk_refs(place, actor)
+            .into_iter()
+            .filter(|(_, id, _)| ids.contains(id))
+            .map(|(name, _, tip)| (name, tip))
+            .collect();
+        arrived_from(place, actor, &refs)
+    })
+    .iter()
+    .flatten()
+    .filter(|talk| talk.tell)
+    .map(|talk| talk_line(actor, talk))
+    .collect()
 }
 
 /// The talk refs to `actor` this repository holds: (ref, id, tip); none for a name that is no
@@ -945,7 +958,7 @@ fn shown_time(text: &str) -> Option<String> {
 /// to read it and the one command that replies to its kind (`--answer` for a discovery talk,
 /// `--backbrief` for a delivery or reliability talk, A6); `EXPIRED` first when it was read after
 /// its `expires` (G52). Every part is a name, a time or bay's own id: the talk's
-/// prose stays in its record, read as data with `git show`.
+/// prose stays in its record, read as data with `bay talk --show`.
 fn talk_line(actor: &str, talk: &Arrived) -> String {
     let from = match (&talk.from, talk.claimed) {
         (Some(name), false) => format!(" from {name}"),
@@ -953,11 +966,7 @@ fn talk_line(actor: &str, talk: &Arrived) -> String {
         (None, _) => String::new(),
     };
     let id = &talk.id;
-    let read = format!(
-        "read it with `git show {}{actor}/{id}:{}`",
-        crate::talk::TALK_PREFIX,
-        crate::talk::TALK_FILE,
-    );
+    let read = format!("read it with `bay talk --show {id}`");
     let kind = talk.kind.unwrap_or("a talk");
     let line = if talk.owes == Owes::Expired {
         format!(
@@ -1946,7 +1955,7 @@ mod tests {
         assert_eq!(delivery.talks, ["t1"]);
         assert_eq!(
             delivery.text,
-            "bay: talk t1 (delivery) arrived for a: read it with `git show refs/bay/talk/a/t1:talk.json`; reply with `bay talk --backbrief t1 <status>`\n"
+            "bay: talk t1 (delivery) arrived for a: read it with `bay talk --show t1`; reply with `bay talk --backbrief t1 <status>`\n"
         );
         assert_eq!(cursor.talks, ["t1", "t2"]);
         let mut again = super::Delivery::default();
@@ -1961,7 +1970,7 @@ mod tests {
         super::tell_talks(&mut cursor, "a", &expired, 2048, 2, &mut late);
         assert_eq!(
             late.text,
-            "bay: EXPIRED: talk t3 (delivery) arrived for a after its `expires`, so it owes no reply: read it with `git show refs/bay/talk/a/t3:talk.json`\n"
+            "bay: EXPIRED: talk t3 (delivery) arrived for a after its `expires`, so it owes no reply: read it with `bay talk --show t3`\n"
         );
     }
 
@@ -1980,7 +1989,7 @@ mod tests {
         assert_eq!(
             super::talk_line("alpha", &talk),
             "bay: talk t1 (discovery) from beta arrived for alpha, reply owed by \
-             2026-10-28T19:00:00Z: read it with `git show refs/bay/talk/alpha/t1:talk.json`; \
+             2026-10-28T19:00:00Z: read it with `bay talk --show t1`; \
              answer with `bay talk --answer t1 <value>`\n"
         );
         // G445: a talk judged by name, not by key, says its sender's name is a claim.
@@ -2013,7 +2022,7 @@ mod tests {
                 super::talk_line("alpha", &other),
                 format!(
                     "bay: talk t1 ({kind}) from beta arrived for alpha, reply owed by \
-                     2026-10-28T19:00:00Z: read it with `git show refs/bay/talk/alpha/t1:talk.json`; \
+                     2026-10-28T19:00:00Z: read it with `bay talk --show t1`; \
                      reply with `bay talk --backbrief t1 <status>`\n"
                 )
             );
@@ -2029,12 +2038,12 @@ mod tests {
         assert_eq!(
             super::talk_line("alpha", &told),
             "bay: talk t1 (discovery) from beta arrived for alpha and owes no reply: \
-             read it with `git show refs/bay/talk/alpha/t1:talk.json`\n"
+             read it with `bay talk --show t1`\n"
         );
         // A kind bay does not know names no command.
         let unknown = super::Arrived { kind: None, ..talk };
         assert!(
-            super::talk_line("alpha", &unknown).ends_with("talk.json`\n"),
+            super::talk_line("alpha", &unknown).ends_with("--show t1`\n"),
             "{}",
             super::talk_line("alpha", &unknown)
         );
@@ -2065,7 +2074,7 @@ mod tests {
             owes: super::Owes::Reply,
         };
         let line = super::talk_line(&"b".repeat(32), &talk);
-        assert_eq!(line.chars().count(), 335, "{line}");
+        assert_eq!(line.chars().count(), 285, "{line}");
         assert!(
             line.ends_with(&format!("`bay talk --answer {id} <value>`\n")),
             "{line}"

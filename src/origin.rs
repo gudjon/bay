@@ -336,9 +336,13 @@ fn owned(name: &str) -> bool {
     OWNED.iter().any(|prefix| name.starts_with(prefix))
 }
 
-/// Whether the tail sends `name` to the hosted remote.
+/// Whether the tail sends `name` to the hosted remote. Talks stay on the origin and its peer
+/// (G1318): they are messages between agents, thousands a day on a busy box, that nobody reads
+/// there.
 fn tailed(name: &str) -> bool {
-    owned(name) && !LOCAL.iter().any(|prefix| name.starts_with(prefix))
+    owned(name)
+        && !name.starts_with(names::TALK)
+        && !LOCAL.iter().any(|prefix| name.starts_with(prefix))
 }
 
 /// G1178: whether `name` is a runner's presence, which holds only its last pass: the tail sends
@@ -2832,6 +2836,7 @@ mod tests {
         assert!(tailed("refs/notes/bay/evidence/x"));
         assert!(!tailed("refs/bay/live/m"));
         assert!(!tailed("refs/bay/lease/l"));
+        assert!(!tailed("refs/bay/talk/a/b"));
         // G1178: a runner's presence goes, at most once every PRESENCE_TAIL.
         assert!(tailed("refs/bay/executor/e"));
         assert!(!tailed("refs/heads/main"));

@@ -40,8 +40,28 @@ fn tick() -> Duration {
     Duration::from_millis(millis)
 }
 
+/// The time of the last fetch: this clone's, or, with a talk home, this actor's in the home's
+/// clone, which every repository on the box shares.
 fn state_file(repo: &Repo) -> PathBuf {
-    repo.common_dir.join("bay").join("talk-poll.json")
+    super::home::held(repo).map_or_else(
+        || repo.common_dir.join("bay").join("talk-poll.json"),
+        |home| {
+            let me = super::home::key_of(&crate::change::actor_name());
+            home.common_dir
+                .join("bay")
+                .join(format!("talk-poll-{me}.json"))
+        },
+    )
+}
+
+/// Whether what `path` records was last done `every` seconds or more before `now`, or `always`;
+/// when it is, `now` is recorded.
+pub(super) fn once_in(path: &Path, now: u64, every: u64, always: bool) -> bool {
+    if !always && read_last(path).is_some_and(|last| now < last.saturating_add(every)) {
+        return false;
+    }
+    write_last(path, now);
+    true
 }
 
 fn read_last(path: &Path) -> Option<u64> {
@@ -65,11 +85,7 @@ fn write_last(path: &Path, last: u64) {
 #[must_use]
 pub fn registry_due(repo: &Repo, now: u64) -> bool {
     let path = repo.common_dir.join("bay").join("talk-registry.json");
-    if read_last(&path).is_some_and(|last| now < last.saturating_add(BAY_TALK_POLL_S)) {
-        return false;
-    }
-    write_last(&path, now);
-    true
+    once_in(&path, now, BAY_TALK_POLL_S, false)
 }
 
 /// Whether a live session's poll ([`live`]) is due at `now`. Reads only.
@@ -83,12 +99,9 @@ pub fn due(repo: &Repo, now: u64) -> bool {
 /// when it was not due.
 #[must_use]
 pub fn live(repo: &Repo, now: u64) -> Option<Value> {
-    let path = state_file(repo);
-    if read_last(&path).is_some_and(|last| now < last.saturating_add(BAY_TALK_POLL_S)) {
-        return None;
-    }
-    write_last(&path, now);
-    super::accept::receive_polled(repo)
+    once_in(&state_file(repo), now, BAY_TALK_POLL_S, false)
+        .then(|| super::accept::receive_polled(repo))
+        .flatten()
 }
 
 /// A fetching command (`bay status`, `bay status --since`): accepts this actor's talks as a live
@@ -128,7 +141,7 @@ pub fn wait_for(
     max_s: u64,
     heard: &mut dyn FnMut() -> crate::awaiting::Heard,
 ) -> (u8, Value) {
-    let talk = crate::registry::talk_policy(&repo.git).is_ok_and(|table| table.on());
+    let talk = super::home::on(repo);
     let mut polls = 0u32;
     let mut empty = 0u32;
     let mut slept = 0u64;

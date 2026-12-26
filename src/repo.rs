@@ -215,6 +215,8 @@ pub struct Repo {
     prefetched_specs: Mutex<std::collections::HashSet<String>>,
     /// G438: what a runner's pass last read from the remote, shared by its visits.
     reads: Mutex<Reads>,
+    /// G1318: on the clone of a talk home, the repository the command runs in.
+    caller: Option<Box<Self>>,
 }
 
 /// G438 (seen 2026-10-28): a runner's pass visits every waiting change, and each
@@ -481,6 +483,7 @@ impl Repo {
             evidence_fetched: std::sync::atomic::AtomicBool::new(false),
             prefetched_specs: Mutex::new(std::collections::HashSet::new()),
             reads: Mutex::new(Reads::default()),
+            caller: None,
         })
     }
 
@@ -729,7 +732,37 @@ impl Repo {
             evidence_fetched: std::sync::atomic::AtomicBool::new(false),
             prefetched_specs: Mutex::new(brought.into_iter().collect()),
             reads: Mutex::new(Reads::default()),
+            caller: None,
         })
+    }
+
+    /// G1318: this clone of a talk home, used by a command that runs in `caller`.
+    #[must_use]
+    pub fn called_from(mut self, caller: Self) -> Self {
+        self.caller = Some(Box::new(caller));
+        self
+    }
+
+    /// G1318: the repository the command runs in, whose actor, keys, machine and changes a talk
+    /// is about: this one, unless this is the clone of a talk home.
+    #[must_use]
+    pub fn caller(&self) -> &Self {
+        self.caller.as_deref().unwrap_or(self)
+    }
+
+    /// G1318: whether this is the clone of a talk home, used from another repository.
+    #[must_use]
+    pub fn is_home(&self) -> bool {
+        self.caller.is_some()
+    }
+
+    /// G1318: the repository the command runs in, this one given up when it is a talk home's.
+    #[must_use]
+    pub fn into_caller(self) -> Self {
+        match self.caller {
+            Some(caller) => *caller,
+            None => self,
+        }
     }
 
     /// G438: from now on (`on`) a visit may reuse what this process read from the remote within

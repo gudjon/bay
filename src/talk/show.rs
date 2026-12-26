@@ -45,6 +45,15 @@ enum Stop {
     Failed(String),
 }
 
+impl From<super::send::Stop> for Stop {
+    fn from(stop: super::send::Stop) -> Self {
+        match stop {
+            super::send::Stop::Refused(refusal) => Self::Refused(refusal),
+            super::send::Stop::Failed(why) => Self::Failed(why),
+        }
+    }
+}
+
 impl From<String> for Stop {
     fn from(why: String) -> Self {
         Self::Failed(why)
@@ -58,6 +67,7 @@ fn show_talk(dir: &Path, id: &str) -> Result<BayResult, Stop> {
     }
     let repo = Repo::open(dir)?;
     let accept = super::poll::command(&repo, crate::live::unix_now());
+    let repo = super::send::holding(super::home::mailbox(repo)?, id)?;
     let pattern = format!("{TALK_PREFIX}*/{id}");
     super::send::fetch_matching(&repo, &pattern);
     let talk = match talks_matching(&repo.git, &pattern)?.into_iter().next() {

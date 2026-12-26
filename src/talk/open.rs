@@ -17,20 +17,22 @@ use crate::result::BayResult;
 /// only tells.
 #[must_use]
 pub fn open_on(repo: &Repo, change: &str) -> Vec<Value> {
-    if !matches!(Trust::current(&repo.git), Ok(Some(_))) {
-        return Vec::new();
-    }
     let me = crate::change::actor_name();
     if crate::names::operator_name(&me).is_err() {
         return Vec::new();
     }
     let prefix = format!("{TALK_PREFIX}{me}/");
-    super::send::fetch_matching(repo, &format!("{prefix}*"));
-    let Ok(mut talks) = talks_where(&repo.git, &prefix, |talk| {
-        talk.who == me && !talk.closed() && talk.about_change() == Some(change)
-    }) else {
-        return Vec::new();
-    };
+    let open = super::home::each(repo, |place| {
+        if !matches!(Trust::current(&place.git), Ok(Some(_))) {
+            return Vec::new();
+        }
+        super::send::fetch_matching(place, &format!("{prefix}*"));
+        talks_where(&place.git, &prefix, |talk| {
+            talk.who == me && !talk.closed() && talk.about_change() == Some(change)
+        })
+        .unwrap_or_default()
+    });
+    let mut talks = open.concat();
     talks.sort_by(|a, b| (a.sent(), &a.id).cmp(&(b.sent(), &b.id)));
     talks.iter().map(row).collect()
 }

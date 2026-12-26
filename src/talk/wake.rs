@@ -183,12 +183,7 @@ fn shown(text: &str, whole: &str) -> String {
 /// [`LINE_TEXT`] characters is cut and names the command that reads the whole talk.
 #[must_use]
 pub fn request(talk: &str, me: &Actor, machine: &str, urgent: bool, line: &str) -> Value {
-    let whole = format!(
-        "(read all of it: `git show {}{}/{talk}:{}`)",
-        super::TALK_PREFIX,
-        me.name,
-        super::TALK_FILE,
-    );
+    let whole = format!("(read all of it: `bay talk --show {talk}`)");
     let line = shown(line, &whole);
     json!({
         "schema": "bay.wake/1", "op": "wake", "cause": "talk", "talk": talk,
@@ -460,7 +455,7 @@ mod outcome_tests {
         );
         assert_eq!(
             whole,
-            "(read all of it: `git show refs/bay/talk/seat-a/tjouognjf6vzvo2r:talk.json`)"
+            "(read all of it: `bay talk --show tjouognjf6vzvo2r`)"
         );
     }
 

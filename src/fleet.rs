@@ -766,9 +766,13 @@ pub const FLEET_TALKS_MAX_BYTES: usize = 24 * 1024;
 /// actor sent that another actor owes, each counted over every open talk: talks go to actors,
 /// so every session of one actor carries the same counts. An unreadable talk ref lists
 /// `{"unread": why}`, and the counts are `null`, never `0`.
-fn talks(git: &Git, map: &mut Map) -> (Value, Value) {
-    let rows = match crate::talk::standing::open_rows(git, crate::talk::standing::reader_now()) {
-        Ok(rows) => rows,
+fn talks(repo: &Repo, map: &mut Map) -> (Value, Value) {
+    let now = crate::talk::standing::reader_now();
+    let places = crate::talk::home::each(repo, |place| {
+        crate::talk::standing::open_rows(&place.git, now)
+    });
+    let rows = match places.into_iter().collect::<Result<Vec<_>, _>>() {
+        Ok(rows) => rows.concat(),
         Err(why) => {
             for entry in &mut map.sessions {
                 entry["owes_talks"] = Value::Null;
@@ -900,7 +904,7 @@ fn map(repo: &Repo, fetched: &Fetched) -> Result<BayResult, String> {
         .count();
     let unheld = unheld(repo, &map, lines.as_deref().unwrap_or_default())?;
     map.sessions.extend(unheld);
-    let (talks, talks_more) = talks(git, &mut map);
+    let (talks, talks_more) = talks(repo, &mut map);
     // G67: an unreadable presence is named in its row; a read that fails says why, never `[]`.
     // G995: a runner a day past its last pass is listed apart, as retired.
     let (executors, retired_executors) = executors_apart(repo, fetched);

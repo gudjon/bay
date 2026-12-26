@@ -14,8 +14,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::send::{
-    Ask, Plan, Pushed, Stop, agent_key, find, finish, open, plan, push, sent_result, talk_policy,
-    with_defaults,
+    Ask, Plan, Pushed, Stop, agent_key, find, finish, open_for, plan, push, sent_result,
+    talk_policy, with_defaults,
 };
 use super::{
     PASSED, Refusal, TALK_SCHEMA, Talk, Trust, asks_a_person, entry_commit_as, owes_no_reply,
@@ -43,8 +43,8 @@ pub fn pass(dir: &Path, request: &Pass) -> BayResult {
 }
 
 fn give(dir: &Path, request: &Pass) -> Result<BayResult, Stop> {
-    let (repo, trust, me) = open(dir)?;
     let id = request.talk.as_str();
+    let (repo, trust, me) = open_for(dir, id)?;
     let who = request.who.as_deref().ok_or_else(|| {
         Refusal::invalid(format!(
             "name the agent who takes the talk: `bay talk --pass {id} <agent>`"
@@ -93,7 +93,7 @@ fn give(dir: &Path, request: &Pass) -> Result<BayResult, Stop> {
         "actor": {"name": me.name, "session": me.session}, "state": PASSED,
         "to": who, "by": next, "at": now_rfc3339()});
     let key = match &trust {
-        Trust::Keys(registry) => Some(agent_key(&repo.git, registry, &me.name)?),
+        Trust::Keys(registry) => Some(agent_key(&repo.caller().git, registry, &me.name)?),
         Trust::Names => None,
     };
     let closed = entry_commit_as(&repo.git, &old.tip, &close, key.as_deref(), &me.name)?;
@@ -156,6 +156,8 @@ fn ask_of(old: &Talk, request: &Pass, who: &str) -> Ask {
         passes: Some(old.id.clone()),
         asker: Some(old.asker().to_owned()),
         note: request.note.clone(),
+        // The talk keeps the repository it is about, whoever passes it on.
+        source: text("in"),
         first_time: request.first_time,
         ..Ask::default()
     }
@@ -199,7 +201,10 @@ fn send(
             .with("talk", json!(old.id))
             .into())
         }
-        Pushed::NotNow(why) => Ok(sent_result(detail, "not_pushed", Some(why))),
+        Pushed::NotNow(why) => {
+            super::kept::keep(repo, name);
+            Ok(sent_result(detail, "not_pushed", Some(why)))
+        }
     }
 }
 

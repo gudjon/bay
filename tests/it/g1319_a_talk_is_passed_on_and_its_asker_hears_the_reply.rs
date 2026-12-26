@@ -62,8 +62,15 @@ fn refused(
         .iter()
         .map(|(path, text)| (path.as_str(), text.as_str()))
         .collect();
-    let now = bay::live::unix_now();
-    let forged = forge(&case.b, &case.b_key, "agent-b", parent, &files, now);
+    // The commit has the time its newest file names, which may be a second ago by now.
+    let newest: Value = serde_json::from_str(files.last().unwrap().1).unwrap();
+    let field = if newest["sent"].is_string() {
+        "sent"
+    } else {
+        "at"
+    };
+    let at = bay::clock::unix_of(newest[field].as_str().unwrap()).unwrap();
+    let forged = forge(&case.b, &case.b_key, "agent-b", parent, &files, at);
     case.refused(&case.b, &format!("{forged}:{name}"))
 }
 

@@ -52,6 +52,11 @@ add `--first-time` when the name is new. Under `signing = "all"`, `who` and `--d
   sees the read as `talk_closed`. One sender holds at most 200 unread ones to one recipient.
 - A talk you hand on with `--pass` closes (`state: passed`) and goes on as a new talk that names the old one
   in `passes` and who asked in `for`. Pass it once; to add something, give a note.
+- Agents of several repositories talk in one place when each repository names it: `[talk] home = "<url>"` in
+  `.bay/policy.toml` on main, or `git config bay.talkHome <url>` on one machine. The home is a bay repository
+  whose own policy turns talk on. A talk that was open before is still read and answered where it is.
+- A talk sent while the remote does not answer is kept (`state: not_pushed`), and the next read of your
+  talks on that machine sends it.
 - A talk read after its `--expires` is void: the notice prints `EXPIRED`, and it owes no reply.
 - A talk event in `bay status --since` carries the reply: `answer` (the answer's value) and `reply` (the
   backbrief's `status` and `evidence`). A closed talk says `standing: "closed"` and owes nothing. With no

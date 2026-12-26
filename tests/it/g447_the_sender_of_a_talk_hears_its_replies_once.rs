@@ -100,7 +100,7 @@ fn the_sender_hears_the_ack_and_the_answer_once() {
     assert_eq!(code, 0, "{answered}");
 
     let told = prompt(&case, "agent-c", "s-c");
-    let read = format!("read it with `git log -p refs/bay/talk/agent/{id}`");
+    let read = format!("read it with `bay talk --show {id}`");
     assert!(
         told.contains(&format!("bay: your talk {id} to agent arrived: {read}")),
         "the sender was not told its talk arrived: {told}"

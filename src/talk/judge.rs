@@ -1081,6 +1081,20 @@ fn lapsed(push: &Push, talk: &Talk, entry: &Value, known: &Known) -> Result<(), 
     Ok(())
 }
 
+/// G1318: whether `talk` is about another repository than the one that holds it.
+fn elsewhere(talk: &Talk) -> bool {
+    talk.body["in"].is_string()
+}
+
+/// Whether `commit`, the close's `field`, is a full commit name.
+fn commit_name(field: &str, commit: &str) -> Result<(), String> {
+    if matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(format!("`{field}` {commit:?} is not a full commit name"))
+    }
+}
+
 /// A `done` close of a reliability talk names no talk `by` and, as `evidence`, the
 /// commit its latest backbrief's evidence resolves to here, when that backbrief says `done` or
 /// `validated` and the commit is on this host's trunk after the push. A delivery
@@ -1103,6 +1117,9 @@ fn evidenced(push: &Push, talk: &Talk, entry: &Value, known: &Known) -> Result<(
             talk.id
         ));
     };
+    if elsewhere(talk) {
+        return commit_name("evidence", commit);
+    }
     let trunk_ref = format!("refs/heads/{}", crate::host::served_branch(push.git));
     let Some(trunk) = (push.after)(&trunk_ref)? else {
         return Err(format!("this host holds no {trunk_ref}"));
@@ -1174,6 +1191,11 @@ fn answered(push: &Push, talk: &Talk, entry: &Value) -> Result<(), String> {
     };
     if !is_change_id(by) {
         return Err(format!("`{field}` {by:?} is not a change id"));
+    }
+    // G1318: a merge in another repository is not here to read. The close stands on its
+    // recipient's word, as a backbrief does.
+    if elsewhere(talk) {
+        return commit_name("landing", landing);
     }
     if (push.marker)(&format!("{}{by}", crate::names::LANDED))?.as_deref() != Some(landing) {
         return Err(format!("{landing} is not the merge of change {by}"));
