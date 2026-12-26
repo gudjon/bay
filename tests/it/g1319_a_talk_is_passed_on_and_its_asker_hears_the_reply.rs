@@ -283,6 +283,59 @@ fn the_asker_of_an_old_talk_hears_the_reply_of_the_next_agent() {
     );
 }
 
+/// A new entry on an old talk is told alone: the entries of the time before were told then.
+#[test]
+fn a_late_close_does_not_tell_an_old_reply_again() {
+    let case = hosted_talk();
+    let now = bay::live::unix_now();
+    let day = 24 * 3600;
+    let ask = [
+        "agent-b",
+        "Pick the codec",
+        "--decision",
+        "codec",
+        "--dry-run",
+    ];
+    let (code, dry) = case.talk("agent", &ask);
+    assert_eq!(code, 0, "{dry}");
+    let id = dry["detail"]["talk"].as_str().unwrap();
+    let mut body = dry["detail"]["body"].clone();
+    body["sent"] = json!(bay::clock::rfc3339_of(now - 9 * day));
+    let entry = |kind: &str, at: u64| {
+        json!({"schema": "bay.talk/1", "entry": kind, "talk": id, "status": "done",
+            "state": "expired", "actor": {"name": "agent-b", "session": "s-b"},
+            "at": bay::clock::rfc3339_of(at)})
+    };
+    let (body, back) = (
+        canonical(&body),
+        canonical(&entry("backbrief", now - 8 * day)),
+    );
+    let close = canonical(&entry("close", now));
+    let files = [
+        ("talk.json", &*body),
+        ("entries/0001-backbrief.json", &*back),
+        ("entries/0002-close.json", &*close),
+    ];
+    let mut tip: Option<String> = None;
+    for (n, at) in [(1, now - 9 * day), (2, now - 8 * day), (3, now)] {
+        let key = &case.keys.agent;
+        tip = Some(forge(
+            &case.a,
+            key,
+            "agent",
+            tip.as_deref(),
+            &files[..n],
+            at,
+        ));
+    }
+    let name = talk_ref("agent-b", id);
+    case.test_box
+        .git_ok(&case.a, &["update-ref", &name, &tip.unwrap()]);
+    let told = told(&case.a, "agent");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("is closed"), "{told:?}");
+}
+
 #[test]
 fn only_the_recipient_of_an_open_talk_that_owes_a_reply_passes_it_on() {
     let case = hosted_talk();

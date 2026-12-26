@@ -767,6 +767,10 @@ fn question_talks(payload: &Payload, value: &Value) -> Vec<String> {
     let Ok(repo) = crate::repo::Repo::open(&payload.cwd) else {
         return Vec::new();
     };
+    // The dialog does not wait for the first clone of the talk home: this question is recorded only.
+    if crate::talk::home::awaited(&repo) {
+        return Vec::new();
+    }
     let Ok(actor) = crate::change::current_actor(&repo.common_dir) else {
         return Vec::new();
     };

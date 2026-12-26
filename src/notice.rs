@@ -345,7 +345,7 @@ pub fn deliver(repo: &Repo, scope: Scope<'_>, state_dir: &Path) -> Delivery {
         if tell_replies(&mut cursor, &pending.replies, budget, now, &mut delivery) {
             moved = true;
         }
-        crate::talk::replies::mark(repo, scope.actor, pending);
+        crate::talk::replies::mark(repo, scope.actor, pending, &delivery.replies);
     }
     let noted: Vec<Conflict> = scope
         .change

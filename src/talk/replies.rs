@@ -207,24 +207,43 @@ pub fn wake(repo: &Repo, actor: &str, now: u64) -> String {
             "bay: and {more} more replies to your talks: `bay status --since` lists them"
         );
     }
-    mark(repo, actor, pending);
+    let told: Vec<String> = waking
+        .iter()
+        .chain(&rest)
+        .take(WAKE_LINES)
+        .map(|reply| reply.key.clone())
+        .collect();
+    mark(repo, actor, pending, &told);
     lines
 }
 
 /// Records that `pending`'s replies were told to `actor` (or counted over its budget), so no
 /// session of the actor on this machine is told them again. Keys of talks no longer recent go.
-pub fn mark(repo: &Repo, actor: &str, pending: Pending) {
+/// A refused talk whose key is not in `told` stays noted, and the next look offers it again: no
+/// other command lists it.
+pub fn mark(repo: &Repo, actor: &str, pending: Pending, told: &[String]) {
     if pending.refs.is_empty() {
         return;
     }
-    for reply in pending.replies.iter().filter(|reply| reply.kind == REFUSED) {
+    let (heard_of, owed): (Vec<&Reply>, Vec<&Reply>) = pending
+        .replies
+        .iter()
+        .filter(|reply| reply.kind == REFUSED)
+        .partition(|reply| told.contains(&reply.key));
+    for reply in heard_of {
         super::home::each(repo, |place| super::kept::forget(place, &reply.id));
     }
+    // An empty digest matches no look, so the next one reads again.
+    let refs = if owed.is_empty() {
+        pending.refs
+    } else {
+        String::new()
+    };
     let mut heard = read_heard(repo, actor);
     heard.actors.insert(
         actor.to_owned(),
         Told {
-            refs: pending.refs,
+            refs,
             keys: pending.recent,
         },
     );
@@ -257,8 +276,17 @@ fn entries(
             };
             let key = format!("{}/{}", talk.id, entry.path);
             keys.push(key.clone());
-            // The word that an old talk arrived is no news, whatever came after it.
-            if told.contains(&key) || (kind == "ack" && !recent(talk.sent(), now)) {
+            if told.contains(&key) {
+                continue;
+            }
+            // A later entry makes an old talk recent again, but not its earlier entries: they were
+            // told, and their keys are gone. An ack is as old as its talk.
+            let old = if kind == "ack" {
+                !recent(talk.sent(), now)
+            } else {
+                written(git, &entry.blob).is_some_and(|at| !recent(at, now))
+            };
+            if old {
                 continue;
             }
             let (value, wakes) = match kind {
@@ -280,6 +308,13 @@ fn entries(
         }
     }
     (replies, keys)
+}
+
+/// When the entry `blob` says it was written.
+fn written(git: &crate::git::Git, blob: &str) -> Option<u64> {
+    let text = git.run(&["cat-file", "blob", blob]).ok()?;
+    let entry: serde_json::Value = serde_json::from_str(&text).ok()?;
+    crate::clock::unix_of(entry["at"].as_str()?)
 }
 
 /// The `value` of the answer entry `blob`, only when it is a short plain token.

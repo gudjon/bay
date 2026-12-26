@@ -161,6 +161,14 @@ pub fn held(repo: &Repo) -> Option<Repo> {
     opened(repo, false).ok().flatten()
 }
 
+/// Whether `repo` names a home whose clone this machine does not hold yet: a caller that a person
+/// waits for then goes on without it, and a poll makes the clone.
+#[must_use]
+pub fn awaited(repo: &Repo) -> bool {
+    let named = crate::registry::talk_policy(&repo.git).and_then(|table| named(repo, &table));
+    matches!(named, Ok(Some(_))) && held(repo).is_none()
+}
+
 /// How often an actor's talks are still looked for in the repository itself once it names a home
 /// and none of them is open there: a sender on an older checkout may still send one.
 const OLD_PLACE_S: u64 = 3600;

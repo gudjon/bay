@@ -18,8 +18,9 @@ use super::send::{Pushed, find_here, push, with_predecessor};
 use super::{TALK_PREFIX, Talk};
 use crate::repo::Repo;
 
-/// How long after it was sent a talk is still pushed when the host refuses it for a reason that is
-/// no judgement of the talk: a lock, or another hook's fault.
+/// How long after its first such refusal a talk is still pushed when the host refuses it for a
+/// reason that is no judgement of the talk: a lock, or another hook's fault. (Not from when it was
+/// sent: a host that was away for a day would then lose it at the first lock.)
 const TRY_S: u64 = 24 * 3600;
 
 fn dir(repo: &Repo) -> PathBuf {
@@ -54,12 +55,30 @@ pub(super) fn keep(repo: &Repo, name: &str) {
     }
 }
 
+/// The talk ref a file of `bay/talk-kept/` names, and when the host first refused it for a reason
+/// that judges no talk: the file's second line.
+fn record(text: &str) -> (&str, Option<u64>) {
+    let mut lines = text.lines();
+    let name = lines.next().unwrap_or_default();
+    (name, lines.next().and_then(|since| since.parse().ok()))
+}
+
+/// The refs of the talks kept here: none is on the remote, so none is read by its recipient yet.
+pub(super) fn waiting(repo: &Repo) -> HashSet<String> {
+    files(&dir(repo))
+        .iter()
+        .map(|(_, text)| record(text).0.to_owned())
+        .collect()
+}
+
 /// What came of one kept talk.
 enum Kept {
     /// It needs no further push: the remote holds it, or it is gone here.
     Done,
     /// It is pushed again by a later accept.
     Wait,
+    /// The host refused it and judged no talk: as [`Kept::Wait`], for [`TRY_S`].
+    Fault(String),
     /// The host does not take it.
     Refused {
         code: Option<&'static str>,
@@ -72,16 +91,33 @@ enum Kept {
 /// sender is told.
 pub(super) fn send(repo: &Repo) -> Vec<Value> {
     let mut all = Vec::new();
-    for (file, name) in files(&dir(repo)) {
-        match one(repo, &name) {
+    let now = crate::live::unix_now();
+    for (file, text) in files(&dir(repo)) {
+        let (name, since) = record(&text);
+        let refused = match one(repo, name) {
             Ok(Kept::Wait) => continue,
-            Ok(Kept::Done) => {}
-            Ok(Kept::Refused { code, why }) => {
-                note(repo, &name, code);
-                all.push(json!({"talk": name.rsplit('/').next(), "why": why}));
-                drop_talk(repo, &name);
+            Ok(Kept::Done) => None,
+            Ok(Kept::Refused { code, why }) => Some((code, why)),
+            Ok(Kept::Fault(why)) => {
+                if since.is_none() {
+                    let _ = std::fs::write(&file, format!("{name}\n{now}"));
+                }
+                if now < since.unwrap_or(now).saturating_add(TRY_S) {
+                    continue;
+                }
+                Some((None, why))
             }
-            Err(why) => all.push(json!({"talk": name.rsplit('/').next(), "why": why})),
+            // Git could not read it now, which says nothing of the talk.
+            Err(why) => {
+                all.push(json!({"talk": name.rsplit('/').next(), "why": why}));
+                continue;
+            }
+        };
+        if let Some((code, why)) = refused {
+            note(repo, name, code);
+            all.push(json!({"talk": name.rsplit('/').next(),
+                "why": format!("the host refused the talk: {why}")}));
+            drop_talk(repo, name);
         }
         let _ = std::fs::remove_file(file);
     }
@@ -92,10 +128,8 @@ fn here(repo: &Repo, name: &str) -> Result<Option<Talk>, String> {
     if !name.starts_with(TALK_PREFIX) {
         return Ok(None);
     }
-    match repo.git.ref_target(name) {
-        Ok(Some(tip)) => Talk::read(&repo.git, name, &tip).map(Some),
-        _ => Ok(None),
-    }
+    let tip = repo.git.ref_target(name).map_err(|error| error.message())?;
+    tip.map(|tip| Talk::read(&repo.git, name, &tip)).transpose()
 }
 
 fn one(repo: &Repo, name: &str) -> Result<Kept, String> {
@@ -105,12 +139,7 @@ fn one(repo: &Repo, name: &str) -> Result<Kept, String> {
     let Ok(refspecs) = with_predecessor(repo, &talk.body, format!("{}:{name}", talk.tip)) else {
         return Ok(Kept::Wait);
     };
-    let refused = |code, why: &str| {
-        Ok(Kept::Refused {
-            code,
-            why: format!("the host refused the talk: {why}"),
-        })
-    };
+    let refused = |code, why| Ok(Kept::Refused { code, why });
     match push(repo, &refspecs) {
         Pushed::Yes => Ok(Kept::Done),
         Pushed::NotNow(_) => Ok(Kept::Wait),
@@ -120,29 +149,22 @@ fn one(repo: &Repo, name: &str) -> Result<Kept, String> {
             // The remote holds more of this talk, or the talk it passes on moved there first.
             match repo.git.run(&["ls-remote", repo.remote(), name]) {
                 Ok(held) if !held.trim().is_empty() => Ok(Kept::Done),
-                Ok(_) if talk.body["passes"].is_string() => refused(None, &why),
+                Ok(_) if talk.body["passes"].is_string() => refused(None, why),
                 _ => Ok(Kept::Wait),
             }
         }
-        Pushed::Refused(Some(reason), why) => refused(Some(reason.code()), &why),
+        Pushed::Refused(Some(reason), why) => refused(Some(reason.code()), why),
         // Not the talk's judgement: another push held a lock, say.
-        Pushed::Refused(None, why) => {
-            if crate::live::unix_now() < talk.sent().saturating_add(TRY_S) {
-                return Ok(Kept::Wait);
-            }
-            refused(None, &why)
-        }
+        Pushed::Refused(None, why) => Ok(Kept::Fault(why)),
     }
 }
 
-/// Takes the refused talk at `name` away here, and reopens the talk it passed on.
+/// Takes the refused talk at `name` away here, with any entry it got here, and reopens the talk it
+/// passed on: a talk the host never takes would hold back every other push of its recipient.
 fn drop_talk(repo: &Repo, name: &str) {
     let Ok(Some(talk)) = here(repo, name) else {
         return;
     };
-    if !talk.entries.is_empty() {
-        return;
-    }
     if let Some(old) = passed(repo, &talk) {
         let before = format!("{}~1", old.tip);
         let _ = repo.git.run(&["update-ref", &old.name, &before, &old.tip]);
@@ -160,9 +182,9 @@ pub(super) fn passed(repo: &Repo, next: &Talk) -> Option<Talk> {
 /// The refs of the talks passed on by the ones kept here: each goes with the talk that passes it
 /// on, never alone, which the host refuses.
 pub(super) fn passing(repo: &Repo) -> HashSet<String> {
-    files(&dir(repo))
+    waiting(repo)
         .iter()
-        .filter_map(|(_, name)| here(repo, name).ok()?)
+        .filter_map(|name| here(repo, name).ok()?)
         .filter_map(|talk| passed(repo, &talk))
         .map(|old| old.name)
         .collect()

@@ -268,8 +268,10 @@ fn accept(repo: &Repo, trust: &Trust) -> Result<Outcome, String> {
         Trust::Names => None,
     };
     let key = key.as_deref();
+    let waiting = super::kept::waiting(repo);
     for talk in &talks {
-        if talk.has("ack") {
+        // A talk that is not sent yet is read once it is: the host may still refuse it.
+        if talk.has("ack") || waiting.contains(&talk.name) {
             continue;
         }
         // G903: a closed talk has nothing left to read, and the session that asked a person waits

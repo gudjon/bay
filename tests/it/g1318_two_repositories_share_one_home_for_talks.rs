@@ -8,6 +8,10 @@
 //! - `src/talk/home.rs` `one_of`: the two-homes refusal left out.
 //! - `src/talk/accept.rs` `receive_with`: the accept of the old place left out.
 //! - `src/talk/accept.rs` `accept`: `kept::send` left out (a talk kept here is never sent).
+//! - `src/talk/accept.rs` `accept`: `waiting` left out (a talk not sent yet is read).
+//! - `src/talk/kept.rs` `send`: the time of the first fault not written (kept for ever).
+//! - `src/talk/replies.rs` `mark`: `owed` left out (a refusal over the budget is never told).
+//! - `src/agent_hook.rs` `question_talks`: `home::awaited` left out (a dialog waits for a clone).
 //! - `src/talk/poll.rs` `state_file`: one file for every actor of the box.
 //! - `src/talk/replies.rs` `heard_file`: the clone's file though a home is named (told twice).
 //! - `src/talk/judge.rs` `elsewhere`: return false (the host refuses the close of a talk about
@@ -336,10 +340,88 @@ fn a_kept_talk_outlives_a_fault_of_the_home() {
     let hook = refusing(&home.remote, "cannot lock ref");
     ok(test_box, &two.a, "agent", &["status"]);
     assert_eq!(talks(test_box, &home.remote), Vec::<String>::new());
+    // The recipient shares the clone, and reads no talk that is not sent yet.
+    let early = ok(test_box, &two.b, "agent-b", &["status"]);
+    assert_eq!(acked(&early), json!([]), "{early}");
     std::fs::remove_file(hook).unwrap();
-    ok(test_box, &two.a, "agent", &["status"]);
+    let read = ok(test_box, &two.b, "agent-b", &["status"]);
+    assert_eq!(acked(&read), json!([id]), "{read}");
     let name = format!("refs/bay/talk/agent-b/{id}");
     assert_eq!(talks(test_box, &home.remote), [name]);
+}
+
+/// T13: the day a fault may last counts from the first refusal, which the talk's file keeps; after
+/// it the talk is given up, and its sender is told.
+#[cfg(unix)]
+#[test]
+fn a_kept_talk_is_given_up_a_day_after_the_first_fault() {
+    let home = Plain::approvals();
+    let test_box = &home.test_box;
+    let two = two(test_box, &home.remote);
+    let id = kept(test_box, &home.remote, &two);
+    refusing(&home.remote, "cannot lock ref");
+    ok(test_box, &two.a, "agent", &["status"]);
+    let file = clones(test_box)[0].join(".git/bay/talk-kept").join(&id);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let (name, since) = text.split_once('\n').expect("the first refusal is kept");
+    let since: u64 = since.parse().unwrap();
+    std::fs::write(&file, format!("{name}\n{}", since - 23 * 3600)).unwrap();
+    ok(test_box, &two.a, "agent", &["status"]);
+    assert!(file.exists(), "given up within the day");
+    std::fs::write(&file, format!("{name}\n{}", since - 25 * 3600)).unwrap();
+    ok(test_box, &two.a, "agent", &["status"]);
+    assert!(!file.exists(), "kept for ever");
+    assert!(turn(test_box, &two.a, "agent").contains(&id));
+}
+
+/// The clones of talk homes this machine holds.
+fn clones(test_box: &TestBox) -> Vec<PathBuf> {
+    let homes = test_box.home.join(".local/state/bay/homes");
+    let Ok(homes) = std::fs::read_dir(homes) else {
+        return Vec::new();
+    };
+    homes
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect()
+}
+
+/// T14: a refusal the hour's notice budget held back is told later: nothing else lists it.
+#[cfg(unix)]
+#[test]
+fn a_refusal_over_the_notice_budget_is_told_later() {
+    let home = Plain::approvals();
+    let test_box = &home.test_box;
+    let two = two(test_box, &home.remote);
+    let id = kept(test_box, &home.remote, &two);
+    let hook = refusing(&home.remote, "TALK_REFUSED: the recipient is not known");
+    ok(test_box, &two.b, "agent-c", &["status"]);
+    std::fs::remove_file(hook).unwrap();
+    let config = two.a.join(".bay/config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let small = format!("{text}\n[hooks]\nnotice_budget_bytes = 1\n");
+    test_box.commit_config(&two.a, &small);
+    let said = turn(test_box, &two.a, "agent");
+    assert!(!said.contains(&id), "{said}");
+    test_box.commit_config(&two.a, &text);
+    let said = turn(test_box, &two.a, "agent");
+    assert!(said.contains(&id), "{said}");
+    let said = turn(test_box, &two.a, "agent");
+    assert!(!said.contains(&id), "told twice: {said}");
+}
+
+/// T15: a person's dialog does not wait for the first clone of the home.
+#[test]
+fn a_question_does_not_wait_for_the_first_clone_of_the_home() {
+    let home = Plain::approvals();
+    let test_box = &home.test_box;
+    let two = two(test_box, &home.remote);
+    let payload = json!({"session_id": "s-agent", "cwd": two.a, "hook_event_name": "PreToolUse",
+        "tool_name": "AskUserQuestion", "tool_use_id": "toolu_1", "tool_input": {"questions":
+        [{"question": "Which codec?", "options": [{"label": "opus"}, {"label": "aac"}]}]}});
+    hook(test_box, &two.a, "agent", "tool.ask", &payload);
+    assert_eq!(clones(test_box), Vec::<PathBuf>::new());
 }
 
 /// T12: another actor's read may be the one that learns the home refuses a kept talk: its sender
@@ -479,6 +561,34 @@ fn one_actor_in_two_repositories_is_woken_once() {
     assert_eq!(told(&said, &sent), 0, "told again: {said:?}");
 }
 
+/// What `bay hook <event>` says to a session of `actor` in `dir`.
+fn hook(test_box: &TestBox, dir: &Path, actor: &str, event: &str, payload: &Value) -> String {
+    let mut child = test_box
+        .bay_process(dir)
+        .env("BAY_ACTOR", actor)
+        .args(["hook", event])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    std::io::Write::write_all(&mut stdin, payload.to_string().as_bytes()).unwrap();
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn turn(test_box: &TestBox, dir: &Path, actor: &str) -> String {
+    let payload = json!({"session_id": format!("s-{actor}"), "cwd": dir,
+        "hook_event_name": "UserPromptSubmit", "prompt": "Go on"});
+    hook(test_box, dir, actor, "turn.start", &payload)
+}
+
 /// T9: two actors of one box share the home's clone, and the poll of one does not hold back the
 /// other's.
 #[test]
@@ -486,35 +596,13 @@ fn one_actors_poll_does_not_hold_back_anothers() {
     let home = Plain::approvals();
     let test_box = &home.test_box;
     let two = two(test_box, &home.remote);
-    let hook = |dir: &Path, actor: &str| {
-        let payload = json!({"session_id": format!("s-{actor}"), "cwd": dir,
-            "hook_event_name": "UserPromptSubmit", "prompt": "Go on"});
-        let mut child = test_box
-            .bay_process(dir)
-            .env("BAY_ACTOR", actor)
-            .args(["hook", "turn.start"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        std::io::Write::write_all(&mut stdin, payload.to_string().as_bytes()).unwrap();
-        drop(stdin);
-        let out = child.wait_with_output().unwrap();
-        format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        )
-    };
     let sent = ok(
         test_box,
         &two.a,
         "agent",
         &["talk", "agent-b", "Read the note"],
     );
-    hook(&two.a, "agent");
-    let told = hook(&two.b, "agent-b");
+    turn(test_box, &two.a, "agent");
+    let told = turn(test_box, &two.b, "agent-b");
     assert!(told.contains(&id_of(&sent)), "{told}");
 }
