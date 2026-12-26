@@ -123,6 +123,15 @@ fn run(dir: &Path, request: &Record) -> Result<BayResult, String> {
                 .to_owned(),
         );
     }
+    if request.kind == crate::runtime::KIND_RUNNING
+        && let Some(within) = common.body.get(crate::waits::WITHIN)
+        && within.as_u64().is_none_or(|within| within == 0)
+    {
+        return Err(
+            "`within_s` in the body is how long a merge may wait for the place, in whole seconds"
+                .to_owned(),
+        );
+    }
     repo.fetch_trunk().map_err(|error| error.message())?;
     // The writer's own notes ref is never overwritten from the remote: a record written here
     // whose push failed would be lost. It only moves forward to the remote's.

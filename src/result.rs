@@ -2315,6 +2315,7 @@ fn stuck_say(detail: &serde_json::Value) -> Option<String> {
             let named = match row["kind"].as_str()? {
                 "red" => format!("main fails {name}"),
                 "runner" => format!("runner {name}"),
+                "place" => format!("{name}, which runs an old commit"),
                 _ => match row["actor"].as_str() {
                     Some(actor) => format!("change {name} of {actor}"),
                     None => format!("change {name}"),

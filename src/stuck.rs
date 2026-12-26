@@ -12,11 +12,13 @@
 //!
 //! 1. `red`: a check main fails. It touches every change on its paths.
 //! 2. `runner`: a runner whose last pass is too old, and that did not say it stopped for good.
-//! 3. `worker`: a submitted change no live runner takes.
-//! 4. `approval`: a change that waits for a person's yes.
-//! 5. `refused`: a change whose actor did not answer its refusal.
-//! 6. `paused`: a change whose actor said what it waits for (`bay pause`).
-//! 7. `idle`: an open change with no work.
+//! 3. `place`: a place that says what it runs, and that a merge has waited for longer than a day,
+//!    or than the `within_s` its own record names ([`crate::waits`], G1326).
+//! 4. `worker`: a submitted change no live runner takes.
+//! 5. `approval`: a change that waits for a person's yes.
+//! 6. `refused`: a change whose actor did not answer its refusal.
+//! 7. `paused`: a change whose actor said what it waits for (`bay pause`).
+//! 8. `idle`: an open change with no work.
 //!
 //! A change counts once nothing was done on it for [`STOPPED_S`], or [`IDLE_S`] for one never
 //! submitted, and its actor shows no work on it either ([`crate::live::beating`]). One that waits
@@ -54,6 +56,7 @@ struct Stuck {
 enum Kind {
     Red,
     Runner,
+    Place,
     Worker,
     Approval,
     Refused,
@@ -66,6 +69,7 @@ impl Kind {
         match self {
             Self::Red => "red",
             Self::Runner => "runner",
+            Self::Place => "place",
             Self::Worker => "worker",
             Self::Approval => "approval",
             Self::Refused => "refused",
@@ -104,6 +108,7 @@ fn run(dir: &Path) -> Result<BayResult, String> {
     let mut stopped = red(&repo, &trunk)?;
     let runners = crate::fleet::executors(&repo)?;
     stopped.extend(runners.iter().flatten().filter_map(runner));
+    stopped.extend(crate::waits::behind(&repo, &trunk)?.into_iter().map(place));
     stopped.extend(changes(&repo, &trunk, runners.as_deref())?);
     let detail = json!({
         "trunk": trunk,
@@ -173,6 +178,28 @@ fn runner(row: &Value) -> Option<Stuck> {
         why: format!("no pass on {machine} for longer than a live runner takes"),
         next: format!("on {machine}, in the runner's clone: bay doctor --role runner"),
     })
+}
+
+/// A place that merges have waited for too long.
+fn place(behind: crate::waits::Behind) -> Stuck {
+    let place = &behind.place;
+    let holds = match &behind.held {
+        Some(why) => format!("held: {why}"),
+        None => "its deploy tool says nothing holds it".to_owned(),
+    };
+    Stuck {
+        kind: Kind::Place,
+        why: format!(
+            "{} merges wait there; it runs {}; {holds}",
+            behind.waiting, behind.running
+        ),
+        next: format!(
+            "deploy main to {place}, then: bay evidence record --kind running --verdict pass --commit <commit> --environment {place}"
+        ),
+        name: behind.place,
+        actor: None,
+        age_s: Some(behind.age_s),
+    }
 }
 
 /// The live changes that stand still.
@@ -301,10 +328,11 @@ mod tests {
             stuck(Kind::Refused, "b", 4000),
             stuck(Kind::Refused, "c", 9000),
             stuck(Kind::Red, "suite", 0),
+            stuck(Kind::Place, "east", 90_000),
             stuck(Kind::Runner, "box", 5000),
         ]);
         let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
-        assert_eq!(names, ["suite", "box", "c", "b", "a"]);
+        assert_eq!(names, ["suite", "box", "east", "c", "b", "a"]);
     }
 
     #[test]

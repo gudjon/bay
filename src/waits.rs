@@ -30,6 +30,8 @@
 //!   records, globs read as `when_paths` reads them. The newest `pass` decides (G1295). A landing
 //!   that changed none of them never waits there; the row counts it under `elsewhere`. With no
 //!   `paths`, the place waits for every landing.
+//! - A place whose landings may wait longer than a day by plan says so: `"within_s"` in the
+//!   `--body`, in seconds (G1326). Past it `bay status --stuck` names the place ([`behind`]).
 //! - A record's `waits`, a list of `{"why", "seconds"}` the tool may add with `--body`, are summed
 //!   by reason: they are the time of one deploy, never of each landing it carried.
 //! - A record with the verdict `unknown` and a `--why` says the place does not run the commit yet
@@ -64,6 +66,9 @@ const LONGEST: usize = 3;
 const DAY_S: u64 = 86_400;
 /// The field of a `running` record that names what its place installs, as globs.
 pub const PATHS: &str = "paths";
+/// The field of a `running` record that says how long a landing may wait for its place, in
+/// seconds; [`DAY_S`] for a place that says nothing.
+pub const WITHIN: &str = "within_s";
 
 /// The paths each commit changed.
 type Changed = HashMap<String, Vec<String>>;
@@ -87,6 +92,22 @@ struct Ran {
     held: Option<String>,
     /// The globs of what the place installs; `None` for a place that installs everything.
     paths: Option<Vec<String>>,
+    /// How long a landing may wait there, in seconds, when the place says it.
+    within_s: Option<u64>,
+}
+
+/// A place that some landing has waited for longer than it may.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Behind {
+    pub place: String,
+    /// The commit it runs.
+    pub running: String,
+    /// How many landings wait there.
+    pub waiting: usize,
+    /// How long the oldest of them has waited, in seconds.
+    pub age_s: u64,
+    /// What its deploy tool says holds it, when it said so since.
+    pub held: Option<String>,
 }
 
 /// How long one landing waited, and when that ended; for one that still waits, now.
@@ -171,11 +192,8 @@ fn run(dir: &Path) -> Result<BayResult, String> {
 
     let mut rows: Vec<(String, Option<String>, Wait)> = before_main(&published);
     rows.push(("refused".to_owned(), None, refused));
-    let ran = ran_since(git, now.saturating_sub(PLACE_DAYS * DAY_S))?;
-    let order = line(git, &trunk)?;
     let landings = landings(&published);
-    let changed = changed_by(git, &trunk, &landings, &ran, &order)?;
-    let places = to_running(&landings, &ran, (&order, &changed), now);
+    let (places, ran) = places(git, &trunk, &landings, now)?;
     rows.extend(
         places
             .into_iter()
@@ -193,6 +211,54 @@ fn run(dir: &Path) -> Result<BayResult, String> {
     Ok(result)
 }
 
+/// The `to_running` wait of each place over `landings`, and the records it was read from.
+fn places(
+    git: &Git,
+    trunk: &str,
+    landings: &[Landing],
+    now: u64,
+) -> Result<(BTreeMap<String, Wait>, Vec<Ran>), String> {
+    let ran = ran_since(git, now.saturating_sub(PLACE_DAYS * DAY_S))?;
+    let order = line(git, trunk)?;
+    let changed = changed_by(git, trunk, landings, &ran, &order)?;
+    let places = to_running(landings, &ran, (&order, &changed), now);
+    Ok((places, ran))
+}
+
+/// G1326 (a request, 2026-12-26: one machine ran a commit of two days before, and nobody was
+/// told; the read that shows it, `--waits`, is only read by someone who asks): the places some
+/// landing of the last [`PLACE_DAYS`] days has waited for longer than it may.
+///
+/// # Errors
+///
+/// A git fault.
+pub fn behind(repo: &Repo, trunk: &str) -> Result<Vec<Behind>, String> {
+    let git = &repo.git;
+    crate::log::fetch(repo);
+    let now = crate::live::unix_now();
+    let published = crate::log::published_since(git, now.saturating_sub(PLACE_DAYS * DAY_S))?;
+    let (places, ran) = places(git, trunk, &landings(&published), now)?;
+    Ok(late(&places, &ran))
+}
+
+/// The places of `places` whose oldest open wait is longer than the place says it may be.
+fn late(places: &BTreeMap<String, Wait>, ran: &[Ran]) -> Vec<Behind> {
+    places
+        .iter()
+        .filter_map(|(place, wait)| {
+            let runs = runs_at(ran, place)?;
+            let age_s = wait.open.iter().max()?.seconds;
+            (age_s > runs.within_s.unwrap_or(DAY_S)).then(|| Behind {
+                place: place.clone(),
+                running: runs.commit.clone(),
+                waiting: wait.open.len(),
+                age_s,
+                held: held_at(ran, place).and_then(|ran| ran.held.clone()),
+            })
+        })
+        .collect()
+}
+
 /// The rows of `waits`, the longest total first; a wait nothing met is left out.
 fn ranked(waits: Vec<(String, Option<String>, Wait)>, ran: &[Ran], now: u64) -> Vec<Value> {
     let all: u64 = waits.iter().map(|(_, _, wait)| wait.total()).sum();
@@ -207,11 +273,7 @@ fn ranked(waits: Vec<(String, Option<String>, Wait)>, ran: &[Ran], now: u64) -> 
             let mut row = wait.row(name, all, now.saturating_sub(DAY_S));
             if let Some(place) = place {
                 let runs = runs_at(ran, place);
-                let held = ran
-                    .iter()
-                    .filter(|ran| ran.place == *place)
-                    .filter(|ran| runs.is_none_or(|runs| ran.at > runs.at))
-                    .max_by_key(|ran| ran.at);
+                let held = held_at(ran, place);
                 row["place"] = json!(place);
                 row["elsewhere"] = json!(wait.elsewhere);
                 row["running"] = json!(runs.map(|ran| {
@@ -235,6 +297,15 @@ fn ranked(waits: Vec<(String, Option<String>, Wait)>, ran: &[Ran], now: u64) -> 
 fn runs_at<'a>(ran: &'a [Ran], place: &str) -> Option<&'a Ran> {
     ran.iter()
         .filter(|ran| ran.place == place && ran.held.is_none())
+        .max_by_key(|ran| ran.at)
+}
+
+/// The newest record that says what holds `place`, while it ran nothing after it.
+fn held_at<'a>(ran: &'a [Ran], place: &str) -> Option<&'a Ran> {
+    let runs = runs_at(ran, place);
+    ran.iter()
+        .filter(|ran| ran.place == place)
+        .filter(|ran| runs.is_none_or(|runs| ran.at > runs.at))
         .max_by_key(|ran| ran.at)
 }
 
@@ -479,6 +550,7 @@ fn ran_of(record: &EvidenceRecord) -> Option<Ran> {
         waits,
         held,
         paths: record.unknown.get(PATHS).and_then(globs_in),
+        within_s: record.unknown.get(WITHIN).and_then(Value::as_u64),
     })
 }
 
@@ -604,7 +676,7 @@ mod tests {
     use serde_json::json;
 
     use super::{Changed, DAY_S, Landing, Ran, Time, Wait};
-    use super::{before_main, changed_in, globs_in, ranked, to_running};
+    use super::{before_main, changed_in, globs_in, late, ranked, to_running};
 
     fn time(seconds: u64, change: &str, until: u64) -> Time {
         Time {
@@ -630,7 +702,35 @@ mod tests {
             waits: vec![("in use".to_owned(), 5)],
             held: None,
             paths: None,
+            within_s: None,
         }
+    }
+
+    /// GIVEN a landing that waits for a place, and what the place says
+    /// WHEN the late places are read
+    /// THEN it is late past a day, or past the time its newest record names, with what holds it
+    #[test]
+    fn a_place_is_late_past_a_day_or_past_the_time_it_names() {
+        let landings = [landing("b", 200), landing("c", 300)];
+        let late_at = |records: &[Ran], now: u64| {
+            let read = (&order(), &Changed::new());
+            late(&to_running(&landings, records, read, now), records)
+        };
+        let mut records = vec![ran("east", "a", 150)];
+        assert_eq!(late_at(&records, 200 + DAY_S), []);
+        let found = late_at(&records, 201 + DAY_S);
+        assert_eq!((found[0].waiting, found[0].age_s), (2, DAY_S + 1));
+        assert_eq!((&*found[0].running, &found[0].held), ("a", &None));
+        records[0].within_s = Some(2 * DAY_S);
+        assert_eq!(late_at(&records, 201 + DAY_S), []);
+        records[0].within_s = Some(10);
+        let mut hold = ran("east", "b", 300);
+        hold.held = Some("a match is on".to_owned());
+        records.push(hold);
+        let found = late_at(&records, 400);
+        assert_eq!(found[0].held.as_deref(), Some("a match is on"));
+        records.push(ran("east", "c", 500));
+        assert_eq!(late_at(&records, 9 * DAY_S), []);
     }
 
     fn order() -> HashMap<String, usize> {
