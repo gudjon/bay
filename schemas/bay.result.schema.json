@@ -96,6 +96,7 @@
         "UPDATE_UNVERIFIED",
         "UPDATE_PINNED",
         "TALK_REFUSED",
+        "TALK_UNREAD",
         "OUTSIDE_MERGE",
         "EVIDENCE_WITHDRAWN",
         "PROMOTION_REFUSED",
