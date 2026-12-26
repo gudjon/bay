@@ -1686,6 +1686,39 @@ fn counted(marker: &std::path::Path, budget: u64, chains: usize) -> bool {
             .is_some_and(|age| age < COUNTED_EVERY)
 }
 
+/// Takes the mark of [`talks_due`] away: more talks may wait than one push moved.
+fn look_again(repo: &Repo) {
+    if let Some(mark) = state_file(repo, TALKS_LOOKED) {
+        let _ = std::fs::remove_file(mark);
+    }
+}
+
+/// The state file whose age says when a pass last listed the remote for its talks alone.
+const TALKS_LOOKED: &str = "compaction-talks-looked";
+
+/// G1329 (2026-12-26: a repository that only carries talks cuts no change, so no pass of its runner
+/// listed the remote, and its quiet and its closed talks stayed there for good): whether a pass
+/// that has no cut change lists the remote for the talks to lapse or to move. Once each
+/// [`COUNTED_EVERY`] where main turns talk on, and again at once after a pass that moved some
+/// ([`look_again`]).
+fn talks_due(repo: &Repo) -> bool {
+    let Some(mark) = state_file(repo, TALKS_LOOKED) else {
+        return false;
+    };
+    let fresh = std::fs::metadata(&mark)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|age| age < COUNTED_EVERY);
+    if fresh || !crate::registry::talk_policy(&repo.git).is_ok_and(|table| table.on()) {
+        return false;
+    }
+    // With no mark kept, each idle pass would list the remote.
+    mark.parent()
+        .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+        && std::fs::write(&mark, "").is_ok()
+}
+
 /// `name` in this store's own bay state, `<git-common-dir>/bay/<name>`.
 pub(crate) fn state_file(repo: &Repo, name: &str) -> Option<std::path::PathBuf> {
     repo.git
@@ -1740,7 +1773,7 @@ fn waits(repo: &Repo, chains: &[HeldChain]) -> bool {
 /// learn the remote was under a budget of 100,000): the remote's bay refs, when it holds more than
 /// the budget; `None` under it. Under the budget, the count stands while [`counted`] says so, and
 /// a pass lists nothing; over it, each pass counts again until the refs are moved. A store with
-/// no budget that holds no cut change lists nothing: no cut is due and nothing moves.
+/// no budget that holds no cut change lists nothing but its talks, hourly ([`talks_due`]).
 ///
 /// # Errors
 ///
@@ -1751,8 +1784,15 @@ pub fn over(repo: &Repo, chains: &[HeldChain]) -> Result<Option<Over>, String> {
         .iter()
         .any(|held| held.record.id == held.id && moves(&held.record));
     // Under no budget the listing serves only the compaction, so none while it holds.
-    if budget == 0 && (!cut || waits(repo, chains)) {
-        return Ok(None);
+    if budget == 0 {
+        let idle = if cut {
+            waits(repo, chains)
+        } else {
+            !talks_due(repo)
+        };
+        if idle {
+            return Ok(None);
+        }
     }
     let marker = state_file(repo, "under-ref-budget");
     if marker
@@ -1991,6 +2031,7 @@ pub fn run(
     }
     pushed.map_err(|error| refused_push(&error.message(), &moved, took, refusals.as_deref()))?;
     settle_local(&repo.git, &appended, &moved);
+    look_again(repo);
     let new: usize = fresh
         .iter()
         .map(|(_, _, entries)| entries.len())

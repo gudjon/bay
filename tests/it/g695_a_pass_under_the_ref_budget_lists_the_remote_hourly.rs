@@ -20,7 +20,7 @@ use serde_json::Value;
 use support::{TestBox, result_json, unchecked_files};
 
 /// The listings of every bay ref one `bay runner run --once` in `dir` made.
-fn listings(test_box: &TestBox, dir: &Path, name: &str) -> usize {
+pub(crate) fn listings(test_box: &TestBox, dir: &Path, name: &str) -> usize {
     let trace = test_box.path().join(format!("{name}-trace.jsonl"));
     let (code, result) = result_json(
         test_box
