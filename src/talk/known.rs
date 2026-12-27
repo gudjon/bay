@@ -56,6 +56,8 @@ fn read(repo: &Repo) -> Option<BTreeSet<String>> {
             .filter_map(|session| session["actor"]["name"].as_str())
             .map(str::to_owned),
     );
+    // A name no talk can be sent to is never offered as the near one.
+    names.retain(|name| crate::names::operator_name(name).is_ok());
     Some(names)
 }
 

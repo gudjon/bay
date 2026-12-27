@@ -4,13 +4,13 @@
 //! No seat deletes a talk, and a closed talk takes no entry and no successor, so before G1034 each
 //! talk stayed on the remote for good: one fleet's remote held 1,618 talks on 2026-12-03, 1,432 of
 //! them closed and 1,310 older than a week, each one more ref that every push and fetch lists. A
-//! closed talk whose tip is older than [`window`] now moves as a cut chain does: its shard records
+//! closed talk whose tip is older than its [`window`] now moves as a cut chain does: its shard records
 //! its tip, its `talk.json`, its step log and each of its entries, and the host deletes its ref in
 //! the same push (`crate::hook`). A pass reads each talk once per tip. The listing names each
 //! talk's tip, and the state file `compaction-talks` keeps what the passes read ([`Seen`]), so a
 //! pass fetches and reads only the tips it has not read, at most [`UNSEEN_MAX`] of them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -27,11 +27,19 @@ pub(crate) const UNSEEN_MAX: usize = 512;
 /// The state file that keeps what the passes read of each talk ([`Seen`]).
 pub(crate) const SEEN_FILE: &str = "compaction-talks";
 
-/// How long a closed talk stays on the remote after its tip was written: the retention window,
-/// and never less than [`super::replies::RECENT_S`], the time `bay talk` shows a closed talk
-/// among those a seat follows.
+/// G1333: how long a closed talk that owed no reply stays on the remote: a day. Its sender waits for
+/// nothing, and git walks every ref of the remote at each send, so 54,000 kept talks made a send
+/// take 1.7 s where 8,000 took 0.45 s (2026-12-27).
+pub const NOTE_S: u64 = 24 * 3600;
+
+/// How long a closed talk stays on the remote after its tip was written: [`NOTE_S`] for a `note`,
+/// a talk that owed no reply; else the retention window, and never less than
+/// [`super::replies::RECENT_S`], the time `bay talk` shows a closed talk among those a seat follows.
 #[must_use]
-pub fn window(config: &crate::config::Config) -> u64 {
+pub fn window(config: &crate::config::Config, note: bool) -> u64 {
+    if note {
+        return NOTE_S;
+    }
     config
         .retention_window()
         .as_secs()
@@ -58,11 +66,13 @@ pub fn tip_times(git: &Git, tips: &[String]) -> Result<HashMap<String, u64>, Str
         .collect()
 }
 
-/// What a pass read of a talk at its tip: whether it is closed, and the tip's committer time.
+/// What a pass read of a talk at its tip: whether it is closed, whether it is closed and owed no
+/// reply (a note), and the tip's committer time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Seen {
     tip: String,
     closed: bool,
+    note: bool,
     time: u64,
 }
 
@@ -73,7 +83,8 @@ impl Seen {
     }
 }
 
-/// The state file's lines, `<name> <tip> <0|1> <time>`. A line that does not parse is left out,
+/// The state file's lines, `<name> <tip> <0|1|2> <time>`: open, closed, or closed and a note. A
+/// line that does not parse is left out,
 /// so its talk is read again.
 fn parse(text: &str) -> BTreeMap<String, Seen> {
     text.lines()
@@ -91,14 +102,16 @@ fn parse(text: &str) -> BTreeMap<String, Seen> {
             {
                 return None;
             }
-            let closed = match closed {
-                "1" => true,
-                "0" => false,
+            let (closed, note) = match closed {
+                "2" => (true, true),
+                "1" => (true, false),
+                "0" => (false, false),
                 _ => return None,
             };
             let seen = Seen {
                 tip: tip.to_owned(),
                 closed,
+                note,
                 time: time.parse().ok()?,
             };
             Some((name.to_owned(), seen))
@@ -139,7 +152,7 @@ fn render(seen: &BTreeMap<String, Seen>) -> String {
             text,
             "{name} {} {} {}",
             seen.tip,
-            u8::from(seen.closed),
+            u8::from(seen.closed) + u8::from(seen.note),
             seen.time
         );
     }
@@ -147,9 +160,10 @@ fn render(seen: &BTreeMap<String, Seen>) -> String {
 }
 
 /// The talks `remote` lists that a pass may move at `now`, each with its tip: closed, with a tip
-/// older than [`window`]. What the state file `seen_file` holds of a talk at the tip the remote
+/// older than its [`window`]. What the state file `seen_file` holds of a talk at the tip the remote
 /// lists stands. Each other tip, at most [`UNSEEN_MAX`], is fetched by its id when this store
-/// lacks it and read from its trees, with no blob ([`super::shapes_each`]). The file then keeps
+/// lacks it and read from its trees ([`super::shapes_each`]), with no blob but the `talk.json` of a
+/// closed talk nobody answered ([`notes`]). The file then keeps
 /// the talks the remote lists, at their tips. A tip that does not read as a talk is not kept, so
 /// the next pass reads it again; no pass moves it. Each talk it answers is in this store: a tip
 /// read on an earlier pass that left it is fetched again.
@@ -182,7 +196,7 @@ pub(crate) fn movable(
         .collect();
     if !unseen.is_empty() {
         fetch_tips(repo, &unseen)?;
-        seen.extend(read(&repo.git, &unseen)?);
+        seen.extend(read(repo, &unseen)?);
     }
     if (!unseen.is_empty() || seen.len() != before)
         && let Some(file) = seen_file
@@ -191,10 +205,9 @@ pub(crate) fn movable(
     {
         let _ = std::fs::write(file, render(&seen));
     }
-    let window = window(&repo.config);
     let moving: Vec<(String, String)> = seen
         .into_iter()
-        .filter(|(_, seen)| seen.due(window, now))
+        .filter(|(_, seen)| seen.due(window(&repo.config, seen.note), now))
         .map(|(name, seen)| (name, seen.tip))
         .collect();
     // A tip read on an earlier pass may since have left this store (`git gc` prunes an object no
@@ -206,7 +219,8 @@ pub(crate) fn movable(
 }
 
 /// Each of `talks` (a name and its tip, both here) that reads as a talk, as [`Seen`].
-fn read(git: &Git, talks: &[(String, String)]) -> Result<Vec<(String, Seen)>, String> {
+fn read(repo: &Repo, talks: &[(String, String)]) -> Result<Vec<(String, Seen)>, String> {
+    let git = &repo.git;
     let shapes = super::shapes_each(git, talks)?;
     let tips: Vec<String> = talks
         .iter()
@@ -215,18 +229,48 @@ fn read(git: &Git, talks: &[(String, String)]) -> Result<Vec<(String, Seen)>, St
         .map(|((_, tip), _)| tip.clone())
         .collect();
     let times = tip_times(git, &tips)?;
+    let notes = notes(repo, &shapes);
     Ok(talks
         .iter()
         .zip(shapes)
         .filter_map(|((name, tip), shape)| {
+            let shape = shape.ok()?;
             let seen = Seen {
                 tip: tip.clone(),
-                closed: shape.ok()?.closed(),
+                closed: shape.closed(),
+                note: notes.contains(&shape.body_blob),
                 time: *times.get(tip)?,
             };
             Some((name.clone(), seen))
         })
         .collect())
+}
+
+/// G1333: the `talk.json` blobs of the closed talks among `shapes` that owed no reply. Only a closed
+/// talk nobody answered may be one, so only its blob is fetched. One that cannot be read here is
+/// no note, so its talk stays the longer time.
+fn notes(repo: &Repo, shapes: &[Result<super::Shape, String>]) -> HashSet<String> {
+    let bodies: Vec<String> = shapes
+        .iter()
+        .flatten()
+        .filter(|shape| shape.closed() && shape.entries.iter().all(|entry| entry.kind != "answer"))
+        .map(|shape| shape.body_blob.clone())
+        .collect();
+    if bodies.is_empty() || fetch_objects(repo, &bodies).is_err() {
+        return HashSet::new();
+    }
+    let read = batch(&repo.git, &bodies).unwrap_or_default();
+    bodies
+        .into_iter()
+        .zip(read)
+        .filter(|(_, object)| object.as_ref().is_some_and(|(_, data)| is_note(data)))
+        .map(|(blob, _)| blob)
+        .collect()
+}
+
+/// Whether `body`, a `talk.json`, is a talk that owes no reply.
+pub(crate) fn is_note(body: &[u8]) -> bool {
+    serde_json::from_slice(body).is_ok_and(|body| super::owes_no_reply(&body))
 }
 
 /// Brings in the tips of `talks` this store lacks, found with no lazy fetch, by their ids in one
@@ -398,7 +442,7 @@ mod tests {
 
     #[test]
     fn the_state_file_reads_back_what_it_wrote_and_drops_a_line_it_cannot_read() {
-        // GIVEN two talks a pass read, and lines that do not parse
+        // GIVEN three talks a pass read, and lines that do not parse
         let tip = "a".repeat(40);
         let mut seen = std::collections::BTreeMap::new();
         seen.insert(
@@ -406,6 +450,7 @@ mod tests {
             Seen {
                 tip: tip.clone(),
                 closed: true,
+                note: false,
                 time: 5,
             },
         );
@@ -414,15 +459,25 @@ mod tests {
             Seen {
                 tip: tip.clone(),
                 closed: false,
+                note: false,
                 time: 7,
             },
         );
+        seen.insert(
+            "refs/bay/talk/two/cccc".to_owned(),
+            Seen {
+                tip: tip.clone(),
+                closed: true,
+                note: true,
+                time: 9,
+            },
+        );
         let text = format!(
-            "{}refs/bay/talk/x/y {tip} 2 1\nrefs/bay/changes/c {tip} 1 1\nrefs/bay/talk/x/z short 1 1\n",
+            "{}refs/bay/talk/x/y {tip} 3 1\nrefs/bay/changes/c {tip} 1 1\nrefs/bay/talk/x/z short 1 1\n",
             render(&seen)
         );
         // WHEN the file is read
-        // THEN the two talks read back, and no other line does
+        // THEN the three talks read back, and no other line does
         assert_eq!(parse(&text), seen);
     }
 
@@ -432,6 +487,7 @@ mod tests {
         let read = |closed| Seen {
             tip: "a".repeat(40),
             closed,
+            note: false,
             time: 1000,
         };
         // WHEN a pass reads it at each time

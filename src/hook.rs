@@ -654,7 +654,7 @@ impl Judge<'_> {
         self.cut_landing(&change, Some(claim))
     }
 
-    /// G1034: the talk `name` at `tip` is closed and its tip is older than the talk window
+    /// G1034: the talk `name` at `tip` is closed and its tip is older than its window
     /// (`crate::talk::compact::window`) of the config this host reads, so it may be compacted.
     fn talk_ended(&self, name: &str, tip: &str) -> Result<(), String> {
         let shape = crate::talk::shapes(self.git, &[(name.to_owned(), tip.to_owned())])?
@@ -666,15 +666,21 @@ impl Judge<'_> {
         // Spec 05: while main's newest config does not load, the last valid one (`Config::at`).
         let config = crate::config::Config::load_or_committed(self.git.dir(), self.git)
             .or_else(|_| crate::config::Config::at(self.git, "HEAD"))?;
-        let window = crate::talk::compact::window(&config);
+        let body = crate::talk::batch(self.git, std::slice::from_ref(&shape.body_blob))?;
+        let note = body
+            .into_iter()
+            .flatten()
+            .any(|(_, body)| crate::talk::compact::is_note(&body));
+        let window = crate::talk::compact::window(&config, note);
         let tips = [tip.to_owned()];
         let time = crate::talk::compact::tip_times(self.git, &tips)?
             .remove(tip)
             .ok_or_else(|| format!("{tip} has no committer time"))?;
         if time.saturating_add(window) > crate::talk::standing::reader_now() {
+            let days = window / 86_400;
             return Err(format!(
-                "a closed talk is compacted only {} days after its last entry",
-                window / 86_400
+                "a closed talk is compacted only {days} day{} after its last entry",
+                if days == 1 { "" } else { "s" }
             ));
         }
         Ok(())

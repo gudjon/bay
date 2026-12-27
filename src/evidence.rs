@@ -773,6 +773,24 @@ pub fn append(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<(), 
     .map_err(|error| error.message())
 }
 
+/// G1334 (seen 2026-12-27: a script's `git fetch +refs/notes/bay/evidence/*` in the clone a check ran
+/// from put the remote's copy over a pass written two seconds before, and the change was blocked
+/// `CHECK_UNKNOWN` with no why): appends each of `records`, one run's own, whose id `producer`'s
+/// notes no longer hold. The run still knows what it saw, so another program's fetch loses nothing.
+///
+/// # Errors
+///
+/// As [`append`].
+pub fn restore(git: &Git, producer: &str, records: &[EvidenceRecord]) -> Result<(), String> {
+    for record in records {
+        let kept = producer_records(git, producer, &record.subject.tree)?;
+        if kept.iter().all(|kept| kept.id != record.id) {
+            append(git, producer, record)?;
+        }
+    }
+    Ok(())
+}
+
 /// G1290: the author of a notes commit that adds a `running` record. `git notes` takes no
 /// message, and a week's notes hold gigabytes of check records, so [`running_since`] finds the
 /// few it wants by their author and opens no other.

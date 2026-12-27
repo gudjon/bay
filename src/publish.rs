@@ -11145,6 +11145,7 @@ fn run_policy(
             Some(unavailable(ctx, op_id, &[environment], Some(&reason))),
         ));
     }
+    evidence::restore(git, &producer, &records)?;
     let (all, carried) =
         counted_and_carried(ctx, policy, (commit, tree, &base_tree), change.is_some())?;
     // What to repair: this run's records and the ones reused in place of a run.
@@ -12377,7 +12378,21 @@ fn verdict(
                 }),
         );
     }
+    if code == Reason::CheckUnknown {
+        why.extend(
+            gaps.iter()
+                .filter(|(id, _)| !approval(id) && !all.iter().any(|record| record.check == *id))
+                .map(|(id, _)| no_record(&id.id)),
+        );
+    }
     Some((code, word, why))
+}
+
+/// G1334: the row of a required check no record answers, when no check failed: its block names it,
+/// never an unknown with no why.
+fn no_record(check: &str) -> serde_json::Value {
+    json!({"check": check, "verdict": "unknown",
+        "why": "no record of this check was found after the run"})
 }
 
 /// What a refusal says of `record`, a run of a check in a gap: its verdict, why, and the reason
@@ -15417,6 +15432,16 @@ mod tests {
 
     use super::{UNCHECKED, UNCHECKED_BY_POLICY, unchecked_reason};
     use crate::git::Git;
+
+    /// G1334: a block on a check with no record at all still says a why.
+    #[test]
+    fn a_check_with_no_record_is_named_in_the_why() {
+        let detail = serde_json::json!({"checks": [super::no_record("tests")]});
+        assert_eq!(
+            crate::result::refusal_why(Some(&detail)).as_deref(),
+            Some("tests: no record of this check was found after the run")
+        );
+    }
 
     /// A refusal record keeps what the host said, never the command line.
     #[test]

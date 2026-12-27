@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.178
+
+- A read talk that owed no reply leaves after one day, not seven. Its text stays readable.
+- A check's record that another program removes during a run is put back, so the change still merges.
+- A change blocked because a check left no record now names that check.
+- A nearest-name hint no longer offers a name that cannot receive talks.
+
 ## 0.7.177
 
 - `bay talk --waiting <agent>` lists the talks that wait for another agent, and marks none as read.
