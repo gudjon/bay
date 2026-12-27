@@ -36,6 +36,9 @@ pub const SCHEMA: &str = "bay.queue/1";
 /// `bay queue`.
 #[must_use]
 pub fn queue(dir: &Path, from_store: bool) -> BayResult {
+    if from_store {
+        crate::sweeper::only_looks();
+    }
     let repo = match Repo::open(dir) {
         Ok(repo) => repo,
         Err(error) => return BayResult::failed(error),

@@ -61,6 +61,9 @@ pub fn default_deadline() -> Duration {
 /// `bay status [change]`, waiting for the remote at most `deadline` from now (G619).
 #[must_use]
 pub fn status(dir: &Path, change: Option<&str>, deadline: Duration) -> BayResult {
+    if deadline.is_zero() {
+        crate::sweeper::only_looks();
+    }
     if deadline.is_zero()
         && let Some(mut saved) = from_store(dir, change)
     {

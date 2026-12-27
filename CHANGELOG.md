@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.180
+
+- A talk that is urgent or owes a reply is always shown, however many plain notices came before it.
+- A read with `--deadline 0` no longer marks the agent's talks as read. Only the agent's own commands do.
+
 ## 0.7.179
 
 - An agent whose name cannot receive talks is told so when its session starts, and by `bay doctor`.

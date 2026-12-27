@@ -68,7 +68,11 @@
 //! starting at the first notice after the last one ended. A notice that does not fit is counted
 //! in the session's row (`notices_over_budget`) and in its state, not emitted; the cursor still
 //! passes it, and `bay status --since` lists it. The first such notice in an hour adds one fixed line
-//! saying so, outside the budget, so a withheld refusal is never silent. Only the session's own
+//! saying so, outside the budget, so a withheld refusal is never silent. G1345 (seen 2026-12-27:
+//! an installer's plain notices used an agent's hour, and a request to stop would have been withheld
+//! behind them): a talk that owes a reply or is urgent, and a reply that wakes its asker, are always
+//! told and use none of the budget. How many may be open per sender is bounded where they are sent.
+//! Only the session's own
 //! agent is told: a subagent shares the session id, and a notice in its context would never
 //! reach the agent that owns the change.
 
@@ -582,7 +586,10 @@ fn tell_replies(
     let mut withheld = false;
     for reply in replies {
         let line = crate::talk::replies::line(reply);
-        if offer(cursor, delivery, (&reply.key, &line), budget, now) {
+        if reply.wakes {
+            delivery.text.push_str(&line);
+            delivery.replies.push(reply.key.clone());
+        } else if offer(cursor, delivery, (&reply.key, &line), budget, now) {
             delivery.replies.push(reply.key.clone());
         } else {
             withheld = true;
@@ -605,7 +612,15 @@ struct Arrived {
     /// When the reply is owed, as bay writes a time: never the sender's text.
     follow_up: Option<String>,
     tell: bool,
+    urgent: bool,
     owes: Owes,
+}
+
+impl Arrived {
+    /// G1345: whether it is told whatever the hour's budget holds: someone waits for this agent.
+    fn always_told(&self) -> bool {
+        self.urgent || self.owes == Owes::Reply
+    }
 }
 
 /// What a talk asks of the session it is told to.
@@ -739,6 +754,7 @@ fn arrived_from(
                 tell: !(expired && no_reply)
                     && (expired || read || !talk.closed())
                     && talk.from_name() != actor,
+                urgent: talk.body["urgent"] == true,
                 owes: if expired {
                     Owes::Expired
                 } else if no_reply {
@@ -1032,7 +1048,8 @@ fn landed_line(
 const TALK_KINDS: [&str; 3] = ["delivery", "discovery", "reliability"];
 
 /// Moves `cursor` past `arrived`: each talk not passed yet is told once, within the budget
-/// (G147), or only passed when it is not to be told.
+/// (G147), or only passed when it is not to be told. One someone waits on is told outside the
+/// budget (G1345).
 fn tell_talks(
     cursor: &mut Cursor,
     actor: &str,
@@ -1051,7 +1068,10 @@ fn tell_talks(
             continue;
         }
         let line = talk_line(actor, talk);
-        if offer(cursor, delivery, (&talk.id, &line), budget, now) {
+        if talk.always_told() {
+            delivery.text.push_str(&line);
+            delivery.talks.push(talk.id.clone());
+        } else if offer(cursor, delivery, (&talk.id, &line), budget, now) {
             delivery.talks.push(talk.id.clone());
         } else {
             withheld = true;
@@ -2055,6 +2075,53 @@ mod tests {
     }
 
     #[test]
+    fn a_talk_someone_waits_on_is_told_past_the_budget() {
+        let talk = |id: &str, urgent: bool, owes: super::Owes| super::Arrived {
+            id: id.to_owned(),
+            kind: Some("delivery"),
+            from: None,
+            claimed: false,
+            follow_up: None,
+            tell: true,
+            urgent,
+            owes,
+        };
+        // GIVEN an hour whose budget holds no line
+        let mut cursor = Cursor::default();
+        let mut told = super::Delivery::default();
+        let all = [
+            talk("t1", false, super::Owes::Nothing),
+            talk("t2", false, super::Owes::Reply),
+            talk("t3", true, super::Owes::Nothing),
+        ];
+        // WHEN a plain notice, an ask and an urgent notice arrive
+        super::tell_talks(&mut cursor, "a", &all, 0, 1, &mut told);
+        // THEN the plain one alone is withheld, and the others use no budget
+        assert_eq!(told.talks, ["t2", "t3"]);
+        assert_eq!(told.over_budget, ["t1"]);
+        assert_eq!(cursor.bytes, 0);
+        assert!(told.text.ends_with(OVER_BUDGET), "{}", told.text);
+    }
+
+    #[test]
+    fn a_reply_that_wakes_its_asker_is_told_past_the_budget() {
+        let reply = |key: &str, kind: &'static str, wakes: bool| crate::talk::replies::Reply {
+            key: key.to_owned(),
+            id: "t1".to_owned(),
+            who: None,
+            kind,
+            value: None,
+            wakes,
+        };
+        let mut cursor = Cursor::default();
+        let mut told = super::Delivery::default();
+        let all = [reply("k1", "ack", false), reply("k2", "answer", true)];
+        super::tell_replies(&mut cursor, &all, 0, 1, &mut told);
+        assert_eq!(told.replies, ["k2"]);
+        assert_eq!(told.over_budget, ["k1"]);
+    }
+
+    #[test]
     fn a_talk_is_told_once_and_a_closed_or_own_one_is_passed() {
         // G147.
         let talk = |id: &str, tell: bool| super::Arrived {
@@ -2064,6 +2131,7 @@ mod tests {
             claimed: false,
             follow_up: None,
             tell,
+            urgent: false,
             owes: super::Owes::Reply,
         };
         let mut cursor = Cursor::default();
@@ -2102,6 +2170,7 @@ mod tests {
             claimed: false,
             follow_up: Some("2026-10-28T19:00:00Z".to_owned()),
             tell: true,
+            urgent: false,
             owes: super::Owes::Reply,
         };
         assert_eq!(
@@ -2118,6 +2187,7 @@ mod tests {
             follow_up: talk.follow_up.clone(),
             id: talk.id.clone(),
             tell: true,
+            urgent: false,
             owes: super::Owes::Reply,
         };
         assert!(
@@ -2189,6 +2259,7 @@ mod tests {
             claimed: true,
             follow_up: Some("2026-10-28T19:00:00Z".to_owned()),
             tell: true,
+            urgent: false,
             owes: super::Owes::Reply,
         };
         let line = super::talk_line(&"b".repeat(32), &talk);

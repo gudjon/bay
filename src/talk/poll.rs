@@ -128,9 +128,13 @@ pub fn live(repo: &Repo, now: u64) -> Option<Value> {
 /// A fetching command (`bay status`, `bay status --since`): accepts this actor's talks as a live
 /// session's hook does, at most once per [`BAY_TALK_POLL_S`] and on the same state, so a status
 /// right after a prompt fetches nothing again (G445). Inside the interval the outcome is
-/// `not_due`, naming the last fetch; `None` where no talk can exist here.
+/// `not_due`, naming the last fetch; `None` where no talk can exist here, or when the read only looks
+/// at the store (G1346).
 #[must_use]
 pub fn command(repo: &Repo, now: u64) -> Option<Value> {
+    if crate::sweeper::looks() {
+        return None;
+    }
     if TEST_HOOKS && std::env::var_os("BAY_TEST_TALK_COMMAND_UNBOUNDED").is_some() {
         return crate::talk::receive(repo);
     }

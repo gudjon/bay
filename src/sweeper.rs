@@ -17,6 +17,7 @@
 use std::io::{BufRead as _, Write as _};
 use std::path::Path;
 use std::process::{ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -58,6 +59,26 @@ pub enum Answer {
 /// when the read says it saves the listing itself (`taken`). A read that left, or took no answer,
 /// closes stdin, and the sweep saves the listing as before.
 pub const READER_ENV: &str = "BAY_SWEEP_READER";
+
+/// G1346: set on the sweep of a read that only looks at the store ([`only_looks`]).
+const LOOKS_ENV: &str = "BAY_SWEEP_LOOKS";
+
+/// Whether this process only looks at the store.
+static LOOKS: AtomicBool = AtomicBool::new(false);
+
+/// G1346 (seen 2026-12-27: a panel read the store as the agent whose tab was open, with
+/// `--deadline 0`. The sweep that read left running took the agent's talks, so each said it was
+/// read, nobody had read it, and nothing woke the agent): from here on this process, and each
+/// sweep it starts, takes no talk for the actor it runs as.
+pub fn only_looks() {
+    LOOKS.store(true, Ordering::Relaxed);
+}
+
+/// Whether this process, or the read that started this sweep, only looks at the store.
+#[must_use]
+pub fn looks() -> bool {
+    LOOKS.load(Ordering::Relaxed) || std::env::var_os(LOOKS_ENV).is_some()
+}
 
 /// The line a read writes to its sweep when it saves the listing itself ([`READER_ENV`]).
 pub const TAKEN: &str = "taken\n";
@@ -106,6 +127,9 @@ pub fn start(dir: &Path, change: Option<&str>, until: Option<Instant>) -> Answer
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .env(READER_ENV, "1");
+    if looks() {
+        cmd.env(LOOKS_ENV, "1");
+    }
     crate::git::trace_child(&mut cmd);
     // Its own process group: a signal to the caller's group does not stop it mid-sweep.
     crate::platform::detach(&mut cmd);
