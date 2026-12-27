@@ -70,6 +70,7 @@ mod send;
 pub mod show;
 pub mod standing;
 mod urgent;
+mod waiting;
 pub mod wake;
 
 pub use accept::{end_questions, receive};
@@ -80,6 +81,7 @@ pub use pass::{Pass, pass};
 pub use round::round;
 pub use send::{Answer, Ask, answer, talk};
 pub use show::show;
+pub use waiting::waiting;
 
 use std::fmt::Write as _;
 use std::path::Path;

@@ -141,8 +141,10 @@ use support::TestBox;
 ///   by nobody; now bay refuses it with the nearest names, and this flag sends to a new name.
 /// - 0.7.175, one flag (`talk --pass`, G1319): an agent asked for another's work answered "ask X",
 ///   and the asker sent it again; now it hands the talk on, and the asker hears the reply.
+/// - 0.7.177, one flag (`talk --waiting`, G1332): a tool that watches over agents asked each
+///   one's mail as that agent, which marked it read; now one read lists what waits, and marks none.
 const COMMANDS: usize = 40;
-const FLAGS: usize = 125;
+const FLAGS: usize = 126;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`): an edit of a file that never merges,

@@ -119,7 +119,9 @@ pub fn standing(
 ///
 /// A ref that is not a talk, or a git fault.
 pub fn rows(git: &Git, me: &str, now: u64) -> Result<Vec<Value>, String> {
-    open_where(git, now, |talk| talk.asker() == me || talk.who == me)
+    rows_under(git, TALK_PREFIX, now, |talk| {
+        talk.asker() == me || talk.who == me
+    })
 }
 
 /// Every open talk this cache holds, oldest first, as [`rows`] lists them: the fleet map's talks.
@@ -129,11 +131,18 @@ pub fn rows(git: &Git, me: &str, now: u64) -> Result<Vec<Value>, String> {
 ///
 /// A ref that is not a talk, or a git fault.
 pub fn open_rows(git: &Git, now: u64) -> Result<Vec<Value>, String> {
-    open_where(git, now, |_| true)
+    rows_under(git, TALK_PREFIX, now, |_| true)
 }
 
-fn open_where(git: &Git, now: u64, keep: impl Fn(&Talk) -> bool) -> Result<Vec<Value>, String> {
-    let mut talks = open_talks(git, TALK_PREFIX, keep)?;
+/// The open talks whose refs match `pattern` and that `keep` keeps, oldest first, as [`rows`]
+/// lists them.
+pub(super) fn rows_under(
+    git: &Git,
+    pattern: &str,
+    now: u64,
+    keep: impl Fn(&Talk) -> bool,
+) -> Result<Vec<Value>, String> {
+    let mut talks = open_talks(git, pattern, keep)?;
     talks.sort_by_key(Talk::sent);
     preload(git, &talks)?;
     talks.iter().map(|talk| row(git, talk, now)).collect()

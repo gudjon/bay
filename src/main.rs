@@ -627,6 +627,15 @@ struct TalkArgs {
         "promise_evidence", "urgent", "no_reply", "first_time", "dry_run", "option", "multi_select", "answer", "value", "to",
         "to_live", "backbrief"])]
     show: Option<String>,
+    /// List the open talks that wait for this agent, oldest first (give it more than once for
+    /// more agents): each one it owes a reply to or has not read. It marks none as read, and
+    /// fails when the remote does not answer
+    #[arg(long, value_name = "AGENT", conflicts_with_all = ["actor", "what", "to_change", "kind",
+        "change", "artifact", "decision", "check", "follow_up", "decides", "context", "evidence",
+        "supersedes", "expires", "target", "forecast", "commitment", "owns", "promises", "needs",
+        "promise_evidence", "urgent", "no_reply", "first_time", "dry_run", "option", "multi_select", "answer", "value", "to",
+        "to_live", "backbrief", "pass", "show", "round"])]
+    waiting: Vec<String>,
     /// Reply to the delivery or reliability talk with this id: `bay talk --backbrief <id>
     /// <status>`, the status one of ready, blocked, validated or done
     #[arg(long, value_name = "ID", conflicts_with_all = ["what", "to_change", "kind", "change",
@@ -1782,7 +1791,8 @@ fn evidence(dir: &std::path::Path, action: EvidenceAction) -> BayResult {
 
 /// `bay talk`: an answer with `--answer`, a backbrief with `--backbrief`, a hand-on with `--pass`,
 /// a round's table with
-/// `--round`, one talk and its replies with `--show`, else one ask. The argument after a reply's
+/// `--round`, one talk and its replies with `--show`, the talks that wait for an agent with
+/// `--waiting`, else one ask. The argument after a reply's
 /// id is its value or its status.
 fn talk(dir: &std::path::Path, args: TalkArgs) -> BayResult {
     if let Some(round) = &args.round {
@@ -1790,6 +1800,9 @@ fn talk(dir: &std::path::Path, args: TalkArgs) -> BayResult {
     }
     if let Some(talk) = args.show {
         return bay::talk::show(dir, &talk);
+    }
+    if !args.waiting.is_empty() {
+        return bay::talk::waiting(dir, &args.waiting);
     }
     if let Some(talk) = args.pass {
         return bay::talk::pass(

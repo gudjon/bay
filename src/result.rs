@@ -3011,6 +3011,24 @@ fn update_say(result: &BayResult) -> Option<String> {
     })
 }
 
+/// The sentence of a `bay talk` read (`--show`, `--round <id>`, `--waiting`): it changed nothing.
+fn talk_shown_say(detail: &Value) -> Option<String> {
+    if detail.get("agents").is_some() {
+        return Some(match detail.get("talks").and_then(Value::as_array)?.len() {
+            0 => "No talk waits for them; nothing was changed.".to_owned(),
+            1 => "Here is the one talk that waits; it was not marked as read.".to_owned(),
+            n => {
+                format!("Here are the {n} talks that wait, oldest first; none was marked as read.")
+            }
+        });
+    }
+    Some(if detail.get("round").is_some() {
+        "Here is the round: one row per recipient, with its talk, its standing and its answer; nothing was changed.".to_owned()
+    } else {
+        "Here is the talk and every reply to it, in order; nothing was changed.".to_owned()
+    })
+}
+
 /// T12: the sentence of a `bay talk` result (its `detail.talk`, or a round's `detail.round`),
 /// by its state: what happened and what comes next, so a dry run and an open ask never read as
 /// finished. A name, a time or an id is shown only as bay writes one, never the talk's prose.
@@ -3023,13 +3041,8 @@ fn talk_say(result: &BayResult) -> Option<String> {
             .filter(|text| crate::names::operator_name(text).is_ok())
     };
     let dry_run = detail.get("dry_run") == Some(&Value::Bool(true));
-    // `bay talk --show` and `--round <id>` read; they change nothing.
     if result.state.as_deref() == Some("shown") {
-        return Some(if detail.get("round").is_some() {
-            "Here is the round: one row per recipient, with its talk, its standing and its answer; nothing was changed.".to_owned()
-        } else {
-            "Here is the talk and every reply to it, in order; nothing was changed.".to_owned()
-        });
+        return talk_shown_say(detail);
     }
     if detail.get("round").is_some() {
         let count = detail.get("talks").and_then(Value::as_array)?.len();
@@ -3441,6 +3454,8 @@ mod tests {
         assert!(!round.contains("Sent"), "{round}");
         let talk = shown(json!({"talk": "abcdefghijklmnop", "entries": []}));
         assert!(talk.starts_with("Here is the talk"), "{talk}");
+        let none = shown(json!({"agents": ["a"], "talks": []}));
+        assert!(none.starts_with("No talk waits"), "{none}");
     }
 
     #[test]

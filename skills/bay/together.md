@@ -34,6 +34,7 @@ Many people who edit with you have never used Git. Keep bay invisible to them:
 | Reply to a delivery or reliability talk addressed to you: its status and what shows it | `bay talk --backbrief <id> ready\|blocked\|validated\|done [--evidence <ref>]` (`blocked` also takes `--reason <CODE> --follow-up <time>`) |
 | Hand a talk addressed to you on to another agent; that agent owes the reply, and the agent who asked hears it | `bay talk --pass <id> <agent> ["<note>"]` |
 | Read a talk and every reply to it, in order: who wrote each, when, an answer's value, a backbrief's status | `bay talk --show <id>` |
+| List the open talks that wait for another agent, and mark none as read: `ack_age_s` is null while its bay has not read one | `bay talk --waiting <agent>` |
 
 Run `bay talk --help` for the fields of each kind. One talk asks for one thing. The same ask again while
 its talk is open is that talk (`state: already_sent`); once it is closed, asking again starts a new one.

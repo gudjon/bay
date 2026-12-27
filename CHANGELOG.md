@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.177
+
+- `bay talk --waiting <agent>` lists the talks that wait for another agent, and marks none as read.
+
 ## 0.7.176
 
 - An idle session that was resumed with no `BAY_ACTOR` is woken by a talk to its own name again.
