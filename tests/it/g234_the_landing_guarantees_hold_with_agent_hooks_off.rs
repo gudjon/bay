@@ -88,7 +88,10 @@ fn what_lands_is_exactly_what_was_checked_with_hooks_off() {
     let status = test_box.bay_ok(&repo, &["status", &id]);
     let change = &status["detail"]["changes"][0];
     assert_eq!(change["state"], "merged");
-    assert_eq!(change["operation"]["attempts"], 2);
+    // The second candidate, by its number: main's move may stop the first one's check, and a
+    // stopped candidate is not among the attempts (G796).
+    let candidate = change["operation"]["candidate"].as_str().unwrap();
+    assert!(candidate.ends_with(".2"), "{change}");
     let tree = test_box.git_bare(&remote, &["rev-parse", "main^{tree}"]);
     let note = test_box.git_bare(
         &remote,

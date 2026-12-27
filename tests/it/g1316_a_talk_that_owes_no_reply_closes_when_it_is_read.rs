@@ -221,9 +221,11 @@ fn it_names_no_reply_time_and_the_host_closes_no_other_talk_as_read() {
     assert_eq!(closed(&status), json!([]), "an ask stays open: {status}");
     let name = talk_ref("agent-b", &id);
     let tip = case.local_tip(&case.b, &name).unwrap();
+    // One reading of the clock: the host compares the entry's time with its commit's.
+    let now = bay::live::unix_now();
     let close = canonical(
         &json!({"schema": "bay.talk/1", "entry": "close", "talk": id,
-        "actor": {"name": "agent-b", "session": "s-b"}, "state": "read", "at": from_now(0)}),
+        "actor": {"name": "agent-b", "session": "s-b"}, "state": "read", "at": bay::clock::rfc3339_of(now)}),
     );
     let mut files = contents(&case.b, &tip);
     files.push(("entries/0002-close.json".to_owned(), close));
@@ -231,14 +233,7 @@ fn it_names_no_reply_time_and_the_host_closes_no_other_talk_as_read() {
         .iter()
         .map(|(path, text)| (path.as_str(), text.as_str()))
         .collect();
-    let forged = forge(
-        &case.b,
-        &case.b_key,
-        "agent-b",
-        Some(&tip),
-        &files,
-        bay::live::unix_now(),
-    );
+    let forged = forge(&case.b, &case.b_key, "agent-b", Some(&tip), &files, now);
     let why = case.refused(&case.b, &format!("{forged}:{name}"));
     assert!(why.contains("does not close as read"), "{why}");
 }

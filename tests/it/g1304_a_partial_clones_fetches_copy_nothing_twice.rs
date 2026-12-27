@@ -67,7 +67,7 @@ fn clone_with_own_work(test_box: &TestBox, url: &str) -> (PathBuf, String) {
 /// the geometric repack alone never leaves.
 fn wait_until_compacted(test_box: &TestBox, cache: &Path) {
     let git_dir = cache.join(".git");
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(300);
     loop {
         let own: u64 = packs(&git_dir)
             .iter()

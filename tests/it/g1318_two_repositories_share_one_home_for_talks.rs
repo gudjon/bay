@@ -387,10 +387,10 @@ fn clones(test_box: &TestBox) -> Vec<PathBuf> {
         .collect()
 }
 
-/// T14: a refusal the hour's notice budget held back is told later: nothing else lists it.
+/// T14, G1345: a refusal is told past the hour's notice budget, and once: nothing else lists it.
 #[cfg(unix)]
 #[test]
-fn a_refusal_over_the_notice_budget_is_told_later() {
+fn a_refusal_is_told_past_the_notice_budget_once() {
     let home = Plain::approvals();
     let test_box = &home.test_box;
     let two = two(test_box, &home.remote);
@@ -403,9 +403,7 @@ fn a_refusal_over_the_notice_budget_is_told_later() {
     let small = format!("{text}\n[hooks]\nnotice_budget_bytes = 1\n");
     test_box.commit_config(&two.a, &small);
     let said = turn(test_box, &two.a, "agent");
-    assert!(!said.contains(&id), "{said}");
-    test_box.commit_config(&two.a, &text);
-    let said = turn(test_box, &two.a, "agent");
+    // G1345: its sender must act on it, so a full budget does not hold it back.
     assert!(said.contains(&id), "{said}");
     let said = turn(test_box, &two.a, "agent");
     assert!(!said.contains(&id), "told twice: {said}");
