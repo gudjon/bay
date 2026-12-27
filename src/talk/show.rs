@@ -98,10 +98,11 @@ fn show_talk(dir: &Path, id: &str) -> Result<BayResult, Stop> {
 }
 
 /// G1135: the talk's standing answer as bay judges it ([`super::answer_verdict`]): its `value`,
-/// `by`, `verified` (it counts), and `signer`: `person` for an approver or registry key, `agent`
-/// for a party's agent key, null where no key was read (a party's answer under `signing =
-/// "approvals"` counts by its name). Null with no answer. A compacted talk's record keeps no commit
-/// of the talk, so no key is read there: `verified` and `signer` are null, as `signed` is.
+/// `by`, `counts`, `verified` (a key signed it), `signer`: `person` for an approver or registry
+/// key, `agent` for a party's agent key, null where no key was read (a party's answer under
+/// `signing = "approvals"` counts by its name, which is a claim: G1340), and `same_session`: the
+/// session that asked wrote it (G1341). Null with no answer. A compacted talk's record keeps no commit
+/// of the talk, so nothing is judged there: the other fields are null, as `signed` is.
 fn answer(repo: &Repo, talk: &Talk, entries: &[Value]) -> Value {
     if talk.kept.is_some() {
         return entries
@@ -109,7 +110,8 @@ fn answer(repo: &Repo, talk: &Talk, entries: &[Value]) -> Value {
             .rev()
             .find(|entry| entry["kind"] == "answer")
             .map_or(Value::Null, |entry| {
-                json!({"value": entry["value"], "by": entry["by"], "verified": null, "signer": null})
+                json!({"value": entry["value"], "by": entry["by"], "counts": null, "verified": null,
+                    "signer": null, "same_session": null})
             });
     }
     let trust = super::Trust::current(&repo.git).ok().flatten();
@@ -224,13 +226,19 @@ fn text(detail: &Value) -> String {
 }
 
 /// G1135: how the standing answer's line ends: ` (verified, person)`, ` (verified, agent)`,
-/// ` (verified)` where no key was read, ` (not verified)`; nothing where it was not judged.
+/// ` (name not verified)` where it counts by its name alone (G1340), ` (not verified)`; nothing
+/// where it was not judged. G1341: an answer no key signed that the asking session wrote says so.
 fn verdict(answer: &Value) -> String {
-    match (answer["verified"].as_bool(), answer["signer"].as_str()) {
-        (Some(true), Some(signer)) => format!(" (verified, {signer})"),
-        (Some(true), None) => " (verified)".to_owned(),
-        (Some(false), _) => " (not verified)".to_owned(),
-        (None, _) => String::new(),
+    let word = match (answer["counts"].as_bool(), answer["signer"].as_str()) {
+        (Some(true), Some(signer)) => return format!(" (verified, {signer})"),
+        (Some(true), None) => "name not verified",
+        (Some(false), _) => "not verified",
+        (None, _) => return String::new(),
+    };
+    if answer["same_session"] == true {
+        format!(" ({word}; written by the session that asked)")
+    } else {
+        format!(" ({word})")
     }
 }
 

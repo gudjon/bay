@@ -202,7 +202,7 @@ reasons! {
     // different body under one id, closed, a supersede only its sender or `decides` may make, a
     // second answer, a sender who is no actor, or too many open talks).
     TalkRefused => "TALK_REFUSED", ["read", "repair"], "after_fix", false;
-    // G1317: an urgent talk was sent, and its recipient's session did not read it in the wait.
+    // G1317: an urgent talk was sent, and no bay of its recipient took it in the wait.
     TalkUnread => "TALK_UNREAD", ["read", "wait"], "after_wait", false;
     // G77: `bay talk --to-change` names a
     // trunk commit that is no executor-signed bay publication, so no lander can be read from it.
@@ -287,6 +287,18 @@ impl Reason {
     #[must_use]
     pub const fn retry_when(self) -> &'static str {
         self.row().retry_when
+    }
+
+    /// When an operation blocked on this reason moves again. G1336 (seen 2026-12-24): an operation
+    /// ends `CHANGE_SUPERSEDED` once another change merged its generation ([`crate::publish`]).
+    /// Nothing is left to wait for, and only its author's `bay start` moves it, while a start
+    /// refused with the same code waits for the live change that holds the intent.
+    #[must_use]
+    pub const fn operation_retry_when(self) -> &'static str {
+        match self {
+            Self::ChangeSuperseded => "after_fix",
+            _ => self.retry_when(),
+        }
     }
 
     /// The reason with this code.
@@ -612,6 +624,14 @@ impl BayResult {
     #[must_use]
     pub fn blocked(reason: Reason) -> Self {
         Self::refused(Decision::Blocked, reason)
+    }
+
+    /// The refusal of an operation that ended blocked ([`Reason::operation_retry_when`]).
+    #[must_use]
+    pub fn blocked_operation(reason: Reason) -> Self {
+        let mut result = Self::blocked(reason);
+        result.retry_when = Some(reason.operation_retry_when());
+        result
     }
 
     #[must_use]
@@ -1268,7 +1288,7 @@ impl Reason {
                 "Do not retry: the change already merged. `bay merge` in its view sends later edits as the next change; `bay start <intent>` opens new work."
             }
             Self::ChangeSuperseded => {
-                "Read the change that took over in `detail`; work in it, or `bay start` again once it merges or is abandoned."
+                "Read which change took over. If it merged, run `bay start <change>`, then `bay merge`; if live, work in it or wait."
             }
             Self::ChangeHeld => {
                 "Another live session holds this change: wait until it ends, or work on another change. `bay status --all` shows the holder."
@@ -1577,7 +1597,7 @@ impl Reason {
             }
             Self::UpdatePinned => "Not updated: this project keeps bay at a fixed version.",
             Self::TalkUnread => {
-                "Sent, but not read yet: that agent may not be running. It stays sent and is read when the agent is back."
+                "Sent, but it has not reached that agent: it may not be running. It stays sent and arrives when the agent is back."
             }
             Self::TalkRefused => {
                 "Not sent: read why in the detail, fix the message, then send it again."
@@ -3029,6 +3049,12 @@ fn talk_shown_say(detail: &Value) -> Option<String> {
     })
 }
 
+/// The line of a talk sent to a name no record here holds yet, which its sender meant
+/// (`--first-time`): the send worked, and only an ack shows that the name is an agent's.
+fn first_talk_to(who: &str) -> String {
+    format!("Sent to {who}, a name new here. Its ack will show that {who} exists.")
+}
+
 /// T12: the sentence of a `bay talk` result (its `detail.talk`, or a round's `detail.round`),
 /// by its state: what happened and what comes next, so a dry run and an open ask never read as
 /// finished. A name, a time or an id is shown only as bay writes one, never the talk's prose.
@@ -3069,7 +3095,7 @@ fn talk_say(result: &BayResult) -> Option<String> {
     if detail.get("no_reply") == Some(&Value::Bool(true)) && result.state.as_deref() == Some("sent")
     {
         return Some(if detail.get("unseen").is_some() {
-            format!("Sent to {who}, but no record here names {who}: check the name.")
+            first_talk_to(who)
         } else {
             format!("Sent to {who}; no reply is owed.")
         });
@@ -3084,7 +3110,7 @@ fn talk_say(result: &BayResult) -> Option<String> {
     Some(match (result.state.as_deref()?, by) {
         // G660: a name no record here holds may reach no one.
         ("sent", _) if detail.get("unseen").is_some() => {
-            format!("Sent to {who}, but no record here names {who}: check the name.")
+            first_talk_to(who)
         }
         ("sent", Some(by)) => format!("Sent to {who}; {who} owes a reply by {by}."),
         ("sent", None) => format!("Sent to {who}; {who} owes a reply."),

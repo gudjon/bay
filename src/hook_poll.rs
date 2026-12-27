@@ -81,8 +81,9 @@ fn fleet_due(repo: &Repo, event: &str) -> bool {
 /// `bay hook <event>` in `dir`: starts the poll that is due, and waits for it at most [`join`]
 /// within the hook's deadline. `questions` are the session's question talks to close as `ended`,
 /// each with whether its question tool took the answer (G1131). With nothing due,
-/// nothing starts.
-pub fn start(dir: &Path, event: &str, questions: &[(String, bool)]) {
+/// nothing starts. The poll acts as `session` (G1338): once this hook ends, the poll has no
+/// agent's process above it to name one.
+pub fn start(dir: &Path, event: &str, session: Option<&str>, questions: &[(String, bool)]) {
     // G810: in the hook's own process, which answers before the tool call goes on.
     let Ok(repo) = Repo::open_quick(dir) else {
         return;
@@ -113,6 +114,9 @@ pub fn start(dir: &Path, event: &str, questions: &[(String, bool)]) {
     // G653: the poll accepts the talks of this session's actor, whatever names it here.
     if crate::change::actor_source() == crate::change::ActorSource::Env {
         cmd.env("BAY_ACTOR", crate::change::actor_name());
+    }
+    if let Some(session) = session {
+        cmd.env("BAY_SESSION", session);
     }
     cmd.arg("-C")
         .arg(dir)

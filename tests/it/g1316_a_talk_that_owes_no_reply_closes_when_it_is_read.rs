@@ -242,3 +242,24 @@ fn it_names_no_reply_time_and_the_host_closes_no_other_talk_as_read() {
     let why = case.refused(&case.b, &format!("{forged}:{name}"));
     assert!(why.contains("does not close as read"), "{why}");
 }
+
+/// G1344: a notice that nobody read before its `expires` closes with no line about it.
+#[test]
+fn one_that_expired_unread_is_not_told() {
+    let case = hosted_talk();
+    hook(&case, "session.start", "01-SessionStart.json");
+    let soon = from_now(2);
+    let late = send(
+        &case,
+        "The run started",
+        &["--no-reply", "--expires", &soon],
+    );
+    let kept = send(&case, "The run ended", &["--no-reply"]);
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    let (code, status) = case.status("agent-b");
+    assert_eq!(code, 0, "{status}");
+    assert!(closed(&status).to_string().contains("expired"), "{status}");
+    let told = hook(&case, "step.end", "08-PostToolBatch.json");
+    assert!(told.contains(&kept), "{told}");
+    assert!(!told.contains(&late), "{told}");
+}

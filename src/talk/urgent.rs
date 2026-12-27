@@ -1,8 +1,9 @@
-//! An urgent send tells its sender whether it was read (G1317).
+//! An urgent send tells its sender whether it reached its recipient (G1317).
 //!
 //! A talk reaches its recipient when that agent's session accepts it: at its next tool call, or
 //! by the idle wait that wakes it ([`super::poll`]). An agent whose session ended accepts
-//! nothing, and its sender was told `sent` all the same. So `bay talk --urgent` waits up to
+//! nothing, and its sender was told `sent` all the same. An ack says that a bay of the agent took
+//! the talk; an agent in a long tool call is told of it when that call ends (G1338). So `bay talk --urgent` waits up to
 //! [`URGENT_WAIT_S`] for the ack: read, the result says so and carries the ack's `wake`; not
 //! read, it is `TALK_UNREAD` (exit 10), naming who did not read it. The talk stays sent either
 //! way, and the same command again sends nothing new and waits again.

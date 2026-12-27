@@ -546,7 +546,11 @@ fn dispatch_as(product: Product, caller: &str, event: &str, input: &str, dir: &P
         .map(take_questions)
         .unwrap_or_default();
     let cwd = parsed.as_ref().map_or(dir, |payload| payload.cwd.as_path());
-    crate::hook_poll::start(cwd, event, &questions);
+    let session = parsed
+        .as_ref()
+        .and_then(|payload| payload.session.as_ref())
+        .map(SessionId::as_str);
+    crate::hook_poll::start(cwd, event, session, &questions);
     if let Some(payload) = parsed
         && !matches!(payload.event, Event::Unprobed | Event::PreToolUse)
     {
@@ -658,8 +662,9 @@ fn ask(payload: Option<&Payload>, caller: &str, input: &str) -> Outcome {
 /// How often a waiting question tool looks for its answers.
 const ANSWER_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// The hook's answer to the question tool call `value` once each of its `talks` has a verified
-/// answer ([`crate::talk::verified_answer`]) within the policy's `[agent] question_wait_s`:
+/// The hook's answer to the question tool call `value` once each of its `talks` has an answer a
+/// person's key signed ([`crate::talk::answer_verdict`]; G1343: the reply stands for the person at
+/// the terminal, so an agent's answer, by its key or its name, is none) within the policy's `[agent] question_wait_s`:
 /// `AskUserQuestion` allowed with `updatedInput.answers` keyed by question text, a plan allowed
 /// on "yes" and denied otherwise, the person's words its reason (tests/fixtures/
 /// claude-code-2.1.310, 01-11 and 18-23). `None` with no wait set, or when the deadline passes
@@ -707,7 +712,9 @@ fn answered(payload: &Payload, value: &Value, talks: &[String]) -> Option<Value>
                 let name = crate::talk::talk_ref(&actor.name, id);
                 let tip = repo.git.ref_target(&name).ok()??;
                 let talk = crate::talk::Talk::read(&repo.git, &name, &tip).ok()?;
-                crate::talk::verified_answer(&repo.git, &trust, &talk)
+                crate::talk::answer_verdict(&repo.git, Some(&trust), &talk)
+                    .filter(|answer| answer.signer == Some(crate::talk::SignedBy::Person))
+                    .and_then(|answer| answer.value.as_str().map(str::to_owned))
             })
             .collect();
         if let Some(values) = values {

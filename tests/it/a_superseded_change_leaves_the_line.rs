@@ -6,7 +6,8 @@
 //!
 //! Guards to mutate: `src/publish.rs` `end_superseded` not ending the operation; `batch` not
 //! calling it after a refused push; `batch` not setting such a member apart; `src/hook.rs`
-//! `intent` taking a claim only with a change it creates (the start that takes it up is refused).
+//! `intent` taking a claim only with a change it creates (the start that takes it up is refused);
+//! `src/awaiting.rs` or `src/status.rs` reading `Reason::retry_when` for an operation (G1336).
 
 #![cfg(unix)]
 
@@ -117,6 +118,11 @@ fn a_superseded_head_leaves_the_line_and_the_changes_behind_it_merge() {
         "{pass}"
     );
     assert!(!in_line(&held, &first), "it gave up its place");
+    // G1336: nothing is left to wait for, so its author is told to act.
+    let (_, status) = result_json(held.test_box.bay(&held.repo).args(["status", &first]));
+    let operation = &status["detail"]["changes"][0]["operation"];
+    assert_eq!(operation["outcome"], "CHANGE_SUPERSEDED", "{status}");
+    assert_eq!(operation["retry_when"], "after_fix", "{status}");
     let _ = held.pass(&clone);
     assert!(on_main(&held, "two/two.rs") && on_main(&held, "three/three.rs"));
     assert!(!on_main(&held, "one/one.rs"));
@@ -156,4 +162,48 @@ fn a_superseded_change_that_merges_alone_leaves_the_line() {
     }
     assert!(!in_line(&held, &first));
     assert!(on_main(&held, "two/two.rs"));
+}
+
+/// G1336: its reason read as one that lifts by waiting, so an idle session was never told.
+///
+/// GIVEN a session that left a change in the line, whose intent then merged as another change
+/// WHEN a runner ends the change's operation and the session goes idle
+/// THEN the session wakes with the refusal, and a second idle wait has nothing to say.
+#[test]
+fn an_idle_session_wakes_when_its_change_is_superseded() {
+    const SESSION: &str = "s-g1336-seat";
+    let held = line(8);
+    let clone = first_merge(&held);
+    let id = queue_superseded(&held, "one", "one");
+    let (_, queued) = result_json(
+        held.test_box
+            .bay(&held.repo)
+            .env("BAY_SESSION", SESSION)
+            .args(["merge", &id]),
+    );
+    assert_eq!(queued["decision"], "queued", "{queued}");
+    let _ = held.pass(&clone);
+    let wait = || {
+        let out = held
+            .test_box
+            .bay(&held.repo)
+            .env("BAY_SESSION", SESSION)
+            .env("BAY_TEST_TALK_POLL_MS", "20")
+            .args(["hook", "talk-wait"])
+            .write_stdin(format!(
+                "{{\"session_id\": \"{SESSION}\", \"hook_event_name\": \"Stop\"}}"
+            ))
+            .timeout(std::time::Duration::from_secs(40))
+            .output()
+            .unwrap();
+        let told = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.code(), told)
+    };
+    let (code, told) = wait();
+    assert_eq!(code, Some(2), "{told}");
+    assert!(
+        told.contains(&id) && told.contains("CHANGE_SUPERSEDED"),
+        "{told}"
+    );
+    assert_eq!(wait(), (Some(0), String::new()));
 }

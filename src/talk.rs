@@ -58,7 +58,7 @@ pub(crate) mod compact;
 pub mod home;
 mod judge;
 mod kept;
-mod known;
+pub mod known;
 mod lander;
 pub(crate) mod lapse;
 mod open;
@@ -197,7 +197,7 @@ pub const PLAN: &str = "plan:";
 pub fn verified_answer(git: &Git, trust: &Trust, talk: &Talk) -> Option<String> {
     let answer = answer_verdict(git, Some(trust), talk)?;
     answer
-        .verified
+        .counts
         .then(|| answer.value.as_str().map(str::to_owned))
         .flatten()
 }
@@ -229,21 +229,27 @@ pub struct AnswerVerdict {
     /// The name the answer gives (`actor.name`), as it was written.
     pub by: Value,
     /// Whether it counts: [`verified_answer`] gives its value.
-    pub verified: bool,
+    pub counts: bool,
     /// The class of the key that signed it, when a key was read and verified it. Under
-    /// `signing = "approvals"` a party's answer counts by its name, and no key is read.
+    /// `signing = "approvals"` a party's answer counts by its name, and no key is read: the name
+    /// is then a claim, and the answer is not `verified` (G1340).
     pub signer: Option<SignedBy>,
+    /// G1341: whether the session that asked also wrote this answer, by the session each names.
+    pub same_session: bool,
 }
 
 impl AnswerVerdict {
-    /// The answer as `bay talk --show` gives it: `value`, `by`, `verified` and `signer`.
+    /// The answer as `bay talk --show` gives it: `value`, `by`, `counts`, `verified` (a key
+    /// signed it), `signer` and `same_session`.
     #[must_use]
     pub fn to_json(&self) -> Value {
         json!({
             "value": self.value,
             "by": self.by,
-            "verified": self.verified,
+            "counts": self.counts,
+            "verified": self.signer.is_some(),
             "signer": self.signer.map(SignedBy::as_str),
+            "same_session": self.same_session,
         })
     }
 }
@@ -259,8 +265,11 @@ pub fn answer_verdict(git: &Git, trust: Option<&Trust>, talk: &Talk) -> Option<A
     let mut answer = AnswerVerdict {
         value: entry["value"].clone(),
         by: entry["actor"]["name"].clone(),
-        verified: false,
+        counts: false,
         signer: None,
+        same_session: entry["actor"]["session"]
+            .as_str()
+            .is_some_and(|session| talk.body["from"]["session"].as_str() == Some(session)),
     };
     let (Some(name), Some(_), Some(trust)) = (
         entry["actor"]["name"].as_str(),
@@ -274,7 +283,7 @@ pub fn answer_verdict(git: &Git, trust: Option<&Trust>, talk: &Talk) -> Option<A
     let registry = match trust {
         Trust::Keys(registry) => registry,
         Trust::Names if party => {
-            answer.verified = true;
+            answer.counts = true;
             return Some(answer);
         }
         Trust::Names => match Registry::current(git).ok().flatten() {
@@ -301,7 +310,7 @@ pub fn answer_verdict(git: &Git, trust: Option<&Trust>, talk: &Talk) -> Option<A
         let allowed = registry.principal_file(git, *class, name).ok()?;
         (crate::signing::verify_commit(git, &commit, &allowed).ok()?? == name).then_some(*signer)
     });
-    answer.verified = answer.signer.is_some();
+    answer.counts = answer.signer.is_some();
     Some(answer)
 }
 
@@ -636,6 +645,14 @@ fn check_target(map: &Map<String, Value>, kind: &str) -> Result<(), Refusal> {
 #[must_use]
 pub fn owes_no_reply(body: &Value) -> bool {
     body["no_reply"] == true
+}
+
+/// G1344 (the finding, 2026-12-27: notices of programs would have started a thousand turns a day
+/// for nothing): whether a talk waits for its recipient's next turn and wakes no idle session. That
+/// is a talk that owes no reply and is not urgent.
+#[must_use]
+pub fn wakes_no_one(body: &Value) -> bool {
+    owes_no_reply(body) && body["urgent"] != true
 }
 
 /// G1316: `no_reply` is true or absent, and such a talk names no reply time, no one who decides

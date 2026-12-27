@@ -335,11 +335,19 @@ fn check_rows(
     if let Some(row) = repo_programs_row(crate::run::box_runs_no_repo_programs()) {
         report.rows.push(row);
     }
-    let hidden = info
+    let repo = info
         .filter(|info| !info.bare)
-        .and_then(|_| Repo::open_with(dir, Fetch::Never).ok())
-        .map(|repo| crate::check::hidden_for(&repo, keys));
+        .and_then(|_| Repo::open_with(dir, Fetch::Never).ok());
+    report.rows.extend(repo.as_ref().and_then(actor_row));
+    let hidden = repo.map(|repo| crate::check::hidden_for(&repo, keys));
     box_check_rows(git, (sandbox.kind, hidden.as_deref()), runs_checks, report);
+}
+
+/// G1335: the actor name of this environment when no talk can reach it. Advice, never red: all
+/// else works under that name. No row for a name a talk reaches, or where talk is off.
+fn actor_row(repo: &Repo) -> Option<Value> {
+    let note = crate::talk::known::no_talks(repo, &crate::change::actor_name())?;
+    Some(json!({"name": "actor", "required": false, "state": "no talks", "note": note}))
 }
 
 /// G172: the object store and its maintenance, as the site set them up. bay creates no store

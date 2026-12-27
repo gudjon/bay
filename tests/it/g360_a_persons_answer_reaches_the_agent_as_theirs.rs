@@ -14,8 +14,10 @@
 //! Guards to mutate:
 //! - `src/agent_hook.rs` `answered`: return `None` at once (the person's answer never reaches
 //!   the agent).
-//! - `src/talk.rs` `verified_answer`: take the standing answer's value unsigned (a forged answer
+//! - `src/talk.rs` `answer_verdict`: take the standing answer's value unsigned (a forged answer
 //!   reaches the agent).
+//! - `src/agent_hook.rs` `answered`: drop the `SignedBy::Person` filter (G1343: an agent answers
+//!   for its person).
 
 use crate::support;
 
@@ -182,6 +184,20 @@ fn a_plan_a_person_turns_down_is_denied_with_their_words() {
         output["permissionDecisionReason"], "no: keep notes.txt as it is",
         "{reply}"
     );
+}
+
+#[test]
+fn an_agents_own_answer_never_stands_for_the_person() {
+    // G1343: agent-b, whom the question's talk names, may answer it as any talk, by its agent key.
+    let case = case(6);
+    let ask = call(&case, "01-PreToolUse-AskUserQuestion.json");
+    let child = hook(&case, &ask);
+    let names = talks(&case, 1);
+    let id = names[0].rsplit('/').next().unwrap();
+    let (code, answered) = case.talk("agent-b", &["--answer", id, "--value", "Red"]);
+    assert_eq!(code, 0, "{answered}");
+    let reply = reply(child);
+    assert_eq!(reply, Value::Null, "an agent answered for the person");
 }
 
 #[test]

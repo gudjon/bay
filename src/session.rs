@@ -950,6 +950,9 @@ pub fn session_start(dir: &Path, input: &str) -> String {
     } else {
         out.push_str(&orientation(&repo, &actor));
     }
+    if let Some(line) = crate::talk::known::no_talks(&repo, &actor) {
+        let _ = writeln!(out, "bay: {line}.");
+    }
     for change in json["detail"]["changes"].as_array().into_iter().flatten() {
         let Some(id) = change["change"].as_str() else {
             continue;
@@ -1064,7 +1067,7 @@ fn open_refusal(change: &Value) -> Option<String> {
     Some(format!(
         "bay: refused {} on {op_id}: allowed {allowed}; retry when {}\n",
         reason.code(),
-        reason.retry_when()
+        reason.operation_retry_when()
     ))
 }
 

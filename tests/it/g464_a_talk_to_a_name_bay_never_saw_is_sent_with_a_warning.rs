@@ -106,7 +106,7 @@ fn the_sentence_says_so_too() {
     );
     assert_eq!(code, 0, "{sent}");
     let say = sent["say"].as_str().unwrap();
-    assert!(say.contains("check the name"), "{sent}");
+    assert!(say.contains("a name new here"), "{sent}");
 }
 
 /// G1320: `bay talk <args>` as `agent`, with no test name let through.

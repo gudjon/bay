@@ -40,7 +40,8 @@ fn show_says_whether_an_agent_or_a_person_signed_the_standing_answer() {
     assert_eq!(code, 0, "{shown}");
     assert_eq!(
         shown["detail"]["answer"],
-        json!({"value": "Red", "by": "agent-b", "verified": true, "signer": "agent"}),
+        json!({"value": "Red", "by": "agent-b", "counts": true, "verified": true, "signer": "agent",
+            "same_session": false}),
         "{shown}"
     );
 
@@ -61,7 +62,8 @@ fn show_says_whether_an_agent_or_a_person_signed_the_standing_answer() {
     assert_eq!(code, 0, "{shown}");
     assert_eq!(
         shown["detail"]["answer"],
-        json!({"value": "Blue", "by": "alice", "verified": true, "signer": "person"}),
+        json!({"value": "Blue", "by": "alice", "counts": true, "verified": true, "signer": "person",
+            "same_session": false}),
         "{shown}"
     );
     let out = case

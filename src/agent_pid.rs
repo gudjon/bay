@@ -15,6 +15,11 @@ use std::path::{Path, PathBuf};
 /// The programs a product starts its hooks and tools through, never the agent itself.
 const SHELLS: &[&str] = &["sh", "bash", "dash", "zsh", "ksh", "fish", "ash", "busybox"];
 
+/// G1338 (seen 2026-12-27: a talk's ack named a session that had ended five days before): the
+/// service managers that take over a process whose parent ended. One is no agent's process, and
+/// every background program of the machine is below it, so a walk up ends there.
+const MANAGERS: &[&str] = &["systemd", "init", "launchd"];
+
 /// How far up a command looks for an agent's process.
 const MAX_DEPTH: usize = 16;
 
@@ -60,6 +65,9 @@ pub fn session_of_caller(common: &Path) -> Option<String> {
     let mut pid = std::process::id();
     for _ in 0..MAX_DEPTH {
         let process = process(pid)?;
+        if MANAGERS.contains(&process.name.as_str()) {
+            return None;
+        }
         if pid != std::process::id()
             && let Some(session) = named(common, pid, &process.start)
         {
@@ -110,6 +118,9 @@ fn agent_of(pid: u32) -> Option<(u32, Process)> {
             return None;
         }
         let process = process(pid)?;
+        if MANAGERS.contains(&process.name.as_str()) {
+            return None;
+        }
         if !SHELLS.contains(&process.name.as_str()) {
             return Some((pid, process));
         }

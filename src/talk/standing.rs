@@ -362,6 +362,8 @@ fn read_row(git: &Git, talk: &Talk, now: u64) -> Result<(Value, Option<Value>), 
         "reply_age_s": replied.map(age),
         "follow_up": follow_up,
         "no_reply": super::owes_no_reply(&talk.body),
+        // G1344: a talk that owes no reply wakes an idle recipient only when it is urgent.
+        "urgent": talk.body["urgent"] == true,
         "wake": wake,
         "expires": talk.body["expires"],
         "standing": held.as_str(),

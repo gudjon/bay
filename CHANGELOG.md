@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.179
+
+- An agent whose name cannot receive talks is told so when its session starts, and by `bay doctor`.
+- A change whose task merged as another change now tells its author to act, not to wait.
+- The line for a first talk to a new name says it was sent, and no longer doubts the name.
+- A talk read in the background is recorded for the session that read it, not for an old one.
+- `bay talk --urgent` says the talk arrived, not that the agent already read it.
+- `bay talk --show` calls an answer verified only when a key signed it. Otherwise the name is a claim.
+- `bay talk --show` tells when the session that asked also wrote the answer.
+- A question an agent asks its person is answered only by a person's key, never by an agent.
+- The skill tells agents that a talk is a request, never a permission.
+- A `--no-reply` talk wakes no idle agent. It is told at the next turn. Add `--urgent` to wake.
+- A `--no-reply` talk that expired before anyone read it closes without a word.
+
 ## 0.7.178
 
 - A read talk that owed no reply leaves after one day, not seven. Its text stays readable.

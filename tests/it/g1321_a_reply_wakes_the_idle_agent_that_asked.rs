@@ -5,9 +5,12 @@
 //! that was. It now wakes on an answer, a backbrief, a hand-on, or an ask that expired unread. An
 //! ack, or the read of a talk that owes no reply, wakes no one.
 //!
+//! G1344: nor does a talk that owes no reply itself: it is told at the next turn, unless it is urgent.
+//!
 //! Guards to mutate: `src/agent_hook.rs` `talk_wait`: the `replies::wake` call left out;
 //! `src/talk/replies.rs` `wake`: the `any` test left out (an ack wakes), or `mark` left out (the
-//! same answer wakes again).
+//! same answer wakes again); `src/talk/accept.rs` `accept`: the `Reader::Idle` test left out (a notice wakes);
+//! `src/talk.rs` `wakes_no_one`: the `urgent` test left out (an urgent notice wakes no one).
 
 #![cfg(unix)]
 
@@ -128,4 +131,28 @@ fn the_read_of_a_talk_that_owes_no_reply_wakes_no_one() {
     let (code, read) = case.status("agent-b");
     assert_eq!(code, 0, "{read}");
     assert_eq!(Wait::new(&case, "120").woke(), NOTHING);
+}
+
+#[test]
+fn a_talk_that_owes_no_reply_waits_for_the_next_turn_and_an_urgent_one_wakes() {
+    let case = hosted_talk();
+    let tell = |args: &[&str]| {
+        let (code, sent) = case.talk("agent-b", args);
+        assert_eq!(code, 0, "{sent}");
+        sent["detail"]["talk"].as_str().unwrap().to_owned()
+    };
+    let mut wait = Wait::new(&case, "600000");
+    let quiet = tell(&["agent", "The run started", "--no-reply"]);
+    wait.sleeps_on();
+
+    let urgent = tell(&["agent", "Stop the run", "--no-reply", "--urgent"]);
+    let said = wait.woke();
+    assert!(said.contains(&urgent), "{said}");
+    assert!(!said.contains(&quiet), "{said}");
+
+    // It stayed unread, and the woken session's own read takes it.
+    let (code, read) = case.status("agent");
+    assert_eq!(code, 0, "{read}");
+    let accepted = &read["detail"]["talk_accept"];
+    assert_eq!(accepted["acked"], serde_json::json!([quiet]), "{read}");
 }

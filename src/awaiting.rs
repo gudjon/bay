@@ -266,7 +266,7 @@ fn ended(repo: &Repo, chain: &Chain, change: &str, op: &str, gone: bool) -> End 
         },
         OpState::Blocked
             if outcome.and_then(Reason::from_code).is_some_and(|reason| {
-                matches!(reason.retry_when(), "by_itself" | "after_wait")
+                matches!(reason.operation_retry_when(), "by_itself" | "after_wait")
             }) =>
         {
             End::Waits("blocked")

@@ -59,7 +59,18 @@ use crate::signing;
 /// module doc.
 #[must_use]
 pub fn receive(repo: &Repo) -> Option<Value> {
-    receive_with(repo, false)
+    receive_with(repo, Reader::Command)
+}
+
+/// Who reads the talks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reader {
+    /// A command that fetches (`bay status`).
+    Command,
+    /// A live session's poll.
+    Session,
+    /// The wait of an idle session, which each talk it accepts wakes.
+    Idle,
 }
 
 /// [`receive`] for a session's poll ([`super::poll`]): under `all`, a clone that holds no
@@ -67,20 +78,27 @@ pub fn receive(repo: &Repo) -> Option<Value> {
 /// never does, so a repository with no registry pays nothing there.
 #[must_use]
 pub fn receive_polled(repo: &Repo) -> Option<Value> {
-    receive_with(repo, true)
+    receive_with(repo, Reader::Session)
+}
+
+/// [`receive_polled`] for an idle session's wait. G1344: it leaves each talk that wakes no one
+/// ([`super::wakes_no_one`]) unread, for the session's next turn to take and tell.
+#[must_use]
+pub fn receive_idle(repo: &Repo) -> Option<Value> {
+    receive_with(repo, Reader::Idle)
 }
 
 /// G1318: in the talk home when the repository names one, and in the repository itself while a
 /// talk of the time before is open there ([`super::home::old_due`]).
-fn receive_with(repo: &Repo, discover: bool) -> Option<Value> {
+fn receive_with(repo: &Repo, reader: Reader) -> Option<Value> {
     let home = match super::home::polled(repo) {
         Ok(Some(home)) => home,
-        Ok(None) => return receive_in(repo, discover),
+        Ok(None) => return receive_in(repo, reader),
         Err(why) => return Some(Outcome::new("error").why(why).value()),
     };
-    let mut outcome = receive_in(&home, discover);
+    let mut outcome = receive_in(&home, reader);
     if super::home::old_due(repo, crate::live::unix_now())
-        && let Some(old) = receive_in(repo, discover).filter(|old| old["state"] == "accepted")
+        && let Some(old) = receive_in(repo, reader).filter(|old| old["state"] == "accepted")
     {
         outcome = Some(match outcome {
             Some(new) => both(new, &old),
@@ -103,10 +121,13 @@ fn both(mut new: Value, old: &Value) -> Value {
     new
 }
 
-fn receive_in(repo: &Repo, discover: bool) -> Option<Value> {
+fn receive_in(repo: &Repo, reader: Reader) -> Option<Value> {
     let trust = match Trust::current(&repo.git) {
         Ok(Some(trust)) => trust,
-        Ok(None) if discover && super::poll::registry_due(repo, crate::live::unix_now()) => {
+        Ok(None)
+            if reader != Reader::Command
+                && super::poll::registry_due(repo, crate::live::unix_now()) =>
+        {
             repo.fetch_registry();
             match Trust::current(&repo.git) {
                 Ok(Some(trust)) => trust,
@@ -118,7 +139,7 @@ fn receive_in(repo: &Repo, discover: bool) -> Option<Value> {
         Err(why) => return Some(Outcome::new("error").why(why).value()),
     };
     Some(
-        accept(repo, &trust)
+        accept(repo, &trust, reader)
             .unwrap_or_else(|why| Outcome::new("error").why(why))
             .value(),
     )
@@ -219,7 +240,7 @@ fn remote_tips(repo: &Repo, prefix: &str) -> Option<(BTreeMap<String, String>, O
     Some((tips, registry))
 }
 
-fn accept(repo: &Repo, trust: &Trust) -> Result<Outcome, String> {
+fn accept(repo: &Repo, trust: &Trust, reader: Reader) -> Result<Outcome, String> {
     let me = crate::change::current_actor(&repo.caller().common_dir)?;
     if let Err(why) = crate::names::operator_name(&me.name) {
         return Ok(
@@ -279,6 +300,9 @@ fn accept(repo: &Repo, trust: &Trust) -> Result<Outcome, String> {
         if talk.closed() || asked_here(&talk.body, &me) {
             continue;
         }
+        if reader == Reader::Idle && super::wakes_no_one(&talk.body) {
+            continue;
+        }
         // A talk the `[talk]` table does not allow (its kind, sender or recipient) is not acked.
         if let Some(why) = table.refusal(&talk.body) {
             outcome.refused.push(json!({"talk": talk.id, "why": why}));
@@ -289,11 +313,7 @@ fn accept(repo: &Repo, trust: &Trust) -> Result<Outcome, String> {
                 // G58, G53: the wake adapter is asked once, at accept, and its answer is on the
                 // ack, so the sender sees whether its talk woke the recipient. Under `[talk] wake
                 // = false` talks arrive and nothing is woken.
-                let wake = if table.wakes() {
-                    super::wake::wake(repo.caller(), talk, &me)
-                } else {
-                    json!({"result": "not_attempted", "reason": "TALK_WAKE_OFF"})
-                };
+                let wake = woken(repo, talk, &me, table.wakes());
                 let ack = json!({"schema": TALK_SCHEMA, "entry": "ack", "talk": talk.id,
                     "ack": true, "actor": {"name": me.name, "session": me.session},
                     "at": now_rfc3339(), "wake": wake});
@@ -314,6 +334,18 @@ fn accept(repo: &Repo, trust: &Trust) -> Result<Outcome, String> {
     close_evidenced(repo, &prefix, key, &me, &mut outcome)?;
     outcome.pushed = push_moved(repo, &prefix, &remote)?;
     Ok(outcome)
+}
+
+/// The ack's `wake` for `talk`: the wake adapter's answer, unless the `[talk]` table wakes no one
+/// (`wakes`) or the talk itself does not (G1344).
+fn woken(repo: &Repo, talk: &Talk, me: &Actor, wakes: bool) -> Value {
+    if !wakes {
+        return json!({"result": "not_attempted", "reason": "TALK_WAKE_OFF"});
+    }
+    if super::wakes_no_one(&talk.body) {
+        return json!({"result": "not_attempted", "reason": "TALK_WAKES_NO_ONE"});
+    }
+    super::wake::wake(repo.caller(), talk, me)
 }
 
 /// G903 (seen 2026-11-25: a session's own accept acked the two questions it had

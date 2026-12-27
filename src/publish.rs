@@ -579,7 +579,7 @@ fn ended_elsewhere(
 /// ([`retry_blocked`]).
 fn blocked_elsewhere(id: &str, op: &Operation) -> BayResult {
     let mut result = match op.outcome.as_deref().and_then(Reason::from_code) {
-        Some(reason) => BayResult::blocked(reason),
+        Some(reason) => BayResult::blocked_operation(reason),
         // A lane change whose checks ran (`crate::lane::CHECKED`).
         None => BayResult::new(Decision::Ok),
     };
@@ -4994,7 +4994,7 @@ fn generation_landed(ctx: &Ctx, op_id: &str) -> Result<Option<BayResult>, String
     let merged_by = crate::start::merged_change(ctx.repo, &landed, &claim.landed_ref())?;
     if merged_by != ctx.id {
         return Ok(Some(
-            BayResult::blocked(Reason::ChangeSuperseded)
+            BayResult::blocked_operation(Reason::ChangeSuperseded)
                 .with_change(ctx.id.clone())
                 .with_op(op_id)
                 .with_detail(json!({
@@ -8138,7 +8138,7 @@ fn retry_blocked(
             detail["why"] = json!(why);
         }
         return Ok(Some(
-            BayResult::blocked(reason)
+            BayResult::blocked_operation(reason)
                 .with_change(ctx.id.clone())
                 .with_op(op_id)
                 .with_detail(detail),

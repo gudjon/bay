@@ -61,6 +61,24 @@ fn read(repo: &Repo) -> Option<BTreeSet<String>> {
     Some(names)
 }
 
+/// G1335: what an agent hears whose actor name no talk can be sent to, where talk is on: such a
+/// session polled for talks and got none, and nothing said so. `None` for a name a talk reaches.
+/// Reads this machine alone; a home whose clone is not here yet counts as on.
+#[must_use]
+pub fn no_talks(repo: &Repo, actor: &str) -> Option<String> {
+    crate::names::operator_name(actor).err()?;
+    let on = |place: &Repo| crate::registry::talk_policy(&place.git).is_ok_and(|table| table.on());
+    let on = super::home::awaited(repo)
+        || super::home::held(repo).map_or_else(|| on(repo), |home| on(&home));
+    on.then(|| {
+        let shown: String = actor.chars().take(40).collect();
+        format!(
+            "no talk can reach the actor name {shown:?}: set BAY_ACTOR to a name of 1 to 32 \
+             characters, only a-z, 0-9 and -"
+        )
+    })
+}
+
 /// The names nearest to `name`, the nearest first: one that holds the other, or one at most a
 /// third of its letters away.
 pub(super) fn near(name: &str, names: &BTreeSet<String>) -> Vec<String> {

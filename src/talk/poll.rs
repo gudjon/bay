@@ -168,7 +168,7 @@ pub fn wait_for(
     let mut slept = 0u64;
     loop {
         let accepted = talk
-            .then(|| super::accept::receive_polled(repo))
+            .then(|| super::accept::receive_idle(repo))
             .flatten()
             .filter(|outcome| {
                 outcome["acked"]

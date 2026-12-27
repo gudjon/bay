@@ -595,12 +595,12 @@ struct TalkArgs {
     /// The evidence that will show the promise kept
     #[arg(long)]
     promise_evidence: Option<String>,
-    /// Wait up to 90 s until the recipient read it; exit 10 (`TALK_UNREAD`) when it did not. The
-    /// talk stays sent either way
+    /// Wait up to 90 s until the talk reached the recipient; exit 10 (`TALK_UNREAD`) when it did
+    /// not. An agent in a long tool call sees it when that call ends. The talk stays sent either way
     #[arg(long)]
     urgent: bool,
-    /// Tell the recipient something that owes no reply: the talk closes once it was read, and it
-    /// does not count among the open talks that wait for a reply
+    /// Tell the recipient something that owes no reply: it is told at its next turn, and the talk
+    /// closes once it was read. An idle agent is not woken for it, unless `--urgent` is given too
     #[arg(long, conflicts_with_all = ["follow_up", "decides", "option"])]
     no_reply: bool,
     /// Send to a name that no talk, change or live session names yet; without it bay refuses such

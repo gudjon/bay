@@ -735,7 +735,10 @@ fn arrived_from(
                 }),
                 claimed,
                 follow_up: talk.body["follow_up"].as_str().and_then(shown_time),
-                tell: (expired || read || !talk.closed()) && talk.from_name() != actor,
+                // G1344: a notice nobody read before its `expires` has nothing left to tell.
+                tell: !(expired && no_reply)
+                    && (expired || read || !talk.closed())
+                    && talk.from_name() != actor,
                 owes: if expired {
                     Owes::Expired
                 } else if no_reply {
@@ -1390,7 +1393,7 @@ fn line(change: &str, kind: &str, event: &Value) -> String {
             let _ = write!(
                 text,
                 ": allowed {allowed}; retry when {}",
-                reason.retry_when()
+                reason.operation_retry_when()
             );
         }
         None => text.push_str(": `bay status --since` lists it"),
