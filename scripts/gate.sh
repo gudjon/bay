@@ -130,16 +130,16 @@ else
         threads=
         [ -z "$pin" ] || threads=$(($(echo "$pin" | tr , '\n' | grep -c .) * per_cpu))
         echo "gate: $name${pin:+ on CPUs $pin}${threads:+, $threads tests at once}$(loadavg)" >&2
-        # G1189: each test's line names its time (libtest's --report-time, which a stable
-        # toolchain's harness takes under RUSTC_BOOTSTRAP=1, set on this run alone), so the
-        # slowest tests can be named below. The test box clears it from every command it runs.
+        # Every binary runs, also after a red one, so one gate names every red test. A failed test
+        # runs once more, alone (G1382): run-tests.sh names it FLAKY when it then passes.
         (
             export BAY_TEST_FORMATS="$format"
+            red=0
             for binary in $binaries; do
-                ${pin:+taskset -c "$pin"} env RUSTC_BOOTSTRAP=1 "$binary" -Z unstable-options --report-time \
-                    ${threads:+--test-threads="$threads"} || exit 1
+                ${pin:+taskset -c "$pin"} sh "$root/scripts/gate/run-tests.sh" "$binary" $threads || red=1
             done
-            cargo test -q --doc
+            cargo test -q --doc || red=1
+            exit "$red"
         ) >"$logs/$name.log" 2>&1 &
         pids="$pids $!:$name"
     done
@@ -155,6 +155,11 @@ else
         grep -v '^test .* \.\.\. ok' "$logs/$name.log" >&2 || true
         echo "gate: $name slowest tests" >&2
         sed -n 's/^test \(.*\) \.\.\. ok <\([0-9.]*\)s>$/\2s \1/p' "$logs/$name.log" | sort -rn | head -20 >&2
+    done
+    # The flaky tests are named again at the end, where a reader of the gate looks.
+    for format in $formats; do
+        name="test-$(echo "$format" | tr / -)"
+        sed -n "s/^gate: FLAKY /gate: FLAKY in $name: /p" "$logs/$name.log" >&2
     done
     test -z "$failed" || { echo "gate: failed:$failed" >&2; exit 1; }
     for format in $formats; do

@@ -65,7 +65,9 @@ test for a feature, are in [AGENTS.md](AGENTS.md#organisation-neutral).
 
 bay checks its own code the way it asks you to check yours. There is no hosted CI. A maintainer runs
 `scripts/gate.sh`, which runs fmt, clippy and the tests on the exact tree of the commit, records each
-pass as signed `bay.evidence/1` in Git notes, and only then pushes `main`. You can verify the commit
+pass as signed `bay.evidence/1` in Git notes, and only then pushes `main`. When one to three tests of a
+test program fail, each runs once more, alone. A test that then passes does not stop the gate: the gate's
+output names it as flaky, and it is to be mended. You can verify the commit
 at the tip of any push (this needs `ssh-keygen`):
 
 ```sh
