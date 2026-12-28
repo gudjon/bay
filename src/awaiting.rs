@@ -29,6 +29,11 @@
 //! refresh stops before the view moves when a write reached the view since its checkpoint, or the
 //! session started a turn, and the line says why (`crate::start::refresh_for_wait`).
 //!
+//! G1362 (seen 2026-12-28: seats at work in one repository merged into another, and no result of
+//! those merges woke them): a marker also names its repository in this box's state,
+//! `<state>/awaiting/<actor>/<repository key>`, and the wait reads its actor's markers in each
+//! repository named there ([`hear_elsewhere`]).
+//!
 //! A line is bay's own words, as a notice is: the change and operation ids, a reason
 //! code bay knows, and a commit id; never text from the record.
 
@@ -54,8 +59,43 @@ pub struct Heard {
     pub ended: bool,
 }
 
+impl Heard {
+    /// Adds what the same poll heard in another repository (G1362).
+    fn add(&mut self, other: Self) {
+        self.lines.push_str(&other.lines);
+        self.still.push_str(&other.still);
+        self.waiting += other.waiting;
+        self.told.extend(other.told);
+    }
+}
+
 fn actor_dir(common: &Path, actor: &str) -> PathBuf {
     common.join("bay").join("awaiting").join(actor)
+}
+
+/// G1362: where this box's state names the repositories that hold markers of `actor`, one file for
+/// each, which holds the repository's git common directory. `None` with no state directory.
+fn repositories_dir(actor: &str) -> Option<PathBuf> {
+    Some(crate::update::state_dir()?.join("awaiting").join(actor))
+}
+
+/// G1362: names the repository at `common` as one that holds a marker of `actor`. Best effort:
+/// with none named, a wait in another repository hears nothing of it, as before.
+fn name_repository(common: &Path, actor: &str) {
+    let (Some(dir), Ok(common)) = (repositories_dir(actor), std::fs::canonicalize(common)) else {
+        return;
+    };
+    let path = dir.join(crate::check::repository_key(&common));
+    let Some(text) = common.to_str().filter(|_| !path.exists()) else {
+        return;
+    };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let part = path.with_extension(format!("part-{}", std::process::id()));
+    if std::fs::write(&part, text).is_ok() && crate::durable::rename(&part, &path).is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
 }
 
 /// The change of operation id `op`, when `op` has the form bay gives one: `<change>.<n>`.
@@ -117,13 +157,61 @@ pub fn note(dir: &Path, result: &BayResult) {
         && crate::durable::rename(&part, &path).is_err()
     {
         let _ = std::fs::remove_file(&part);
+        return;
     }
+    name_repository(&common, &actor);
 }
 
-/// One poll of the wait of `session`, an agent's session of `actor`: the lines of the marked
+/// One poll of the wait of `session`, an agent's session of `actor`, in `repo` and in this box's
+/// other repositories that hold its markers (G1362): the lines of the marked
 /// operations that ended, each marker removed as its line is made, and the ones that still wait.
 #[must_use]
 pub fn hear(repo: &Repo, actor: &str, session: Option<&str>) -> Heard {
+    let mut heard = hear_in(repo, actor, session, &[]);
+    heard.add(hear_elsewhere(repo, actor, session));
+    heard
+}
+
+/// G1362: as [`hear_in`], for the other repositories this box's state names for `actor`. `home` is the
+/// repository the wait runs in: a session live there is live, whichever repository holds its
+/// marker. A repository with no marker costs one directory read; one that does not open is left
+/// for the next poll.
+fn hear_elsewhere(home: &Repo, actor: &str, session: Option<&str>) -> Heard {
+    let mut heard = Heard::default();
+    let Some(named) = repositories_dir(actor).and_then(|dir| std::fs::read_dir(dir).ok()) else {
+        return heard;
+    };
+    let here = std::fs::canonicalize(&home.common_dir).ok();
+    let mut others: Vec<PathBuf> = named
+        .flatten()
+        .filter(|entry| entry.path().extension().is_none())
+        .filter_map(|entry| {
+            std::fs::read_to_string(entry.path())
+                .ok()
+                .map(PathBuf::from)
+        })
+        .filter(|common| common.is_absolute() && Some(common) != here.as_ref())
+        .filter(|common| {
+            std::fs::read_dir(actor_dir(common, actor))
+                .is_ok_and(|mut markers| markers.next().is_some())
+        })
+        .collect();
+    if others.is_empty() {
+        return heard;
+    }
+    others.sort();
+    let live = crate::notice::live_sessions(home);
+    for common in others {
+        let Some(Ok(repo)) = common.parent().map(Repo::open) else {
+            continue;
+        };
+        heard.add(hear_in(&repo, actor, session, &live));
+    }
+    heard
+}
+
+/// [`hear`] in `repo` alone, where the sessions `also_live` are live too.
+fn hear_in(repo: &Repo, actor: &str, session: Option<&str>, also_live: &[String]) -> Heard {
     let Ok(entries) = std::fs::read_dir(actor_dir(&repo.common_dir, actor)) else {
         return Heard::default();
     };
@@ -143,7 +231,10 @@ pub fn hear(repo: &Repo, actor: &str, session: Option<&str>) -> Heard {
     let live = crate::notice::live_sessions(repo);
     let mut marked: Vec<(String, PathBuf)> = found
         .into_iter()
-        .filter(|(_, _, holder)| session == Some(holder.as_str()) || !live.contains(holder))
+        .filter(|(_, _, holder)| {
+            session == Some(holder.as_str())
+                || !(live.contains(holder) || also_live.contains(holder))
+        })
         .map(|(op, path, _)| (op, path))
         .collect();
     if marked.is_empty() {
