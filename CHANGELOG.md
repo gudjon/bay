@@ -1,11 +1,8 @@
 # Changelog
 
-## 0.7.192
+## 0.7.193
 
 - A check with `footprint = "observed"` stores the paths it read without their ids: its records shrink by three quarters.
-
-## 0.7.191
-
 - `bay status --actor <name>` is faster with live changes too: it starts from the last status's red checks.
 
 ## 0.7.190

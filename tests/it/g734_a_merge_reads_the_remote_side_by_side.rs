@@ -48,6 +48,25 @@ fn waves(trace: &str) -> usize {
 
 #[test]
 fn a_merge_reads_the_remote_in_four_waves() {
+    // Four waves: trunk, the reads side by side, the push, the queue. Waves are judged by time: on
+    // a loaded box a fast read can end before its sibling's thread starts, which splits the wave of
+    // reads. One split is allowed. A merge split more often (seen 2026-12-28, 6 waves on a box at
+    // load 30: two reads ended before the threads of the other two started) is made again in a
+    // fresh repository, three times at most: reads one after another make seven every time.
+    let mut made = Vec::new();
+    for _ in 0..3 {
+        let text = merge_trace();
+        made.push(waves(&text));
+        if (4..=5).contains(made.last().unwrap()) {
+            return;
+        }
+        eprintln!("{} waves: {text}", made.last().unwrap());
+    }
+    panic!("no merge of three read the remote in four waves: {made:?}");
+}
+
+/// The trace of one merge in a fresh repository. It fetched the change's chain once.
+fn merge_trace() -> String {
     let test_box = TestBox::new();
     let files = check_files("true", &passing_result(1), 1, 60);
     let host = test_box.path().join("host.git");
@@ -74,15 +93,9 @@ fn a_merge_reads_the_remote_in_four_waves() {
         String::from_utf8_lossy(&out.stdout)
     );
 
-    // THEN its remote calls make four waves: trunk, the reads side by side, the push, the queue.
-    // Waves are judged by time: on a loaded box a fast read can end before its sibling's thread
-    // starts, splitting one wave in two, so one split is allowed; reads one after another make
-    // seven.
     let text = std::fs::read_to_string(&trace).expect("the trace was written");
-    let made = waves(&text);
-    assert!((4..=5).contains(&made), "{made} waves: {text}");
 
-    // AND its chain is fetched once: the read started early is the one the chain read takes.
+    // Its chain is fetched once: the read started early is the one the chain read takes.
     let chain = format!("refs/bay/changes/{id}:");
     let chain_fetches = text
         .lines()
@@ -96,4 +109,5 @@ fn a_merge_reads_the_remote_in_four_waves() {
         })
         .count();
     assert_eq!(chain_fetches, 1, "{text}");
+    text
 }
