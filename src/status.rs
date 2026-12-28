@@ -342,6 +342,16 @@ pub fn cached(
     repo: &Repo,
     select: &dyn Fn(&str, &ChangeRecord) -> bool,
 ) -> Result<BayResult, String> {
+    cached_with(repo, select, false)
+}
+
+/// [`cached`], each live row with when it is on main (`eta`) when `estimates` asks for it: a
+/// hook, which reads in a bounded time, does not.
+fn cached_with(
+    repo: &Repo,
+    select: &dyn Fn(&str, &ChangeRecord) -> bool,
+    estimates: bool,
+) -> Result<BayResult, String> {
     let trunk = repo
         .git
         .run(&["rev-parse", "--verify", &repo.trunk_tracking_ref()])
@@ -351,7 +361,10 @@ pub fn cached(
     let chains = Chain::new(&repo.git)
         .read_all()
         .map_err(|error| error.message())?;
-    let shared = Shared::at(&trunk);
+    let shared = Shared {
+        estimates,
+        ..Shared::at(&trunk)
+    };
     let mut changes = Vec::new();
     for held in chains {
         let (id, record) = (held.id.as_str(), held.record);
@@ -385,7 +398,9 @@ pub fn cached(
 /// fetches nothing, accepts no talk of either actor and saves no listing, so a panel or a
 /// watching tool can look at an agent and act for nobody. At most [`LISTED`] changes are described, the rest
 /// named. A name that no change and no open talk here holds is warned of (`actor_unseen`): an empty
-/// answer for a mistyped name must not read as an agent with no work.
+/// answer for a mistyped name must not read as an agent with no work. G1369 (a panel, 2026-12-28:
+/// it could not move to this read without them): each live row has its `eta` and `red_on_paths`, and
+/// the answer the `talks_owed` of `actor` and how old the copies are (`fetched_at`, `stale_s`).
 #[must_use]
 pub fn of_actor(dir: &Path, actor: &str) -> BayResult {
     read_of_actor(dir, actor).unwrap_or_else(BayResult::failed)
@@ -401,7 +416,7 @@ fn read_of_actor(dir: &Path, actor: &str) -> Result<BayResult, String> {
     let seen = std::cell::Cell::new(false);
     let picked = std::cell::Cell::new(0_usize);
     let more = std::cell::RefCell::new(Vec::new());
-    let mut result = cached(&repo, &|id, record| {
+    let select = |id: &str, record: &ChangeRecord| {
         if record.actor.name != actor {
             return false;
         }
@@ -415,11 +430,23 @@ fn read_of_actor(dir: &Path, actor: &str) -> Result<BayResult, String> {
         }
         picked.set(picked.get() + 1);
         true
-    })?;
+    };
+    let mut result = cached_with(&repo, &select, true)?;
     let talks = talk_rows_of(&repo, actor);
+    // G1369: how old the copies are, by the store's last sweep, as a read that could not fetch says.
+    let (view_at, view_unix) = sweep::last(&repo.common_dir).unzip();
     let unseen = !seen.get() && talks.as_array().is_some_and(Vec::is_empty);
     if let Some(detail) = result.detail.as_mut() {
         detail["actor"] = json!(actor);
+        if let Some(trunk) = detail["trunk"].as_str().map(str::to_owned)
+            && let Some(changes) = detail["changes"].as_array_mut()
+        {
+            red_on_paths(&repo, &trunk, changes);
+        }
+        detail["talks_owed"] = talks_owed_by(actor, &talks);
+        detail["fetched_at"] = json!(view_at);
+        detail["stale_s"] =
+            json!(view_unix.map(|unix| crate::live::unix_now().saturating_sub(unix)));
         detail["more_changes"] = more_changes(&more.borrow());
         detail["talks"] = talks;
         detail["warnings"] = if unseen {
@@ -1809,11 +1836,16 @@ fn talks_owed(repo: &Repo, rows: &Value) -> Value {
     let Ok(me) = crate::change::current_actor(&repo.common_dir) else {
         return json!([]);
     };
+    talks_owed_by(&me.name, rows)
+}
+
+/// The ids of the open talks in `rows` whose reply `actor` owes.
+fn talks_owed_by(actor: &str, rows: &Value) -> Value {
     let owed: Vec<&Value> = rows
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|row| row["owes"] == me.name.as_str())
+        .filter(|row| row["owes"] == actor)
         .map(|row| &row["talk"])
         .collect();
     json!(owed)
@@ -3081,6 +3113,8 @@ fn line_of(places: &[crate::queue::Place], op_id: &str) -> Option<Value> {
 struct Shared {
     /// The trunk commit the read judges at.
     trunk: String,
+    /// G1369: whether a cached read estimates too; a full one always does.
+    estimates: bool,
     places: std::sync::OnceLock<Option<Vec<crate::queue::Place>>>,
     past: std::sync::OnceLock<Option<crate::eta::Past>>,
     runners: std::sync::OnceLock<Option<Vec<Value>>>,
@@ -3505,8 +3539,8 @@ fn receipts_of(record: &ChangeRecord, unsynced: &[&Receipt]) -> Vec<Value> {
 }
 
 /// G786: change `record`'s `row` with when it was started and, when it is live and will land
-/// (not `landed`, ended or in a sandbox lane), what its agent did last and, on a full read, when
-/// it is on main.
+/// (not `landed`, ended or in a sandbox lane), what its agent did last and, on a full read or one
+/// that asks for it, when it is on main.
 fn live_fields(
     repo: &Repo,
     record: &ChangeRecord,
@@ -3522,7 +3556,7 @@ fn live_fields(
     let activity = lands
         .then(|| crate::session::last_activity(repo, record, now))
         .flatten();
-    if lands && matches!(read, Read::Full { .. }) {
+    if lands && (shared.estimates || matches!(read, Read::Full { .. })) {
         let operation = row["operation"].clone();
         row["eta"] = eta_of(repo, record, &operation, activity.as_ref(), shared, now);
     } else {

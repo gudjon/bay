@@ -2194,6 +2194,9 @@ fn main_say(result: &BayResult) -> Option<String> {
 /// makes the change the repair in place (G726): it then merges ahead of the line without that
 /// run. A change named the fix already is on no held check's paths ([`crate::red::blocking`]).
 fn red_fix_say(result: &BayResult) -> Option<String> {
+    if of_another(result) {
+        return None;
+    }
     let rows = result.detail.as_ref()?.get("changes")?.as_array()?;
     let (id, check) = rows.iter().find_map(|row| {
         let check = row["red_on_paths"].as_array()?.first()?.as_str()?;
@@ -2466,9 +2469,19 @@ fn fleet_say(result: &BayResult) -> Option<String> {
     Some(format!("{whole}: {}.", parts.join(", ")))
 }
 
+/// G1369: whether this is a look at another actor (`bay status --actor`), whose talks and changes
+/// are not the reader's: no sentence says "you" of them.
+fn of_another(result: &BayResult) -> bool {
+    let detail = result.detail.as_ref();
+    detail.is_some_and(|detail| detail["actor"].is_string() && detail["talks_owed"].is_array())
+}
+
 /// G650 (seen 2026-11-04: a new session found five overdue talks only by reading raw
 /// refs): the sentence of the talks whose reply the reader owes, which `detail.talks` lists.
 fn talks_say(result: &BayResult) -> Option<String> {
+    if of_another(result) {
+        return None;
+    }
     let owed = result.detail.as_ref()?.get("talks_owed")?.as_array()?;
     match owed.len() {
         0 => None,

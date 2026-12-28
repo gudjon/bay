@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.185
+
+- `bay status --actor <name>` also shows when each change merges and which talks that agent must answer.
+
 ## 0.7.184
 
 - A pass is no longer reused after a file the check read changed its mode, or a link its target.
