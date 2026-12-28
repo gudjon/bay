@@ -3531,3 +3531,42 @@ fn live_fields(
     row["last_activity"] = json!(activity);
     row
 }
+
+/// G1366 (measured 2026-12-28 in a repository of some 50 agents: a listing was 25 KB, of it 18 KB
+/// the flow of the other agents and of each configuration, and an agent reads it as its own
+/// context): `listing` with the `by_actor` rows of `named` alone and no `configurations`.
+/// `detail.flow.left_out` counts what is not shown and names the command that shows it. A program
+/// passes `--json` and reads every row (`named` is then `None`); a result with no flow is unchanged.
+pub fn shorten(listing: &mut BayResult, named: Option<&[String]>) {
+    let Some(named) = named else {
+        return;
+    };
+    let Some(flow) = listing
+        .detail
+        .as_mut()
+        .and_then(|detail| detail.get_mut("flow"))
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let mut actors = 0;
+    if let Some(rows) = flow.get_mut("by_actor").and_then(Value::as_array_mut) {
+        let all = rows.len();
+        rows.retain(|row| named.iter().any(|name| row["actor"] == json!(name)));
+        actors = all - rows.len();
+    }
+    let configurations = flow
+        .remove("configurations")
+        .and_then(|rows| rows.as_array().map(Vec::len))
+        .unwrap_or(0);
+    if actors + configurations > 0 {
+        flow.insert(
+            "left_out".to_owned(),
+            json!({
+                "actors": actors,
+                "configurations": configurations,
+                "shown_by": "bay status --json",
+            }),
+        );
+    }
+}

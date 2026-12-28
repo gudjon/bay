@@ -2,9 +2,10 @@
 
 ## 0.7.184
 
-- A pass is no longer reused after a file the check read changed only its mode, or a symbolic link its target.
+- A pass is no longer reused after a file the check read changed its mode, or a link its target.
 - `bay help <command> --json` and `bay help <REASON> --json` answer with that part alone.
 - A command renamed in 0.3.0 names its new one: `bay land` says `bay merge`, no longer `abandon`.
+- Plain `bay status` leaves out other agents' figures. `bay status --json` still shows them all.
 
 ## 0.7.183
 

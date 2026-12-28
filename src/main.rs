@@ -1493,14 +1493,16 @@ fn main() -> ExitCode {
     bay::git::resolve_routes_with(bay::repo::resolve_route);
     let cli = parse();
     let otlp = otlp_of(&cli.command);
-    if let Some(saved) = saved_listing(&cli) {
+    let short = shortened(&cli);
+    if let Some(mut saved) = saved_listing(&cli) {
         bay::update::auto();
+        bay::status::shorten(&mut saved, short.as_deref());
         return finish_as(&cli.dir, &saved, cli.json, otlp.as_ref());
     }
     if let Some(refusal) = config_refusal(&cli) {
         return render(&refusal, cli.json);
     }
-    let result = match cli.command {
+    let mut result = match cli.command {
         start @ Command::Start { .. } => start_change(&cli.dir, start),
         save @ Command::Save { .. } => save_change(&cli.dir, save),
         Command::Waiting => bay::approve::waiting(&cli.dir),
@@ -1590,7 +1592,27 @@ fn main() -> ExitCode {
     // A command that fetched trunk leaves the coordination cache the `tool.before` hook reads;
     // a hook never writes it.
     bay::coord::after_command();
+    bay::status::shorten(&mut result, short.as_deref());
     finish_as(&cli.dir, &result, cli.json, otlp.as_ref())
+}
+
+/// G1366: whose rows a plain `bay status` keeps, the reader's own and those of `--actor`, when
+/// its listing is the short one: read through a pipe, with neither `--json` nor `--all`.
+fn shortened(cli: &Cli) -> Option<Vec<String>> {
+    let Command::Status {
+        all: false,
+        otlp: false,
+        actor,
+        ..
+    } = &cli.command
+    else {
+        return None;
+    };
+    (!cli.json).then(|| {
+        std::iter::once(bay::change::actor_name())
+            .chain(actor.clone())
+            .collect()
+    })
 }
 
 /// What `bay status --otlp` writes in place of the result under `command`; `None` under
