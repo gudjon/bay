@@ -126,13 +126,15 @@ fn printed(step: &str) -> String {
     block.split("```").next().unwrap_or_default().to_owned()
 }
 
-/// GIVEN a repository with one Python test and the three files of `examples/first-check`
-/// WHEN the commands of the README's step 3 run as they are printed, and a first change merges
+/// GIVEN a pushed repository with one Python test
+/// WHEN the commands of the README's steps 2 and 3 run as they are printed, and a first change merges
 /// THEN each command passes, and main holds the hooks and the change.
 #[test]
 fn the_quick_start_runs_as_printed_and_merges_a_change() {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
+    // Every test repository gets a bay config; a newcomer's project has none.
+    std::fs::remove_dir_all(repo.join(".bay")).unwrap();
     std::fs::write(
         repo.join("test_first.py"),
         "import unittest\n\nclass First(unittest.TestCase):\n    def test_it(self):\n        \
@@ -141,12 +143,7 @@ fn the_quick_start_runs_as_printed_and_merges_a_change() {
     .unwrap();
     test_box.git_ok(&repo, &["add", "test_first.py"]);
     test_box.git_ok(&repo, &["commit", "-q", "-m", "A test"]);
-    let example = root().join("examples/first-check");
-    std::fs::create_dir_all(repo.join(".bay")).unwrap();
-    for name in ["config.toml", "policy.toml", "check.py"] {
-        // The copy keeps the file's mode, so the check stays a program.
-        std::fs::copy(example.join(name), repo.join(".bay").join(name)).unwrap();
-    }
+    test_box.git_ok(&repo, &["push", "-q", "origin", "HEAD:main"]);
     let git = test_box.git(&repo);
     let bay = Path::new(env!("CARGO_BIN_EXE_bay")).parent().unwrap();
     let mut shell = std::process::Command::new("/bin/sh");
@@ -162,7 +159,7 @@ fn the_quick_start_runs_as_printed_and_merges_a_change() {
     }
     let ran = shell
         .env("PATH", std::env::join_paths(path).unwrap())
-        .args(["-e", "-c", &printed("3")])
+        .args(["-e", "-c", &(printed("2") + &printed("3"))])
         .output()
         .unwrap();
     assert!(

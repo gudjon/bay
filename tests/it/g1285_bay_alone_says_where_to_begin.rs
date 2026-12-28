@@ -32,7 +32,7 @@ fn bay_alone_names_the_first_commands_and_stays_an_error() {
             .filter_map(|line| line.strip_prefix("  bay "))
             .filter_map(|rest| rest.split_whitespace().next())
             .collect();
-        assert_eq!(named, ["start", "merge", "status", "install", "doctor"]);
+        assert_eq!(named, ["start", "merge", "status", "setup", "doctor"]);
         for command in named {
             let help = test_box
                 .bay(test_box.path())

@@ -252,6 +252,16 @@ pub const WRITES: &[(&str, &[&str], &[&str])] = &[
         ],
     ),
     (
+        "setup",
+        &[
+            "with --yes, once the check passed: .bay/config.toml, .bay/policy.toml, .bay/check.py, and what bay install writes",
+        ],
+        &[
+            "a bay file that is there already",
+            "a commit or a push: you do both",
+        ],
+    ),
+    (
         "install",
         &[
             "the bay program and its skill in each Claude config directory",

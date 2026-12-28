@@ -43,6 +43,7 @@ pub mod fetch_bound;
 pub mod fetch_moved;
 pub mod fetch_tips;
 pub mod fetch_unchanged;
+pub mod first_setup;
 pub mod fleet;
 pub mod flow;
 pub mod follow;

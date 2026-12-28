@@ -78,6 +78,16 @@ pub fn status(dir: &Path, change: Option<&str>, deadline: Duration) -> BayResult
         trim_outside_own_checkout(dir, change, &mut saved);
         return saved;
     }
+    // G1349: one read again at a time in a store; one that got no turn builds nothing.
+    let _turn = if crate::saved::refreshing() {
+        let Some(turn) = crate::saved::turn(dir, change) else {
+            crate::saved::refreshed(dir, change);
+            return BayResult::ok(json!({"read_again": null}));
+        };
+        Some(turn)
+    } else {
+        None
+    };
     let mut result = run(dir, change, deadline).unwrap_or_else(BayResult::failed);
     // G971: a read that left before its listing leaves the listing to its sweep.
     crate::sweeper::listing_saved_here(false);
@@ -251,10 +261,12 @@ pub fn from_store(dir: &Path, change: Option<&str>) -> Option<BayResult> {
         return None;
     }
     let (mut saved, old) = crate::saved::from_store(dir, change)?;
-    if old {
-        crate::saved::refresh(dir, change);
-    }
+    let again = old.then(|| crate::saved::refresh(dir, change)).flatten();
     unchanged(dir, change, &mut saved);
+    // G1349: who reads it again, so a program that reads often can wait for its end.
+    if let (Some(pid), Some(detail)) = (again, saved.detail.as_mut()) {
+        detail["read_again"] = json!({"pid": pid});
+    }
     Some(saved)
 }
 

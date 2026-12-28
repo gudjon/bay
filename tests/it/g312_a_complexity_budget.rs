@@ -143,8 +143,11 @@ use support::TestBox;
 ///   and the asker sent it again; now it hands the talk on, and the asker hears the reply.
 /// - 0.7.177, one flag (`talk --waiting`, G1332): a tool that watches over agents asked each
 ///   one's mail as that agent, which marked it read; now one read lists what waits, and marks none.
-const COMMANDS: usize = 40;
-const FLAGS: usize = 126;
+/// - 0.7.181, one command and four flags (`setup`, its `--check`, `--network`, `--yes`, `--agent`,
+///   G1347): a newcomer copied three files by hand, edited a command in two places and tried the
+///   check on a sample; now one command finds the tests, runs them once and writes the files.
+const COMMANDS: usize = 41;
+const FLAGS: usize = 130;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`): an edit of a file that never merges,

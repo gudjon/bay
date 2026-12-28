@@ -316,6 +316,9 @@ enum Command {
         #[arg(long, value_name = "SECONDS")]
         deadline: Option<u64>,
     },
+    /// Admin: set a project up: find its test command, run it once as a check, and write bay's
+    /// files. Without --yes it only shows what it would do
+    Setup(SetupArgs),
     /// Admin: place bay at $HOME/.local/bin/bay, its skill and its project hook entries
     Install(InstallArgs),
     /// Admin: create a bay-hosted main: a bare repository on reftable whose main is append-only
@@ -474,6 +477,23 @@ impl WaitArgs {
             self.wait.flatten().map(std::time::Duration::from_secs),
         )
     }
+}
+
+#[derive(Args)]
+struct SetupArgs {
+    /// The command that runs the tests (default: the one the project's own files name). Join two
+    /// steps with &&
+    #[arg(long, value_name = "COMMAND")]
+    check: Option<String>,
+    /// Let the check use the network (set by itself when a lockfile names packages)
+    #[arg(long)]
+    network: bool,
+    /// The agent whose hooks to turn on (default: codex when only .codex exists, else claude)
+    #[arg(long, value_parser = ["claude", "codex"])]
+    agent: Option<String>,
+    /// Run the check once, then write the files if it passed
+    #[arg(long)]
+    yes: bool,
 }
 
 #[derive(Args)]
@@ -975,6 +995,7 @@ fn config_refusal(cli: &Cli) -> Option<BayResult> {
             | Command::Host(_)
             | Command::Doctor { .. }
             | Command::Install(_)
+            | Command::Setup(_)
             | Command::Update { .. }
             | Command::Hook { .. }
             | Command::Sweep { .. }
@@ -1414,6 +1435,19 @@ fn set_aside(dir: &std::path::Path, command: Command) -> BayResult {
     }
 }
 
+/// `bay setup` (G1347).
+fn set_up(dir: &std::path::Path, args: SetupArgs) -> BayResult {
+    bay::first_setup::setup(
+        dir,
+        &bay::first_setup::Ask {
+            check: args.check,
+            network: args.network,
+            yes: args.yes,
+            agent: args.agent,
+        },
+    )
+}
+
 fn main() -> ExitCode {
     bay::git::resolve_routes_with(bay::repo::resolve_route);
     let cli = parse();
@@ -1493,6 +1527,7 @@ fn main() -> ExitCode {
         Command::Enrol(args) => enrol(&cli.dir, args),
         Command::Doctor { role, deadline } => doctor_by(&cli.dir, role.as_deref(), deadline),
         Command::Install(args) => install(&cli.dir, args),
+        Command::Setup(args) => set_up(&cli.dir, args),
         Command::Update { version, check } => {
             bay::update::update(&bay::update::Request { version, check })
         }

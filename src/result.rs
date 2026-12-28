@@ -3160,6 +3160,22 @@ fn in_folder(said: &str, detail: Option<&Value>) -> String {
     }
 }
 
+/// The sentence of `bay setup` (G1347).
+fn setup_say(detail: Option<&Value>) -> Option<&'static str> {
+    match detail?.get("setup")?.as_str()? {
+        "planned" => Some(
+            "Nothing is written yet. This is the check bay would add; run bay setup again with --yes to try it and write the files.",
+        ),
+        "ready" => Some(
+            "The check passed on your project and bay's files are written. Commit and push them, then start your first change.",
+        ),
+        "kept" => Some(
+            "This project already has bay's files, so nothing was changed. Run bay doctor to see what is still missing.",
+        ),
+        _ => None,
+    }
+}
+
 /// The sentence of an `ok` result with no reason, by what it carries.
 fn ok_say(result: &BayResult) -> &'static str {
     let detail = result.detail.as_ref();
@@ -3208,6 +3224,9 @@ fn ok_say(result: &BayResult) -> &'static str {
     // G304: an approval or a waiver is given, and the change is not on main yet;
     // the sentence says who adds it (`lands_by`, written by `bay approve`).
     if let Some(sentence) = answered_say(detail) {
+        return sentence;
+    }
+    if let Some(sentence) = setup_say(detail) {
         return sentence;
     }
     // The owner setup (`bay install --approver`): one plain sentence.
@@ -3874,7 +3893,7 @@ mod tests {
     /// binary's command line; G295 checks each `next` against `bay help --json` itself).
     const COMMANDS: &[&str] = &[
         "start", "merge", "abandon", "save", "waiting", "approve", "reject", "enrol", "undo",
-        "status", "prune", "talk", "doctor", "install", "host", "runner", "live", "share",
+        "status", "prune", "talk", "doctor", "install", "setup", "host", "runner", "live", "share",
         "evidence", "update", "assets", "objects", "plugin", "hook", "help",
     ];
 

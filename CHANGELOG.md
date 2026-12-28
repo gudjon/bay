@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.181
+
+- `bay setup` finds a project's test command, runs it once as a check, and writes bay's files.
+- Background status refreshes in one clone now take turns. Many readers no longer start many refreshes.
+- The sender of a `--no-reply` talk is no longer told that it arrived and closed. A refused talk is told.
+- The example check can run two steps, joined with `&&`.
+
 ## 0.7.180
 
 - A talk that is urgent or owes a reply is always shown, however many plain notices came before it.

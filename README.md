@@ -42,7 +42,7 @@ Yes, and it starts one step earlier: at the agent's change, not at a pull reques
 | | Typical hosted merge queue | bay |
 |---|---|---|
 | Starts from | A pull request | An agent's change, with no pull request |
-| Setup | Sign up and add an app | Install one program and add three files |
+| Setup | Sign up and add an app | Install one program and run one command |
 | What it tests | The change on the latest main | The same, and bay merges only the exact result that passed |
 | When a change fails | It leaves the queue, and its author finds out why | The agent gets the reason, the next step and when to retry |
 | Branches left to clean up | One per pull request | None: a change is a record under `refs/bay/changes/` |
@@ -65,32 +65,26 @@ curl -fsSL https://getbay.io/install.sh | sh
 The script verifies the release's signature, then installs `~/.local/bin/bay`. If your shell does not find
 `bay`, add `~/.local/bin` to your `PATH`. `bay doctor` says what a machine still needs.
 
-**2. Add three files to your repository.** They are in [`examples/first-check`](examples/first-check):
-`config.toml` turns on the hooks for your agent, `policy.toml` names the check, and `check.py` runs it. The
-check needs only Python 3.
+**2. Find your tests and add bay's files.**
 
 ```sh
-mkdir -p .bay && for f in config.toml policy.toml check.py; do
-  curl -fsSL "https://raw.githubusercontent.com/gudjon/bay/main/examples/first-check/$f" -o ".bay/$f"
-done
-chmod +x .bay/check.py
+bay setup          # shows the test command it found in your project; writes nothing
+bay setup --yes    # runs it once on your last commit, then writes the files if it passed
 ```
 
-The check runs `python3 -m unittest`. Put your own test command there: change `command` in
-`.bay/policy.toml`, and use the same command in step 3. A check sees only the files Git holds and has no
-network, so a tool or package it needs must be on the machine already.
-[Write a check](https://getbay.io/docs/write-a-check) shows how.
+It reads `Makefile`, `package.json`, `Cargo.toml`, `go.mod` and Python's files. If it finds two commands or none,
+name yours: `bay setup --check "npm run lint && npm test" --yes`. The files are `.bay/config.toml`, `.bay/policy.toml`
+(the check), `.bay/check.py` (what runs it, with Python 3) and the hooks for Claude Code or Codex.
 
-**3. Test the check, push the files to main, and turn on the hooks.** bay reads the files from main, so a
-change cannot weaken the checks it is judged by.
+A check sees only the files Git holds, read-only and in a clean folder. It has no network, unless your lockfile names
+packages to download: then `bay setup` says so first. [Write a check](https://getbay.io/docs/write-a-check) shows
+how to change one, and [`examples/first-check`](examples/first-check) has the files to copy by hand.
+
+**3. Push the files to main.** bay reads them from main, so a change cannot weaken the checks it is judged by.
 
 ```sh
-bay plugin test check --expected-minimum 1 -- .bay/check.py python3 -m unittest   # changes nothing
-git add .bay/config.toml .bay/policy.toml .bay/check.py
+git add .bay .claude/settings.json
 git commit -m "Set up bay" && git push origin main
-bay install                                            # turns on the hooks: writes .claude/settings.json
-git add .claude/settings.json
-git commit -m "Turn on bay's hooks" && git push origin main
 ```
 
 **4. Make a first change.**

@@ -559,23 +559,72 @@ pub fn refreshing() -> bool {
     std::env::var_os(REFRESH_ENV).is_some()
 }
 
-/// The lock of the background read again of the answer of `change` at `root`.
+/// How long a background read again waits for the ones before it ([`turn`]): less than a lock is
+/// held ([`REFRESH_HELD_S`]), so no later read takes the lock of one that waits.
+const TURN_WAIT_S: u64 = 60;
+
+/// A background read again's turn in its store ([`turn`]), over when this is dropped or its process
+/// ends.
+pub struct Turn {
+    _held: Option<std::fs::File>,
+}
+
+/// G1349 (seen 2026-12-27: twelve seats' panels read one store on a loaded machine, and twelve
+/// reads again, one for each actor, did the same work side by side for up to 13 minutes): the turn
+/// of the background read again of `change` at `dir`, one at a time in a store whatever answer it
+/// builds. It waits [`TURN_WAIT_S`] at most; `None` when the ones before it take longer, and the next
+/// read of that answer starts another. A store whose turn cannot be locked has no turns to wait for.
+#[must_use]
+pub fn turn(dir: &Path, change: Option<&str>) -> Option<Turn> {
+    let Some((root, common)) = checkout(dir) else {
+        return Some(Turn { _held: None });
+    };
+    let lock = refresh_lock(&common, &root, change);
+    let Some(file) = lock.parent().and_then(|parent| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(parent.join("turn"))
+            .ok()
+    }) else {
+        return Some(Turn { _held: None });
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(TURN_WAIT_S);
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::Error(_)) => return Some(Turn { _held: None }),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() >= until => {
+                return None;
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    }
+    // The lock of this answer is held from now, not from when the wait began.
+    let _ = std::fs::write(&lock, std::process::id().to_string());
+    Some(Turn { _held: Some(file) })
+}
+
+/// The lock of the background read again of the answer of `change` at `root`: its process id.
 fn refresh_lock(common: &Path, root: &Path, change: Option<&str>) -> PathBuf {
     file(common, root, &actor(), change).with_extension("refresh")
 }
 
 /// G778: has the answer of a read of `change` at `dir` built again from the store and saved, by a
 /// `bay status` of its own at low priority that outlives this one: one at a time for one answer,
-/// under a lock the read again drops when it ends ([`refreshed`]). Best effort.
-pub fn refresh(dir: &Path, change: Option<&str>) {
-    let Some((root, common)) = checkout(dir) else {
-        return;
-    };
+/// under a lock the read again drops when it ends ([`refreshed`]). G1349: answers the process that
+/// reads it again, this one's or the one before it that has not ended. Best effort.
+#[must_use]
+pub fn refresh(dir: &Path, change: Option<&str>) -> Option<u32> {
+    let (root, common) = checkout(dir)?;
     let lock = refresh_lock(&common, &root, change);
     if let Ok(held) = std::fs::metadata(&lock) {
         let since = held.modified().ok().and_then(|time| time.elapsed().ok());
         if since.is_some_and(|elapsed| elapsed.as_secs() < REFRESH_HELD_S) {
-            return;
+            return refresher(&lock);
         }
         let _ = std::fs::remove_file(&lock);
     }
@@ -589,11 +638,9 @@ pub fn refresh(dir: &Path, change: Option<&str>) {
         .create_new(true)
         .open(&lock);
     if taken.is_err() {
-        return;
+        return refresher(&lock);
     }
-    let Some(bay) = crate::update::own_binary() else {
-        return;
-    };
+    let bay = crate::update::own_binary()?;
     // Below the reads people wait for, as the store's own compaction runs (G762).
     let mut cmd = if cfg!(unix) {
         let mut nice = std::process::Command::new("nice");
@@ -613,12 +660,23 @@ pub fn refresh(dir: &Path, change: Option<&str>) {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     crate::platform::detach(&mut cmd);
-    match cmd.spawn() {
-        Ok(child) => crate::platform::reap(child),
-        Err(_) => {
-            let _ = std::fs::remove_file(&lock);
-        }
+    let Ok(child) = cmd.spawn() else {
+        let _ = std::fs::remove_file(&lock);
+        return None;
+    };
+    let pid = child.id();
+    // Only while the lock stands: a read again that has ended has dropped it.
+    if let Ok(mut held) = std::fs::OpenOptions::new().write(true).open(&lock) {
+        use std::io::Write as _;
+        let _ = held.write_all(pid.to_string().as_bytes());
     }
+    crate::platform::reap(child);
+    Some(pid)
+}
+
+/// The process that holds `lock`; `None` in the moment before its start is written there.
+fn refresher(lock: &Path) -> Option<u32> {
+    std::fs::read_to_string(lock).ok()?.trim().parse().ok()
 }
 
 /// The end of a background read again ([`refresh`]): its lock goes, so the next read that finds

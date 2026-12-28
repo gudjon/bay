@@ -768,10 +768,15 @@ fn check_path(path: &[String], tools: Option<&Path>) -> String {
 /// G978: why a check whose `path` names `dir`, which this box has and the sandbox does not show,
 /// does not run, and the line that lets checks read it.
 fn unseen_path_reason(dir: &str) -> String {
+    // The programs of a Rust or Go toolchain read all of it, so the line names the toolchain.
+    let shown = Path::new(dir)
+        .parent()
+        .filter(|own| own.join("lib/rustlib").is_dir() || own.join("pkg/tool").is_dir())
+        .map_or_else(|| dir.to_owned(), |own| own.display().to_string());
     format!(
         "the check's path names {dir}, which this box has and the check sandbox does not show, so \
          a program there would not run and one further on PATH would; let checks read it with \
-         `git config --global --add {READ_PATH_KEY} {dir}` (and each directory its programs read)"
+         `git config --global --add {READ_PATH_KEY} {shown}` (and each directory its programs read)"
     )
 }
 
@@ -4234,6 +4239,22 @@ mod tests {
             "install bwrap first"
         );
         assert!(super::apparmor_remedy(Some(bwrap), None).is_none());
+    }
+
+    /// The remedy names the whole toolchain when `bin` has its libraries or tools beside it (G1347).
+    /// The guard to mutate: the toolchain test in `unseen_path_reason`.
+    #[test]
+    fn an_unseen_toolchain_is_shown_whole() {
+        let at = tempfile::tempdir().unwrap();
+        for (inside, whole) in [("lib/rustlib", true), ("pkg/tool", true), ("share", false)] {
+            let own = at.path().join(inside.replace('/', "-"));
+            std::fs::create_dir_all(own.join(inside)).unwrap();
+            let bin = own.join("bin");
+            let shown = if whole { &own } else { &bin };
+            let said = super::unseen_path_reason(&bin.display().to_string());
+            let line = format!("--add {} {}`", super::READ_PATH_KEY, shown.display());
+            assert!(said.contains(&line), "{said}");
+        }
     }
 
     /// G26: a mention of a hidden path that is the check's own scratch (which sits under

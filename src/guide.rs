@@ -118,7 +118,7 @@ Each change
   bay status                           See each open change, and whether main is good
 
 Set a project up
-  bay install                          Prepare this computer and this project
+  bay setup                            Find your tests and add bay's files
   bay doctor                           Find what is still missing
   https://getbay.io/docs/quickstart    The whole setup, step by step
 

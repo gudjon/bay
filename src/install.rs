@@ -77,6 +77,18 @@ fn write_hooks(git: &Git, root: &Path, adapter: Adapter, detail: &mut Value) -> 
     Ok(())
 }
 
+/// Writes bay's hook entries for the agent `bay setup` chose, before main holds a config, and
+/// returns the settings file's path in the project.
+pub(crate) fn hooks_for(git: &Git, root: &Path, codex: bool) -> Result<&'static str, String> {
+    let (adapter, path) = if codex {
+        (Adapter::Codex, ".codex/hooks.json")
+    } else {
+        (Adapter::Claude, ".claude/settings.json")
+    };
+    write_hooks(git, root, adapter, &mut json!({}))?;
+    Ok(path)
+}
+
 /// The agent adapter whose hook entries install writes.
 #[derive(Clone, Copy)]
 enum Adapter {

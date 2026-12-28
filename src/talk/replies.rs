@@ -4,7 +4,8 @@
 //! talk's chain, and the sender's poll already fetches them (`accept::fetch_talks`). Its bay read
 //! them only in `bay status` and `bay watch`; its session was told nothing. Now a hook tells each
 //! new entry once: the talk, the recipient, a fixed word for the entry, and where to read it.
-//! Never the entry's text.
+//! Never the entry's text. A talk that owes no reply tells its sender neither its ack nor its close
+//! (G1351): in a fleet, those lines alone started turns for the sender of each notice.
 //!
 //! Once is per actor on this machine, not per session: the first session of the actor that
 //! looks is told, and a session that starts later is not told it again. An answer that came
@@ -274,6 +275,10 @@ fn entries(
             let Some(kind) = TOLD_KINDS.iter().copied().find(|kind| entry.kind == *kind) else {
                 continue;
             };
+            // G1351: the sender of a talk that owes no reply asked for no word back.
+            if super::owes_no_reply(&talk.body) && matches!(kind, "ack" | "close") {
+                continue;
+            }
             let key = format!("{}/{}", talk.id, entry.path);
             keys.push(key.clone());
             if told.contains(&key) {

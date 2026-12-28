@@ -1032,6 +1032,96 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
         .map_err(|error| failed(from, error))
 }
 
+/// How long the check of `bay setup` may run, in seconds: a first run builds everything.
+pub(crate) const TRY_TIMEOUT_S: u64 = 1800;
+
+/// One run of a check on a project's own files.
+pub(crate) struct Tried {
+    pub passed: bool,
+    pub why: String,
+    /// The end of what the command printed.
+    pub output: String,
+    pub seconds: u64,
+}
+
+/// Runs the policy in `files` (path, text) on the last commit of the project at `root`, in a clone
+/// of the kit's own that is removed after: the project's files and refs stay as they are.
+pub(crate) fn try_on(root: &Path, files: &[(String, String)]) -> Result<Tried, String> {
+    let scratch = Scratch::new()?;
+    let work = scratch.0.join("work");
+    let shown = |path: &Path| path.display().to_string();
+    git_ok(
+        &Git::new(root),
+        &[
+            "clone",
+            "-q",
+            "--shared",
+            "--no-tags",
+            &shown(root),
+            &shown(&work),
+        ],
+    )?;
+    let git = Git::new(&work);
+    let sandbox = check::Sandbox::here().of_box(&git);
+    if let Some(why) = &sandbox.refusal {
+        return Err(why.clone());
+    }
+    for (path, text) in files {
+        write(&work, path, text)?;
+        #[cfg(unix)]
+        if text.starts_with("#!") {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(work.join(path), std::fs::Permissions::from_mode(0o755))
+                .map_err(|error| format!("{path}: {error}"))?;
+        }
+        git_ok(&git, &["add", "-f", "--", path])?;
+    }
+    let base = commit(&git, "base")?;
+    let candidate = commit(&git, "candidate")?;
+    let run = run_check(&git, &work, &sandbox, &(base, candidate))?;
+    let (output, seconds) = run
+        .exchange
+        .as_ref()
+        .map_or_else(Default::default, |exchange| {
+            (tail(&exchange.stderr), exchange.elapsed.as_secs())
+        });
+    let record = run.record.as_ref();
+    let passed = run.unavailable.is_none()
+        && record.is_some_and(|record| record.verdict == Verdict::Pass && record.why.is_none());
+    let why = run
+        .unavailable
+        .clone()
+        .or_else(|| record.and_then(|record| record.why.clone()))
+        .unwrap_or_else(|| {
+            record.map_or_else(
+                || "the check gave no answer".to_owned(),
+                |record| format!("the command answered {}", verdict_word(record.verdict)),
+            )
+        });
+    Ok(Tried {
+        passed,
+        why,
+        output,
+        seconds,
+    })
+}
+
+/// The last [`SHOWN_BYTES`] of `text`, from a whole line.
+fn tail(text: &str) -> String {
+    let text = text.trim_end();
+    let mut at = text.len().saturating_sub(SHOWN_BYTES);
+    if at == 0 {
+        return text.to_owned();
+    }
+    while !text.is_char_boundary(at) {
+        at += 1;
+    }
+    let rest = &text[at..];
+    rest.split_once('\n')
+        .map_or(rest, |(_, whole)| whole)
+        .to_owned()
+}
+
 /// Runs the kit's policy at `base` on `candidate` through bay's own check run, in the layout
 /// bay uses: the check's scratch under the repository's git directory, the repository hidden.
 fn run_check(

@@ -129,6 +129,44 @@ fn the_sender_hears_the_ack_and_the_answer_once() {
     );
 }
 
+/// G1351: the guard to mutate is the `owes_no_reply` test in `entries` of `src/talk/replies.rs`.
+#[test]
+fn the_sender_of_a_talk_that_owes_no_reply_hears_no_receipt() {
+    let case = hosted_talk();
+    let mut notices = Vec::new();
+    // Two texts: a second talk with the same text and another body is refused.
+    // The urgent one is sent, and does not wait for its read here (G1317): exit 10.
+    for (args, exit) in [
+        (&["The store was compacted", "--no-reply"][..], 0),
+        (
+            &["The store is read-only now", "--no-reply", "--urgent"],
+            10,
+        ),
+    ] {
+        let (code, sent) = support::result_json(
+            case.bay_as("agent-c")
+                .env("BAY_TEST_TALK_URGENT_MS", "0")
+                .args(["talk", "agent"])
+                .args(args),
+        );
+        assert_eq!(code, exit, "{sent}");
+        assert_eq!(sent["detail"]["pushed"], true, "{sent}");
+        notices.push(sent["detail"]["talk"].as_str().unwrap().to_owned());
+    }
+    let asked = send(&case, &["--kind", "delivery", "--change", "abcd2345"]);
+    // The recipient reads all three: each has its ack, and the two notices close.
+    let (code, status) = case.status("agent");
+    assert_eq!(code, 0, "{status}");
+    let told = prompt(&case, "agent-c", "s-c");
+    assert!(
+        told.contains(&format!("bay: your talk {asked} to agent arrived")),
+        "{told}"
+    );
+    for id in &notices {
+        assert!(!told.contains(id), "{told}");
+    }
+}
+
 #[test]
 fn a_session_that_starts_is_not_told_the_replies_already_there() {
     let case = hosted_talk();

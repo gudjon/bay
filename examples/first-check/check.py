@@ -4,11 +4,15 @@ import json, subprocess, sys, time
 
 request = json.load(sys.stdin)                    # bay.check.request/1
 command = sys.argv[1:]                            # the policy's command, after this script
+steps = [step.split() for step in " ".join(command).split(" && ")]   # each runs if the last passed
 started = time.monotonic()
 try:
-    run = subprocess.run(command, capture_output=True, text=True)
-    verdict = "pass" if run.returncode == 0 else "product_failure"
-    output = run.stdout + run.stderr
+    for step in steps:
+        run = subprocess.run(step, capture_output=True, text=True)
+        verdict = "pass" if run.returncode == 0 else "product_failure"
+        output = run.stdout + run.stderr
+        if verdict != "pass":
+            break
 except OSError as error:                          # the tool is missing: not the change's fault
     verdict, output = "infra_failure", str(error)
 print(output, file=sys.stderr)                    # people read stderr; bay reads stdout

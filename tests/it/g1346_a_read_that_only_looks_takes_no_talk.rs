@@ -52,6 +52,9 @@ fn look(case: &TalkCase, read: &[&str]) {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+    // A sweep records itself before it ends, and a status that meets it takes no talk either.
+    let answer = serde_json::from_slice(&out.stdout).unwrap();
+    crate::support::answered_sweep_ended(&case.b, &answer);
 }
 
 #[test]
