@@ -178,13 +178,22 @@ fn unchanged(dir: &Path, change: Option<&str>, result: &mut BayResult) {
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default();
     let key = change.unwrap_or("").to_owned();
-    let print = standing_of(detail);
+    // G1374 (0.7.188, seen 2026-12-28): a look at an actor named its key as the change to wait with
+    // (`bay merge --actor=NAME --wait=3600`, no command), and called its answer unchanged after the
+    // actor answered a talk. It names no wait, since its changes are the actor's, and its talks count.
+    let look = change.is_some_and(crate::saved::is_actor_key);
+    let print = if look {
+        json!([standing_of(detail), talks_of(detail)])
+    } else {
+        standing_of(detail)
+    };
     let now = crate::live::unix_now();
     match reads.get(&key) {
         Some(earlier) if earlier["print"] == print => {
             let since = now.saturating_sub(earlier["at"].as_u64().unwrap_or(now));
             detail["unchanged_s"] = json!(since);
-            if let Some(wait) = change.map(str::to_owned).or_else(|| one_under_way(detail)) {
+            if !look && let Some(wait) = change.map(str::to_owned).or_else(|| one_under_way(detail))
+            {
                 detail["wait_with"] = json!(wait);
             }
         }
@@ -200,6 +209,17 @@ fn unchanged(dir: &Path, change: Option<&str>, result: &mut BayResult) {
             }
         }
     }
+}
+
+/// What a look at an actor shows of its talks: the ones it owes, and where each open one stands.
+fn talks_of(detail: &Value) -> Value {
+    let open: Vec<Value> = detail["talks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|talk| json!([talk["talk"], talk["standing"], talk["owes"]]))
+        .collect();
+    json!([detail["talks_owed"], open])
 }
 
 /// What a reader of `detail` acts on, of each change it names: its state and its operation's
@@ -409,10 +429,11 @@ pub fn of_actor(dir: &Path, actor: &str, at_once: bool) -> BayResult {
     };
     let before = crate::saved::Before::of(dir, Some(&key), false);
     let result = read_of_actor(dir, actor).unwrap_or_else(BayResult::failed);
-    // A name nothing here holds is most often a mistyped one: its answer is not kept.
-    let seen = |detail: &Value| detail["warnings"].as_array().is_some_and(Vec::is_empty);
+    // G1375 (a panel, 2026-12-28: 5 of the 9 people it shows have no work on the machine, and each
+    // look at one cost 1.8-2.1 s): the answer for a name nothing here holds is kept too, with its
+    // `actor_unseen` warning. A read that failed is not.
     if let Some(before) = before
-        && result.detail.as_ref().is_some_and(seen)
+        && result.decision == crate::result::Decision::Ok
     {
         before.save(&result, true);
     }

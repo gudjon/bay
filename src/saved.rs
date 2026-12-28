@@ -96,6 +96,12 @@ pub fn actor_key(actor: &str) -> String {
     format!("{ACTOR_KEY}{actor}")
 }
 
+/// Whether `key` is a look at an actor ([`actor_key`]), not a change.
+#[must_use]
+pub fn is_actor_key(key: &str) -> bool {
+    key.starts_with(ACTOR_KEY)
+}
+
 /// G778: the checkout of `dir` and its store's common directory, found with no Git: a store's own
 /// checkout, or a linked worktree or view, whose `.git` file leads to its common directory.
 #[must_use]

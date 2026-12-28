@@ -4,8 +4,8 @@
 //! actor, and has it read again behind it.
 //!
 //! Guards to mutate:
-//! - `src/status.rs` `of_actor`: without its `from_store` (each look builds its answer), or saving an
-//!   answer that has a warning (a mistyped name is served from the store).
+//! - `src/status.rs` `of_actor`: without its `from_store` (each look builds its answer), or saving no
+//!   answer that has a warning (G1375: each look at a name with no work builds it again).
 //! - `src/saved.rs` `file`: `shared` always false (another reader builds its own).
 
 // Each case runs shell scripts (the fixture's wrappers), so these run on Unix only.
@@ -85,11 +85,28 @@ fn a_look_without_a_deadline_reads_the_store() {
 }
 
 #[test]
-fn a_name_nothing_holds_is_not_kept() {
+fn a_name_nothing_holds_is_kept_with_its_warning_until_it_has_work() {
+    // GIVEN a look at a name nothing here holds
     let case = Plain::approvals();
-    for _ in 0..2 {
-        let look = look(&case, "agent", "agent-bb", "3600");
-        assert_eq!(look["warnings"][0]["code"], "actor_unseen", "{look}");
-        assert!(look["from_store"].is_null(), "{look}");
+    let first = look(&case, "agent", "agent-b", "3600");
+    assert!(first["from_store"].is_null(), "{first}");
+    assert_eq!(first["warnings"][0]["code"], "actor_unseen", "{first}");
+
+    // THEN the next look is the saved one, and still warns
+    let second = look(&case, "agent", "agent-b", "3600");
+    assert_eq!(second["from_store"], true, "{second}");
+    assert_eq!(second["warnings"][0]["code"], "actor_unseen", "{second}");
+
+    // AND once that actor has work, a later look shows it and warns no more
+    start(&case, "Edit b", "src/b.rs");
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let later = look(&case, "agent", "agent-b", "0");
+        if later["warnings"].as_array().unwrap().is_empty() {
+            assert_eq!(later["changes"].as_array().unwrap().len(), 1, "{later}");
+            break;
+        }
+        assert!(Instant::now() < until, "never read again: {later}");
+        std::thread::sleep(Duration::from_millis(100));
     }
 }

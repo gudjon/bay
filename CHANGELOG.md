@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.189
+
+- `bay status --actor <name> --deadline 0` no longer advises an unknown command, and notices new and answered talks.
+- That read is fast too for an agent with no work on this machine.
+
 ## 0.7.188
 
 - `bay follow` is no longer held by an SSH connection that Git left open in the worktree.
