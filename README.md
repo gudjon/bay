@@ -1,8 +1,8 @@
 <h1 align="center">bay</h1>
 
 <p align="center">
-  <strong>Many agents. Git. No merge mess.</strong><br>
-  Your agents submit once. bay checks the exact result and merges what your policy clears.
+  <strong>A merge queue built for coding agents.</strong><br>
+  Agents submit once. bay checks each change on the latest main, then merges it or tells the agent what to fix.
 </p>
 
 <p align="center">
@@ -16,11 +16,9 @@
   <a href="https://github.com/gudjon/bay/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/gudjon/bay?style=flat&color=187571"></a>
 </p>
 
-bay is one command that merges the work of many coding agents into one Git main.
-It is for teams that run many coding agents in one repository.
-An agent opens a change, edits it in a view, and submits it once.
-bay combines the change with the newest main, checks that exact result, and merges what your policy clears.
-Your repository stays an ordinary Git repository, on the host you already have.
+Coding agents finish in minutes, but their work can wait hours for a pull request to merge.
+bay is built to remove that wait. It is one program that runs on your own machines and your own Git, with no pull
+requests, no server and no bay account. Your repository stays an ordinary Git repository, on the host you already have.
 
 ```sh
 bay start "fix the login page" --paths src/api   # open a change: a view with only these paths
@@ -37,7 +35,26 @@ bay is free and MIT-licensed. It is 0.x, so a minor release can still change a c
 </p>
 <p align="center"><sub>Two agents and one check: no two services share a port. Recorded with bay 0.3.4: the commands are the same today, and the replies read a little differently.</sub></p>
 
+## Is bay a merge queue?
+
+Yes, and it starts one step earlier: at the agent's change, not at a pull request.
+
+| | Typical hosted merge queue | bay |
+|---|---|---|
+| Starts from | A pull request | An agent's change, with no pull request |
+| Setup | Sign up and add an app | Install one program and add three files |
+| What it tests | The change on the latest main | The same, and bay merges only the exact result that passed |
+| When a change fails | It leaves the queue, and its author finds out why | The agent gets the reason, the next step and when to retry |
+| Branches left to clean up | One per pull request | None: a change is a record under `refs/bay/changes/` |
+| Review in a web page | Built in, on the forge | Not built in: a person's approval can hold chosen paths |
+| Runs on | The vendor's service, plus your CI | Your own machines, with no bay account |
+
+If people open your pull requests and your queue keeps up, keep it. bay is for the day your agents outrun it.
+
 ## Quick start
+
+Four steps take a repository to its first merge. Not ready to touch main? [Try bay on a scratch
+copy](https://getbay.io/docs/adopt) first: your present flow keeps merging main, and bay never writes to it.
 
 **1. Install bay** on macOS or Linux. On Windows, follow [Install](https://getbay.io/docs/install).
 
@@ -91,20 +108,6 @@ each step in full.
 **Teach your agent bay.** `bay install` copies the bay skill, [`skills/bay/`](skills/bay/), into each Claude
 config directory. For other agents, run `npx skills add gudjon/bay --skill bay -g`.
 
-## Sound familiar?
-
-| Do your agents… | What bay does |
-|---|---|
-| **let branches go stale before they merge?** | bay combines each change with the newest main, then checks it. If main moves first, bay checks again. Agents make no branches: a change is bay's record under `refs/bay/changes/`. |
-| **pass alone, then break main together?** | bay checks the exact result of the merge, not the change alone. It merges only the commit that passed. |
-| **learn too late that an input changed?** | bay tells the agent what changed, with `INPUT_CHANGED`. The agent can still edit, but the change cannot merge until it checks again. |
-| **quietly put back code another change just merged?** | `bay merge` refuses with `UNDOES_MERGED` before the change queues, and names that work. Reworking those lines still merges. |
-| **edit the same design file, so one loses its work?** | Mark the file `lockable`. The first edit takes its lock, one machine edits it at a time, and a change without the lock never merges. |
-| **finish in minutes, then wait hours to merge?** | `bay merge` returns at once. A runner checks and merges, or asks for one exact repair. A change no check covers merges at once. |
-| **let flaky or silent checks through as green?** | A check that crashes, times out or reports fewer units than its minimum blocks the merge. A fail and a pass on one tree is flaky, never a pass. |
-| **retry in loops after a refusal?** | Each refusal names a fixed reason, what the agent can do, and when to retry. bay refuses an unchanged retry at once. |
-| **stop all work when main is red?** | Nothing waits on a red main. A change on the red check's paths runs that check first, and merges unless it makes main worse. A fix goes ahead of the line. |
-
 ## What you can count on
 
 Each promise has a failure test in [`tests/it`](tests/it), named for what it proves.
@@ -142,17 +145,7 @@ that passed. A check with `footprint = true` may also cover a later tree that re
    checks again. After two such moves, the change joins the queue.
 5. **`bay status`** shows each change, its evidence, and why it waits.
 
-## Compared with what you run now
-
-| | bay | Pull requests and a merge queue | One branch or worktree per agent |
-|---|---|---|---|
-| A record that the merged commit is the one that passed | Yes: signed or unsigned evidence in Git notes, on that commit's tree | Not built in | Not built in |
-| The agent can leave after it submits | Yes: a runner finishes the merge | Yes: a good queue keeps going after the author leaves | No: someone merges each branch |
-| Work whose inputs moved is stopped | Yes, and repair stays open | Not built in | Not built in |
-| A crashed check, or too few tests | Blocks the merge | Depends on your CI setup | Depends on your CI setup |
-| Branches left to clean up | None: a change is a record under `refs/bay/changes/` | One per pull request | One per agent, plus its folder |
-| Review in a web page | Not built in: reviews run after the merge; a person's approval can hold chosen paths | Built in, on the forge | Not built in |
-| A server or an account | None | A forge that has a merge queue | None |
+## Why bay exists
 
 <details>
 <summary>The problem, as one team measured it, and what bay changed</summary>

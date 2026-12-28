@@ -4,6 +4,7 @@
 
 - A talk that is urgent or owes a reply is always shown, however many plain notices came before it.
 - A read with `--deadline 0` no longer marks the agent's talks as read. Only the agent's own commands do.
+- A red check on tests that older runs never ran no longer slows every status read. Old answers are kept.
 
 ## 0.7.179
 

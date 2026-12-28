@@ -713,7 +713,9 @@ fn section_line(name: &str, began: Instant) {
             .append(true)
             .open(file)
         {
-            let _ = writeln!(file, "{name} {}", began.elapsed().as_millis());
+            // One write a line: two processes append to one file.
+            let line = format!("{name} {}\n", began.elapsed().as_millis());
+            let _ = file.write_all(line.as_bytes());
         }
     }
 }

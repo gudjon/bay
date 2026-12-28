@@ -32,6 +32,16 @@ fn single(result: &Value) -> Option<&Value> {
         .find(|warning| warning["code"] == "single_machine_environment")
 }
 
+/// The passing check, and a window in which a runner's presence stays fresh on a slow machine.
+fn live_files() -> Vec<(String, String)> {
+    let mut files = check_files("true", &passing_result(1), 1, 60);
+    files.push((
+        ".bay/config.toml".to_owned(),
+        "[runner]\ntakeover_s = 600\n".to_owned(),
+    ));
+    files
+}
+
 /// A runner clone of `remote` named `name` on machine `machine`, declaring `environments`.
 fn runner(
     test_box: &TestBox,
@@ -76,11 +86,7 @@ fn queued_work_names_the_environment_one_machine_serves() {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let remote = test_box.path().join("repo-remote.git");
-    test_box.seed_with_check(
-        &repo,
-        &[("src/a.rs", "fn a() {}\n")],
-        &check_files("true", &passing_result(1), 1, 60),
-    );
+    test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &live_files());
     let one = runner(&test_box, &remote, "one", "box-a", &["local", "elsewhere"]);
     let two = runner(&test_box, &remote, "two", "box-a", &["elsewhere"]);
     pass(&test_box, &one);
@@ -122,11 +128,7 @@ fn an_environment_only_one_machine_can_serve_is_declared_not_warned() {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let remote = test_box.path().join("repo-remote.git");
-    test_box.seed_with_check(
-        &repo,
-        &[("src/a.rs", "fn a() {}\n")],
-        &check_files("true", &passing_result(1), 1, 60),
-    );
+    test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &live_files());
     let one = runner(&test_box, &remote, "one", "box-a", &["local"]);
     let two = runner(&test_box, &remote, "two", "box-b", &["elsewhere"]);
     test_box.git_ok(

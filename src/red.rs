@@ -1981,6 +1981,11 @@ impl<'a> Past<'a> {
 /// and the unread ones older than it, which a walk to a pass asks for next.
 const READ_AHEAD: usize = 64;
 
+/// G1348: the field of an answer row that keeps, by unit, whether a run of the check on its
+/// landing passed it ([`Answers::unpassed`]). It is kept and dropped with its row: a function of the same
+/// records.
+const PASSED_ASKED: &str = "passed_asked";
+
 /// The post answers of the line's landings, each read once, in batches from the one asked.
 struct Answers<'a> {
     git: &'a Git,
@@ -1990,6 +1995,9 @@ struct Answers<'a> {
     rows: Vec<Option<Vec<Value>>>,
     /// How many landings' answers were read (S4).
     read: usize,
+    /// G1348: how many landings the next read of what passed a red's units takes at most: one at
+    /// first, as most reds find their pass at once, then twice as many each time.
+    ahead: usize,
     past: Past<'a>,
 }
 
@@ -2007,6 +2015,7 @@ impl<'a> Answers<'a> {
             line,
             rows,
             read: 0,
+            ahead: 1,
             past,
         }
     }
@@ -2387,7 +2396,7 @@ impl<'a> Answers<'a> {
     /// failed, judged by its first parent's policy, or by its own when `itself`
     /// ([`Self::on_itself`]).
     fn older_failure(
-        &self,
+        &mut self,
         at: usize,
         post: &crate::policy::ManifestEntry,
         failed: Option<&[String]>,
@@ -2487,7 +2496,7 @@ impl<'a> Answers<'a> {
     /// `itself` ([`Self::on_itself`]). A pass that never ran one of them is no pass of it.
     /// None when a failure names no unit, so none can be compared.
     fn unpassed(
-        &self,
+        &mut self,
         at: usize,
         post: &crate::policy::ManifestEntry,
         failed: Option<&[String]>,
@@ -2496,25 +2505,91 @@ impl<'a> Answers<'a> {
         let Some(failed) = failed else {
             return Ok(Vec::new());
         };
-        let landing = &self.line.landings[at];
-        let judged_by = if itself {
-            Some(landing.commit.clone())
-        } else {
-            first_parent(self.git, &landing.commit)
-        };
-        let passed = match judged_by {
-            Some(judged_by) => crate::publish::post_passed_units(
+        let passed = if itself {
+            let landing = &self.line.landings[at];
+            crate::publish::own_passed_units(
                 self.git,
-                (&landing.commit, &judged_by, &landing.tree),
+                (&landing.commit, &landing.tree),
                 self.registry,
                 post,
                 failed,
-            )?,
-            None => Vec::new(),
+            )?
+        } else {
+            self.passed_asked(at, post, failed)?
         };
         Ok(failed
             .iter()
             .filter(|unit| !passed.contains(unit))
+            .cloned()
+            .collect())
+    }
+
+    /// The units of `failed` a run of `post` passed on landing `at`, judged by its first parent's
+    /// policy.
+    ///
+    /// G1348 (seen 2026-12-27: a red whose units no older run had asked was read back through
+    /// thousands of landings, one evidence read of about 0.1 s each, by every status and sweep
+    /// that ran, for up to 13 minutes, and none kept what it read): the landings the walk asks
+    /// next are read with it in one batch, and each landing's row keeps the answer, so the next
+    /// judgement reads none whose notes did not move.
+    fn passed_asked(
+        &mut self,
+        at: usize,
+        post: &crate::policy::ManifestEntry,
+        failed: &[String],
+    ) -> Result<Vec<String>, String> {
+        let of = |rows: &Option<Vec<Value>>| -> Option<usize> {
+            rows.as_ref()?
+                .iter()
+                .position(|row| row["check"] == post.id && row["environment"] == post.environment)
+        };
+        let kept = |row: &Value| -> bool {
+            failed
+                .iter()
+                .all(|unit| row[PASSED_ASKED][unit].is_boolean())
+        };
+        // A landing whose policy does not list the check has no row, and no run there passed it.
+        let Some(row) = self.row(at, post)?.map(kept) else {
+            return Ok(Vec::new());
+        };
+        if !row {
+            let asked: Vec<(usize, usize)> = (at..self.rows.len())
+                .take_while(|&older| self.rows[older].is_some())
+                .filter_map(|older| Some((older, of(&self.rows[older])?)))
+                .filter(|&(older, row)| {
+                    self.rows[older].as_ref().is_some_and(|rows| {
+                        !kept(&rows[row]) && (older == at || rows[row]["state"] != "not_required")
+                    })
+                })
+                .take(self.ahead)
+                .collect();
+            self.ahead = self.ahead.saturating_mul(2).min(READ_AHEAD);
+            let landings: Vec<(&str, &str)> = asked
+                .iter()
+                .map(|&(older, _)| {
+                    let landing = &self.line.landings[older];
+                    (landing.commit.as_str(), landing.tree.as_str())
+                })
+                .collect();
+            let passed = crate::publish::post_passed_units_many(
+                self.git,
+                &landings,
+                self.registry,
+                post,
+                failed,
+            )?;
+            for ((older, row), passed) in asked.into_iter().zip(passed) {
+                if let Some(rows) = self.rows[older].as_mut() {
+                    for unit in failed {
+                        rows[row][PASSED_ASKED][unit] = Value::Bool(passed.contains(unit));
+                    }
+                }
+            }
+        }
+        let row = self.row(at, post)?;
+        Ok(failed
+            .iter()
+            .filter(|unit| row.is_some_and(|row| row[PASSED_ASKED][*unit] == true))
             .cloned()
             .collect())
     }

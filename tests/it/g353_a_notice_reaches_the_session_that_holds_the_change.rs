@@ -59,11 +59,15 @@ fn refused(holder_started: bool) -> (TestBox, std::path::PathBuf, String) {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let failing = support::passing_result(1).replace("\\\"pass\\\"", "\\\"product_failure\\\"");
-    test_box.seed_with_check(
-        &repo,
-        &[("src/a.rs", "fn a() {}\n")],
-        &support::check_files("true", &failing, 1, 60),
-    );
+    let mut files = support::check_files("true", &failing, 1, 60);
+    if holder_started {
+        // The holder stays live however slow the machine is.
+        files.push((
+            ".bay/config.toml".to_owned(),
+            "[runner]\ntakeover_s = 600\n".to_owned(),
+        ));
+    }
+    test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
     let runner = test_box.clone_of(&test_box.path().join("repo-remote.git"), "runner");
     hook(
         &test_box,

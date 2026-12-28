@@ -14767,34 +14767,92 @@ pub fn own_answers(
 }
 
 /// G1202: the units of `units` that passed in the records on landed `commit`'s `tree` that
-/// answer post check `post`, judged by the policy at `judged_by` as `answers_of` judges
-/// them ([`evidence::passed_units`]): its first parent's, as [`post_answers_many`] reads it, or
-/// its own, as [`own_answers`] does. None when that policy does not list the check.
+/// answer post check `post`, judged by the policy at `commit` itself, as [`own_answers`] judges
+/// them ([`evidence::passed_units`]). None when that policy does not list the check.
 ///
 /// # Errors
 ///
 /// A git fault, or an unreadable note.
-pub fn post_passed_units(
+pub fn own_passed_units(
     git: &Git,
-    (commit, judged_by, tree): (&str, &str, &str),
+    (commit, tree): (&str, &str),
     registry: Option<&crate::registry::Registry>,
     post: &policy::ManifestEntry,
     units: &[String],
 ) -> Result<Vec<String>, String> {
-    let policy = match policy::load_at(git, judged_by) {
+    let policy = match policy::load_at(git, commit) {
         Ok(Some(policy)) => policy,
         Ok(None) | Err(policy::LoadError::Invalid(_)) => return Ok(Vec::new()),
         Err(policy::LoadError::Git(why)) => return Err(why),
     };
+    let records = evidence::records_for(git, tree)?;
+    passed_units_of(git, &policy, commit, records, registry, (post, units))
+}
+
+/// [`own_passed_units`] of each landed `(commit, tree)`, in their order, judged by the policy at its
+/// first parent, as [`post_answers_many`] judges it, and read in as few batches (G1348).
+///
+/// # Errors
+///
+/// A git fault, or an unreadable note.
+pub fn post_passed_units_many(
+    git: &Git,
+    landings: &[(&str, &str)],
+    registry: Option<&crate::registry::Registry>,
+    post: &policy::ManifestEntry,
+    units: &[String],
+) -> Result<Vec<Vec<String>>, String> {
+    let names: Vec<String> = landings
+        .iter()
+        .map(|(commit, _)| format!("{commit}^1"))
+        .collect();
+    // A landing with no parent has no base, so no policy judged it.
+    let parents = git.object_ids(&names).map_err(|error| error.message())?;
+    let (based, base_ids): (Vec<usize>, Vec<String>) = parents
+        .into_iter()
+        .enumerate()
+        .filter_map(|(at, base)| Some((at, base?)))
+        .unzip();
+    let trees: Vec<&str> = based.iter().map(|at| landings[*at].1).collect();
+    let records = evidence::records_for_many(git, &trees)?;
+    let mut out: Vec<Vec<String>> = landings.iter().map(|_| Vec::new()).collect();
+    for ((at, loaded), records) in based
+        .into_iter()
+        .zip(policy::load_many(git, &base_ids))
+        .zip(records)
+    {
+        let policy = match loaded {
+            Ok(Some(policy)) => policy,
+            Ok(None) | Err(policy::LoadError::Invalid(_)) => continue,
+            Err(policy::LoadError::Git(why)) => return Err(why),
+        };
+        out[at] = passed_units_of(
+            git,
+            &policy,
+            landings[at].0,
+            records,
+            registry,
+            (post, units),
+        )?;
+    }
+    Ok(out)
+}
+
+/// The units of `units` that passed in those of `records` that answer post check `post` of `policy`
+/// for landed `commit`. None when `policy` does not list the check.
+fn passed_units_of(
+    git: &Git,
+    policy: &policy::Policy,
+    commit: &str,
+    records: Vec<evidence::EvidenceRecord>,
+    registry: Option<&crate::registry::Registry>,
+    (post, units): (&policy::ManifestEntry, &[String]),
+) -> Result<Vec<String>, String> {
     let id = evidence::CheckId::new(&post.id, &post.environment);
     if policy.check(&id).is_none() {
         return Ok(Vec::new());
     }
-    let records = policy.answering(evidence::counted(
-        git,
-        evidence::records_for(git, tree)?,
-        registry,
-    )?);
+    let records = policy.answering(evidence::counted(git, records, registry)?);
     let key = policy.key(&id, (commit, None));
     Ok(evidence::passed_units(
         &records,
