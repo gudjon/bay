@@ -22,7 +22,7 @@
 #![cfg(unix)]
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::{serve_once, value};
 use crate::g1166_a_peer_origin_takes_main_over_while_its_holder_is_down::{
@@ -136,15 +136,16 @@ fn a_cut_between_the_origins_leaves_one_main_after_a_takeover() {
 fn a_holder_says_its_peer_diverged_while_no_comparison_sends_it_all() {
     let test_box = TestBox::new();
     let (hosted, origin, peer, _) = pair(&test_box, true);
-    test_box.git_bare(&origin, &["config", "bay.sweepS", "1"]);
 
-    // A comparison sent all.
+    // A comparison sent all. Read under the default sweep: under one of 1 s a slow machine reads
+    // the doctor more than three sweeps after it, and a healthy pair as diverged.
     serve_once(&test_box, &origin);
     let healthy = origin_row(&test_box, &origin);
     assert_eq!(healthy["state"], "green", "{healthy}");
     assert!(healthy["peer"]["synced_s_ago"].is_u64(), "{healthy}");
     assert!(healthy["peer"]["diverged"].is_null(), "{healthy}");
 
+    test_box.git_bare(&origin, &["config", "bay.sweepS", "1"]);
     // Another writer puts a branch on the hosted remote while the peer does not answer: the
     // holder's tail takes it, and no copy goes with it.
     down(&test_box, PEER);
@@ -174,9 +175,16 @@ fn a_holder_says_its_peer_diverged_while_no_comparison_sends_it_all() {
 
     // The peer answers: the next comparison sends it the branch, and the doctor is healthy.
     up(&test_box, PEER);
+    let answers = Instant::now();
     serve_once(&test_box, &origin);
     assert_eq!(value(&test_box, &peer, "refs/heads/other"), Some(main));
+    test_box.git_bare(&origin, &["config", "bay.sweepS", "60"]);
     let mended = origin_row(&test_box, &origin);
     assert_eq!(mended["state"], "green", "{mended}");
+    // The sweep is long again, so the age says that this comparison sent all, not an older one.
+    assert!(
+        mended["peer"]["synced_s_ago"].as_u64().unwrap() <= answers.elapsed().as_secs() + 1,
+        "{mended}"
+    );
     assert!(mended["peer"]["diverged"].is_null(), "{mended}");
 }
