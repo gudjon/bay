@@ -17,7 +17,7 @@ use crate::result::BayResult;
 /// only tells.
 #[must_use]
 pub fn open_on(repo: &Repo, change: &str) -> Vec<Value> {
-    let me = crate::change::actor_name();
+    let me = crate::change::talk_actor_name();
     if crate::names::operator_name(&me).is_err() {
         return Vec::new();
     }

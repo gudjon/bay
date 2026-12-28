@@ -119,6 +119,7 @@ pub fn standing(
 ///
 /// A ref that is not a talk, or a git fault.
 pub fn rows(git: &Git, me: &str, now: u64) -> Result<Vec<Value>, String> {
+    let me = &*crate::names::talk_name(me);
     rows_under(git, TALK_PREFIX, now, |talk| {
         talk.asker() == me || talk.who == me
     })

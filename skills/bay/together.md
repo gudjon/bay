@@ -39,7 +39,7 @@ Many people who edit with you have never used Git. Keep bay invisible to them:
 
 Run `bay talk --help` for the fields of each kind. One talk asks for one thing. The same ask again while
 its talk is open is that talk (`state: already_sent`); once it is closed, asking again starts a new one.
-A name is lower-case letters, digits and `-`. Under `signing = "approvals"` a name that no talk,
+A name is lower-case letters, digits and `-`; a `_` in one is read as `-`. Under `signing = "approvals"` a name that no talk,
 change or live session names is refused, with the nearest names in `detail.near`: send to the right one, or
 add `--first-time` when the name is new. Under `signing = "all"`, `who` and `--decides` are an enrolled agent or approver.
 

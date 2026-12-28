@@ -139,6 +139,6 @@ fn lander_of(repo: &Repo, change: &str, landing: String) -> Result<Lander, Strin
     Ok(Lander {
         change: change.to_owned(),
         landing,
-        who: record.actor.name,
+        who: crate::names::talk_name(&record.actor.name),
     })
 }

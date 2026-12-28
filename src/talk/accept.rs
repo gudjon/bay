@@ -241,7 +241,7 @@ fn remote_tips(repo: &Repo, prefix: &str) -> Option<(BTreeMap<String, String>, O
 }
 
 fn accept(repo: &Repo, trust: &Trust, reader: Reader) -> Result<Outcome, String> {
-    let me = crate::change::current_actor(&repo.caller().common_dir)?;
+    let me = crate::change::talk_actor(&repo.caller().common_dir)?;
     if let Err(why) = crate::names::operator_name(&me.name) {
         return Ok(
             Outcome::new("skipped").why(format!("the actor name is not a talk recipient: {why}"))
@@ -380,7 +380,7 @@ fn append(
 /// now is written by no later run, and the talk stays open on the remote until its `follow_up`.
 pub fn end_questions(repo: &Repo, ids: &[String], taken: &[String]) {
     if let Some(home) = super::home::held(repo) {
-        let me = crate::change::actor_name();
+        let me = crate::change::talk_actor_name();
         let (new, old): (Vec<String>, Vec<String>) = ids.iter().cloned().partition(|id| {
             matches!(
                 home.git.ref_target(&crate::talk::talk_ref(&me, id)),
@@ -401,7 +401,7 @@ fn end_in(repo: &Repo, ids: &[String], taken: &[String]) {
     let Ok(Some(trust)) = Trust::current(&repo.git) else {
         return;
     };
-    let Ok(me) = crate::change::current_actor(&repo.caller().common_dir) else {
+    let Ok(me) = crate::change::talk_actor(&repo.caller().common_dir) else {
         return;
     };
     let key = match &trust {

@@ -171,7 +171,7 @@ fn trusted(repo: Repo) -> Result<(Repo, Trust, Actor), Stop> {
             crate::names::REGISTRY
         ))
     })?;
-    let actor = crate::change::current_actor(&repo.caller().common_dir)?;
+    let actor = crate::change::talk_actor(&repo.caller().common_dir)?;
     Ok((repo, trust, actor))
 }
 
@@ -399,8 +399,13 @@ fn ask_of(body: &Value) -> Value {
 fn send(dir: &Path, ask: &Ask) -> Result<BayResult, Stop> {
     option_word(ask)?;
     let (repo, trust, sender) = open(dir)?;
+    let known_as = |name: &String| crate::names::talk_name(name);
     let ask = &Ask {
         source: super::home::source(&repo),
+        // G1363: a name with a `_` is sent to as talk knows it.
+        who: ask.who.as_ref().map(known_as),
+        to: ask.to.iter().map(known_as).collect(),
+        decides: ask.decides.as_ref().map(known_as),
         ..ask.clone()
     };
     if !ask.to.is_empty() || ask.to_live {
@@ -735,7 +740,7 @@ fn unseen(repo: &Repo, trust: &Trust, body: &Value) -> Result<Vec<String>, Strin
             actors = Some(
                 chains
                     .into_iter()
-                    .map(|held| held.record.actor.name)
+                    .map(|held| crate::names::talk_name(&held.record.actor.name))
                     .collect(),
             );
         }

@@ -685,7 +685,7 @@ fn answered(payload: &Payload, value: &Value, talks: &[String]) -> Option<Value>
     if talks.len() != asked {
         return None;
     }
-    let actor = crate::change::current_actor(&repo.common_dir).ok()?;
+    let actor = crate::change::talk_actor(&repo.common_dir).ok()?;
     // G1318: the questions went to the talk home, when there is one.
     let repo = crate::talk::home::held(&repo).unwrap_or(repo);
     let prefix = format!("{}{}/", crate::talk::TALK_PREFIX, actor.name);
@@ -778,7 +778,7 @@ fn question_talks(payload: &Payload, value: &Value) -> Vec<String> {
     if crate::talk::home::awaited(&repo) {
         return Vec::new();
     }
-    let Ok(actor) = crate::change::current_actor(&repo.common_dir) else {
+    let Ok(actor) = crate::change::talk_actor(&repo.common_dir) else {
         return Vec::new();
     };
     let follow_up = crate::clock::rfc3339_of(crate::live::unix_now() + QUESTION_FOLLOW_UP_S);
@@ -1207,7 +1207,7 @@ fn test_limit() -> Option<u64> {
 /// (`<common dir>/bay/talk-wait-<actor>.lock`), held while it lives; `None` while another holds
 /// it, or when the actor or the lock cannot be read.
 fn one_wait(repo: &crate::repo::Repo) -> Option<std::fs::File> {
-    let me = crate::change::current_actor(&repo.common_dir).ok()?;
+    let me = crate::change::talk_actor(&repo.common_dir).ok()?;
     crate::names::operator_name(&me.name).ok()?;
     let dir = repo.common_dir.join("bay");
     std::fs::create_dir_all(&dir).ok()?;

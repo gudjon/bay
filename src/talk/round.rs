@@ -144,8 +144,8 @@ fn live_actors(dir: &Path, repo: &Repo, sender: &str) -> Result<Vec<String>, Sto
         .iter()
         .filter(|session| session["tracked"] == true)
         .filter_map(|session| session["actor"]["name"].as_str())
-        .filter(|name| *name != sender)
-        .map(str::to_owned)
+        .map(crate::names::talk_name)
+        .filter(|name| name != sender)
         .collect();
     names.sort();
     names.dedup();

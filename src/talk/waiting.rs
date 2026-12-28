@@ -31,6 +31,10 @@ pub fn waiting(dir: &Path, agents: &[String]) -> BayResult {
 }
 
 fn list(dir: &Path, agents: &[String]) -> Result<BayResult, Stop> {
+    let agents: &[String] = &agents
+        .iter()
+        .map(|name| crate::names::talk_name(name))
+        .collect::<Vec<_>>();
     for name in agents {
         crate::names::operator_name(name).map_err(Refusal::invalid)?;
     }

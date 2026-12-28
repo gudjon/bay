@@ -57,8 +57,13 @@ fn read(repo: &Repo) -> Option<BTreeSet<String>> {
             .map(str::to_owned),
     );
     // A name no talk can be sent to is never offered as the near one.
-    names.retain(|name| crate::names::operator_name(name).is_ok());
-    Some(names)
+    Some(
+        names
+            .iter()
+            .map(|name| crate::names::talk_name(name))
+            .filter(|name| crate::names::operator_name(name).is_ok())
+            .collect(),
+    )
 }
 
 /// G1335: what an agent hears whose actor name no talk can be sent to, where talk is on: such a
@@ -66,7 +71,7 @@ fn read(repo: &Repo) -> Option<BTreeSet<String>> {
 /// Reads this machine alone; a home whose clone is not here yet counts as on.
 #[must_use]
 pub fn no_talks(repo: &Repo, actor: &str) -> Option<String> {
-    crate::names::operator_name(actor).err()?;
+    crate::names::operator_name(&crate::names::talk_name(actor)).err()?;
     let on = |place: &Repo| crate::registry::talk_policy(&place.git).is_ok_and(|table| table.on());
     let on = super::home::awaited(repo)
         || super::home::held(repo).map_or_else(|| on(repo), |home| on(&home));
@@ -74,7 +79,7 @@ pub fn no_talks(repo: &Repo, actor: &str) -> Option<String> {
         let shown: String = actor.chars().take(40).collect();
         format!(
             "no talk can reach the actor name {shown:?}: set BAY_ACTOR to a name of 1 to 32 \
-             characters, only a-z, 0-9 and -"
+             characters, only a-z, 0-9, - and _"
         )
     })
 }

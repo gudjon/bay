@@ -632,7 +632,7 @@ fn talk_events(
     since: Option<&Cursor>,
 ) -> (Vec<Value>, BTreeMap<String, String>, Option<String>) {
     let held = since.map(|cursor| cursor.talks.clone()).unwrap_or_default();
-    let me = crate::change::actor_name();
+    let me = crate::change::talk_actor_name();
     let now = crate::talk::standing::reader_now();
     let cursor = since.map(|cursor| &cursor.talks);
     let places = crate::talk::home::each(repo, |place| {

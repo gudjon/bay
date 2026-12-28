@@ -684,6 +684,7 @@ pub fn talk_lines(repo: &Repo, actor: &str, ids: &[String]) -> String {
 /// The talk refs to `actor` this repository holds: (ref, id, tip); none for a name that is no
 /// talk recipient.
 fn talk_refs(repo: &Repo, actor: &str) -> Vec<(String, String, String)> {
+    let actor = &*crate::names::talk_name(actor);
     if crate::names::operator_name(actor).is_err() {
         return Vec::new();
     }
@@ -714,6 +715,7 @@ fn arrived_from(
     refs: &[(String, String)],
     since: Option<u64>,
 ) -> Vec<Arrived> {
+    let actor = &*crate::names::talk_name(actor);
     if refs.is_empty() {
         return Vec::new();
     }

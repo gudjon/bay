@@ -70,13 +70,20 @@ impl Heard {
 }
 
 fn actor_dir(common: &Path, actor: &str) -> PathBuf {
-    common.join("bay").join("awaiting").join(actor)
+    common
+        .join("bay")
+        .join("awaiting")
+        .join(crate::names::talk_name(actor))
 }
 
 /// G1362: where this box's state names the repositories that hold markers of `actor`, one file for
 /// each, which holds the repository's git common directory. `None` with no state directory.
 fn repositories_dir(actor: &str) -> Option<PathBuf> {
-    Some(crate::update::state_dir()?.join("awaiting").join(actor))
+    Some(
+        crate::update::state_dir()?
+            .join("awaiting")
+            .join(crate::names::talk_name(actor)),
+    )
 }
 
 /// G1362: names the repository at `common` as one that holds a marker of `actor`. Best effort:
@@ -135,7 +142,7 @@ pub fn note(dir: &Path, result: &BayResult) {
         return;
     };
     let actor = crate::change::actor_name();
-    if crate::names::operator_name(&actor).is_err() {
+    if crate::names::operator_name(&crate::names::talk_name(&actor)).is_err() {
         return;
     }
     let dir = actor_dir(&common, &actor);

@@ -115,6 +115,7 @@ pub fn recent(moved: u64, now: u64) -> bool {
 ///
 /// A ref that is not a talk, or a git fault.
 pub fn pending(repo: &Repo, actor: &str, now: u64) -> Result<Pending, String> {
+    let actor = &*crate::names::talk_name(actor);
     let mut listed = super::home::each(repo, |place| {
         place.git.run(&[
             "for-each-ref",
@@ -223,6 +224,7 @@ pub fn wake(repo: &Repo, actor: &str, now: u64) -> String {
 /// A refused talk whose key is not in `told` stays noted, and the next look offers it again: no
 /// other command lists it.
 pub fn mark(repo: &Repo, actor: &str, pending: Pending, told: &[String]) {
+    let actor = &*crate::names::talk_name(actor);
     if pending.refs.is_empty() {
         return;
     }

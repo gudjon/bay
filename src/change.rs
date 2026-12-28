@@ -181,6 +181,23 @@ pub fn actor_name() -> String {
     named_actor().0
 }
 
+/// [`actor_name`] as talk knows it (G1363, [`crate::names::talk_name`]).
+#[must_use]
+pub fn talk_actor_name() -> String {
+    crate::names::talk_name(&actor_name())
+}
+
+/// [`current_actor`] as talk knows it (G1363).
+///
+/// # Errors
+///
+/// As [`current_actor`].
+pub fn talk_actor(common: &std::path::Path) -> Result<Actor, String> {
+    let mut actor = current_actor(common)?;
+    actor.name = crate::names::talk_name(&actor.name);
+    Ok(actor)
+}
+
 /// Where [`actor_name`] takes the name from (G152).
 #[must_use]
 pub fn actor_source() -> ActorSource {

@@ -790,7 +790,9 @@ fn talks(repo: &Repo, map: &mut Map) -> (Value, Value) {
         map.talk_actor(row["who"].as_str(), heard);
     }
     for entry in &mut map.sessions {
-        let actor = entry["actor"]["name"].clone();
+        let actor = entry["actor"]["name"].as_str().map_or(Value::Null, |name| {
+            Value::from(crate::names::talk_name(name))
+        });
         let (mut to_answer, mut awaited) = (0_usize, 0_usize);
         if actor.is_string() {
             for row in &rows {

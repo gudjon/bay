@@ -170,6 +170,15 @@ pub fn operator_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// G1363 (seen 2026-12-28: a team's sessions were named with a `_`, no talk reached them, and none
+/// of them could be renamed while their person was away): the name a talk knows the actor `name`
+/// by, its `_` read as `-`. A talk's recipient is part of a ref name, which has no `_`. Only talk
+/// reads a name so: a change's record keeps the name its actor gave.
+#[must_use]
+pub fn talk_name(name: &str) -> String {
+    name.replace('_', "-")
+}
+
 fn hex32(value: &str) -> bool {
     value.len() == 32
         && value

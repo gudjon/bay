@@ -16,11 +16,14 @@ use std::path::{Path, PathBuf};
 use support::{TestBox, check_files, passing_result, result_json};
 
 const SESSION: &str = "s-g1362-seat";
+/// A name with a `_` hears its outcomes too (G1363).
+const ACTOR: &str = "team_x";
 
 /// `bay hook talk-wait` in `dir` as `session`: its exit code and the wake's text.
 fn wait(test_box: &TestBox, dir: &Path, session: &str) -> (i32, String) {
     let out = test_box
         .bay(dir)
+        .env("BAY_ACTOR", ACTOR)
         .env("BAY_SESSION", session)
         .env("BAY_TEST_TALK_POLL_MS", "20")
         .args(["hook", "talk-wait"])
@@ -50,8 +53,21 @@ fn merged_in_the_other(test_box: &TestBox) -> (String, PathBuf, PathBuf) {
         &[("src/a.rs", "fn a() {}\n")],
         &check_files("true", &passing_result(1), 1, 60),
     );
-    let (id, view) = test_box.start_and_edit(&other);
-    let (code, queued) = result_json(test_box.bay(&view).env("BAY_SESSION", SESSION).arg("merge"));
+    let as_actor = |dir: &Path, args: &[&str]| {
+        result_json(
+            test_box
+                .bay(dir)
+                .env("BAY_ACTOR", ACTOR)
+                .env("BAY_SESSION", SESSION)
+                .args(args),
+        )
+    };
+    let (code, started) = as_actor(&other, &["start", "CARD-1", "--paths", "src/"]);
+    assert_eq!(code, 0, "{started}");
+    let id = started["change"].as_str().unwrap().to_owned();
+    let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());
+    std::fs::write(view.join("src/new.rs"), "fn new() {}\n").unwrap();
+    let (code, queued) = as_actor(&view, &["merge"]);
     assert_eq!(code, 0, "{queued}");
     assert_eq!(queued["decision"], "queued", "{queued}");
     let executor = test_box.clone_of(&test_box.path().join("other-remote.git"), "executor");
@@ -90,6 +106,7 @@ fn a_marker_of_another_session_live_here_is_left_for_it() {
     // GIVEN the session that queued the operation is live where it works
     test_box
         .bay(&home)
+        .env("BAY_ACTOR", ACTOR)
         .env("BAY_SESSION", SESSION)
         .args(["hook", "session-start"])
         .write_stdin(format!(

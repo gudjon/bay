@@ -45,7 +45,8 @@ pub fn pass(dir: &Path, request: &Pass) -> BayResult {
 fn give(dir: &Path, request: &Pass) -> Result<BayResult, Stop> {
     let id = request.talk.as_str();
     let (repo, trust, me) = open_for(dir, id)?;
-    let who = request.who.as_deref().ok_or_else(|| {
+    let named = request.who.as_deref().map(crate::names::talk_name);
+    let who = named.as_deref().ok_or_else(|| {
         Refusal::invalid(format!(
             "name the agent who takes the talk: `bay talk --pass {id} <agent>`"
         ))

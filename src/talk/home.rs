@@ -177,7 +177,7 @@ const OLD_PLACE_S: u64 = 3600;
 /// from it is open there, else once in [`OLD_PLACE_S`]. Records the look.
 #[must_use]
 pub fn old_due(repo: &Repo, now: u64) -> bool {
-    let me = crate::change::actor_name();
+    let me = crate::change::talk_actor_name();
     let path = repo
         .common_dir
         .join("bay")

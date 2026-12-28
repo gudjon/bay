@@ -1,7 +1,7 @@
 //! G1335 (seen 2026-12-27: sessions named with a `_` got no talk, and nothing told them).
 //!
 //! A talk's recipient is part of a ref name, so an actor name with another character than a-z,
-//! 0-9 and `-` receives none. Where talk is on, the session's start and an advisory `actor` row of
+//! 0-9 and `-` receives none, but for a `_`, which talk reads as `-` (G1363). Where talk is on, the session's start and an advisory `actor` row of
 //! `bay doctor` say so. A name a talk reaches, and a repository with talk off, hear nothing.
 //!
 //! Guards to mutate: `src/talk/known.rs` `no_talks`: answer `None`; drop its `on.then`.
@@ -58,9 +58,9 @@ fn hears(case: &Plain, actor: &str) -> (String, Option<serde_json::Value>) {
 #[test]
 fn a_name_no_talk_can_reach_is_told_so_where_talk_is_on() {
     let case = Plain::approvals();
-    let (start, row) = hears(&case, "agent_x");
+    let (start, row) = hears(&case, "Agent_x");
     assert!(
-        start.contains("no talk can reach the actor name \"agent_x\""),
+        start.contains("no talk can reach the actor name \"Agent_x\""),
         "{start}"
     );
     let row = row.expect("doctor has an actor row");
@@ -75,7 +75,7 @@ fn a_name_no_talk_can_reach_is_told_so_where_talk_is_on() {
 #[test]
 fn with_talk_off_the_name_is_no_fault() {
     let case = Plain::new("");
-    let (start, row) = hears(&case, "agent_x");
+    let (start, row) = hears(&case, "Agent_x");
     assert!(!start.contains("no talk can reach"), "{start}");
     assert_eq!(row, None, "no talk is sent here at all");
 }

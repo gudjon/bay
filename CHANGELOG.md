@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.183
+
+- `bay talk` reaches an agent whose name has a `_`, which it reads as `-`.
+- An idle session hears how its merge ended in another repository too.
+- `bay status --actor <name>` shows another agent's work and changes nothing.
+
 ## 0.7.182
 
 - `bay talk --urgent --no-wait` sends an urgent talk and returns at once.
