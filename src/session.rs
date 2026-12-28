@@ -245,7 +245,6 @@ fn record_line(payload: &Payload, extra: &serde_json::Map<String, Value>) -> Opt
         ),
     };
     let dir = repo.common_dir.join("bay").join("sessions");
-    let path = dir.join(format!("{}.jsonl", session.as_str()));
     let state_dir = state_dir(&repo, session);
     let event = payload.event;
     if event == Event::SessionStart && payload.agent.is_none() {
@@ -299,28 +298,51 @@ fn record_line(payload: &Payload, extra: &serde_json::Map<String, Value>) -> Opt
         stop_refused,
         notice,
     };
-    let Ok(mut text) = serde_json::to_string(&line) else {
-        return Some(recorded);
-    };
-    text.push('\n');
-    if std::fs::create_dir_all(&dir).is_err() {
-        return Some(recorded);
-    }
-    // One write of one whole line to a file opened for append: concurrent hooks never
-    // interleave within a line.
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-    {
-        let _ = std::io::Write::write_all(&mut file, text.as_bytes());
-    }
+    append(&dir, session.as_str(), &line);
     // The session is over: its kept ids and its link go, so this state never outgrows the live
     // sessions. A resumed session starts a new baseline.
     if event == Event::SessionEnd {
         let _ = std::fs::remove_dir_all(&state_dir);
     }
     Some(recorded)
+}
+
+/// G1358: one line in the record of `session` for a wake of its idle wait, which left none, so no
+/// reader could prove that a refusal was told: the talks and the operations it told. It says no
+/// state, so nothing that reads one from the record takes it for the session's.
+pub fn record_wake(repo: &Repo, session: &str, talks: &[String], told: &Value) {
+    let Some(session) = SessionId::parse(session) else {
+        return;
+    };
+    let mut line = serde_json::json!({
+        "schema": "bay.session/1",
+        "at": crate::clock::now_rfc3339(),
+        "session": session.as_str(),
+        "event": "idle_wake",
+    });
+    if !talks.is_empty() {
+        line["talk_notices"] = serde_json::json!(talks);
+    }
+    if told.as_array().is_some_and(|told| !told.is_empty()) {
+        line["told_operations"] = told.clone();
+    }
+    let dir = repo.common_dir.join("bay").join("sessions");
+    append(&dir, session.as_str(), &line);
+}
+
+/// Appends `line` to the record of `session` in `dir`. One write of one whole line to a file opened for
+/// append: concurrent hooks never interleave within a line. Best effort.
+fn append(dir: &Path, session: &str, line: &Value) {
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(format!("{session}.jsonl")))
+    {
+        let _ = std::io::Write::write_all(&mut file, format!("{line}\n").as_bytes());
+    }
 }
 
 /// G786b (seen 2026-11-18: a draft is estimated by what it is doing, and flagged when idle):

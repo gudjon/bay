@@ -62,6 +62,8 @@ pub struct Ask {
     pub needs: Option<String>,
     pub promise_evidence: Option<String>,
     pub urgent: bool,
+    /// An urgent talk is sent with no wait for its read (G1361).
+    pub no_wait: bool,
     /// The talk tells `who` something and owes no reply (G1316).
     pub no_reply: bool,
     /// Send to a name that no record names yet (G1320).
@@ -514,7 +516,7 @@ fn deliver(repo: &Repo, trust: &Trust, sender: &Actor, ask: &Ask) -> Result<BayR
     let filled = with_defaults(ask, sent, talk_policy(repo)?.follow_up_s());
     let plan = plan(repo, trust, sender, &filled, sent, ask.follow_up.is_some())?;
     let result = carry_out(repo, sender, plan, ask.dry_run)?;
-    Ok(if ask.urgent && !ask.dry_run {
+    Ok(if ask.urgent && !ask.no_wait && !ask.dry_run {
         super::urgent::answered(repo, result)
     } else {
         result

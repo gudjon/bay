@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.182
+
+- `bay talk --urgent --no-wait` sends an urgent talk and returns at once.
+- `bay doctor` judges the CPU list for checks by the runners' CPUs, not by the caller's.
+- A clone deletes its copies of old landing markers and claims once the remote has archived them.
+- `bay doctor` finds a store's scheduled maintenance from any of its work trees.
+- `bay doctor` no longer advises `git maintenance start` on a partial clone.
+- `bay status` no longer calls a fresh read stale when it met a fetch that was just starting.
+- `bay install` says so when it changes a hook that refused calls on its own failure.
+- A session's record names the talks and results that woke it while it was idle.
+
 ## 0.7.181
 
 - `bay setup` finds a project's test command, runs it once as a check, and writes bay's files.

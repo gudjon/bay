@@ -619,6 +619,10 @@ struct TalkArgs {
     /// not. An agent in a long tool call sees it when that call ends. The talk stays sent either way
     #[arg(long)]
     urgent: bool,
+    /// With --urgent: send and return at once, with no wait for the read; `bay talk --show <id>`
+    /// says later whether it was read
+    #[arg(long, requires = "urgent")]
+    no_wait: bool,
     /// Tell the recipient something that owes no reply: it is told at its next turn, and the talk
     /// closes once it was read. An idle agent is not woken for it, unless `--urgent` is given too
     #[arg(long, conflicts_with_all = ["follow_up", "decides", "option"])]
@@ -1917,6 +1921,7 @@ fn talk(dir: &std::path::Path, args: TalkArgs) -> BayResult {
             needs: args.needs,
             promise_evidence: args.promise_evidence,
             urgent: args.urgent,
+            no_wait: args.no_wait,
             no_reply: args.no_reply,
             first_time: args.first_time,
             dry_run: args.dry_run,

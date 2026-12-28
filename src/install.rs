@@ -47,6 +47,7 @@ fn write_hooks(git: &Git, root: &Path, adapter: Adapter, detail: &mut Value) -> 
     };
     let mut settings = agent_settings::read(&path)?;
     let before = agent_settings::unrelated_digest(&settings);
+    let blocked = blocks_on_failure(&settings);
     match adapter {
         Adapter::Claude => agent_settings::add_claude_entries(&mut settings),
         Adapter::Codex => agent_settings::add_codex_entries(&mut settings),
@@ -57,6 +58,14 @@ fn write_hooks(git: &Git, root: &Path, adapter: Adapter, detail: &mut Value) -> 
         .map_err(|error: GitError| error.message())?;
     detail["hooks"] = json!(path.display().to_string());
     detail["unrelated_hooks_unchanged"] = json!(before == after);
+    // G1354: an entry that refused a call when bay's hook failed lets it go on now (G158), which a
+    // project may have wanted; it was changed without a word.
+    if blocked && !blocks_on_failure(&settings) {
+        detail["on_failure_changed"] = json!(
+            "bay's PreToolUse entry said onFailure block and now says continue: a call goes on when \
+             the hook itself fails. bay still refuses on purpose, and main's guard judges every change"
+        );
+    }
     // G1233: Codex skips a project's hook, and says nothing in `codex exec`, until its
     // user trusts the entry in `/hooks`; the result says so.
     if matches!(adapter, Adapter::Codex) {
@@ -75,6 +84,14 @@ fn write_hooks(git: &Git, root: &Path, adapter: Adapter, detail: &mut Value) -> 
         ));
     }
     Ok(())
+}
+
+/// Whether bay's `PreToolUse` entry refuses the call when the hook itself fails.
+fn blocks_on_failure(settings: &serde_json::Map<String, Value>) -> bool {
+    agent_settings::claude_pre_tool_on_failure(settings)
+        .flatten()
+        .as_deref()
+        == Some("block")
 }
 
 /// Writes bay's hook entries for the agent `bay setup` chose, before main holds a config, and

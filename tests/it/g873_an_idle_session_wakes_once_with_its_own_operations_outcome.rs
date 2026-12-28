@@ -84,6 +84,17 @@ fn a_merged_operation_wakes_the_session_once() {
         "{told}"
     );
     assert_eq!(told.lines().count(), 1, "{told}");
+    // AND the session's record says which operation it was told of (G1358), and no state
+    let record = repo.join(format!(".git/bay/sessions/{SESSION}.jsonl"));
+    let text = std::fs::read_to_string(record).unwrap();
+    let woken: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|line: &Value| line["event"] == "idle_wake")
+        .collect();
+    assert_eq!(woken.len(), 1, "{text}");
+    assert_eq!(woken[0]["told_operations"][0], format!("{id}.1"), "{text}");
+    assert!(woken[0]["state"].is_null(), "{text}");
     // AND a second idle wait has nothing new to say, and ends at once
     let (code, again, took) = wait(&test_box, &repo);
     assert_eq!(code, 0, "{again}");

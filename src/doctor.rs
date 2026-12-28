@@ -350,6 +350,25 @@ fn actor_row(repo: &Repo) -> Option<Value> {
     Some(json!({"name": "actor", "required": false, "state": "no talks", "note": note}))
 }
 
+/// Whether Git's scheduled maintenance keeps this store. G1352: every work tree shares the store,
+/// and it is registered under one of them, so a read from another compares the store itself.
+fn scheduled(git: &Git, info: &crate::git::RepoInfo) -> bool {
+    // Compared by real path: `git maintenance register` writes the path it was given, which on
+    // macOS may run through a link (`/var` to `/private/var`).
+    let real = |path: &str| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
+    let here = real(&info.toplevel);
+    let common = git
+        .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .map_or_else(|_| here.clone(), |dir| real(dir.trim()));
+    git.run(&["config", "--get-all", "maintenance.repo"])
+        .is_ok_and(|out| {
+            out.lines().any(|repo| {
+                let at = real(repo);
+                at == here || at == common || real(&format!("{repo}/.git")) == common
+            })
+        })
+}
+
 /// G172: the object store and its maintenance, as the site set them up. bay creates no store
 /// and runs no maintenance, so every finding is advisory and names the site's own choice.
 /// G192: it also reports the commit-graph (missing, without Bloom filters Git reads, or ok),
@@ -372,13 +391,7 @@ fn store_row(git: &Git, config: &Config, info: &crate::git::RepoInfo) -> Value {
             .is_ok_and(|out| out.lines().any(|line| !line.starts_with('S')));
     let auto = get("maintenance.auto").is_none_or(|value| value != "false")
         && get("gc.auto").is_none_or(|value| value != "0");
-    // Compared by real path: `git maintenance register` writes the path it was given, which on
-    // macOS may run through a link (`/var` to `/private/var`).
-    let real = |path: &str| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
-    let here = real(&info.toplevel);
-    let registered = git
-        .run(&["config", "--get-all", "maintenance.repo"])
-        .is_ok_and(|out| out.lines().any(|repo| real(repo) == here));
+    let registered = scheduled(git, info);
     let mut notes = Vec::new();
     if !info.bare && !promisor {
         notes.push("a full clone: the site may share a blob-less store (git clone --filter=blob:none --no-checkout)");
@@ -388,7 +401,13 @@ fn store_row(git: &Git, config: &Config, info: &crate::git::RepoInfo) -> Value {
     }
     // G686: bay's fetches start no auto maintenance (G685), so a store bay reads is kept by
     // scheduled maintenance; auto maintenance off is then the site's sound choice.
-    if !auto && !registered {
+    if promisor && !registered {
+        // G1357 (seen 2026-12-27: a partial clone registered on this advice grew from 3.6 to
+        // 14.5 GB in 6 minutes, as the commit-graph task fetched what the clone lacks).
+        notes.push(
+            "a partial clone with no scheduled maintenance: its commit-graph task may fetch what the clone lacks, so watch the size of one run before you schedule it",
+        );
+    } else if !auto && !registered {
         notes.push(
             "auto maintenance is off and none is scheduled: nothing repacks or prunes this store (git maintenance start)",
         );
@@ -2256,8 +2275,10 @@ impl Cpus<'_> {
         let outside = self.outside(own);
         let count = self.listed.len() - outside.len();
         let mut notes = Vec::new();
-        let mut degraded = count == 0;
-        if count == 0 {
+        // G1353: the runners run the checks. A session kept off the list's CPUs judged a machine
+        // degraded whose runners were all on it.
+        let mut degraded = count == 0 && runners.iter().all(|(_, set)| set.is_none());
+        if degraded {
             notes.push(
                 "no CPU of the list is one this process may run on: a check cannot start"
                     .to_owned(),
@@ -2535,6 +2556,15 @@ mod tests {
             "{row}"
         );
         assert_eq!(row["recovery"], "set a CPU list", "{row}");
+
+        // G1353: a caller kept off the list is no fault while a runner is on it (mutate: judge
+        // `degraded` by `count == 0` alone); with no runner read, it is.
+        let off = [30];
+        let row = shown.row(Some(&off), &[(11, Some(vec![2, 3]))]);
+        assert_eq!(row["state"], "green", "{row}");
+        assert_eq!(row["count"], 0, "{row}");
+        let row = shown.row(Some(&off), &[(13, None)]);
+        assert_eq!(row["state"], "degraded", "{row}");
 
         // With no live runner the row is G955's: no `runners`.
         let row = shown.row(Some(&all), &[]);

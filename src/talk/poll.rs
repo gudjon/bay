@@ -191,6 +191,7 @@ pub fn wait_for(
             }
             if !now.lines.is_empty() {
                 woken["outcomes"] = Value::from(now.lines);
+                woken["told"] = json!(now.told);
             }
             return (2, woken);
         }

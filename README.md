@@ -217,7 +217,8 @@ usage error exits 2. [Results and refusals](https://getbay.io/docs/results) list
 - **No server, no account, no telemetry.** bay talks to your own Git remote and its large-file store, and to
   GitHub for bay's own releases. `git config --global bay.updateAuto false` turns the update check off.
 - **Checks run in a sandbox:** `bwrap` on Linux and `sandbox-exec` on macOS. A check has no network unless its
-  policy entry says so. Windows has no check sandbox yet.
+  policy entry says so; then it reaches all that its machine reaches, your local network too. Windows has no
+  check sandbox yet.
 - **A repository can name programs.** Its `.bay/config.toml` can name plugins and a runner command, which run
   outside that sandbox. `git config --global bay.repoPrograms none` stops them on your machine.
 - **Signed releases.** `install.sh` and `bay update` refuse a release whose signature does not verify.

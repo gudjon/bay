@@ -7,6 +7,7 @@
 //! - `src/talk/send.rs` `deliver`: `answered` left out (an unread one exits 0).
 //! - `src/talk/round.rs` `fan_out`: the `ask.urgent` branch left out (so does a round).
 //! - `src/talk/urgent.rs` `moved`: an empty list (an ack on the remote is never seen).
+//! - G1361: `!ask.no_wait` left out in `deliver`, or in `fan_out` (the send waits and exits 10).
 
 use crate::support;
 
@@ -45,6 +46,32 @@ fn nobody_read_it_so_the_send_exits_10_and_the_talk_stays_sent() {
     assert_eq!(read["detail"]["talk"], json!(id), "{read}");
     assert_eq!(read["detail"]["read"], true, "{read}");
     assert!(read["detail"]["wake"]["result"].is_string(), "{read}");
+}
+
+#[test]
+fn with_no_wait_the_urgent_send_returns_at_once() {
+    let case = hosted_talk();
+    let one = ["agent-b", "Stop the capture", "--no-wait"];
+    let round = [
+        "--to",
+        "agent-b",
+        "--to",
+        "agent-c",
+        "Stop it all",
+        "--no-wait",
+    ];
+    for args in [&one[..], &round[..]] {
+        let (code, sent) = urgent(&case, "500", args);
+        assert_eq!(code, 0, "{sent}");
+        assert!(sent["detail"].get("unread").is_none(), "{sent}");
+        assert!(sent["detail"].get("waited_s").is_none(), "{sent}");
+    }
+    // It is still an urgent talk: its body says so.
+    let (_, sent) = urgent(&case, "500", &one);
+    let id = sent["detail"]["talk"].as_str().unwrap().to_owned();
+    let (code, shown) = result_json(case.bay_as("agent").args(["talk", "--show", &id]));
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.to_string().contains("\"urgent\":true"), "{shown}");
 }
 
 #[test]

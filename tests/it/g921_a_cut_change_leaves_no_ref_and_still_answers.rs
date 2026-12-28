@@ -10,7 +10,8 @@
 //! stay on the host); in `src/status.rs`, `held_records` without its fall back to
 //! `compact::kept` (a status of the old change cannot read it); `compact::forget` deleting
 //! nothing (the agent's store keeps the chain); G1180, in `src/start.rs` `adopt`, the fetch
-//! error returned before the shard is read (a give-up of the cut change fails).
+//! error returned before the shard is read (a give-up of the cut change fails); G1356, in
+//! `src/status.rs`, the call of `compact::forget_markers` (the agent's store keeps the marker).
 
 #![cfg(unix)]
 
@@ -113,6 +114,19 @@ fn a_cut_merged_change_leaves_no_ref_and_still_answers() {
         test_box.git_ok(&repo, &["for-each-ref", "--format=%(refname)", chain]),
         "",
         "the agent's store keeps {chain}"
+    );
+    // AND (G1356) a read an hour later lets its marker and its claims go too
+    let mark = std::fs::File::options()
+        .write(true)
+        .open(repo.join(".git/bay/compaction-markers-looked"))
+        .unwrap();
+    mark.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200))
+        .unwrap();
+    let change = status_of(&test_box, &repo, &id);
+    assert_eq!(change["state"], "merged", "{change}");
+    assert_eq!(
+        held(&test_box, &repo.join(".git"), &names),
+        Vec::<String>::new()
     );
     // AND a listing of the store's changes names it no more
     let listed = test_box.bay_ok(&repo, &["status"]);

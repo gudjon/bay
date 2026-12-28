@@ -5,6 +5,9 @@
 //! the store, whether the work tree is populated, `maintenance.strategy`, whether auto
 //! maintenance is on, and whether the repository is registered for scheduled maintenance.
 //! Every finding is advisory, never red.
+//!
+//! Guards to mutate, in `src/doctor.rs` `store_row`: G1352, in `scheduled`, compare the path with
+//! `here` alone; G1357, drop the `promisor` branch of the maintenance notes.
 
 // Each case runs shell scripts (adapters, a wrapper on PATH), so these run on Unix only.
 #![cfg(unix)]
@@ -71,6 +74,9 @@ fn doctor_names_each_kind_of_store() {
     assert_eq!(row["work_tree"], "empty", "{row}");
     assert_eq!(row["maintenance_strategy"], "geometric", "{row}");
     assert_eq!(row["views"], 0, "{row}");
+    // G1357: no advice to start maintenance on a partial clone; the note says what to watch.
+    assert!(!notes(&row).contains("git maintenance start"), "{row}");
+    assert!(notes(&row).contains("before you schedule it"), "{row}");
     test_box.bay_ok(&cache, &["start", "CARD-1", "--paths", "src/"]);
     assert_eq!(store(&test_box, &cache)["views"], 1);
     // Registered for scheduled maintenance, it says so. Its commit-graph, kept on fetch, is
@@ -92,6 +98,20 @@ fn doctor_names_each_kind_of_store() {
     let row = store(&test_box, &cache);
     assert_eq!(row["scheduled"], true, "{row}");
     assert_eq!(row["state"], "green", "{row}");
+    // G1352: so it does from another work tree of the store.
+    let other = test_box.path().join("other");
+    test_box.git_ok(
+        &cache,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            "--no-checkout",
+            other.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(store(&test_box, &other)["scheduled"], true);
 
     // The same cache with its work tree checked out holds the blobs it checked out.
     test_box.git_ok(&cache, &["checkout", "-q", "main"]);

@@ -48,6 +48,8 @@ pub struct Heard {
     pub still: String,
     /// How many of the session's operations still wait.
     pub waiting: usize,
+    /// G1358: the operations [`Self::lines`] tells of, for the session's record.
+    pub told: Vec<String>,
     /// The session's agent has ended: the wait ends too, and leaves its markers to the next.
     pub ended: bool,
 }
@@ -179,6 +181,7 @@ pub fn hear(repo: &Repo, actor: &str, session: Option<&str>) -> Heard {
             End::Told(told) => {
                 if std::fs::remove_file(&path).is_ok() {
                     heard.lines.push_str(&told);
+                    heard.told.push(op);
                 }
             }
             // G1041: and after a conflict's line, the refresh the agent would run next.
@@ -188,6 +191,7 @@ pub fn hear(repo: &Repo, actor: &str, session: Option<&str>) -> Heard {
                     heard
                         .lines
                         .push_str(&refreshed(repo, actor, session, change));
+                    heard.told.push(op);
                 }
             }
         }

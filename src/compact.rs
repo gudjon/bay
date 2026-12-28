@@ -1263,6 +1263,76 @@ pub fn forget_moved(repo: &Repo, held: &[(String, String)]) -> Result<usize, Str
     forget(&repo.git, held)
 }
 
+/// The state file whose age says when a read last looked for stale markers ([`forget_markers`]).
+const MARKERS_LOOKED: &str = "compaction-markers-looked";
+/// The most marker copies one transaction deletes, so no writer waits long for the refs.
+const MARKERS_AT_ONCE: usize = 1000;
+
+/// G1356 (seen 2026-12-28: a clone kept 18,217 markers and claims, 16,931 of them gone from the
+/// remote; [`forget_moved`] lets a change's chain go, and nothing let its marker and its claims
+/// go): once each [`COUNTED_EVERY`], [`forget`]s each marker and claim here that the remote no longer
+/// holds and its shard records. One listing of the remote, and a fetch of the shards only when
+/// some are stale.
+///
+/// # Errors
+///
+/// The refs or the remote cannot be listed, the shards cannot be fetched, or [`forget`] fails.
+pub fn forget_markers(repo: &Repo) -> Result<usize, String> {
+    // The first read of a clone only starts the clock: it asks the remote no more than it did.
+    let first = state_file(repo, MARKERS_LOOKED).is_none_or(|mark| !mark.exists());
+    if !due(repo, MARKERS_LOOKED) || first {
+        return Ok(0);
+    }
+    let format = "--format=%(objectname) %(refname)";
+    let mut args = vec!["for-each-ref", format, CHANGES];
+    args.extend(MARKERS);
+    let listed = repo.git.run(&args).map_err(|error| error.message())?;
+    let local: Vec<(String, String)> = listed
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(oid, name)| (name.to_owned(), oid.to_owned()))
+        .collect();
+    if local.iter().all(|(name, _)| name.starts_with(CHANGES)) {
+        return Ok(0);
+    }
+    let stale = stale_markers(&local, &remote_bay_refs(repo)?);
+    if stale.is_empty() {
+        return Ok(0);
+    }
+    let indexes: BTreeSet<String> = stale.iter().map(|(name, _)| index_ref(name)).collect();
+    fetch_indexes(repo, &indexes.into_iter().collect::<Vec<_>>())?;
+    let mut gone = 0;
+    for part in stale.chunks(MARKERS_AT_ONCE) {
+        gone += forget(&repo.git, part)?;
+    }
+    Ok(gone)
+}
+
+/// The markers and claims of `local` (a ref here and its target) that `remote` lacks while it holds
+/// the shard that would record them. A landing marker stays while the chain of its change is
+/// here: what counts as live reads the two together ([`crate::overlap::counts_live`]).
+fn stale_markers(
+    local: &[(String, String)],
+    remote: &HashMap<String, String>,
+) -> Vec<(String, String)> {
+    let chains: HashSet<&str> = local
+        .iter()
+        .filter_map(|(name, _)| name.strip_prefix(CHANGES))
+        .collect();
+    local
+        .iter()
+        .filter(|(name, _)| {
+            !name.starts_with(CHANGES)
+                && !remote.contains_key(name)
+                && remote.contains_key(&index_ref(name))
+                && name
+                    .strip_prefix(LANDED)
+                    .is_none_or(|id| !chains.contains(id))
+        })
+        .cloned()
+        .collect()
+}
+
 /// How many names one compaction push moves against a remote that lists `remote_refs` refs:
 /// [`PUSH_PAIRS`] over them, from [`PUSH_MIN`] to [`PUSH_MAX`].
 #[must_use]
@@ -1702,7 +1772,13 @@ const TALKS_LOOKED: &str = "compaction-talks-looked";
 /// [`COUNTED_EVERY`] where main turns talk on, and again at once after a pass that moved some
 /// ([`look_again`]).
 fn talks_due(repo: &Repo) -> bool {
-    let Some(mark) = state_file(repo, TALKS_LOOKED) else {
+    crate::registry::talk_policy(&repo.git).is_ok_and(|table| table.on()) && due(repo, TALKS_LOOKED)
+}
+
+/// Whether the state file `name` is absent or [`COUNTED_EVERY`] old. It is written anew then, so the
+/// next look is as long away; with no file kept, nothing is due.
+fn due(repo: &Repo, name: &str) -> bool {
+    let Some(mark) = state_file(repo, name) else {
         return false;
     };
     let fresh = std::fs::metadata(&mark)
@@ -1710,12 +1786,11 @@ fn talks_due(repo: &Repo) -> bool {
         .ok()
         .and_then(|at| at.elapsed().ok())
         .is_some_and(|age| age < COUNTED_EVERY);
-    if fresh || !crate::registry::talk_policy(&repo.git).is_ok_and(|table| table.on()) {
-        return false;
-    }
-    // With no mark kept, each idle pass would list the remote.
-    mark.parent()
-        .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+    // With no mark kept, each pass would list the remote.
+    !fresh
+        && mark
+            .parent()
+            .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
         && std::fs::write(&mark, "").is_ok()
 }
 
@@ -2736,6 +2811,39 @@ mod tests {
                 claim("refs/bay/intent/aa/1", "c1", "aaaa"),
                 claim("refs/bay/landed-intent/dd/2", "p4", "dddd"),
             ]
+        );
+    }
+
+    /// G1356. The guards to mutate: each of the three conditions of `stale_markers`.
+    #[test]
+    fn a_marker_goes_only_when_the_remote_dropped_it_into_a_shard_and_its_chain_is_gone() {
+        let refs = |names: &[&str]| -> Vec<(String, String)> {
+            names
+                .iter()
+                .map(|name| ((*name).to_owned(), "1".to_owned()))
+                .collect()
+        };
+        let local = refs(&[
+            "refs/bay/changes/held",
+            "refs/bay/landed/held",
+            "refs/bay/landed/gone",
+            "refs/bay/landed/kept",
+            "refs/bay/intent/aa/1",
+            "refs/bay/intent/bb/1",
+        ]);
+        let mut remote = vec!["refs/bay/landed/kept".to_owned()];
+        for name in ["held", "gone", "kept"] {
+            remote.push(index_ref(&format!("refs/bay/landed/{name}")));
+        }
+        remote.push(index_ref("refs/bay/intent/aa/1"));
+        assert!(!remote.contains(&index_ref("refs/bay/intent/bb/1")));
+        let remote = remote
+            .into_iter()
+            .map(|name| (name, "1".to_owned()))
+            .collect();
+        assert_eq!(
+            super::stale_markers(&local, &remote),
+            refs(&["refs/bay/landed/gone", "refs/bay/intent/aa/1"])
         );
     }
 

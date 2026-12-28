@@ -146,8 +146,10 @@ use support::TestBox;
 /// - 0.7.181, one command and four flags (`setup`, its `--check`, `--network`, `--yes`, `--agent`,
 ///   G1347): a newcomer copied three files by hand, edited a command in two places and tried the
 ///   check on a sample; now one command finds the tests, runs them once and writes the files.
+/// - 0.7.182, one flag (`talk --no-wait`, G1361): a program that sends urgent talks to many agents
+///   stood still up to 90 s for each one that was away; now it sends and goes on.
 const COMMANDS: usize = 41;
-const FLAGS: usize = 130;
+const FLAGS: usize = 131;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`): an edit of a file that never merges,

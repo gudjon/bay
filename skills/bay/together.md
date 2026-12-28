@@ -27,7 +27,7 @@ Many people who edit with you have never used Git. Keep bay invisible to them:
 | Ask another agent (or a person) one thing; the reply is owed by the policy's default time | `bay talk <who> "<what>"` |
 | Ask for one change, artifact or check instead, or name the reply time | `bay talk <who> "<what>" --change <id>\|--artifact <path>\|--check <id> [--follow-up <time>]` |
 | Ask several at once, as one round (`--to-live`: every actor with a live session but you) | `bay talk --to <a> --to <b> "<what>"` |
-| Ask something that cannot wait: the command waits up to 90 s until the talk reached the recipient, and exits 10 with `TALK_UNREAD` (`detail.unread` names who) when it did not; an agent in a long tool call sees it when that call ends; the talk stays sent | `bay talk <who> "<what>" --urgent` |
+| Ask something that cannot wait: the command waits up to 90 s until the talk reached the recipient, and exits 10 with `TALK_UNREAD` (`detail.unread` names who) when it did not; with `--no-wait` it returns at once; an agent in a long tool call sees it when that call ends; the talk stays sent | `bay talk <who> "<what>" --urgent` |
 | Tell another agent something that owes no reply; it is told at its next turn and closes once read. An idle agent is not woken: add `--urgent` when it must act now | `bay talk <who> "<what>" --no-reply` |
 | See a round: one row per recipient, its standing and its answer | `bay talk --round <id>` |
 | Answer a discovery talk addressed to you (one decision) | `bay talk --answer <id> <value>` |

@@ -209,22 +209,43 @@ fn parse(line: &str) -> Answer {
 const NO_DEADLINE_WAIT: Duration = Duration::from_secs(300);
 
 /// Waits until the sweep `running` names (what its lock said, [`crate::sweep::running`]) has
-/// ended, or until `until`: `true` when it ended. A newer sweep in the lock means it ended.
+/// ended, or until `until`: the start of the sweep that ended. A newer sweep in the lock means it
+/// ended. G1359: a lock read before its sweep wrote it names no start; the start is then the
+/// first one read here.
 #[must_use]
-pub fn wait_ended(common: &Path, running: &Value, until: Option<Instant>) -> bool {
+pub fn wait_ended(common: &Path, running: &Value, until: Option<Instant>) -> Option<u64> {
     let until = until.unwrap_or_else(|| Instant::now() + NO_DEADLINE_WAIT);
     let mut since = running["since"].as_u64();
     loop {
         let now = crate::sweep::running(common);
         match (since, now["since"].as_u64()) {
-            (Some(waited), Some(seen)) if seen != waited => return true,
-            (Some(_), Some(_)) if now["ended"].is_u64() => return true,
+            (Some(waited), Some(seen)) if seen != waited => return since,
+            (Some(_), Some(_)) if now["ended"].is_u64() => return since,
             (None, Some(seen)) => since = Some(seen),
             _ => {}
         }
         if Instant::now() >= until {
-            return false;
+            return None;
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// G1359. Guard to mutate: return `running["since"]` in place of the start read here.
+    #[test]
+    fn a_wait_that_met_a_lock_with_no_start_names_the_start_it_read() {
+        let common = tempfile::tempdir().unwrap();
+        let lock = crate::sweep::lock(common.path()).unwrap().unwrap();
+        let until = Some(Instant::now() + Duration::from_millis(200));
+        assert_eq!(wait_ended(common.path(), &Value::Null, until), None);
+        let since = crate::sweep::running(common.path())["since"].as_u64();
+        assert!(since.is_some());
+        lock.end();
+        let until = Some(Instant::now() + Duration::from_secs(5));
+        assert_eq!(wait_ended(common.path(), &Value::Null, until), since);
     }
 }

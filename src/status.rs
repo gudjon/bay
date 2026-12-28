@@ -1133,9 +1133,9 @@ fn fetch_swept(
         }
         Answer::Busy(running) => {
             let ended = crate::sweeper::wait_ended(&first.common_dir, &running, until);
-            let since = running["since"].as_u64().unwrap_or(u64::MAX);
-            if let Some((at, _)) = sweep::last(&first.common_dir).filter(|(_, unix)| *unix >= since)
-                && ended
+            if let Some(since) = ended
+                && let Some((at, _)) =
+                    sweep::last(&first.common_dir).filter(|(_, unix)| *unix >= since)
             {
                 return swept_read(dir, named, at, None, true, talk_now);
             }
@@ -1497,6 +1497,7 @@ fn settle_swept(
         .filter_map(|(name, found)| Some((name.to_owned(), found.old.clone()?)))
         .collect();
     let _ = crate::compact::forget_moved(&first, &moved);
+    let _ = crate::compact::forget_markers(&first);
     crate::coord::fetched(&first.work_root);
     crate::fleet::record(&first, &swept.at);
     let repo = if swept.moves.contains_key(&tracking) {

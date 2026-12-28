@@ -1181,6 +1181,9 @@ fn talk_wait(dir: &Path, input: &str) -> Outcome {
             .map(|me| crate::notice::talk_lines(&repo, me, &talks))
             .unwrap_or_default();
         text.push_str(outcome["outcomes"].as_str().unwrap_or_default());
+        if let Some(session) = &session {
+            crate::session::record_wake(&repo, session, &talks, &outcome["told"]);
+        }
         text
     } else {
         String::new()

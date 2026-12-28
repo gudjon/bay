@@ -153,10 +153,15 @@ fn a_reinstall_replaces_an_earlier_entrys_block_and_adds_its_timeout() {
         );
     }
 
-    test_box.bay_ok(&repo, &["install"]);
+    // AND install says that it changed the entry, once (G1354)
+    let changed = |result: &Value| result["detail"]["on_failure_changed"].is_string();
+    let installed = test_box.bay_ok(&repo, &["install"]);
+    assert!(changed(&installed), "{installed}");
     let hook = pre_tool_hook(&settings(&repo));
     assert_eq!(hook["onFailure"], "continue", "{hook}");
     assert_eq!(hook["timeout"], 30, "{hook}");
+    let again = test_box.bay_ok(&repo, &["install"]);
+    assert!(!changed(&again), "{again}");
 }
 
 #[test]

@@ -593,7 +593,8 @@ pub struct CheckEntry {
     /// keeps its digest; any other value enters the definition digest.
     #[serde(default, skip_serializing_if = "MaterializeTimeout::is_default")]
     pub materialize_timeout_s: MaterializeTimeout,
-    /// Whether the check may use the network (G62). Denied by default: the check runs in a
+    /// Whether the check may use the network (G62): all that its machine reaches, the local
+    /// network too (G1360). Denied by default: the check runs in a
     /// network namespace of its own. A field of the entry, so it is judged at the base and a
     /// candidate cannot grant itself the network; `true` enters the definition digest, and the
     /// default is left out of the canonical entry, so a policy without it keeps its digest.
