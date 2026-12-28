@@ -844,8 +844,8 @@ pub fn read_digest(git: &Git, tree: &str, read: &[String]) -> Result<String, Str
 
 /// The observed footprint of a check that read the files `read` and listed the
 /// directories `listed` (paths relative to the tree, `""` for its root, [`crate::check::observe`]):
-/// each read file with its mode and blob id, each listed directory with the hash of its sorted
-/// entries' modes and names, and the digest of both, of the entries beside and above each read
+/// each read file and listed directory by its path, and the digest of both, each file with its
+/// mode and blob id and each directory with the hash of its sorted entries' modes and names, of the entries beside and above each read
 /// file (G1207), and of every symbolic link (G1364), in `tree` and in `base_tree`. A record stamped with it holds
 /// for a later candidate whose tree, and base, have the same bytes and entries there
 /// ([`same_observed`]).
@@ -861,10 +861,17 @@ pub fn observed_stamp(
 ) -> Result<Value, String> {
     let ours = observed_digest(git, tree, read, listed)?;
     let base = observed_digest(git, base_tree, read, listed)?;
+    // G1377 (a measurement, 2026-12-28: a check that reads 9,700 files stored 1.2 MB a run, 340 KB
+    // of it on disk, three quarters of that ids): a path alone, for the digest holds what the ids
+    // say and the record's tree still names them. A row stays an array, whose first entry an
+    // earlier bay reads.
+    let paths = |rows: Vec<(String, String)>| -> Vec<[String; 1]> {
+        rows.into_iter().map(|(path, _)| [path]).collect()
+    };
     Ok(json!({
         "observed": true,
-        "read": ours.read,
-        "listed": ours.listed,
+        "read": paths(ours.read),
+        "listed": paths(ours.listed),
         "tree": ours.digest,
         "base_tree": base.digest,
     }))

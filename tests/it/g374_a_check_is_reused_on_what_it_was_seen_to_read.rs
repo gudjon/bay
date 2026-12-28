@@ -10,6 +10,7 @@
 //!
 //! Guards to mutate (each makes a case here fail):
 //! - `src/throughput.rs` `same_observed`: answer `true` at once (a changed listing is carried).
+//! - `src/throughput.rs` `observed_stamp`: write each row with its id (G1377).
 //! - `src/check.rs` `run_once`: never arm (no observed footprint: nothing is carried).
 
 #![cfg(unix)]
@@ -112,6 +113,12 @@ fn a_record_whose_observed_reads_are_unchanged_is_carried() {
         listed.contains(&"lib"),
         "the listed directory is not named: {carried}"
     );
+    // G1377: each row is its path alone; the digests hold what the files and entries were.
+    for field in ["read", "listed"] {
+        for row in footprint[field].as_array().unwrap() {
+            assert_eq!(row.as_array().unwrap().len(), 1, "{field}: {row}");
+        }
+    }
     assert_eq!(
         footprint["from"]["tree"], requests[1]["candidate"]["tree"],
         "{carried}"
