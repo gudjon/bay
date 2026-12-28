@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.194
+
+- An automatic update never moves a machine back to its pinned version when the release list is a minute behind.
+
 ## 0.7.193
 
 - A check with `footprint = "observed"` stores the paths it read without their ids: its records shrink by three quarters.

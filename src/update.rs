@@ -478,12 +478,15 @@ fn run(request: &Request) -> Result<BayResult, Refusal> {
             }
             return Ok(BayResult::ok(detail));
         }
-        Ordering::Less if plan.pin.as_ref() != Some(&plan.target) => {
+        // G1380 (seen 2026-12-28: a release list still without the release a box had just moved to
+        // named the one before it, the box's pin; the hourly check took it for a pin that moves
+        // the box back, and undid the update): only `--version` moves a box back.
+        Ordering::Less if request.version.is_none() || plan.pin.as_ref() != Some(&plan.target) => {
             return Err(plan.refuse(
                 Decision::Blocked,
                 Reason::UpdatePinned,
                 format!(
-                    "{} is older than the installed {BAY}; only a pin moves a box back",
+                    "{} is older than the installed {BAY}; only bay update --version at the box's pin moves it back",
                     plan.target
                 ),
             ));
@@ -514,7 +517,13 @@ fn run(request: &Request) -> Result<BayResult, Refusal> {
             if request.version.is_some() {
                 State::raise_newest(&plan.target);
             }
-            swap(&plan, &tmp.0, &archive, &installed)
+            swap(
+                &plan,
+                &tmp.0,
+                &archive,
+                &installed,
+                request.version.is_some(),
+            )
         }
         Err(refusal) if unsigned_for_us(&refusal) => {
             // G242: the newest release is signed by a key this binary does not trust yet, as
@@ -526,7 +535,7 @@ fn run(request: &Request) -> Result<BayResult, Refusal> {
                 let step = plan.step_to(version);
                 let tmp = TempDir::new(bin_dir).map_err(failed)?;
                 match download_verified(&source, &step, &tmp.0) {
-                    Ok(archive) => return swap(&step, &tmp.0, &archive, &installed),
+                    Ok(archive) => return swap(&step, &tmp.0, &archive, &installed, false),
                     Err(next) if unsigned_for_us(&next) => {}
                     Err(next) => return Err(next),
                 }
@@ -872,8 +881,16 @@ fn download_verified(source: &Source, plan: &Plan, tmp: &Path) -> Result<Vec<u8>
 /// Step 5: unpack only `bay` from the verified bytes, run the new binary's `--version`, keep it
 /// as its version's file, `rename(2)` it over the installed path, then run its `install`. On
 /// Windows the archive is a zip, unpacked by the system's `tar` from a file, and the running
-/// `bay.exe` moves aside first (`crate::durable::replace_program`).
-fn swap(plan: &Plan, tmp: &Path, archive: &[u8], installed: &Path) -> Result<BayResult, Refusal> {
+/// `bay.exe` moves aside first (`crate::durable::replace_program`). An update nobody `asked` a
+/// version of never replaces a newer bay: a runner starts its hourly check from its own version's
+/// file, so the bay at the install path may have moved past both it and its release list (G1380).
+fn swap(
+    plan: &Plan,
+    tmp: &Path,
+    archive: &[u8],
+    installed: &Path,
+    asked: bool,
+) -> Result<BayResult, Refusal> {
     step(&format!("Installing bay {}", plan.target));
     let unpacked = tmp.join("x");
     std::fs::create_dir_all(&unpacked).map_err(|error| failed(error.to_string()))?;
@@ -904,17 +921,28 @@ fn swap(plan: &Plan, tmp: &Path, archive: &[u8], installed: &Path) -> Result<Bay
         return Err(plan.unverified(format!("the archive holds no regular file named {name}")));
     }
     set_executable(&new).map_err(failed)?;
-    let mut probe = Command::new(&new);
-    probe.arg("--version");
-    let printed = git::run_bounded(probe, "bay --version")
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-        .unwrap_or_default();
+    let printed = printed_version(&new);
     if printed.split_whitespace().nth(1) != Some(plan.target.as_str()) {
         return Err(plan.unverified(format!(
             "the new binary prints {:?}, not bay {}",
             printed.trim(),
             plan.target
         )));
+    }
+    if !asked
+        && let Some(there) = printed_version(installed).split_whitespace().nth(1)
+        && valid(there)
+        && compare(there, &plan.target) == Ordering::Greater
+    {
+        return Err(plan.refuse(
+            Decision::Blocked,
+            Reason::UpdatePinned,
+            format!(
+                "{} has moved on to bay {there}, newer than {}",
+                installed.display(),
+                plan.target
+            ),
+        ));
     }
     // The version this update runs keeps its own file when it is the one being replaced, so
     // a process it came from still starts its children from it.
@@ -953,6 +981,15 @@ fn swap(plan: &Plan, tmp: &Path, archive: &[u8], installed: &Path) -> Result<Bay
             Ok(BayResult::new(Decision::Failed).with_detail(detail))
         }
     }
+}
+
+/// What `binary --version` prints; empty when it cannot run.
+fn printed_version(binary: &Path) -> String {
+    let mut probe = Command::new(binary);
+    probe.arg("--version");
+    git::run_bounded(probe, "bay --version")
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default()
 }
 
 /// What the last check saw, in `$XDG_STATE_HOME/bay/update.json` (else
