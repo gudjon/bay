@@ -16,9 +16,10 @@ use support::queued::{Check, OTHER_PRODUCER, finished, host};
 #[test]
 fn a_pass_leaves_changes_far_back_in_the_line_alone() {
     let held = host(&Check {
-        // A takeover window of a minute: under load, the harness's four seconds pass while
-        // the held head's runner still holds it, and the other runner takes the head over.
-        config: "[runner]\nahead = 0\ntakeover_s = 60\n",
+        // A lease of a minute: a claim lapses by the lease (`publish::holder_lease`), and under
+        // load one push of the held head's runner outlasts the harness's two seconds, so the
+        // other runner takes the head over.
+        config: "[runner]\nahead = 0\nlease_s = 60\nheartbeat_s = 1\ntakeover_s = 120\n",
         policy: None,
         seed: &[("src/a.rs", "fn a() {}\n")],
         hold_first: true,
