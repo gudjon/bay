@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.184
+
+- A pass is no longer reused after a file the check read changed only its mode, or a symbolic link its target.
+- `bay help <command> --json` and `bay help <REASON> --json` answer with that part alone.
+- A command renamed in 0.3.0 names its new one: `bay land` says `bay merge`, no longer `abandon`.
+
 ## 0.7.183
 
 - `bay talk` reaches an agent whose name has a `_`, which it reads as `-`.

@@ -117,7 +117,7 @@ Stop at the first exit code that is not 0, and do that result's `next_step`.
 | `repair` | Edit in the view, then `bay merge` again. |
 | `wait` | Nothing yet. `bay merge <change> --wait=3600` as a background task; it wakes you. |
 
-Every refusal carries `next_step`: do that. `bay help --json` lists every reason with its next step.
+Every refusal carries `next_step`: do that. `bay help <REASON> --json` says more about one.
 
 Every other field and reason (red main, conflicts, undoes, disk, stale reads, warnings, and the reasons
 that need more than their next step: `CHECK_FAILED`, `POLICY_INVALID`, `APPROVAL_PENDING` and others): read

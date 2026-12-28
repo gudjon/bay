@@ -418,9 +418,10 @@ enum Command {
     },
     /// Every command and flag on one page, grouped by who runs it; or the help of one command.
     /// With --json: the same list for programs, every reason code, and the JSON Schema of
-    /// bay.result/1
+    /// bay.result/1; or the part of one command or reason code
     Help {
-        /// The command, for example `bay host` (default: bay itself)
+        /// The command, for example `bay host` (default: bay itself); with --json, also a reason
+        /// code, for example `CHECK_FAILED`
         #[arg(value_name = "COMMAND")]
         command: Vec<String>,
     },
@@ -1089,11 +1090,38 @@ fn parse() -> Cli {
         }
         None => {}
     }
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|error| {
+        if let Some(now) = retired(&error) {
+            eprintln!("{now}");
+            std::process::exit(2);
+        }
+        error.exit()
+    });
     if !matches!(cli.command, Command::Runner { .. }) {
         let _ = bay::update::own_binary();
     }
     cli
+}
+
+/// G1365: what a command renamed in 0.3.0 is called now. Clap suggests the nearest spelling, and
+/// for `land` that is `abandon`, the opposite of what its caller wants.
+fn retired(error: &clap::Error) -> Option<String> {
+    use clap::error::{ContextKind, ContextValue};
+    let Some(ContextValue::String(name)) = error.get(ContextKind::InvalidSubcommand) else {
+        return None;
+    };
+    let now = match name.as_str() {
+        "land" => "bay merge",
+        "watch" => "bay status --since",
+        "executor" => "bay runner",
+        "adapter" => "bay plugin",
+        _ => return None,
+    };
+    Some(format!(
+        "error: `bay {name}` is now `{now}`
+
+Run `{now}`. Nothing was changed."
+    ))
 }
 
 /// A page bay prints for a command line that names no command.
@@ -1652,10 +1680,14 @@ fn finish_shown(dir: &std::path::Path, result: &BayResult, shown: Shown) -> Exit
 
 /// `bay help [COMMAND]`: with no command, every command, subcommand and flag on one page
 /// (`bay::guide`, G303); with one, the help `bay COMMAND --help` prints; with `--json`, the
-/// contract (`bay::contract`). All three are read from this command line.
+/// contract (`bay::contract`), or its part for one command or reason code (G1365). All are read
+/// from this command line.
 fn help(command: &[String], json: bool) -> ExitCode {
-    if json {
+    if json && command.is_empty() {
         return render(&bay::contract::contract(Cli::command()), true);
+    }
+    if json && let Some(part) = bay::contract::part(Cli::command(), command) {
+        return render(&part, true);
     }
     if command.is_empty() {
         print!("{}", bay::guide::guide(Cli::command()));

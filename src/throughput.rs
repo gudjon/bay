@@ -844,9 +844,9 @@ pub fn read_digest(git: &Git, tree: &str, read: &[String]) -> Result<String, Str
 
 /// The observed footprint of a check that read the files `read` and listed the
 /// directories `listed` (paths relative to the tree, `""` for its root, [`crate::check::observe`]):
-/// each read file with its blob id, each listed directory with the hash of its sorted entry
-/// names, and the digest of both, and of the names beside and above each read file (G1207), in
-/// `tree` and in `base_tree`. A record stamped with it holds
+/// each read file with its mode and blob id, each listed directory with the hash of its sorted
+/// entries' modes and names, and the digest of both, of the entries beside and above each read
+/// file (G1207), and of every symbolic link (G1364), in `tree` and in `base_tree`. A record stamped with it holds
 /// for a later candidate whose tree, and base, have the same bytes and entries there
 /// ([`same_observed`]).
 ///
@@ -869,6 +869,9 @@ pub fn observed_stamp(
         "base_tree": base.digest,
     }))
 }
+
+/// The mode Git gives a symbolic link.
+const SYMLINK: &str = "120000";
 
 /// What a tree holds at an observed footprint's paths.
 struct Seen {
@@ -899,7 +902,11 @@ fn observed_digest(
     let all = git
         .run(&["ls-tree", "-r", "-t", "-z", "--full-tree", tree])
         .map_err(|error| error.message())?;
-    // path -> object id, for every blob and tree; and dir -> its entry names.
+    // path -> mode and object id, for every blob and tree; and dir -> its entries' modes and
+    // names. G1364: a mode is part of what a check meets (a script that lost its executable bit
+    // does not run). A read through a symbolic link moves the access time of its target alone, so
+    // no read shows which link led there: every link of the tree enters the digest.
+    let mut links: Vec<(String, String)> = Vec::new();
     let mut objects = std::collections::BTreeMap::new();
     let mut entries: std::collections::BTreeMap<String, Vec<String>> =
         std::collections::BTreeMap::new();
@@ -907,17 +914,18 @@ fn observed_digest(
         let Some((meta, path)) = line.split_once('\t') else {
             continue;
         };
-        let id = meta
-            .split_whitespace()
-            .nth(2)
-            .unwrap_or_default()
-            .to_owned();
+        let mut meta = meta.split_whitespace();
+        let mode = meta.next().unwrap_or_default();
+        let id = meta.nth(1).unwrap_or_default();
         let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
         entries
             .entry(dir.to_owned())
             .or_default()
-            .push(name.to_owned());
-        objects.insert(path.to_owned(), id);
+            .push(format!("{mode} {name}"));
+        if mode == SYMLINK {
+            links.push((path.to_owned(), id.to_owned()));
+        }
+        objects.insert(path.to_owned(), format!("{mode} {id}"));
     }
     let read: Vec<(String, String)> = read
         .iter()
@@ -931,8 +939,9 @@ fn observed_digest(
     };
     let listed: Vec<(String, String)> = listed.iter().map(names).collect();
     let above: Vec<(String, String)> = above.iter().map(names).collect();
-    let digest =
-        crate::canonical::digest(&json!({"read": read, "listed": listed, "above": above}))?;
+    let digest = crate::canonical::digest(
+        &json!({"read": read, "listed": listed, "above": above, "links": links}),
+    )?;
     Ok(Seen {
         read,
         listed,

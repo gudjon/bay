@@ -55,6 +55,32 @@ pub fn contract(mut cli: clap::Command) -> BayResult {
     }))
 }
 
+/// G1365: `bay help <ASKED> --json`: the rows of one command and its subcommands, or of one reason
+/// code. The whole contract is far more than an agent needs to read to look up one of them.
+/// `None` when `asked` names neither.
+#[must_use]
+pub fn part(cli: clap::Command, asked: &[String]) -> Option<BayResult> {
+    let whole = contract(cli).detail?;
+    let asked = asked.join(" ");
+    let under = format!("{asked} ");
+    let rows = |list: &str, wanted: &dyn Fn(&Value) -> bool| -> Vec<Value> {
+        let rows = whole[list].as_array().into_iter().flatten();
+        rows.filter(|row| wanted(row)).cloned().collect()
+    };
+    let commands = rows("commands", &|row| {
+        row["command"]
+            .as_str()
+            .is_some_and(|name| name == asked || name.starts_with(&under))
+    });
+    if !commands.is_empty() {
+        return Some(BayResult::ok(
+            json!({"bay": whole["bay"], "global": whole["global"], "commands": commands}),
+        ));
+    }
+    let reasons = rows("reasons", &|row| row["code"] == json!(asked));
+    (!reasons.is_empty()).then(|| BayResult::ok(json!({"bay": whole["bay"], "reasons": reasons})))
+}
+
 /// Every agent product bay has an adapter for (G306), each declared from the tables its code
 /// uses: the events `bay install` writes with each entry's shape (`agent_settings::entry_shape`),
 /// the payload version and doctor's floor, the presence test, and what the hook does not judge.
