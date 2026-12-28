@@ -7,6 +7,20 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
+/// Writes the program `text` to `path` for a unit test, through a child `sh`: a file this process
+/// holds open for writing is held by any child another test forks then, and running it fails with
+/// "text file busy" (seen 2026-12-28).
+#[cfg(all(test, unix))]
+pub(crate) fn write_program(path: &std::path::Path, text: &str) {
+    let done = std::process::Command::new("sh")
+        .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .arg(text)
+        .status()
+        .unwrap();
+    assert!(done.success(), "{}", path.display());
+}
+
 /// This user's home directory: `HOME`, and on Windows, where `HOME` is usually unset,
 /// `USERPROFILE`. `None` when neither is set, so a caller names what it cannot find.
 #[must_use]

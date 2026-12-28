@@ -461,8 +461,6 @@ fn write_all(root: &Path, files: &[(String, String)]) -> Result<(), String> {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::os::unix::fs::PermissionsExt as _;
-
     use super::*;
 
     /// The guard to mutate: the `rustup` test in `tool_dir_of`, for `/usr/bin` too.
@@ -474,9 +472,7 @@ mod tests {
         std::fs::create_dir(&system).unwrap();
         let rustup = "#!/bin/sh\n[ \"$2\" = cargo ] && echo /toolchain/bin/cargo\n";
         for (name, text) in [("rustup", rustup), ("cargo", ""), ("npm", "")] {
-            let program = system.join(name);
-            std::fs::write(&program, text).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::platform::write_program(&system.join(name), text);
         }
         let dir = |step: &str| tool_dir_of(at.path(), step, &[&system], &[]).unwrap();
 

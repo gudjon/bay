@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.196
+## 0.7.197
 
 - `bay status` is faster where many machines run checks: it reads their logs side by side.
 

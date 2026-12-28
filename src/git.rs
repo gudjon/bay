@@ -5218,18 +5218,14 @@ mod tests {
         git.run(&["init", "-q"]).unwrap();
         let tries = dir.path().join("tries");
         let ssh = dir.path().join("ssh");
-        std::fs::write(
+        crate::platform::write_program(
             &ssh,
-            format!(
+            &format!(
                 "#!/bin/sh\necho try >> '{}'\necho 'ssh: connect to host forge.invalid port 22: \
                  Network is unreachable' >&2\nexit 255\n",
                 tries.display()
             ),
-        )
-        .unwrap();
-        let mut permissions = std::fs::metadata(&ssh).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-        std::fs::set_permissions(&ssh, permissions).unwrap();
+        );
         let command = format!("core.sshCommand={}", ssh.display());
         let failed = git.run(&["-c", &command, "ls-remote", "ssh://forge.invalid/r.git"]);
         assert!(failed.is_err());
