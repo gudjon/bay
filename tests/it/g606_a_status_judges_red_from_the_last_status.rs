@@ -50,6 +50,12 @@ fn passes_until(test_box: &TestBox, repo: &Path, passes: usize, done: impl Fn(&V
 /// lines it wrote. It starts no sweep, so no sweep of its own judges red and saves a judgement
 /// while this read judges.
 fn status_in_window(test_box: &TestBox, repo: &Path) -> (Value, Vec<String>) {
+    let (status, lines) = read_in_window(test_box, repo, &["status"]);
+    (status["detail"]["red"].clone(), lines)
+}
+
+/// [`status_in_window`], of the read `args`: its whole result.
+fn read_in_window(test_box: &TestBox, repo: &Path, args: &[&str]) -> (Value, Vec<String>) {
     let trace = test_box.path().join("red-trace");
     // The sweep of an earlier read writes its judgement and its trace too.
     support::sweeps_ended(repo);
@@ -57,7 +63,7 @@ fn status_in_window(test_box: &TestBox, repo: &Path) -> (Value, Vec<String>) {
     let (code, status) = result_json(
         test_box
             .bay(repo)
-            .arg("status")
+            .args(args)
             .env("BAY_TEST_RED_TRACE", &trace)
             // What the read judges is under test, never a saved answer of it (G714).
             .env("BAY_TEST_SAVED", "off")
@@ -70,7 +76,7 @@ fn status_in_window(test_box: &TestBox, repo: &Path) -> (Value, Vec<String>) {
         .lines()
         .map(str::to_owned)
         .collect();
-    (status["detail"]["red"].clone(), lines)
+    (status, lines)
 }
 
 #[test]
@@ -127,6 +133,21 @@ fn a_status_judges_red_from_the_judgement_the_last_status_saved() {
         "the next status judged again what nothing moved: {judged:?}"
     );
     assert_eq!(second, first, "the saved judgement changed the red");
+
+    // G1378 (a measurement, 2026-12-28: a look at one agent judged the window from nothing, most of
+    // its time): a look at an agent with a live change starts from the saved judgement too. Guard
+    // to mutate: `src/status.rs` `red_on_paths` reads `red::holding`.
+    let started = test_box.bay_ok(&repo, &["start", "one more", "--paths", "src/"]);
+    let actor = started["detail"]["actor"]["name"].as_str().unwrap();
+    let (look, judged) = read_in_window(&test_box, &repo, &["status", "--actor", actor]);
+    assert_eq!(
+        look["detail"]["changes"][0]["change"], started["change"],
+        "{look}"
+    );
+    assert!(
+        judged.len() == 1 && judged[0].contains(" read 0 from "),
+        "the look at one agent judged again what nothing moved: {judged:?}"
+    );
 
     // A judgement another bay saved is never read: that status judges the window again.
     let text = std::fs::read_to_string(&saved).unwrap();

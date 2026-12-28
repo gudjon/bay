@@ -980,6 +980,23 @@ pub fn holding(git: &Git, trunk: &str, registry: Option<&Registry>) -> Result<Ve
     Ok(reds)
 }
 
+/// [`holding`], for a read that only shows them (`bay status`): it starts from the judgement the
+/// last status of this repository saved, and saves its own ([`shown`]).
+///
+/// # Errors
+///
+/// A git fault, or a committed config bay cannot read.
+pub fn holding_shown(
+    git: &Git,
+    trunk: &str,
+    registry: Option<&Registry>,
+) -> Result<Vec<Red>, String> {
+    let judgement = shown(git, trunk, registry)?;
+    let mut reds: Vec<Red> = judgement.red.into_iter().chain(judgement.fixing).collect();
+    reds.retain(|red| !red.told_only);
+    Ok(reds)
+}
+
 /// The red checks of `trunk` and those a fix answers whose run has not passed yet, whether they
 /// hold changes or not ([`holding`]): what a runner runs first on each new tip, and asks the
 /// failing units of, so a fix of any of them clears it (G1145).

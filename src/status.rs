@@ -1960,7 +1960,9 @@ fn red_on_paths(repo: &Repo, trunk: &str, changes: &mut [Value]) {
     let Ok(registry) = crate::registry::Registry::current(&repo.git) else {
         return;
     };
-    let Ok(reds) = crate::red::holding(&repo.git, trunk, registry.as_ref()) else {
+    // G1378: a look at one agent starts from the judgement the last status saved, as a whole status
+    // does (G606), and reads only what moved since.
+    let Ok(reds) = crate::red::holding_shown(&repo.git, trunk, registry.as_ref()) else {
         return;
     };
     let chain = Chain::new(&repo.git);

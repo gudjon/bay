@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.191
+
+- `bay status --actor <name>` is faster with live changes too: it starts from the last status's red checks.
+
 ## 0.7.190
 
 - `bay status --actor <name>` is several times faster for an agent with no live change.
