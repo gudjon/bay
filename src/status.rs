@@ -1952,6 +1952,11 @@ fn target_rows(repo: &Repo, trunk: &str, fetched: bool, read: &Read) -> Value {
 /// named when main's red cannot be read here.
 fn red_on_paths(repo: &Repo, trunk: &str, changes: &mut [Value]) {
     let live = |row: &Value| matches!(row["state"].as_str(), Some("open" | "ready"));
+    // G1376 (a measurement, 2026-12-28: 1.8 s of a 2.3 s look at an agent with no live change read
+    // main's evidence, 1-2 MB a landing, for no row): with no row to name them on, no red is read.
+    if !changes.iter().any(live) {
+        return;
+    }
     let Ok(registry) = crate::registry::Registry::current(&repo.git) else {
         return;
     };

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.190
+
+- `bay status --actor <name>` is several times faster for an agent with no live change.
+
 ## 0.7.189
 
 - `bay status --actor <name> --deadline 0` no longer advises an unknown command, and notices new and answered talks.
