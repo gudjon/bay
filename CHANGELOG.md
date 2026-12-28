@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.186
+
+- bay's hooks are fast again for an agent started with `GIT_CONFIG_COUNT` settings.
+
 ## 0.7.185
 
 - `bay status --actor <name>` also shows when each change merges and which talks that agent must answer.

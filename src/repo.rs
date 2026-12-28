@@ -36,8 +36,8 @@ pub const DEFAULT_REMOTE: &str = "origin";
 /// 230 to 300 ms on a loaded Mac, nearly all of it the 5 to 7 Git processes that opened the
 /// repository): what [`Repo::open`] read, in `<common>/bay/opened.json`, for
 /// [`Repo::open_quick`]: the bootstrap, the config committed at the trunk tip, and each file
-/// those rest on with what it was then. A changed file, or any `GIT_CONFIG*` setting, opens the
-/// repository again.
+/// those rest on with what it was then. A changed file opens the repository
+/// again, and so does config given in the environment that may matter (G1370).
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Opened {
     /// The environment that chose the config files read ([`config_environment`]).
@@ -73,6 +73,40 @@ fn config_environment() -> Vec<(String, Option<String>)> {
 
 /// Where [`Opened`] is kept, under `<common>/bay`.
 const OPENED_FILE: &str = "opened.json";
+
+/// The most `GIT_CONFIG_KEY_<n>` entries [`given_config_may_matter`] reads.
+const MAX_GIVEN: usize = 64;
+
+/// Whether config given in the environment itself may change what an [`Opened`] holds. G1370 (a
+/// measurement, 2026-12-28: 47 of the 49 agents of one machine were started with
+/// `GIT_CONFIG_COUNT` for two thread counts, and any such setting turned [`Opened`] off; a hook
+/// took 0.4 to 0.65 s with it and 0.08 s without). The remote and the trunk come from the
+/// repository's own config file and the refs, so only where the repository and its work tree are
+/// (`core.`, `extensions.`), bay's own keys and an include may. `git -c`, a `GIT_CONFIG` file and
+/// a count that cannot be read are taken to matter.
+fn given_config_may_matter() -> bool {
+    if ["GIT_CONFIG_PARAMETERS", "GIT_CONFIG"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+    {
+        return true;
+    }
+    let Some(count) = std::env::var_os("GIT_CONFIG_COUNT") else {
+        return false;
+    };
+    let Some(count) = count.to_str().and_then(|count| count.parse::<usize>().ok()) else {
+        return true;
+    };
+    count > MAX_GIVEN
+        || (0..count).any(|at| {
+            std::env::var(format!("GIT_CONFIG_KEY_{at}")).map_or(true, |key| {
+                let key = key.to_ascii_lowercase();
+                ["core.", "extensions.", "bay.", "include"]
+                    .iter()
+                    .any(|section| key.starts_with(section))
+            })
+        })
+}
 
 /// How the trunk was found before any file is read: the operator's choice in this repository's
 /// own git config, or the remote's default branch.
@@ -441,11 +475,7 @@ impl Repo {
 
     /// The repository [`Opened`] records for `dir`, when every file it rests on is as it was.
     fn from_opened(dir: &Path) -> Option<Self> {
-        // Config given in the environment itself rests on no file.
-        if ["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG"]
-            .iter()
-            .any(|name| std::env::var_os(name).is_some())
-        {
+        if given_config_may_matter() {
             return None;
         }
         let common = Git::new(dir).common_dir_on_disk()?;
@@ -492,6 +522,9 @@ impl Repo {
     /// the trunk's tracking ref: its loose file and `packed-refs`, or a reftable's table list).
     /// Best effort: a record that cannot be written is opened again next time.
     fn keep_opened(&self) {
+        if given_config_may_matter() {
+            return;
+        }
         let Ok(Some(tip)) = self
             .git
             .ref_target(&format!("{}^{{commit}}", self.bootstrap.tracking_ref()))
