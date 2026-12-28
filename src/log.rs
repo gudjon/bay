@@ -1062,14 +1062,30 @@ fn filed(git: &Git) -> Result<std::sync::Arc<Vec<Filed>>, String> {
     {
         return Ok(Arc::clone(filed));
     }
+    // G1381 (a measurement, 2026-12-28: seven logs of 3,000 to 7,000 commits, read one after the
+    // other, were 0.45 s of a 0.95 s look at an agent): the logs are read side by side, and kept
+    // in the order of their names.
+    let read: Vec<Result<String, String>> = std::thread::scope(|scope| {
+        let logs: Vec<_> = tips
+            .lines()
+            .filter_map(|line| line.split_once(' ').map(|(_, name)| name))
+            .map(|name| {
+                scope.spawn(move || {
+                    git.run(&["log", "--format=%H %ct %s", name])
+                        .map_err(|error| error.message())
+                })
+            })
+            .collect();
+        logs.into_iter()
+            .map(|log| {
+                log.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
     let mut out = Vec::new();
-    for name in tips
-        .lines()
-        .filter_map(|line| line.split_once(' ').map(|(_, name)| name))
-    {
-        let listed = git
-            .run(&["log", "--format=%H %ct %s", name])
-            .map_err(|error| error.message())?;
+    for listed in read {
+        let listed = listed?;
         out.extend(listed.lines().filter_map(|line| {
             let mut fields = line.splitn(3, ' ');
             let (commit, at, subject) = (fields.next()?, fields.next()?, fields.next()?);

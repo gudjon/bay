@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.195
+
+- `bay status` is faster where many machines run checks: it reads their logs side by side.
+
 ## 0.7.194
 
 - An automatic update never moves a machine back to its pinned version when the release list is a minute behind.
