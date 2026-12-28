@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.188
+
+- `bay follow` is no longer held by an SSH connection that Git left open in the worktree.
+- A `bay follow` that could not move says so and why, instead of "Done".
+
 ## 0.7.187
 
 - A mistyped command or flag with `--json` answers on stdout too: `COMMAND_INVALID`, with the cause in `detail.why`.

@@ -2007,7 +2007,8 @@ impl BayResult {
                     .or_else(|| status_say(self))
                     .or_else(|| waiting_say(self))
                     .or_else(|| talk_say(self))
-                    .or_else(|| update_say(self)),
+                    .or_else(|| update_say(self))
+                    .or_else(|| follow_say(self)),
                 stale_say(self),
             ) {
                 (Some(said), Some(stale)) => format!("{said} {stale}"),
@@ -2035,6 +2036,16 @@ impl BayResult {
             },
         }
     }
+}
+
+/// G1373 (seen 2026-12-28: a held `bay follow` said "Done", so nobody looked at a worktree that
+/// stayed days behind main): a follow that did not move says so, and why.
+fn follow_say(result: &BayResult) -> Option<String> {
+    let why = result.detail.as_ref()?.get("follow_held")?.as_str()?;
+    Some(format!(
+        "Not moved to the newest main: {}. bay tries again when a session starts here.",
+        plain(why)
+    ))
 }
 
 /// N-9: the check of the first `coverage_gaps` entry a waiver let through, if any.

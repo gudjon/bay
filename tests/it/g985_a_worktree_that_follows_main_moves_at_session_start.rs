@@ -17,6 +17,8 @@
 //!   a terminal multiplexer's job moves a worktree another pane works in).
 //! - `src/follow.rs` `judge`: know bay's own processes by their name (G992: a program only named
 //!   bay is let through).
+//! - `src/agent_pid.rs` `is_ssh`: always false (G1373: a kept SSH connection holds the worktree).
+//! - `src/result.rs` `follow_say`: always none (G1373: a held follow says "Done").
 //! - `src/follow.rs` `move_to_main`: keep only Git's first line (G992: the held line names no
 //!   path).
 //! - `src/git.rs` `output`: keep the ref reads past a command that may move a ref (the session's
@@ -104,11 +106,11 @@ impl Stranger {
         Self::run(dir, "sleep")
     }
 
-    /// A process the system names `bay` (a copy of `sleep` in `folder`), as a runner or a
-    /// waiting `bay merge` is named.
-    fn bay(dir: &Path, folder: &Path) -> Self {
+    /// A process the system names `name` (a copy of `sleep` in `folder`): `bay`, as a runner or a
+    /// waiting `bay merge` is named, or `ssh`, as a kept connection is.
+    fn named(dir: &Path, folder: &Path, name: &str) -> Self {
         std::fs::create_dir_all(folder).unwrap();
-        let copy = folder.join("bay");
+        let copy = folder.join(name);
         let out = std::process::Command::new("sh")
             .args([
                 "-c",
@@ -279,6 +281,12 @@ fn a_process_no_session_owns_holds_the_worktree_until_it_ends() {
     assert!(held.starts_with("1 other process runs here"), "{result}");
     assert!(held.contains(&stranger.0.to_string()), "{result}");
     assert_ne!(head(&test_box, &tree), tip);
+    // G1373: what it says is that nothing moved, and why.
+    let say = result["say"].as_str().unwrap();
+    assert!(
+        say.starts_with("Not moved to the newest main: 1 other process"),
+        "{say}"
+    );
 
     drop(stranger);
     // The process ends a moment after its kill.
@@ -309,12 +317,24 @@ fn a_process_of_bay_itself_does_not_hold_the_worktree() {
 #[test]
 fn a_program_only_named_bay_holds_the_worktree() {
     let (test_box, _repo, tree, tip) = behind();
-    let named = Stranger::bay(&tree, &tree.with_file_name("programs"));
+    let named = Stranger::named(&tree, &tree.with_file_name("programs"), "bay");
     let result = test_box.bay_ok(&tree, &["follow"]);
     let held = result["detail"]["follow_held"].as_str().unwrap_or_default();
     assert!(held.starts_with("1 other process runs here"), "{result}");
     assert!(held.contains(&format!("{} bay", named.0)), "{result}");
     assert_ne!(head(&test_box, &tree), tip);
+}
+
+/// G1373: Git opens an SSH connection in the folder of the command it runs for, and SSH may keep it
+/// there for the next ones (`ControlPersist`). It works in no tree, so it holds none.
+#[test]
+fn a_kept_ssh_connection_does_not_hold_the_worktree() {
+    let (test_box, _repo, tree, tip) = behind();
+    let ssh = Stranger::named(&tree, &tree.with_file_name("programs"), "ssh");
+    let result = test_box.bay_ok(&tree, &["follow"]);
+    assert_eq!(result["detail"]["followed"]["to"], tip.as_str(), "{result}");
+    assert_eq!(head(&test_box, &tree), tip);
+    drop(ssh);
 }
 
 /// G992 (T6): from a terminal multiplexer's job, the nearest ancestor that is no shell is the

@@ -175,8 +175,8 @@ const TREE_DEPTH: usize = 64;
 /// each with its name. Its own are its ancestors; every process below a process of this program
 /// (G993); and, when a hook named its agent's process in the repository whose git common
 /// directory is `common`, every process below that one (a session's shells, tools and their
-/// children). `None` where this system cannot list working directories. A process of another
-/// user is not seen.
+/// children). An SSH client is none of them (G1373). `None` where this system cannot list working
+/// directories. A process of another user is not seen.
 #[must_use]
 pub fn others_in(tree: &Path, common: &Path) -> Option<Vec<(u32, String)>> {
     let me = std::process::id();
@@ -237,13 +237,15 @@ pub fn others_in(tree: &Path, common: &Path) -> Option<Vec<(u32, String)>> {
         .filter(|(pid, cwd)| cwd.starts_with(tree) && !ancestors.contains(pid))
         .filter(|(pid, _)| !below_agent(*pid) && !below_this_program(*pid))
         .filter_map(|(pid, _)| process(pid).map(|process| (pid, process.name)))
+        .filter(|(pid, name)| !is_ssh(*pid, name))
         .collect();
     others.sort_unstable();
     Some(others)
 }
 
 /// G986: every process whose working directory is in `tree` but this one, the processes of this
-/// command's own session too: a look a session works in is in use. `None` where this system
+/// command's own session too: a look a session works in is in use. An SSH client is none of them
+/// (G1373). `None` where this system
 /// cannot list working directories. A process of another user is not seen.
 #[must_use]
 pub fn any_in(tree: &Path) -> Option<Vec<u32>> {
@@ -252,6 +254,7 @@ pub fn any_in(tree: &Path) -> Option<Vec<u32>> {
         .into_iter()
         .filter(|(pid, cwd)| *pid != me && cwd.starts_with(tree))
         .map(|(pid, _)| pid)
+        .filter(|pid| !process(*pid).is_some_and(|process| is_ssh(*pid, &process.name)))
         .collect();
     pids.sort_unstable();
     Some(pids)
@@ -263,20 +266,44 @@ pub fn any_in(tree: &Path) -> Option<Vec<u32>> {
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn runs_this_program(pid: u32, _name: &str) -> bool {
-    fn file(path: PathBuf) -> PathBuf {
-        let kept = path
-            .to_str()
-            .and_then(|text| text.strip_suffix(" (deleted)"))
-            .map(PathBuf::from);
-        kept.unwrap_or(path)
-    }
-    match (
-        std::fs::read_link(format!("/proc/{pid}/exe")),
-        std::env::current_exe(),
-    ) {
-        (Ok(theirs), Ok(mine)) => file(theirs) == file(mine),
+    match (runs(pid), std::env::current_exe()) {
+        (Some(theirs), Ok(mine)) => theirs == whole(mine),
         _ => false,
     }
+}
+
+/// The file the process `pid` runs; `None` when this user may not read it.
+#[cfg(target_os = "linux")]
+fn runs(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe"))
+        .ok()
+        .map(whole)
+}
+
+/// `path` without the mark the system puts on a file replaced since its process started.
+#[cfg(target_os = "linux")]
+fn whole(path: PathBuf) -> PathBuf {
+    let kept = path
+        .to_str()
+        .and_then(|text| text.strip_suffix(" (deleted)"))
+        .map(PathBuf::from);
+    kept.unwrap_or(path)
+}
+
+/// G1373 (seen 2026-12-28: an SSH connection that Git opened and SSH keeps for the next commands
+/// (`ControlPersist`) held a worktree on an 11-day-old main): whether the process `pid`, which the
+/// system names `name`, is an SSH client. It reads no file of the folder it was started in, so it
+/// works in no tree, and a kept one stays in the folder of whichever command came first.
+#[cfg(target_os = "linux")]
+fn is_ssh(pid: u32, _name: &str) -> bool {
+    runs(pid).is_some_and(|file| file.file_name().is_some_and(|name| name == "ssh"))
+}
+
+/// G1373: whether the process the system names `name` is an SSH client, by its name where the file
+/// a process runs is not read.
+#[cfg(not(target_os = "linux"))]
+fn is_ssh(_pid: u32, name: &str) -> bool {
+    name == "ssh"
 }
 
 /// G992: whether the process `pid`, which the system names `name`, runs this program: here,
