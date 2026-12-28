@@ -3,6 +3,7 @@
 ## 0.7.187
 
 - A mistyped command or flag with `--json` answers on stdout too: `COMMAND_INVALID`, with the cause in `detail.why`.
+- `bay status --actor <name> --deadline 0` answers at once from the last saved answer, which every reader shares.
 
 ## 0.7.186
 

@@ -78,15 +78,8 @@ pub fn status(dir: &Path, change: Option<&str>, deadline: Duration) -> BayResult
         trim_outside_own_checkout(dir, change, &mut saved);
         return saved;
     }
-    // G1349: one read again at a time in a store; one that got no turn builds nothing.
-    let _turn = if crate::saved::refreshing() {
-        let Some(turn) = crate::saved::turn(dir, change) else {
-            crate::saved::refreshed(dir, change);
-            return BayResult::ok(json!({"read_again": null}));
-        };
-        Some(turn)
-    } else {
-        None
+    let Some(_turn) = refresh_turn(dir, change) else {
+        return BayResult::ok(json!({"read_again": null}));
     };
     let mut result = run(dir, change, deadline).unwrap_or_else(BayResult::failed);
     // G971: a read that left before its listing leaves the listing to its sweep.
@@ -401,9 +394,40 @@ fn cached_with(
 /// answer for a mistyped name must not read as an agent with no work. G1369 (a panel, 2026-12-28:
 /// it could not move to this read without them): each live row has its `eta` and `red_on_paths`, and
 /// the answer the `talks_owed` of `actor` and how old the copies are (`fetched_at`, `stale_s`).
+///
+/// G1372 (a measurement, 2026-12-28: 2.6-3.3 s with 2 s of CPU a read, for each of a panel's agents
+/// every 30 s, where `--deadline 0` took 0.02 s): a read that waits for nothing (`at_once`) answers
+/// with what any reader here last had saved for `actor`, and has it read again behind it (G778).
 #[must_use]
-pub fn of_actor(dir: &Path, actor: &str) -> BayResult {
-    read_of_actor(dir, actor).unwrap_or_else(BayResult::failed)
+pub fn of_actor(dir: &Path, actor: &str, at_once: bool) -> BayResult {
+    let key = crate::saved::actor_key(actor);
+    if at_once && let Some(saved) = from_store(dir, Some(&key)) {
+        return saved;
+    }
+    let Some(_turn) = refresh_turn(dir, Some(&key)) else {
+        return BayResult::ok(json!({"read_again": null}));
+    };
+    let before = crate::saved::Before::of(dir, Some(&key), false);
+    let result = read_of_actor(dir, actor).unwrap_or_else(BayResult::failed);
+    // A name nothing here holds is most often a mistyped one: its answer is not kept.
+    let seen = |detail: &Value| detail["warnings"].as_array().is_some_and(Vec::is_empty);
+    if let Some(before) = before
+        && result.detail.as_ref().is_some_and(seen)
+    {
+        before.save(&result, true);
+    }
+    crate::saved::refreshed(dir, Some(&key));
+    result
+}
+
+/// G1349: the turn of a read of `change` at `dir`; `None` when a read again got none, which then
+/// builds nothing.
+fn refresh_turn(dir: &Path, change: Option<&str>) -> Option<crate::saved::Turn> {
+    let turn = crate::saved::turn(dir, change);
+    if turn.is_none() {
+        crate::saved::refreshed(dir, change);
+    }
+    turn
 }
 
 fn read_of_actor(dir: &Path, actor: &str) -> Result<BayResult, String> {

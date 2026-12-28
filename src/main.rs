@@ -192,9 +192,10 @@ enum Command {
         #[arg(long, conflicts_with = "change")]
         all: bool,
         /// The live changes and open talks of another actor, from this machine's copies: fetches
-        /// nothing and takes no talk
+        /// nothing and takes no talk; with `--deadline 0`, the answer last saved for that name, at
+        /// once
         #[arg(long, value_name = "NAME", conflicts_with_all = ["change", "all", "lineage", "branches",
-            "since", "deadline", "green_tip", "checks", "waits", "stuck", "otlp"])]
+            "since", "green_tip", "checks", "waits", "stuck", "otlp"])]
         actor: Option<String>,
         /// The Reverts:, Supersedes: and Fixes: pairs of a first-parent range (default: main);
         /// local refs only, never a fetch
@@ -1867,7 +1868,7 @@ fn status(dir: &std::path::Path, command: Command) -> BayResult {
         return bay::fleet::fleet(dir);
     }
     if let Some(actor) = actor {
-        return bay::status::of_actor(dir, &actor);
+        return bay::status::of_actor(dir, &actor, deadline == Some(0));
     }
     // 0.3.0: what `bay status --since` was; an empty cursor reads from the start.
     if let Some(since) = since {

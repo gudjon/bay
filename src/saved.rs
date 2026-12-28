@@ -66,6 +66,9 @@ fn place(common: &Path, root: &Path, change: Option<&str>) -> PathBuf {
 fn file(common: &Path, root: &Path, actor: &str, change: Option<&str>) -> PathBuf {
     use sha2::{Digest as _, Sha256};
     let place = place(common, root, change);
+    // G1372: a look at an actor reads the same whoever looks, so its readers share one answer.
+    let shared = change.is_some_and(|change| change.starts_with(ACTOR_KEY));
+    let actor = if shared { "" } else { actor };
     let mut hash = Sha256::new();
     for part in [
         place.to_string_lossy().as_ref(),
@@ -81,6 +84,16 @@ fn file(common: &Path, root: &Path, actor: &str, change: Option<&str>) -> PathBu
         .join("bay")
         .join("status-answers")
         .join(format!("{name}.json"))
+}
+
+/// What [`actor_key`] begins with: no change id does.
+const ACTOR_KEY: &str = "--actor=";
+
+/// G1372: what a look at `actor` (`bay status --actor`) is saved under, where a read of one change
+/// gives its id: the argument that asks for it, so its read again ([`refresh`]) is the same look.
+#[must_use]
+pub fn actor_key(actor: &str) -> String {
+    format!("{ACTOR_KEY}{actor}")
 }
 
 /// G778: the checkout of `dir` and its store's common directory, found with no Git: a store's own
@@ -573,9 +586,12 @@ pub struct Turn {
 /// reads again, one for each actor, did the same work side by side for up to 13 minutes): the turn
 /// of the background read again of `change` at `dir`, one at a time in a store whatever answer it
 /// builds. It waits [`TURN_WAIT_S`] at most; `None` when the ones before it take longer, and the next
-/// read of that answer starts another. A store whose turn cannot be locked has no turns to wait for.
+/// read of that answer starts another. A read that is no read again waits for none; a store whose turn cannot be locked has no turns to wait for.
 #[must_use]
 pub fn turn(dir: &Path, change: Option<&str>) -> Option<Turn> {
+    if !refreshing() {
+        return Some(Turn { _held: None });
+    }
     let Some((root, common)) = checkout(dir) else {
         return Some(Turn { _held: None });
     };
