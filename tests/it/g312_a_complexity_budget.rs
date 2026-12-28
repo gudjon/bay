@@ -198,7 +198,9 @@ const FLAGS: usize = 132;
 ///   timer acts only when something stands still.
 /// - 0.7.175, one reason (`TALK_UNREAD`, G1317): an urgent talk to an agent whose session had
 ///   ended read as sent, and its sender waited for nothing; now the send says nobody read it.
-const REASONS: usize = 75;
+/// - 0.7.187, one reason (`COMMAND_INVALID`, G1371): a mistyped flag under `--json` left stdout
+///   empty, so an agent had to find the cause in another stream; now the result names it.
+const REASONS: usize = 76;
 const WORDS: usize = 7;
 
 /// The commands of the contract that are not hidden, nor under a hidden command.

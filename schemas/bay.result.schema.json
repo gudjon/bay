@@ -70,6 +70,7 @@
         "ACTOR_UNPROVEN",
         "COVERAGE_UNKNOWN",
         "HOOK_INPUT_INVALID",
+        "COMMAND_INVALID",
         "SHELL_DENIED",
         "PATH_HELD",
         "LOCK_NOT_HELD",

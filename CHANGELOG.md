@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.187
+
+- A mistyped command or flag with `--json` answers on stdout too: `COMMAND_INVALID`, with the cause in `detail.why`.
+
 ## 0.7.186
 
 - bay's hooks are fast again for an agent started with `GIT_CONFIG_COUNT` settings.

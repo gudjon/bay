@@ -1091,7 +1091,12 @@ fn parse() -> Cli {
         None => {}
     }
     let cli = Cli::try_parse().unwrap_or_else(|error| {
-        if let Some(now) = retired(&error) {
+        let now = retired(&error);
+        if error.use_stderr() && json_asked(std::env::args_os().skip(1)) {
+            let text = now.clone().unwrap_or_else(|| error.render().to_string());
+            print!("{}", shown(&misused(&text), true, false).out);
+        }
+        if let Some(now) = now {
             eprintln!("{now}");
             std::process::exit(2);
         }
@@ -1101,6 +1106,37 @@ fn parse() -> Cli {
         let _ = bay::update::own_binary();
     }
     cli
+}
+
+/// Whether `words`, a command line clap refused, asks for the document: `--json` before any `--`.
+fn json_asked(words: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    words
+        .take_while(|word| word != "--")
+        .any(|word| word == "--json")
+}
+
+/// G1371: the document of a command line bay cannot read, from what clap says of it, `text`. An
+/// agent reads stdout alone, and a mistyped flag left it empty. The exit code stays 2.
+fn misused(text: &str) -> BayResult {
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = lines.next().unwrap_or_default();
+    let mut why = first.strip_prefix("error: ").unwrap_or(first).to_owned();
+    // The arguments that are missing are on the lines below, one each.
+    let mut listed = why.ends_with(':');
+    let mut detail = serde_json::json!({});
+    for line in lines {
+        if let Some(tip) = line.strip_prefix("tip: ") {
+            detail["tip"] = tip.into();
+        } else if let Some(usage) = line.strip_prefix("Usage: ") {
+            detail["usage"] = usage.into();
+            listed = false;
+        } else if listed {
+            why.push(' ');
+            why.push_str(line);
+        }
+    }
+    detail["why"] = why.into();
+    BayResult::blocked(bay::result::Reason::CommandInvalid).with_detail(detail)
 }
 
 /// G1365: what a command renamed in 0.3.0 is called now. Clap suggests the nearest spelling, and

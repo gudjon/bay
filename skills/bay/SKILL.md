@@ -91,7 +91,7 @@ Stop at the first exit code that is not 0, and do that result's `next_step`.
 - `say` is one plain sentence for a person who does not know Git: what happened and the next
   step. Tell it to such a user as it stands.
 - `decision`: `merged`, `queued` and `ok` exit 0; `blocked` exits 10; `failed` exits 20; a usage
-  error exits 2.
+  error exits 2 (`COMMAND_INVALID`: `detail.why` names it).
 - `queued` means the merge has not happened yet; only `merged` means it has. `waiting_for` says
   what it waits for. Do not report it as merged.
 - A `merged` result with `detail.batch` merged on one check of several changes' combined tree, not of

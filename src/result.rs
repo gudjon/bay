@@ -143,6 +143,8 @@ reasons! {
     // Ruling R-H1 (AGENT-HOOKS-0.1 § 6.3, `context_invalid`): a
     // `tool.before` payload bay cannot read is denied.
     HookInputInvalid => "HOOK_INPUT_INVALID", ["read"], "after_setup", false;
+    // G1371: a command line bay cannot read, under `--json`; its exit code stays 2.
+    CommandInvalid => "COMMAND_INVALID", ["read", "repair"], "after_fix", false;
     // H3, G60: a shell command on the deny list
     // (G39), as its `tool.before` row's verdict reason. The same command is never allowed.
     ShellDenied => "SHELL_DENIED", ["read"], "never", false;
@@ -1312,6 +1314,9 @@ impl Reason {
             Self::HookInputInvalid => {
                 "Read `detail.why`: a hook entry under a wrong name needs `bay install`; a payload this bay cannot read needs `bay update`."
             }
+            Self::CommandInvalid => {
+                "Correct the command as `detail.why` and `detail.tip` say, then run it again; `bay help <command>` lists its flags."
+            }
             Self::ShellDenied => {
                 "Do not run that command again; it is never allowed. Ask the user if the work truly needs it."
             }
@@ -1534,6 +1539,7 @@ impl Reason {
             Self::CoverageUnknown => {
                 "Allowed, unchecked: bay cannot reach its shared notes right now. Keep working, and save again later."
             }
+            Self::CommandInvalid => "Nothing was done: bay does not know that command or flag.",
             Self::ShellDenied => "Stopped: that command could lose work, and it is never allowed.",
             Self::LockNotHeld => {
                 "Nothing was added: files that need a lock were edited without it, or another session holds it now. Edit them again to take it."
@@ -3887,7 +3893,7 @@ mod tests {
             );
             assert!(!reason.retry_when().is_empty(), "{code} has no retry_when");
         }
-        assert_eq!(Reason::ALL.len(), 75);
+        assert_eq!(Reason::ALL.len(), 76);
     }
 
     #[test]
