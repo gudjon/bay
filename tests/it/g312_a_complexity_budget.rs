@@ -148,8 +148,10 @@ use support::TestBox;
 ///   check on a sample; now one command finds the tests, runs them once and writes the files.
 /// - 0.7.182, one flag (`talk --no-wait`, G1361): a program that sends urgent talks to many agents
 ///   stood still up to 90 s for each one that was away; now it sends and goes on.
+/// - 0.7.183, one flag (`status --actor`, G1350): a panel read an agent's work by running bay under
+///   that agent's name, which could take its talks; now it looks under its own name.
 const COMMANDS: usize = 41;
-const FLAGS: usize = 131;
+const FLAGS: usize = 132;
 /// - 0.3.3, one reason (`REGISTRY_UNREADABLE`): a registry no version rule allows made every
 ///   command fail with a raw error; doctor now names it and the repair.
 /// - 0.4.0, one reason (`LOCK_NOT_HELD`): an edit of a file that never merges,

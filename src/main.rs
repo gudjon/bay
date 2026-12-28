@@ -191,6 +191,11 @@ enum Command {
         /// fails closed without that fetch
         #[arg(long, conflicts_with = "change")]
         all: bool,
+        /// The live changes and open talks of another actor, from this machine's copies: fetches
+        /// nothing and takes no talk
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["change", "all", "lineage", "branches",
+            "since", "deadline", "green_tip", "checks", "waits", "stuck", "otlp"])]
+        actor: Option<String>,
         /// The Reverts:, Supersedes: and Fixes: pairs of a first-parent range (default: main);
         /// local refs only, never a fetch
         #[arg(long, value_name = "RANGE", num_args = 0..=1, default_missing_value = "",
@@ -965,6 +970,8 @@ fn saved_listing(cli: &Cli) -> Option<BayResult> {
     let Command::Status {
         change,
         all: false,
+        // G1350: another actor's changes are never the reader's own saved listing.
+        actor: None,
         lineage: None,
         branches: false,
         since: None,
@@ -992,10 +999,12 @@ fn saved_listing(cli: &Cli) -> Option<BayResult> {
 }
 
 fn config_refusal(cli: &Cli) -> Option<BayResult> {
-    // `status --all` never fetches (G49): it reads the config without a fetch itself.
+    // `status --all` never fetches (G49): it reads the config without a fetch itself, and so
+    // does `status --actor` (G1350).
     let needs_config = !matches!(
         cli.command,
         Command::Status { all: true, .. }
+            | Command::Status { actor: Some(_), .. }
             | Command::Host(_)
             | Command::Doctor { .. }
             | Command::Install(_)
@@ -1733,6 +1742,7 @@ fn status(dir: &std::path::Path, command: Command) -> BayResult {
     let Command::Status {
         change,
         all,
+        actor,
         lineage,
         branches: every_branch,
         stale_days,
@@ -1765,6 +1775,9 @@ fn status(dir: &std::path::Path, command: Command) -> BayResult {
     }
     if all {
         return bay::fleet::fleet(dir);
+    }
+    if let Some(actor) = actor {
+        return bay::status::of_actor(dir, &actor);
     }
     // 0.3.0: what `bay status --since` was; an empty cursor reads from the start.
     if let Some(since) = since {

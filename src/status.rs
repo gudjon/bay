@@ -380,6 +380,60 @@ pub fn cached(
     Ok(result)
 }
 
+/// `bay status --actor <name>` (G1350): the live changes and the open talks of `actor`, for a reader
+/// that is not it. It answers from this machine's copies alone, as `bay status --all` does: it
+/// fetches nothing, accepts no talk of either actor and saves no listing, so a panel or a
+/// watching tool can look at an agent and act for nobody. At most [`LISTED`] changes are described, the rest
+/// named. A name that no change and no open talk here holds is warned of (`actor_unseen`): an empty
+/// answer for a mistyped name must not read as an agent with no work.
+#[must_use]
+pub fn of_actor(dir: &Path, actor: &str) -> BayResult {
+    read_of_actor(dir, actor).unwrap_or_else(BayResult::failed)
+}
+
+fn read_of_actor(dir: &Path, actor: &str) -> Result<BayResult, String> {
+    let _kept = crate::git::ref_reads_kept();
+    let repo = match Repo::open_with(dir, crate::repo::Fetch::Never) {
+        Ok(repo) => repo,
+        Err(error) => return Ok(error.into_result()),
+    };
+    let live: std::collections::BTreeSet<String> = live_ids(&repo)?.into_iter().collect();
+    let seen = std::cell::Cell::new(false);
+    let picked = std::cell::Cell::new(0_usize);
+    let more = std::cell::RefCell::new(Vec::new());
+    let mut result = cached(&repo, &|id, record| {
+        if record.actor.name != actor {
+            return false;
+        }
+        seen.set(true);
+        if !live.contains(id) {
+            return false;
+        }
+        if picked.get() >= LISTED {
+            more.borrow_mut().push(id.to_owned());
+            return false;
+        }
+        picked.set(picked.get() + 1);
+        true
+    })?;
+    let talks = talk_rows_of(&repo, actor);
+    let unseen = !seen.get() && talks.as_array().is_some_and(Vec::is_empty);
+    if let Some(detail) = result.detail.as_mut() {
+        detail["actor"] = json!(actor);
+        detail["more_changes"] = more_changes(&more.borrow());
+        detail["talks"] = talks;
+        detail["warnings"] = if unseen {
+            json!([{
+                "code": "actor_unseen",
+                "note": "no change and no open talk on this machine names this actor: check the name",
+            }])
+        } else {
+            json!([])
+        };
+    }
+    Ok(result)
+}
+
 /// Fetches the remote trunk; returns trunk's tip and the time of the trunk fetch, taken before
 /// any other fetch so it never overstates trunk's freshness. Offline, the tracking ref is the
 /// trunk and there is no fetch time.
@@ -1733,9 +1787,14 @@ fn talk_rows(repo: &Repo) -> Value {
     let Ok(me) = crate::change::current_actor(&repo.common_dir) else {
         return json!([]);
     };
+    talk_rows_of(repo, &me.name)
+}
+
+/// The open talks `actor` sent or must answer, from the copies on this machine.
+fn talk_rows_of(repo: &Repo, actor: &str) -> Value {
     let now = crate::talk::standing::reader_now();
     crate::talk::home::each(repo, |place| {
-        crate::talk::standing::rows(&place.git, &me.name, now)
+        crate::talk::standing::rows(&place.git, actor, now)
     })
     .into_iter()
     .collect::<Result<Vec<_>, _>>()
