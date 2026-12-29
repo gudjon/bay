@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.198
+
+- A runner's clone keeps its newest refs and objects through a power loss: Git syncs them to disk.
+- A clone that a power loss damaged is now reported as damaged, with the way to mend it.
+- `bay doctor` turns red when an origin's peer has taken no copy for longer than `bay.lagRedS` (15 minutes).
+
 ## 0.7.197
 
 - `bay status` is faster where many machines run checks: it reads their logs side by side.

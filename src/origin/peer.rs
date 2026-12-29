@@ -1469,8 +1469,21 @@ pub fn doctor(git: &Git, dir: &Path) -> Option<Doctor> {
     }
     let follows = matches!(role, Role::Follower(_));
     let alone = role.epoch().is_some_and(|epoch| epoch.sync && epoch.alone);
+    let red = super::seconds(git, LAG_RED_KEY, 900).as_secs();
+    let mut stale = None;
     if alone {
         row["alone"] = json!(true);
+        // G1385 (seen 2026-12-29: a peer took no copy for two and a half days, and its holder was
+        // only degraded): the epoch's commit says since when.
+        let since = role.epoch().and_then(|epoch| {
+            let text = git.run(&["show", "-s", "--format=%ct", &epoch.oid]).ok()?;
+            text.trim().parse::<u64>().ok()
+        });
+        let alone_s = since.map(|at| super::unix_now().saturating_sub(at));
+        row["alone_s"] = json!(alone_s);
+        if matches!(role, Role::Holder(_)) && alone_s.is_some_and(|for_s| for_s > red) {
+            stale = Some("the peer has taken no copy for longer than bay.lagRedS");
+        }
     }
     // G1181: a holder whose peer may lack what it holds, though no landing went alone, says so.
     let mut diverged = false;
@@ -1489,9 +1502,7 @@ pub fn doctor(git: &Git, dir: &Path) -> Option<Doctor> {
             diverged = late;
         }
     }
-    let mut stale = None;
     if follows {
-        let red = super::seconds(git, LAG_RED_KEY, 900).as_secs();
         let ago = copied_ago(dir);
         row["copied_s_ago"] = json!(ago);
         let synced = role.epoch().is_some_and(|epoch| epoch.sync);
