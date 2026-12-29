@@ -12,6 +12,8 @@
 //!   (a branch of another history holds the others up, or is tried for ever).
 //! - `src/branches.rs` `settle_one`: `Merged` for any landed change (a push that did not merge is
 //!   told it did); no `merge_onto` (a conflict found in the line names no file).
+//!   No fall-back to the last operation (an answer waits for ever once a newer revision replaced it).
+//! - `src/start.rs` `older_view`: `false` (an older push merges as the newest one).
 //! - `src/start.rs` `same_from`: `followed` `false` (a branch's third push meets an error).
 //! - `src/branches.rs` `actor`: always `ACTOR` (no request is signed); `takes_branches`: `false`
 //!   (another machine waits for the takeover window).
@@ -109,6 +111,41 @@ impl Team {
         let words = git(&["log", "-1", "--format=%B", "FETCH_HEAD"]);
         let json = git(&["show", "FETCH_HEAD:answer.json"]);
         (serde_json::from_str(&json).unwrap(), words)
+    }
+
+    /// Makes `answer` the newest one of `branch`: it waits, at `tip`.
+    fn waits(&self, branch: &str, tip: &str, mut answer: Value) {
+        let git = |args: &[&str]| self.test_box.git_ok(&self.cloud, args);
+        answer["state"] = "waiting".into();
+        answer["commit"] = tip.into();
+        std::fs::write(self.cloud.join("answer.json"), answer.to_string()).unwrap();
+        git(&["add", "answer.json"]);
+        let tree = git(&["write-tree"]);
+        git(&["rm", "-q", "-f", "--cached", "answer.json"]);
+        let subject = format!("waiting: {branch} at {}", &tip[..12]);
+        let name = format!("refs/bay/branch/{branch}");
+        git(&["fetch", "-q", "origin", &name]);
+        let parent = git(&["rev-parse", "FETCH_HEAD"]);
+        let waiting = git(&["commit-tree", &tree, "-p", &parent, "-m", &subject]);
+        git(&["push", "-q", "origin", &format!("{waiting}:{name}")]);
+    }
+
+    /// Submits `branch` from `machine` as a runner's take does, one that ends before its answer.
+    fn left_take(&self, machine: &Path, branch: &str) -> Value {
+        let mut merge = self.test_box.bay(machine);
+        merge.env("BAY_ACTOR", "bay-branches");
+        let from = format!("--from={branch}");
+        let (_, result) = support::result_json(merge.args(["merge", &from]));
+        assert_eq!(result["decision"], "queued", "{result}");
+        result
+    }
+
+    /// The newest revision `change` was submitted at.
+    fn submitted(&self, change: &Value) -> Value {
+        let file = format!("refs/bay/changes/{}:change.json", change.as_str().unwrap());
+        let record = self.test_box.git_bare(&self.remote, &["show", &file]);
+        let record: Value = serde_json::from_str(&record).unwrap();
+        record["operations"].as_array().unwrap().last().unwrap()["revision"].clone()
     }
 
     fn on_main(&self, path: &str) -> String {
@@ -261,19 +298,8 @@ fn a_branch_goes_on_after_a_merge_and_no_push_is_told_it_merged_when_an_older_on
     // WHEN the next push waits in a change that merged without it
     let (mut answer, _) = team.answer("merge/a");
     let tip = team.push("merge/a", None, &[("src/four.rs", "four\n")]);
-    let git = |args: &[&str]| team.test_box.git_ok(&team.cloud, args);
-    answer["state"] = "waiting".into();
-    answer["commit"] = tip.as_str().into();
     answer["revision"] = tip.as_str().into();
-    std::fs::write(team.cloud.join("answer.json"), answer.to_string()).unwrap();
-    git(&["add", "answer.json"]);
-    let tree = git(&["write-tree"]);
-    git(&["rm", "-q", "-f", "--cached", "answer.json"]);
-    let subject = format!("waiting: merge/a at {}", &tip[..12]);
-    let parent = git(&["rev-parse", "FETCH_HEAD"]);
-    let waiting = git(&["commit-tree", &tree, "-p", &parent, "-m", &subject]);
-    let to = format!("{waiting}:refs/bay/branch/merge/a");
-    git(&["push", "-q", "origin", &to]);
+    team.waits("merge/a", &tip, answer);
     team.pass();
 
     // THEN its answer is not that it merged, and the next pass merges it
@@ -439,4 +465,57 @@ fn a_push_merges_in_the_change_that_carries_its_branch_though_it_names_none() {
     let (answer, _) = team.answer("merge/a");
     assert_eq!(answer["state"], "merged", "{answer} {ran}");
     assert_eq!(answer["change"], started["change"], "{answer}");
+}
+
+#[test]
+fn a_machine_that_took_an_older_push_never_submits_it_again_as_the_newest() {
+    let team = team();
+
+    // GIVEN a machine that took a push which was refused, and still has its files
+    team.push("merge/a", Some("main"), &[("src/c.rs", "broken\n")]);
+    team.pass();
+    assert_eq!(team.answer("merge/a").0["state"], "refused");
+
+    // AND another one that took the mended push, and stopped before it answered
+    let tip = team.push("merge/a", None, &[("src/c.rs", "mended\n")]);
+    let second = team.test_box.clone_of(&team.remote, "second");
+    team.left_take(&second, "merge/a");
+
+    // WHEN the first machine takes that push
+    let ran = team.pass();
+
+    // THEN the mended files merge
+    let (answer, _) = team.answer("merge/a");
+    assert_eq!(answer["state"], "merged", "{answer} {ran}");
+    assert_eq!(answer["commit"], tip.as_str(), "{answer}");
+    assert_eq!(team.on_main("src/c.rs"), "mended");
+}
+
+#[test]
+fn an_answer_that_waits_ends_when_a_newer_revision_of_its_change_is_refused() {
+    let team = team();
+
+    // GIVEN an answer that waits for a revision which a newer, broken one replaced
+    team.push("merge/a", Some("main"), &[("src/c.rs", "broken\n")]);
+    team.pass();
+    let (mut answer, _) = team.answer("merge/a");
+    let second = team.test_box.clone_of(&team.remote, "second");
+    team.push("merge/a", None, &[("src/c.rs", "mended\n")]);
+    let change = team.left_take(&second, "merge/a")["change"].clone();
+    answer["revision"] = team.submitted(&change);
+    let tip = team.push("merge/a", None, &[("src/c.rs", "broken again\n")]);
+    team.left_take(&second, "merge/a");
+    assert_ne!(answer["revision"], team.submitted(&change));
+    for key in ["reason", "failed"] {
+        answer.as_object_mut().unwrap().remove(key);
+    }
+    team.waits("merge/a", &tip, answer);
+
+    // WHEN the newer one's check fails
+    let ran = team.pass();
+
+    // THEN the branch hears of it
+    let (answer, _) = team.answer("merge/a");
+    assert_eq!(answer["state"], "refused", "{answer} {ran}");
+    assert_eq!(answer["reason"], "CHECK_FAILED", "{answer}");
 }

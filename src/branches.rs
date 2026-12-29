@@ -10,7 +10,7 @@
 //! reads with plain Git. Each new answer is an event too, told to the notify adapter.
 //!
 //! - One runner takes a branch: it first writes that it took it, by compare-and-swap, and a
-//!   second one leaves a branch taken less than the takeover window ago.
+//!   second one leaves a branch whose take may still run, or is younger than the takeover window.
 //! - Every runner takes branches as one actor, [`ACTOR`], so any of them takes the next push in.
 //!   Where requests are signed, each signs with its machine's agent key, as
 //!   `<ACTOR>@<the key's name>`, and still goes on with another's change at once.
@@ -272,7 +272,8 @@ fn taken(repo: &Repo, patterns: &[String]) -> Result<Vec<Value>, String> {
     let ended = ended(repo)?;
     let mut due = Vec::new();
     let runner = Keys::load(&repo.git).executor_name;
-    let window = repo.config.takeover().as_secs();
+    // Another runner's take may run for its whole bound, and stands for as long.
+    let window = repo.config.takeover().max(TAKE_BOUND * 2).as_secs();
     for (branch, tip) in &tips {
         if ended
             .get(branch)
@@ -422,16 +423,30 @@ fn take_one(
         let args = ["merge", &from];
         match crate::red_undo::as_runner(repo, &taker.actor, "take", &args, TAKE_BOUND) {
             Ok(result) => answered(new(State::Retrying, ""), &result),
-            Err(error) => new(State::Retrying, &error),
+            Err(error) => Answer {
+                fault: true,
+                ..new(State::Retrying, &error)
+            },
         }
     };
-    if answer.state == State::Retrying && answer.fault && tries >= TRIES_MOST {
-        answer.state = State::Refused;
-    }
     if let Some(change) = &answer.change
         && let Ok((_, record)) = Chain::new(&repo.git).read(change)
     {
         answer.revision = record.operations.last().map(|op| op.revision.clone());
+        // The merge reads the branch again: a push in between is answered at its own commit.
+        if record.from.is_some_and(|from| from.commit != tip) {
+            answer.state = State::Retrying;
+            answer.fault = true;
+            "The branch moved while bay took it in.".clone_into(&mut answer.say);
+        }
+    }
+    if answer.state == State::Waiting && answer.revision.is_none() {
+        // Nothing would ever settle it.
+        answer.state = State::Retrying;
+        answer.fault = true;
+    }
+    if answer.state == State::Retrying && answer.fault && tries >= TRIES_MOST {
+        answer.state = State::Refused;
     }
     write(repo, Some(&mine), answer.clone())?;
     Ok(Some(answer))
@@ -544,18 +559,21 @@ fn settle_one(repo: &Repo, old: &Answer) -> Result<Option<Answer>, String> {
         return Ok(None);
     };
     let mine = |op: &&Operation| op.revision == *revision;
-    let op = record.operations.iter().rev().find(mine);
+    let own = record.operations.iter().rev().find(mine);
+    let own = own.filter(|op| op.state != OpState::Superseded);
+    // Once a newer revision took its place, what stops that one stops this one too.
+    let op = own.or(record.operations.last());
     let outcome = op.and_then(|op| op.outcome.clone());
     let landed = matches!(record.state, ChangeState::Landed | ChangeState::NoEffect);
     let state = match op.map(|op| op.state) {
-        Some(OpState::Published | OpState::NoEffect) if landed => State::Merged,
+        Some(OpState::Published | OpState::NoEffect) if landed && own.is_some() => State::Merged,
         _ if landed => State::Retrying,
         _ if record.ended() => State::Refused,
         // An approval, or a check that gave no answer: nothing new to say of it.
         Some(OpState::Blocked) if outcome == old.reason => return Ok(None),
         Some(OpState::Blocked) if waits_elsewhere(outcome.as_deref()) => State::Waiting,
         Some(OpState::Blocked | OpState::Failed) => State::Refused,
-        // Under way, or a person sent a newer revision of the change: what becomes of it decides.
+        // Under way.
         _ => return Ok(None),
     };
     let args = ["status", change];

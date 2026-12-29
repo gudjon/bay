@@ -1085,6 +1085,10 @@ fn wip_limit(
     let Some(limit) = limit else {
         return Ok(None);
     };
+    // G1390: one actor holds the branches of every session, and none of them can clear its list.
+    if crate::branches::takes_branches(&me.name) {
+        return Ok(None);
+    }
     let live = crate::overlap::held_by(repo, &me.name)?;
     if u64::try_from(live.len()).unwrap_or(u64::MAX) < limit {
         return Ok(None);
@@ -2597,10 +2601,25 @@ fn newer_tip(
         .from
         .as_ref()
         .is_some_and(|held| held.commit == from.commit)
+        && !older_view(repo, &record)
     {
         return Ok(adopted);
     }
     resume(repo, change, Some(reference), &request.paths, None, None)
+}
+
+/// G1390: whether a runner's view of a branch's change holds other files than the change's draft.
+/// Nobody works in such a view, so they are an older push of the branch, which this machine took
+/// in before another one took the newest: submitted as they are, that push would merge.
+fn older_view(repo: &Repo, record: &ChangeRecord) -> bool {
+    let path = repo.view_path(&record.id);
+    crate::branches::takes_branches(&record.actor.name)
+        && view::exists(&path)
+        && Chain::new(&repo.git)
+            .latest_draft(&record.id)
+            .map_or(true, |draft| {
+                view::uncheckpointed(&path, &draft).unwrap_or(true)
+            })
 }
 
 /// G268: an outside branch opens a change of its own. A start whose `--from` is not the branch
