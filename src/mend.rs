@@ -199,7 +199,7 @@ impl Aside {
         if let Some(dir) = to.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::rename(file, to)
+        crate::durable::rename(file, to)
     }
 }
 
