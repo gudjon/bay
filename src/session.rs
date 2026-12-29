@@ -821,13 +821,23 @@ fn notices(
 ) -> String {
     if payload.event == Event::SessionStart && payload.agent.is_none() {
         let mut text = String::new();
+        // G1387: a lock left as this machine went down would refuse the session's first commit.
+        let locks = crate::mend::unlock(&repo.common_dir);
+        if !locks.is_empty() {
+            line["locks_taken_away"] = serde_json::json!(locks);
+            text = format!(
+                "bay: took away {} Git lock file{} left as this machine went down\n",
+                locks.len(),
+                if locks.len() == 1 { "" } else { "s" },
+            );
+        }
         // G985: a worktree that follows main moves first, so its instruction files are judged
         // at the commit the session works on.
         if let Some(outcome) = crate::follow::at_start(repo, &payload.cwd) {
             if let Some((key, value)) = outcome.field() {
                 line[key] = value;
             }
-            text = outcome.text();
+            text.push_str(&outcome.text());
         }
         if let Some((told, behind)) = crate::notice::instructions(repo, &payload.cwd, state_dir) {
             line["instructions_behind"] = behind;

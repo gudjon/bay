@@ -1526,11 +1526,27 @@ fn set_up(dir: &std::path::Path, args: SetupArgs) -> BayResult {
     )
 }
 
+/// G1386: a looping runner's clone is mended before anything here reads its config.
+fn mend_first(cli: &Cli) {
+    if let Command::Runner {
+        action:
+            RunnerAction::Run {
+                once: false,
+                check: None,
+                ..
+            },
+    } = &cli.command
+    {
+        bay::logline::for_a_log();
+        bay::executor::mend(&cli.dir);
+    }
+}
+
 fn main() -> ExitCode {
     bay::git::resolve_routes_with(bay::repo::resolve_route);
     let cli = parse();
-    let otlp = otlp_of(&cli.command);
-    let short = shortened(&cli);
+    let (otlp, short) = (otlp_of(&cli.command), shortened(&cli));
+    mend_first(&cli);
     if let Some(mut saved) = saved_listing(&cli) {
         bay::update::auto();
         bay::status::shorten(&mut saved, short.as_deref());

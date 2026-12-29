@@ -2391,6 +2391,8 @@ fn with_left_locks(path: &Path, why: String) -> String {
 
 fn run_serve(path: &Path, once: bool) -> Result<BayResult, String> {
     let git = Git::new(path);
+    // G1387: a lock that a write left as this machine went down stops every ref write here.
+    crate::mend::unlock_and_say(path, "bay origin");
     // G933: the origin's pre-receive hook judges the trunk rule, so an `update` hook left from
     // an older bay only costs each push a process for each ref.
     match crate::host::drop_update_hook(&git) {

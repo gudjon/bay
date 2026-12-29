@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.199
+
+- A runner mends its own clone after a power loss: it sets lost files aside and fetches them again.
+- Runners, origins and agent sessions take away the Git locks that a power loss left behind.
+- `bay install` and `bay host` set Git to sync each ref and object to disk, unless you chose a value.
+
 ## 0.7.198
 
 - A runner's clone keeps its newest refs and objects through a power loss: Git syncs them to disk.

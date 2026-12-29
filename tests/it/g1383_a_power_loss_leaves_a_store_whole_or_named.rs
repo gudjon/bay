@@ -4,8 +4,8 @@
 //! hours. And a peer origin had taken no copy for two and a half days, which its holder's doctor
 //! called degraded, never red.
 //!
-//! Guards to mutate: `executor::sync_writes`'s write (the clone syncs no ref), and its read of the
-//! site's value (it is overwritten); `repo::empty_ref_tables` as none (the store reads as
+//! Guards to mutate: `mend::sync_writes`'s write (the clone syncs no ref), and its read of the
+//! site's value (it is overwritten); `mend::lost_ref_tables` as none (the store reads as
 //! `CONFIG_MISSING`, and doctor names no table); `stale` of a holder in `origin::peer::doctor`
 //! (drop it, and a holder alone for long is only degraded; drop its bound, and one alone for a
 //! moment is red).

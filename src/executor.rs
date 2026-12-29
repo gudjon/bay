@@ -64,18 +64,12 @@ use drain::Drain;
 use post::Post;
 use roll::Roll;
 
-/// G1383 (seen 2026-12-29: a machine lost power, and its runner's clone came back with its newest
-/// ref tables and objects empty): Git syncs neither a ref nor a loose object by default. A looping
-/// runner sets its clone to sync both, as an origin does, unless the site chose a value.
-fn sync_writes(dir: &Path) -> Result<(), String> {
-    const KEY: &str = "core.fsync";
-    let git = crate::git::Git::new(dir);
-    let set = |why: crate::git::GitError| format!("{KEY} is not set: {}", why.message());
-    if git.config_get(KEY).map_err(set)?.is_none() {
-        git.run(&["config", "--local", KEY, "committed"])
-            .map_err(set)?;
+/// G1386: what a power loss took from the clone at `dir`, a looping runner's, is fetched again
+/// ([`crate::mend::runner_clone`]). Never while the clone is held (G980).
+pub fn mend(dir: &Path) {
+    if !Drain::of(dir).holds() {
+        crate::mend::runner_clone(dir);
     }
-    Ok(())
 }
 
 #[must_use]
@@ -111,15 +105,16 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
     let mut waits_for: Option<String> = None;
     // G589: a stop `bay runner drain` asks of this clone's runner, between operations.
     let mut drain = Drain::of(dir);
+    // G1383: a power loss takes nothing Git writes in this clone from now on.
+    if !once && let Err(why) = crate::mend::sync_writes(dir) {
+        crate::stderr_line!("bay runner: {why}");
+    }
     // G1148: a looping runner moves its clone's refs to reftable as it starts: before its lease
     // watch and its first pass, never while held, and only while no other bay process works in
     // the clone (G1194; `reftable::migrate`).
     let mut ref_format = (!once && !drain.holds())
         .then(|| reftable::migrate(dir))
         .flatten();
-    if !once && let Err(why) = sync_writes(dir) {
-        crate::stderr_line!("bay runner: {why}");
-    }
     // The waits on a change nobody submitted, visited again once it moves.
     let mut parked = Parked::default();
     // G683: whether a failed pass is tried again, once a looping runner has made one.

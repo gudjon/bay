@@ -214,6 +214,10 @@ fn run(dir: &Path, machine: bool, trunk: &Trunk) -> Result<BayResult, String> {
         // G193: this clone (an executor's, or the store its views share) keeps a commit-graph
         // with changed-path filters on every fetch.
         detail["commit_graph"] = crate::commit_graph::configure_clone(&git)?;
+        // G1388: this clone's refs and objects outlive a power loss.
+        if crate::mend::sync_writes(git.dir())? {
+            detail["fsync"] = json!("committed");
+        }
         if let Some(allowed) = signing_identity(&git)? {
             detail["allowed_signers"] = json!(allowed);
         }

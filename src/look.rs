@@ -91,26 +91,12 @@ fn resolve(repo: &Repo, rev: Option<&str>) -> Result<String, String> {
     commit().ok_or_else(|| format!("{rev} names no commit in this clone or in main"))
 }
 
-/// When this system last started (Linux: `btime` in `/proc/stat`), or now in a test build with
-/// `BAY_TEST_LOOK_BOOTED_NOW`; `None` where it cannot be read.
-fn booted() -> Option<SystemTime> {
-    if crate::version::TEST_HOOKS && std::env::var_os("BAY_TEST_LOOK_BOOTED_NOW").is_some() {
-        return Some(SystemTime::now());
-    }
-    let stat = std::fs::read_to_string("/proc/stat").ok()?;
-    let secs = stat
-        .lines()
-        .find_map(|line| line.strip_prefix("btime "))?
-        .trim()
-        .parse()
-        .ok()?;
-    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
-}
-
 /// Whether the look at `at` was written before this system last started.
 fn made_before_boot(at: &Path) -> bool {
     let made = std::fs::metadata(at).and_then(|meta| meta.modified()).ok();
-    booted().zip(made).is_some_and(|(boot, made)| made < boot)
+    crate::mend::booted()
+        .zip(made)
+        .is_some_and(|(boot, made)| made < boot)
 }
 
 /// Whether no process works in `path` (a system that cannot list them: one may).

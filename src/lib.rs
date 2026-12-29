@@ -73,6 +73,7 @@ pub mod logline;
 pub mod look;
 pub mod materialize;
 pub mod memo;
+pub mod mend;
 pub mod merge;
 pub mod names;
 pub mod notice;

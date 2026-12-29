@@ -383,22 +383,6 @@ fn lost_tip(read: &str, named: &str, fetch_error: Option<String>) -> String {
     }
 }
 
-/// G1384 (seen 2026-12-29: after a power loss a runner's clone said `CONFIG_MISSING` for four
-/// hours): the tables that the reftable store `common` lists and holds as empty files. Git reads
-/// a store whose newest table is empty as one with no refs, and reports no fault.
-pub(crate) fn empty_ref_tables(common: &Path) -> Vec<String> {
-    let tables = common.join("reftable");
-    std::fs::read_to_string(tables.join("tables.list"))
-        .unwrap_or_default()
-        .lines()
-        .filter(|name| {
-            std::fs::metadata(tables.join(name))
-                .is_ok_and(|table| table.is_file() && table.len() == 0)
-        })
-        .map(str::to_owned)
-        .collect()
-}
-
 /// G1384: the fault of a store that lost `empty` of its ref tables, and with them `read`.
 fn lost_tables(read: &str, empty: &[String]) -> String {
     format!(
@@ -684,7 +668,7 @@ impl Repo {
         let bootstrap = match Bootstrap::read(&git) {
             Ok(bootstrap) => bootstrap,
             Err(BootstrapError::Missing(missing)) => {
-                let empty = empty_ref_tables(&common_dir);
+                let empty = crate::mend::lost_ref_tables(&common_dir);
                 if !empty.is_empty() {
                     return Err(known(lost_tables("ref that names main", &empty)));
                 }
@@ -728,7 +712,7 @@ impl Repo {
             {
                 return Err(known(lost_tip(&tracking, &named, fetch_error)));
             }
-            let empty = empty_ref_tables(&common_dir);
+            let empty = crate::mend::lost_ref_tables(&common_dir);
             if !empty.is_empty() {
                 return Err(known(lost_tables(&tracking, &empty)));
             }

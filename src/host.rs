@@ -122,6 +122,8 @@ fn run_init(
         (TRUNK_KEY.to_owned(), trunk),
         ("core.logAllRefUpdates".to_owned(), "always"),
         ("receive.advertiseAtomic".to_owned(), "true"),
+        // G1388: a host may hold the only copy of what it took, so a push is on the disk.
+        ("core.fsync".to_owned(), "committed"),
     ] {
         host.run(&["config", &key, value])
             .map_err(|error| error.message())?;
