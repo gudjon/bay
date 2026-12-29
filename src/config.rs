@@ -469,6 +469,9 @@ pub struct Executor {
     /// that was never submitted, with no new revision and no heartbeat of its actor in that
     /// time (`crate::idle_abandon`). Off when absent; 1 to [`MAX_ABANDON_IDLE_DAYS`].
     pub abandon_idle_days: Option<u64>,
+    /// G1390 (a team asked, 2026-12-29): the branches a runner merges when plain Git pushes them
+    /// (`crate::branches`), by name after `refs/heads/`, each with one `*`. Off when absent.
+    pub merge_branches: Option<Vec<String>>,
     /// Culprit finding (`crate::bisect`): when a post check is red over more than one landing,
     /// an executor that serves its environment runs it on the range's midpoints. Default off.
     pub bisect_post: Option<bool>,
@@ -772,6 +775,7 @@ impl Config {
                 "[runner] abandon_idle_days = {days}: the wait is 1 to {MAX_ABANDON_IDLE_DAYS} days"
             ));
         }
+        config.validate_merge_branches()?;
         // The takeover window is longer than the executor lease.
         if config.takeover() <= config.lease() {
             return Err(format!(
@@ -782,6 +786,41 @@ impl Config {
             ));
         }
         Ok(config)
+    }
+
+    /// `[runner] merge_branches` (G1390): branch names with one `*`, never main's or a target's.
+    fn validate_merge_branches(&self) -> Result<(), String> {
+        let trunk = format!("refs/heads/{}", self.trunk());
+        for pattern in self.merge_branches() {
+            let shaped = !pattern.starts_with(['/', '-'])
+                && !pattern.starts_with("refs/")
+                && pattern.matches('*').count() == 1
+                && !pattern.ends_with('/')
+                && !pattern.contains("//")
+                && !pattern.contains("..")
+                && !pattern.chars().any(|ch| {
+                    ch.is_whitespace()
+                        || ch.is_control()
+                        || matches!(ch, ':' | '+' | '^' | '~' | '?' | '[' | '\\')
+                });
+            if !shaped {
+                return Err(format!(
+                    "[runner] merge_branches: \"{pattern}\" is not a branch name with one *, as \
+                     \"merge/*\""
+                ));
+            }
+            let full = format!("refs/heads/{pattern}");
+            let targets = self.targets.iter().map(Target::reference);
+            if let Some(kept) = std::iter::once(trunk.clone())
+                .chain(targets)
+                .find(|name| crate::lane::matches(&full, name))
+            {
+                return Err(format!(
+                    "[runner] merge_branches: \"{pattern}\" matches {kept}, which bay moves itself"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// `[red]`: the window, the reach, the undo wait and the checks never undone, each in its
@@ -1183,6 +1222,16 @@ impl Config {
         self.executor
             .as_ref()
             .and_then(|executor| executor.abandon_idle_days)
+    }
+
+    /// G1390: the branches a runner merges when plain Git pushes them (`[runner]
+    /// merge_branches`); none by default.
+    #[must_use]
+    pub fn merge_branches(&self) -> &[String] {
+        self.executor
+            .as_ref()
+            .and_then(|executor| executor.merge_branches.as_deref())
+            .unwrap_or_default()
     }
 
     /// Item 98: how long after its owner was told a red's culprit is undone by a runner
@@ -1775,6 +1824,30 @@ product = "claude"                 # leave this table out when the box does not 
             "[runner]\nabandon_idle_days = \"14\"\n",
         ] {
             assert!(Config::parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_branches_a_runner_merges_have_one_star_and_never_match_main_or_a_target() {
+        // G1390.
+        assert_eq!(Config::default().merge_branches(), <[String; 0]>::default());
+        let config = Config::parse("[runner]\nmerge_branches = [\"merge/*\"]\n").unwrap();
+        assert_eq!(config.merge_branches(), ["merge/*"]);
+        let target = "[[target]]\nname = \"staging\"\n";
+        for pattern in [
+            "merge/one",
+            "*",
+            "m*",
+            "*n",
+            "refs/heads/merge/*",
+            "a/*/*",
+            "stag*",
+            "-*",
+            "a b*",
+            "",
+        ] {
+            let text = format!("{target}[runner]\nmerge_branches = [\"{pattern}\"]\n");
+            assert!(Config::parse(&text).is_err(), "{pattern}");
         }
     }
 

@@ -396,7 +396,7 @@ fn joined_holds(git: &Git, name: &str, parent: Option<&str>, commit: &str) -> Op
 
 /// This executor's signer for its log: none where the registry does not sign everything
 /// (N-21).
-fn own_signer(repo: &Repo) -> Result<Option<Signer>, String> {
+pub(crate) fn own_signer(repo: &Repo) -> Result<Option<Signer>, String> {
     let signs =
         crate::registry::Registry::current(&repo.git)?.is_some_and(|registry| registry.signs_all());
     if !signs {
@@ -482,7 +482,7 @@ fn commit_record(
 
 /// The log commit of `tree`, a record's, on `parent`, with subject `subject`: signed by
 /// `signer`, or under bay's record identity when the registry signs nothing (N-21).
-fn commit_tree(
+pub(crate) fn commit_tree(
     repo: &Repo,
     signer: Option<&Signer>,
     tree: &str,
@@ -506,7 +506,9 @@ fn commit_tree(
         }
         .to_owned(),
     );
-    args.extend(["-m".to_owned(), subject.to_owned()]);
+    // On stdin: one argument holds 128 KiB at most on Linux, and no NUL.
+    args.extend(["-F".to_owned(), "-".to_owned()]);
+    let message = format!("{}\n", subject.trim_end_matches('\n').replace('\0', ""));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let identity: Vec<(String, String)> = signer.map_or_else(
         || {
@@ -521,7 +523,7 @@ fn commit_tree(
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect();
-    git.run_with(&args, &envs, None)
+    git.run_with(&args, &envs, Some(message.as_bytes()))
         .map_err(|error| error.message())
 }
 

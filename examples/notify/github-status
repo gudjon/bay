@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Shows what bay did with a branch as a commit status on GitHub.
+
+A `[plugin.notify]` adapter for a repository with `[runner] merge_branches`: bay sends each
+event as JSON on stdin, and this one posts the `branch` events to the commit they answer. Copy it
+into `scripts/`, make it executable, and name your repository in `.bay/config.toml`:
+
+    [plugin.notify]
+    command = "scripts/github-status <owner>/<repository>"
+
+It runs on each runner, with that machine's own `gh` login, which must be allowed to write commit
+statuses.
+"""
+
+import json
+import subprocess
+import sys
+
+STATES = {"merged": "success", "refused": "failure", "waiting": "pending"}
+
+
+def main() -> int:
+    event = json.load(sys.stdin)
+    state = STATES.get(event.get("state"))
+    if event.get("kind") != "branch" or state is None:
+        return 0
+    words = " ".join(event["line"].split())
+    if len(words) > 140:  # GitHub refuses a longer one
+        words = words[:139] + "…"
+    return subprocess.run(
+        [
+            "gh",
+            "api",
+            f"repos/{sys.argv[1]}/statuses/{event['commit']}",
+            "-f",
+            f"state={state}",
+            "-f",
+            "context=bay",
+            "-f",
+            f"description={words}",
+        ],
+        stdout=subprocess.DEVNULL,
+        check=False,
+    ).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -256,6 +256,8 @@ pub fn pre_receive(git: &Git, input: &str) -> Result<(), String> {
             judge.evidence(update, producer)
         } else if let Some(executor) = name.strip_prefix(crate::log::LOG_PREFIX) {
             judge.log(update, executor)
+        } else if let Some(branch) = name.strip_prefix(crate::names::BRANCH) {
+            judge.branch_answer(update, branch)
         } else if name == REGISTRY_REF {
             judge.registry(update)
         } else if let Some(seq) = name.strip_prefix(crate::queue::QUEUE_PREFIX) {
@@ -1577,12 +1579,16 @@ impl Judge<'_> {
                 {
                     return Err(format!("{commit} adopts a change that already merged"));
                 }
-                if !matches!(
+                // G1390: those that take branches in are one actor on several machines.
+                let takers = [&before.actor.name, &record.actor.name]
+                    .map(|name| crate::branches::takes_branches(name));
+                let ended = matches!(
                     before.state,
                     crate::change::ChangeState::Abandoned
                         | crate::change::ChangeState::Superseded
                         | crate::change::ChangeState::NoEffect
-                ) {
+                );
+                if !ended && takers != [true, true] {
                     self.takeover_window(update, id, parent.as_deref(), &before.actor.name)?;
                 }
             }
@@ -2236,6 +2242,35 @@ impl Judge<'_> {
             match self.signer(commit, &[KeyClass::Runner])? {
                 Some((_, principal)) if principal == executor => {}
                 _ => return Err(format!("{commit} is not signed by runner {executor}")),
+            }
+        }
+        Ok(())
+    }
+
+    /// G1390: the answer to a branch only appends, each answer signed by a runner; it goes once
+    /// its branch is gone.
+    fn branch_answer(&self, update: &Update, branch: &str) -> Result<(), String> {
+        if is_zero(&update.new) {
+            return match self.after(&format!("refs/heads/{branch}"))? {
+                Some(_) => Err(format!("branch {branch} still stands, so its answer does")),
+                None => Ok(()),
+            };
+        }
+        let range = if is_zero(&update.old) {
+            update.new.clone()
+        } else {
+            if !self.git.is_ancestor(&update.old, &update.new)? {
+                return Err("the answers to a branch only append".to_owned());
+            }
+            format!("{}..{}", update.old, update.new)
+        };
+        let commits = self
+            .git
+            .run(&["rev-list", &range])
+            .map_err(|error| message(&error))?;
+        for commit in commits.lines() {
+            if self.signer(commit, &[KeyClass::Runner])?.is_none() {
+                return Err(format!("{commit} is not signed by a runner"));
             }
         }
         Ok(())

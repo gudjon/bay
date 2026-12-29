@@ -1,10 +1,19 @@
 # Changelog
 
+## 0.7.200
+
+- A runner can merge branches that plain Git pushed: name them in `[runner] merge_branches`.
+- An agent session without bay reads why its branch was refused, or that it merged, with `git fetch`.
+- `bay merge --from <branch>` takes in commits that were pushed after a refusal.
+- `bay setup` names the lists that every change adds to, with the `.gitattributes` lines that prevent conflicts.
+- New example: `examples/notify/github-status` shows on GitHub what bay did with a branch.
+
 ## 0.7.199
 
 - A runner mends its own clone after a power loss: it sets lost files aside and fetches them again.
 - Runners, origins and agent sessions take away the Git locks that a power loss left behind.
-- `bay install` and `bay host` set Git to sync each ref and object to disk, unless you chose a value.
+- `bay install` sets Git to sync each ref and object to disk, unless you chose a value.
+- `bay host` always sets it on an origin.
 
 ## 0.7.198
 

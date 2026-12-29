@@ -49,6 +49,23 @@ What you do decides the speed for every agent:
   then merge it, or give it up in one step: `bay abandon <change> --adopt --why <reason>`. With
   `[runner] abandon_idle_days = 14` in `.bay/config.toml`, a runner gives up each change never submitted, with no
   new revision and no heartbeat of its actor for 14 days.
+- **Let sessions without bay push a branch.** A hosted session (a Claude cloud thread) has plain Git and pushes
+  branches only. With `[runner] merge_branches = ["merge/*"]` in `.bay/config.toml`, a runner merges each branch
+  of those names through the same line and checks; whoever may push such a branch may ask for a merge. Tell those
+  sessions, in the repository's agent file:
+  - Work on `merge/<name>` from the newest main, and push it when it is done. Never push main.
+  - Then read bay's answer: `git fetch -q origin refs/bay/branch/merge/<name> && git log -1 --format=%B FETCH_HEAD`.
+    `git show FETCH_HEAD:answer.json` is the same as JSON (`state`: `taken`, `waiting`, `retrying`, `merged`,
+    `refused`; `commit`: the tip it answers). It names what failed, or the files in conflict. No ref yet, or
+    another `commit`: read it again in a minute.
+  - Refused: fix it on the same branch and push again. Merged: start the next work on a new branch from the new main.
+  The changes' actor is `bay-branches`; where requests are signed it is `bay-branches@<name>`, signed with the
+  runner machine's enrolled agent key (`bay.agentKey`), and a machine without one takes no branch. Each answer is also an event of kind `branch` for `[plugin.notify]`; bay's
+  `examples/notify/github-status` shows it as a commit status on GitHub. bay deletes no branch, and an answer goes
+  once its branch is deleted.
+- **Mark the lists everybody adds to** (`tasks.md merge=union` in `.gitattributes` on main): two changes that each
+  add a line then both merge. `bay setup` names them (`detail.shared_lists`). Only for lists of single lines: Git
+  then never asks, and can put two longer blocks into each other.
 - **Name `--input` only when the work relies on that version**; such a change is checked on its own.
 - **Move a tree in three changes.** A check runs as main has it, so first merge a change that teaches the checks
   both the old and the new path; then the pure move, no rewrites; then drop the old path. Before each submit, take

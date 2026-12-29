@@ -82,8 +82,9 @@ fn run(dir: &Path, ask: &Ask) -> Result<BayResult, String> {
     }
     let plan = plan(&root, ask)?;
     let files = files(&plan);
+    let lists = crate::shared_lists::find(&git);
     if !ask.yes {
-        return Ok(planned(&plan, &files, ask));
+        return Ok(naming(planned(&plan, &files, ask), &lists));
     }
     let tried = adapter::try_on(&root, &files)?;
     if !tried.passed {
@@ -126,7 +127,24 @@ fn run(dir: &Path, ask: &Ask) -> Result<BayResult, String> {
         files_named(&files),
         next.join("\n  ")
     ));
-    Ok(result)
+    Ok(naming(result, &lists))
+}
+
+/// `result` with the lists everybody adds to (G1391), when there are any.
+fn naming(mut result: BayResult, lists: &[String]) -> BayResult {
+    if lists.is_empty() {
+        return result;
+    }
+    if let Some(detail) = &mut result.detail {
+        detail["shared_lists"] = lists
+            .iter()
+            .map(|path| json!({"path": path, "gitattributes": crate::shared_lists::mark(path)}))
+            .collect();
+    }
+    if let Some(human) = &mut result.human {
+        human.push_str(&crate::shared_lists::advice(lists));
+    }
+    result
 }
 
 fn files_named(files: &[(String, String)]) -> String {

@@ -215,6 +215,12 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
             let (undone, notes): (Vec<Value>, Vec<Value>) = notes
                 .into_iter()
                 .partition(|note| note.get("red_undo").is_some());
+            let (taken, notes): (Vec<Value>, Vec<Value>) = notes
+                .into_iter()
+                .partition(|note| note.get("branches").is_some());
+            if !taken.is_empty() {
+                detail["branches"] = json!(taken);
+            }
             if !notes.is_empty() {
                 detail["early_conflicts"] = json!(notes);
             }
@@ -1120,6 +1126,10 @@ fn pass(
     sweep_tmp_packs(repo);
     // G762: a store bay fetches into keeps a bounded number of packs.
     crate::packs::bound(&repo.common_dir);
+    // G1390: a branch plain Git pushed is taken in now, so this pass checks its change.
+    let branches = crate::branches::take(repo);
+    let took_branches = branches.is_some();
+    notes.extend(branches);
     // G289, G294: never forced; a chain ahead of the remote keeps its work, one apart from it
     // is set aside.
     // G434 (seen 2026-10-28): fourteen submitted changes no pass could read went
@@ -1134,7 +1144,7 @@ fn pass(
     parked.keep(&chains, &unread);
     // G789: as the heads taken first left it, read again only when one of them moved it.
     let queue = match seen.after {
-        Some(queue) if first == 0 => queue,
+        Some(queue) if first == 0 && !took_branches => queue,
         _ => Queue::read_shared(repo)?,
     };
     // G750: a `QUEUED` wait is visited again once the line's head or main moved.
@@ -1413,6 +1423,7 @@ fn pass(
             }
         }
     }
+    notes.extend(crate::branches::settle(repo));
     advanced.extend(advance(repo));
     ran.append(&mut arrivals.rows);
     notes.append(&mut arrivals.notes);

@@ -825,6 +825,17 @@ fn after_itself(repo: &Repo, request: &StartRequest, change: &str) -> Option<Str
     None
 }
 
+/// The refusal of a `--new` start while the intent's newest change is live.
+fn still_live(intent: &str, generation: u64, change: &str) -> BayResult {
+    BayResult::blocked(Reason::ChangeSuperseded)
+        .with_change(change.to_owned())
+        .with_detail(json!({"intent": intent, "generation": generation,
+            "why": format!("change {change} of generation {generation} is live: the next \
+                generation needs it merged or given up"),
+            "recovery": format!("bay abandon from its view gives it up; bay start {intent} \
+                without --new adopts it")}))
+}
+
 /// The most dependency records [`after_itself`] reads.
 const AFTER_WALK_MAX: usize = 64;
 
@@ -916,19 +927,16 @@ fn open(repo: &Repo, request: &StartRequest) -> Result<BayResult, String> {
                         (generation + 1, Some(change.clone()))
                     }
                     (false, true) => {
-                        return Ok(BayResult::blocked(Reason::ChangeSuperseded)
-                            .with_change(change.clone())
-                            .with_detail(json!({"intent": intent, "generation": generation,
-                                "why": format!("change {change} of generation {generation} is \
-                                    live: the next generation needs it merged or given up"),
-                                "recovery": format!("bay abandon from its view gives it \
-                                    up; bay start {intent} without --new adopts it")})));
+                        return Ok(still_live(&intent, *generation, change));
                     }
                     (false, false) => {
-                        return match own_abandoned(repo, request, &me, &intent, change, record)? {
-                            Some(refused) => Ok(refused),
-                            None => adopt_or_refuse(repo, request, &me, change, &base, limit, 1),
-                        };
+                        if let Some(refused) =
+                            own_abandoned(repo, request, &me, &intent, change, record)?
+                        {
+                            return Ok(refused);
+                        }
+                        let it = adopt_or_refuse(repo, request, &me, change, &base, limit, 1)?;
+                        return newer_tip(repo, request, change, taken_in, it);
                     }
                 }
             }
@@ -2360,7 +2368,9 @@ fn adopt_or_refuse(
             .with_change(change),
         );
     }
+    let takers = [&record.actor.name, &me.name].map(|name| crate::branches::takes_branches(name));
     let free = record.actor.name == me.name
+        || takers == [true, true] // G1390: one actor on several machines
         || matches!(
             record.state,
             ChangeState::Abandoned | ChangeState::Superseded | ChangeState::NoEffect
@@ -2558,14 +2568,52 @@ fn add_behind(
     Ok(())
 }
 
+/// G1389 (seen 2026-12-29: a branch whose checks failed was pushed again with the fix, and
+/// `bay merge --from` of it answered the old refusal, as the change kept the old draft): a start
+/// of a branch whose change took in an older tip of it replaces the draft with the new tip's, as
+/// `bay start <change> --from <branch>` does, and declares the paths the branch changes now.
+/// `adopted` is the adoption's answer, given back as it is when it refused or the tip is the same.
+fn newer_tip(
+    repo: &Repo,
+    request: &StartRequest,
+    change: &str,
+    taken_in: Option<TakenIn>,
+    adopted: BayResult,
+) -> Result<BayResult, String> {
+    let Some((reference, from)) = request
+        .from
+        .as_deref()
+        .zip(taken_in.and_then(|taken| taken.from))
+    else {
+        return Ok(adopted);
+    };
+    if adopted.decision != Decision::Ok {
+        return Ok(adopted);
+    }
+    let (_, record) = Chain::new(&repo.git)
+        .read(change)
+        .map_err(|error| error.message())?;
+    if record
+        .from
+        .as_ref()
+        .is_some_and(|held| held.commit == from.commit)
+    {
+        return Ok(adopted);
+    }
+    resume(repo, change, Some(reference), &request.paths, None, None)
+}
+
 /// G268: an outside branch opens a change of its own. A start whose `--from` is not the branch
 /// the intent's live change took in (or that change took in none) never adopts it, which would
-/// drop the branch; a retry of the same start adopts as any other.
+/// drop the branch; a retry of the same start adopts as any other. G1390: the change a runner's
+/// take opened after the branch's older push merged (G754) names no branch, and carries it.
 fn same_from(request: &StartRequest, record: &ChangeRecord, change: &str) -> Result<(), String> {
+    let followed = record.from.is_none() && crate::branches::takes_branches(&record.actor.name);
     match &request.from {
         Some(reference)
-            if record.from.as_ref().map(|from| from.reference.as_str())
-                != Some(reference.as_str()) =>
+            if !followed
+                && record.from.as_ref().map(|from| from.reference.as_str())
+                    != Some(reference.as_str()) =>
         {
             Err(format!(
                 "--from {reference}: the intent already has the change {change}; resume it with \

@@ -23,6 +23,11 @@ pub const LANDED: &str = "refs/bay/landed/";
 /// `refs/bay/lease/<Change-Id>`: the lease a runner beats while it checks the change's
 /// operation, replaced in place (G787, `crate::lease`).
 pub const LEASE: &str = "refs/bay/lease/";
+/// `refs/bay/branch/<branch>`: what bay did with a branch a runner took in (G1390,
+/// `crate::branches`), each answer on the one before it.
+pub const BRANCH: &str = "refs/bay/branch/";
+/// `refs/bay/branch-tip/<branch>`: a runner's copy of such a branch's tip, local only.
+pub const BRANCH_TIP: &str = "refs/bay/branch-tip/";
 /// `refs/bay/intent/<hash>/<generation>`: an intent claim.
 pub const INTENT: &str = "refs/bay/intent/";
 /// `refs/bay/landed-intent/<hash>/<generation>`: a landed intent claim.
@@ -258,6 +263,8 @@ pub fn bay_ref(name: &str) -> Result<(), String> {
         }
         // G269: a pruned branch's archive, named by the branch, slashes too.
         ["archive", "heads", branch @ ..] if !branch.is_empty() && !branch.contains(&"") => Ok(()),
+        // G1390: the answer to a branch, named by the branch, slashes too.
+        ["branch", branch @ ..] if !branch.is_empty() && !branch.contains(&"") => Ok(()),
         ["live" | "log" | "executor", operator] => {
             operator_name(operator).map_err(|why| format!("{name}: {why}"))
         }
@@ -329,6 +336,10 @@ mod tests {
         assert!(bay_ref("refs/bay/archive/heads/agent/task-1").is_ok());
         assert!(bay_ref("refs/bay/archive/heads/").is_err());
         assert!(bay_ref("refs/bay/archive/ff").is_err());
+        // G1390: so is the answer to a branch; a runner's copy of the tip is local only.
+        assert!(bay_ref("refs/bay/branch/merge/one").is_ok());
+        assert!(bay_ref("refs/bay/branch/").is_err());
+        assert!(bay_ref("refs/bay/branch-tip/merge/one").is_err());
         // The census copy is local only.
         assert!(bay_ref("refs/bay/census/heads/ff").is_err());
     }
