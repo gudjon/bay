@@ -27,8 +27,9 @@ pub const VAR: &str = "BAY_CLOUD";
 /// minutes.
 const WAIT: Duration = Duration::from_secs(90);
 
-/// How long a bare `--wait` waits: the most such a session lets a command run is about ten minutes.
-pub const WAIT_MOST: Duration = Duration::from_secs(540);
+/// How long a bare `--wait` waits, and the most any does: such a session ends a command after about
+/// ten minutes.
+const WAIT_MOST: Duration = Duration::from_secs(540);
 
 /// How long past its wait a command may still talk to the remote, and the least it may at all:
 /// inside the two and ten minutes such a session gives a command.
@@ -42,6 +43,14 @@ const ASK_EVERY: Duration = Duration::from_secs(5);
 #[must_use]
 pub fn on() -> bool {
     std::env::var(VAR).is_ok_and(|value| value == "1")
+}
+
+/// How long `--wait` with `seconds` waits: the host ends a longer command, and its answer with it.
+#[must_use]
+pub fn wait(seconds: Option<u64>) -> Duration {
+    seconds.map_or(WAIT_MOST, |seconds| {
+        Duration::from_secs(seconds).min(WAIT_MOST)
+    })
 }
 
 /// The refusal of `command`, which needs more than a branch.
@@ -171,6 +180,7 @@ fn merged(dir: &Path, message: Option<&str>, wait: Option<Duration>) -> Result<B
         ));
     }
     let edits = read(&["status", "--porcelain"])?;
+    let mut committed = false;
     // A merge that is settled and not committed is work too, even when it changes no file.
     let merging = read(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok();
     if merging || !edits.trim().is_empty() {
@@ -187,19 +197,41 @@ fn merged(dir: &Path, message: Option<&str>, wait: Option<Duration>) -> Result<B
                 stop(&why, "Commit them with plain Git, then `bay merge` again.")
             })?;
         }
+        committed = true;
         work.tip = head(&work.git)?;
     }
+    sent(&work, wait.is_some(), until).map_err(|stopped| {
+        // "Nothing was changed" is false once the edits are in a commit.
+        if committed && stopped.decision == Decision::Failed {
+            let why = format!("the edits are committed, not sent: {}", why_of(&stopped));
+            return stop(&why, "`bay merge` again; if it fails again, tell the user.");
+        }
+        stopped
+    })
+}
+
+/// Why `stopped` did, in words.
+fn why_of(stopped: &BayResult) -> String {
+    let why = stopped.detail.as_ref();
+    why.map_or_else(String::new, |why| {
+        why.as_str().map_or_else(|| why.to_string(), str::to_owned)
+    })
+}
+
+/// Pushes the committed work and waits until `until` for its answer; `asked` says whether the
+/// session named that wait.
+fn sent(work: &Work, asked: bool, until: Instant) -> Result<BayResult, Stop> {
     // The same work asked again hears the same answer, and one that ended is pushed no more.
-    if let Some(answer) = answer(&work)?.filter(ended) {
-        return Ok(told(&work, &answer));
+    if let Some(answer) = answer(work)?.filter(ended) {
+        return Ok(told(work, &answer));
     }
     let trunk = work
         .repo
         .read_trunk()
         .map_err(|error| failed(error.message()))?;
     if work.git.is_ancestor(&work.tip, &trunk).map_err(failed)? {
-        if left_behind(&work, &trunk)? {
-            return Err(not_here(&work));
+        if left_behind(work, &trunk)? {
+            return Err(not_here(work));
         }
         let mut result = BayResult::ok(json!({"commit": work.tip, "work_sent": "nothing_new"}));
         result.state = Some("no_effect".to_owned());
@@ -209,51 +241,67 @@ fn merged(dir: &Path, message: Option<&str>, wait: Option<Duration>) -> Result<B
         ));
         return Ok(result);
     }
-    push(&work)?;
+    if let Some(cut_off) = push(work)? {
+        return Ok(cut_off);
+    }
     // With no runner alive the answer comes to nobody who waits a minute: said at once, unless the
     // session named how long it waits (a runner may start for this very push).
-    if wait.is_none() && runner_gone(&work).is_some() {
-        return Ok(unanswered(&work));
+    if !asked && runner_gone(work).is_some() {
+        return Ok(unanswered(work));
     }
     loop {
         // The work is sent: a read that fails now is tried again, and never hides that.
-        let (answer, unread) = match answer(&work) {
+        let (answer, unread) = match answer(work) {
             Ok(answer) => (answer, None),
-            Err(error) => (
-                None,
-                error
-                    .detail
-                    .map(|why| why.as_str().map_or_else(|| why.to_string(), str::to_owned)),
-            ),
+            Err(error) => (None, Some(why_of(&error))),
         };
         if let Some(answer) = answer.as_ref().filter(|answer| stands(answer)) {
-            return Ok(told(&work, answer));
+            return Ok(told(work, answer));
         }
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Ok(match (answer, unread) {
-                (Some(answer), _) => told(&work, &answer),
-                (None, None) => unanswered(&work),
-                (None, Some(why)) => unread_yet(&work, &why),
+                (Some(answer), _) => told(work, &answer),
+                (None, None) => unanswered(work),
+                (None, Some(why)) => unread_yet(work, &why),
             });
         }
         std::thread::sleep(ASK_EVERY.min(left));
     }
 }
 
-fn push(work: &Work) -> Result<(), Stop> {
+/// Pushes the work; the result to end with when nobody can tell whether the remote took it.
+fn push(work: &Work) -> Result<Option<BayResult>, Stop> {
     let refspec = format!("{}:refs/heads/{}", work.tip, work.branch);
     let Err(error) = work.git.run(&["push", "-q", work.repo.remote(), &refspec]) else {
-        return Ok(());
+        return Ok(None);
     };
     let why = error.message();
     if why.contains("non-fast-forward") || why.contains("fetch first") {
         return Err(not_here(work));
     }
-    Err(failed(format!(
-        "{} could not be pushed: {why}",
-        work.branch
-    )))
+    // A push that is cut off may have arrived: the remote says so, or nobody can.
+    match listed(work, &format!("refs/heads/{}", work.branch)) {
+        Ok(Some(there)) if there == work.tip => Ok(None),
+        Ok(_) => Err(failed(format!(
+            "{} could not be pushed: {why}",
+            work.branch
+        ))),
+        Err(_) => Ok(Some(cut_off(work, &why))),
+    }
+}
+
+/// The result when the push ended with an error and the remote answers no more.
+fn cut_off(work: &Work, why: &str) -> BayResult {
+    let next = "`bay status` in a minute says whether it is sent; if it is not, `bay merge` again.";
+    let detail =
+        json!({"branch": work.branch, "commit": work.tip, "work_sent": "unknown", "why": why});
+    let mut result = BayResult::new(Decision::Queued).with_detail(detail);
+    result.next = Some(next.to_owned());
+    result.human = Some(format!(
+        "The push was cut off, so the work may be sent or not: {why}.\nNext: {next}"
+    ));
+    result
 }
 
 /// The refusal while the branch holds work this checkout lacks: this session's own from before it
@@ -264,6 +312,22 @@ fn not_here(work: &Work) -> Stop {
 }
 
 fn not_here_next(work: &Work) -> String {
+    let there = listed(work, &format!("refs/heads/{}", work.branch));
+    if let Ok(Some(there)) = there {
+        // A runner merges the work as a new commit of main, so the branch stays behind.
+        if let Ok(Some(answer)) = answer_to(work, &there)
+            && answer.state == State::Merged
+        {
+            return "That earlier work is merged, and its branch name is used up: `git switch -c <another name>`, then `bay merge`.".to_owned();
+        }
+        // An amend or a rebase: merging the old commit would bring back what it took out.
+        let had = work.git.run(&["reflog", "show", "--format=%H", "HEAD"]);
+        if had.is_ok_and(|had| had.lines().any(|commit| commit == there)) {
+            return format!(
+                "This checkout made that work and then rewrote it. To send only what is here now, `git merge -s ours {there}`; to keep both, `git merge {there}`. Then `bay merge`."
+            );
+        }
+    }
     format!(
         "Is it this session's own (`git fetch {remote} {branch} && git log FETCH_HEAD`)? Then `git merge FETCH_HEAD` and `bay merge`. If not, `git switch -c <another name>` and `bay merge`.",
         remote = work.repo.remote(),
@@ -376,13 +440,16 @@ fn told(work: &Work, answer: &Answer) -> BayResult {
     let reason = answer.reason.as_deref().and_then(Reason::from_code);
     let next = match answer.state {
         State::Merged => format!(
-            "Start the next work on a new branch: `git fetch {remote} && git switch -c <name> {remote}/{trunk}`."
+            "Start the next work on a new branch: `git fetch {remote} {trunk} && git switch -c <name> FETCH_HEAD`."
         ),
         State::Refused if reason == Some(Reason::MergeConflict) => format!(
-            "`git fetch {remote} && git merge {remote}/{trunk}`, settle the files named here, commit, then `bay merge` again."
+            "`git fetch {remote} {trunk} && git merge FETCH_HEAD`, settle the files named here, commit, then `bay merge` again."
         ),
+        State::Refused if answer.given_up() => {
+            "Somebody gave this work up: ask the user before you send it again. To send it: `git commit --allow-empty -m \"again\"`, then `bay merge`.".to_owned()
+        }
         // Nothing here to mend, and an answered commit is not taken again.
-        State::Refused if reason.is_none() || branches::of_bays_own(answer.reason.as_deref()) => {
+        State::Refused if answer.fault || branches::of_bays_own(answer.reason.as_deref()) => {
             format!(
                 "bay failed on it {} times, not this work: tell the user. To ask again: `git commit --allow-empty -m \"again\"`, then `bay merge`.",
                 answer.tries
@@ -458,4 +525,17 @@ fn unanswered(work: &Work) -> BayResult {
     result.next = Some(next.to_owned());
     result.human = Some(format!("{said}\nNext: {next}"));
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WAIT_MOST, wait};
+    use std::time::Duration;
+
+    #[test]
+    fn no_wait_is_longer_than_the_host_lets_a_command_run() {
+        assert_eq!(wait(None), WAIT_MOST);
+        assert_eq!(wait(Some(3600)), WAIT_MOST);
+        assert_eq!(wait(Some(60)), Duration::from_secs(60));
+    }
 }

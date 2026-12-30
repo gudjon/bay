@@ -1542,8 +1542,7 @@ fn in_cloud(cli: &Cli) -> Option<BayResult> {
         Command::Merge { message, wait, .. } => bay::cloud::merge(
             &cli.dir,
             message.as_deref(),
-            wait.wait
-                .map(|most| most.map_or(bay::cloud::WAIT_MOST, std::time::Duration::from_secs)),
+            wait.wait.map(bay::cloud::wait),
         ),
         Command::Status {
             change: None,

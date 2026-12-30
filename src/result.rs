@@ -2058,6 +2058,9 @@ fn sent_say(detail: &Value) -> Option<&'static str> {
         "not_here" => {
             "The branch holds work sent from here that this checkout lacks, and it is not merged."
         }
+        "unknown" => {
+            "The push was cut off, so this work may be sent or not. Run bay status in a minute."
+        }
         "unread" => "Sent, but bay could not read the answer. Run bay status in a minute.",
         "no_runner" => {
             "Sent, but no runner works on this project now, so it waits until one does: tell the user."

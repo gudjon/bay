@@ -131,8 +131,8 @@ pub struct Answer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
     /// Whether bay itself failed, rather than something it waits for.
-    #[serde(skip)]
-    fault: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fault: bool,
     /// The runner that wrote it.
     pub by: String,
 }
@@ -156,6 +156,11 @@ impl Answer {
             fault: false,
             by: by.to_owned(),
         }
+    }
+
+    /// Whether somebody gave its change up (`bay abandon`): nothing here is to mend.
+    pub(crate) fn given_up(&self) -> bool {
+        self.state == State::Refused && self.reason.as_deref() == Some("abandoned")
     }
 
     /// The answer in words: the message of its commit.
@@ -195,6 +200,10 @@ impl Answer {
             }
             State::Waiting if self.reason.is_some() => format!(
                 "read this again later; if it stays so, push {} again.",
+                self.branch
+            ),
+            State::Refused if self.given_up() => format!(
+                "somebody gave it up: ask whoever you work for before you push {} again.",
                 self.branch
             ),
             State::Refused if self.fault => format!(

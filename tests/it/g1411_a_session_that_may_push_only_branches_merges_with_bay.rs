@@ -88,6 +88,26 @@ impl Team {
             .bay_ok(&self.repo, &["runner", "run", "--once"]);
     }
 
+    /// Writes the refusal `more` of `branch` at `tip`, as a runner's answer.
+    fn refuse(&self, branch: &str, tip: &str, more: &Value) {
+        let mut answer = serde_json::json!({"branch": branch, "commit": tip, "state": "refused",
+            "say": "It did not merge.", "next": "ask", "schema": "bay.branch/1", "by": "runner"});
+        for (key, value) in more.as_object().unwrap() {
+            answer[key] = value.clone();
+        }
+        let file = self.test_box.path().join("answer.json");
+        std::fs::write(&file, answer.to_string()).unwrap();
+        let git = |args: &[&str]| self.test_box.git_ok(&self.repo, args).trim().to_owned();
+        let blob = git(&["hash-object", "-w", file.to_str().unwrap()]);
+        let entry = format!("100644,{blob},answer.json");
+        git(&["update-index", "--add", "--cacheinfo", &entry]);
+        let tree = git(&["write-tree"]);
+        git(&["update-index", "--force-remove", "answer.json"]);
+        let commit = git(&["commit-tree", &tree, "-m", "answer"]);
+        let to = format!("+{commit}:refs/bay/branch/{branch}");
+        git(&["push", "-q", "origin", &to]);
+    }
+
     fn on_main(&self, path: &str) -> bool {
         let shown = ["ls-tree", "-r", "--name-only", "main"];
         self.test_box
@@ -206,7 +226,10 @@ fn a_conflict_names_its_files_and_the_commands_that_settle_it() {
     assert_eq!((code, &refused["reason"]), (10, &"MERGE_CONFLICT".into()));
     assert_eq!(refused["detail"]["conflicts"][0], "src/a.rs", "{refused}");
     let next = refused["next_step"].as_str().unwrap();
-    assert!(next.contains("git merge origin/main"), "{refused}");
+    assert!(
+        next.contains("git fetch origin main && git merge FETCH_HEAD"),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -334,26 +357,32 @@ fn a_refusal_of_bays_own_asks_for_a_person_and_a_new_commit_goes_again() {
     team.cloud(&dir, &["merge", "-m", "b", "--wait=0"]);
     let tip = team.test_box.git_ok(&dir, &["rev-parse", "HEAD"]);
     // The answer a runner writes once bay failed on the commit five times.
-    let answer = serde_json::json!({"branch": "merge/one", "commit": tip.trim(),
-        "state": "refused", "say": "The line took too long.", "next": "ask", "tries": 5,
-        "reason": "QUEUE_DEADLINE_EXCEEDED", "schema": "bay.branch/1", "by": "runner"});
-    let file = team.test_box.path().join("answer.json");
-    std::fs::write(&file, answer.to_string()).unwrap();
-    let git = |args: &[&str]| team.test_box.git_ok(&team.repo, args).trim().to_owned();
-    let blob = git(&["hash-object", "-w", file.to_str().unwrap()]);
-    git(&[
-        "update-index",
-        "--add",
-        "--cacheinfo",
-        &format!("100644,{blob},answer.json"),
-    ]);
-    let tree = git(&["write-tree"]);
-    git(&["update-index", "--force-remove", "answer.json"]);
-    let only = git(&["ls-tree", &tree, "answer.json"]);
-    assert!(only.contains(&blob), "{only}");
-    let commit = git(&["commit-tree", &tree, "-m", "answer"]);
-    let to = format!("{commit}:refs/bay/branch/merge/one");
-    git(&["push", "-q", "origin", &to]);
+    let line = serde_json::json!({"tries": 5, "reason": "QUEUE_DEADLINE_EXCEEDED"});
+    team.refuse("merge/one", tip.trim(), &line);
+    // A branch of no shared history is refused with no reason: the work's own, and never bay's.
+    let (_, own) = {
+        team.refuse("merge/one", tip.trim(), &serde_json::json!({"tries": 1}));
+        team.cloud(&dir, &["merge"])
+    };
+    assert!(
+        own["next_step"].as_str().unwrap().starts_with("Fix it"),
+        "{own}"
+    );
+    let given_up = serde_json::json!({"tries": 1, "reason": "abandoned"});
+    team.refuse("merge/one", tip.trim(), &given_up);
+    let (_, given_up) = team.cloud(&dir, &["merge"]);
+    let next = given_up["next_step"].as_str().unwrap();
+    assert!(
+        next.starts_with("Somebody gave this work up: ask the user"),
+        "{given_up}"
+    );
+    let fault = serde_json::json!({"tries": 5, "fault": true});
+    for refusal in [&fault, &line] {
+        team.refuse("merge/one", tip.trim(), refusal);
+        let (_, refused) = team.cloud(&dir, &["merge"]);
+        let next = refused["next_step"].as_str().unwrap();
+        assert!(next.starts_with("bay failed on it 5 times"), "{refused}");
+    }
     let (code, refused) = team.cloud(&dir, &["merge"]);
     assert_eq!(code, 10, "{refused}");
     let next = refused["next_step"].as_str().unwrap();
@@ -411,4 +440,80 @@ fn work_that_is_sent_is_never_called_failed_when_the_answer_cannot_be_read() {
     assert_eq!(sent["decision"], "queued", "{sent}");
     assert_eq!(sent["detail"]["work_sent"], "unread", "{sent}");
     assert!(sent["say"].as_str().unwrap().starts_with("Sent"), "{sent}");
+}
+
+#[test]
+fn work_that_was_rewritten_or_merged_before_is_told_apart_from_anothers() {
+    let team = team(MERGES);
+    let dir = team.session("one", "merge/one");
+    let git = |dir: &Path, args: &[&str]| team.test_box.git_ok(dir, args);
+    std::fs::write(dir.join("src/b.rs"), "two\n").unwrap();
+    std::fs::write(dir.join("src/secret.rs"), "broken\n").unwrap();
+    team.cloud(&dir, &["merge", "-m", "b", "--wait=0"]);
+    let first = git(&dir, &["rev-parse", "HEAD"]);
+    team.pass();
+    // WHEN the session takes a file out of the commit it sent, THEN the advice keeps it out.
+    git(&dir, &["rm", "-q", "src/secret.rs"]);
+    git(&dir, &["commit", "-q", "--amend", "-m", "b"]);
+    let (code, refused) = team.cloud(&dir, &["merge", "--wait=0"]);
+    assert_eq!((code, &refused["reason"]), (10, &"CLOUD_REFUSED".into()));
+    let ours = format!("git merge -s ours {}", first.trim());
+    assert!(
+        refused["next_step"].as_str().unwrap().contains(&ours),
+        "{refused}"
+    );
+    git(&dir, &["merge", "-q", "-s", "ours", first.trim()]);
+    team.cloud(&dir, &["merge", "--wait=0"]);
+    team.pass();
+    let (_, merged) = team.cloud(&dir, &["merge"]);
+    assert_eq!(merged["decision"], "merged", "{merged}");
+    assert!(team.on_main("src/b.rs") && !team.on_main("src/secret.rs"));
+    // WHEN another start of it does new work under the used name, THEN it is told to take another.
+    let again = team.session("again", "merge/one");
+    std::fs::write(again.join("src/d.rs"), "new\n").unwrap();
+    let (_, refused) = team.cloud(&again, &["merge", "-m", "d", "--wait=0"]);
+    let next = refused["next_step"].as_str().unwrap();
+    assert!(next.starts_with("That earlier work is merged"), "{refused}");
+    git(&again, &["switch", "-q", "-c", "merge/other"]);
+    team.cloud(&again, &["merge", "--wait=0"]);
+    team.pass();
+    assert!(team.on_main("src/d.rs"));
+}
+
+#[test]
+fn a_push_that_ends_in_an_error_says_whether_the_work_is_sent() {
+    let team = team(MERGES);
+    let dir = team.session("one", "merge/one");
+    let write = |text: &str| std::fs::write(dir.join("src/b.rs"), text).unwrap();
+    let hook = team.remote.join("hooks/update");
+    let takes = std::fs::read_to_string(&hook).unwrap();
+    // WHEN the remote refuses it, THEN the commit bay made is not left unsaid.
+    write_executable(&hook, "#!/bin/sh\nexit 1\n");
+    write("two\n");
+    let (code, refused) = team.cloud(&dir, &["merge", "-m", "b", "--wait=0"]);
+    assert_eq!((code, &refused["reason"]), (10, &"CLOUD_REFUSED".into()));
+    assert!(
+        refused.to_string().contains("committed, not sent"),
+        "{refused}"
+    );
+    write_executable(&hook, &takes);
+    // WHEN the line drops after the remote took it, THEN it is sent, or nobody can tell.
+    let away = team.test_box.path().join("away");
+    let cut = |then: &str| {
+        let snippet =
+            format!("case \" $* \" in *' push '*) \"$real\" \"$@\"; {then} exit 1 ;; esac");
+        team.test_box.wrap_git(&snippet);
+    };
+    cut("");
+    let (_, sent) = team.cloud(&dir, &["merge", "--wait=0"]);
+    assert_eq!(sent["detail"]["work_sent"], "no_runner", "{sent}");
+    cut(&format!(
+        "mv '{}' '{}';",
+        team.remote.display(),
+        away.display()
+    ));
+    write("three\n");
+    let (code, sent) = team.cloud(&dir, &["merge", "-m", "c", "--wait=0"]);
+    assert_eq!((code, &sent["decision"]), (0, &"queued".into()), "{sent}");
+    assert_eq!(sent["detail"]["work_sent"], "unknown", "{sent}");
 }
