@@ -114,6 +114,9 @@ pub fn start(dir: &Path, request: &StartRequest) -> BayResult {
 /// G1041: why the idle wait's refresh stopped when a write reached the view since its checkpoint.
 pub const WRITE_DURING_REFRESH: &str = "the view holds a write made during the refresh";
 
+/// G1403: why the idle wait's refresh leaves a view that holds an ignored file where main adds one.
+pub const IGNORED_IN_THE_WAY: &str = "the view holds an ignored file where main adds one";
+
 /// G1397: why a checkpoint or the idle wait's refresh leaves a view that is behind its change.
 const NEWER_DRAFT: &str = "the change has a newer draft from another machine or session: \
     bay start brings it into the view";
@@ -3372,28 +3375,54 @@ fn bring_in_trunk(
         .unwrap_or_else(|| "resume onto trunk".to_owned());
     let rebased = crate::change::commit_on_by(&repo.git, &tree, trunk, &message, draft)
         .map_err(|error| error.message())?;
+    // G1403: a file Git ignores where main adds one is nobody's draft, so the move must not take it.
+    let view_path = repo.view_path(&record.id);
+    let view = Git::new(&view_path);
+    let manifest = |paths: &Vec<String>| paths.iter().any(|file| file == crate::assets::MANIFEST);
+    let filled = if conflicts.as_ref().is_some_and(manifest) {
+        trunk
+    } else {
+        rebased.as_str()
+    };
+    let mut in_the_way = crate::behind::in_the_way((&view, &view_path), draft, &rebased, filled)?;
+    // Main's files outside the declared paths are not written into the view.
+    in_the_way.retain(|file| {
+        let meets = |path: &String| inputs::within(path, file) || inputs::within(file, path);
+        declared.is_empty() || declared.iter().any(meets)
+    });
+    if !in_the_way.is_empty() {
+        if busy.is_some() {
+            return Err(IGNORED_IN_THE_WAY.to_owned());
+        }
+        return Ok(Err(BayResult::blocked(Reason::MergeConflict)
+            .with_change(record.id.clone())
+            .with_detail(json!({
+                "conflicts": in_the_way,
+                "trunk": trunk,
+                "base": old_base,
+                "view": view_path.display().to_string(),
+                "next": "main adds the listed files, and the view holds ignored files of the same \
+                    names: move them out of the view, then run the command again",
+            }))));
+    }
     // G1041: the idle wait's refresh moves the view only when no write reached it since its
     // checkpoint and its session has not started a turn; else nothing moves and nothing is
     // appended. A turn records its start before its agent can call a tool, so no write of that
     // turn reaches the view while it moves.
     if let Some(busy) = busy {
-        let view = repo.view_path(&record.id);
-        test_write_during_refresh(&view);
-        let now = freeze_draft(&Git::new(&view), &old_base, "checkpoint")
-            .map_err(|error| error.message())?;
+        test_write_during_refresh(&view_path);
+        let now = freeze_draft(&view, &old_base, "checkpoint").map_err(|error| error.message())?;
         if !crate::change::same_draft(&repo.git, &now, draft).map_err(|error| error.message())? {
             return Err(WRITE_DURING_REFRESH.to_owned());
         }
         if let Some(why) = busy() {
             return Err(why);
         }
+    } else {
+        test_write_during_refresh(&view_path);
     }
     // G212: the sparse checkout fetches only the declared files it writes.
-    Git::new(repo.view_path(&record.id))
-        .fetching()
-        .writing_tree()
-        .run(&["checkout", "-q", "-f", "--detach", &rebased])
-        .map_err(|error| error.message())?;
+    crate::behind::move_view(&view_path, draft, &rebased)?;
     // A conflict moves the view onto trunk too, with the conflict markers in the
     // listed paths, so the repair is made against main (as `bay undo` leaves its view). The
     // view's base is trunk now (G416 reads it at the next freeze); the chain keeps the last

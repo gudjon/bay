@@ -452,7 +452,14 @@ fn refreshed_line(change: &str, result: &BayResult) -> String {
         _ => not_run(
             detail
                 .as_str()
-                .filter(|why| [TURN_STARTED, crate::start::WRITE_DURING_REFRESH].contains(why))
+                .filter(|why| {
+                    [
+                        TURN_STARTED,
+                        crate::start::WRITE_DURING_REFRESH,
+                        crate::start::IGNORED_IN_THE_WAY,
+                    ]
+                    .contains(why)
+                })
                 .unwrap_or("an error"),
         ),
     };
