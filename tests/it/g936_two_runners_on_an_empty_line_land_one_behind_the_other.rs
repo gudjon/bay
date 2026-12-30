@@ -20,7 +20,7 @@
 //! place before the first read the line, and the first logged the merged change as failed. It
 //! visits the change again with fresh reads. Guards to mutate: the `PLACE_GONE` arms of
 //! `execute` (keep the reads: the merged change is reported as superseded; begin no new visit: a
-//! released place is reported as failed) and of `land_with` (drop it: `bay merge --wait` says
+//! released place is reported as failed) and of `run_own` (drop it: `bay merge --wait` says
 //! failed).
 
 #![cfg(unix)]

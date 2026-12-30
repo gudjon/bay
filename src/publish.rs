@@ -439,10 +439,7 @@ pub fn land_with(
             None if wait => wait_land(&repo, &id, &step, (expedite, draft)),
             None => submit_land(&repo, &id, &step, false, (expedite, draft)),
         };
-        if result
-            .as_ref()
-            .is_err_and(|why| why == CHAIN_MOVED || why == PLACE_GONE)
-        {
+        if result.as_ref().is_err_and(|why| why == CHAIN_MOVED) {
             continue;
         }
         break;
@@ -1983,7 +1980,7 @@ fn submit_land(
     // Said before any check runs, so the agent reads main's change first.
     let moved = main_changed(&repo.git, &trunk, &revision);
     if wait && online {
-        let result = execute_op(&mut ctx, &op_id, trunk.clone());
+        let result = run_own(&mut ctx, &op_id, trunk.clone());
         ctx.tell_deferred();
         if let Ok(result) = &result {
             logged_in_session(&ctx, &op_id, result);
@@ -1999,17 +1996,11 @@ fn submit_land(
     if online
         && !left_to_a_runner
         && nothing_to_check(&repo.git, &trunk, &revision).unwrap_or(false)
+        && let Ok(result) = run_own(&mut ctx, &op_id, trunk.clone())
     {
-        match execute_op(&mut ctx, &op_id, trunk.clone()) {
-            Ok(result) => {
-                ctx.tell_deferred();
-                logged_in_session(&ctx, &op_id, &result);
-                return Ok(with_main_changed(result, moved));
-            }
-            // A runner ran it meanwhile: [`land`] reads the outcome, never "queued".
-            Err(why) if why == PLACE_GONE => return Err(why),
-            Err(_) => {}
-        }
+        ctx.tell_deferred();
+        logged_in_session(&ctx, &op_id, &result);
+        return Ok(with_main_changed(result, moved));
     }
     let op = ctx.op(&op_id);
     let refused = asked
@@ -2039,6 +2030,29 @@ fn submit_land(
         with_progress(&ctx.repo.git, ctx.op(&op_id), result),
         moved,
     ))
+}
+
+/// [`execute_op`] of the operation a merge command submitted. One whose place went before this
+/// process read it ([`PLACE_GONE`]) is visited again on the chain and the main the remote holds now:
+/// the same operation, never a new submission, which would supersede a newer draft's.
+fn run_own(ctx: &mut Ctx, op_id: &str, trunk: String) -> Result<BayResult, String> {
+    let mut result = execute_op(ctx, op_id, trunk);
+    let mut approved = ctx.approved.clone();
+    for _ in 0..2 {
+        if !matches!(&result, Err(why) if why == PLACE_GONE) {
+            break;
+        }
+        adopt_remote_chain(ctx.repo, &ctx.id);
+        result = execute_once(
+            ctx.repo,
+            &ctx.id,
+            op_id,
+            ctx.step,
+            Visit::Own,
+            &mut approved,
+        );
+    }
+    result
 }
 
 /// What `bay merge --expedite <why>` writes and says. The first is the reason a new
@@ -2391,7 +2405,7 @@ const READ_AGAIN: &str = "this visit read shared state and may run its operation
 
 /// The answer when the place an operation just took is gone by the next read of the line: another
 /// runner ran the operation from it, or released it. At the queue gate nothing is claimed yet, so
-/// [`execute`] and [`land`] start again and read what became of it.
+/// [`execute`] and [`run_own`] start again and read what became of it.
 const PLACE_GONE: &str = "the place this operation took in line was gone before it was read";
 
 /// [`enqueue`]'s fault when the place it took is gone. The queue gate answers [`PLACE_GONE`] for
