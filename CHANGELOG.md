@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.213
+
+- A change that edits the policy no longer fails with `write-tree exceeded 30s` in a blob-less store.
+
 ## 0.7.212
 
 - A runner no longer reports a change as failed when another runner merged it from the same place in line.

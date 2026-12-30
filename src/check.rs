@@ -3151,7 +3151,10 @@ fn paths_tree(git: &Git, entry: &CheckEntry, candidate: &Candidate, dir: &Path) 
     git.run_with(&["read-tree", "--empty"], &env, None).ok()?;
     git.run_bytes(&["update-index", "-z", "--index-info"], &env, Some(&listed))
         .ok()?;
-    let tree = git.run_with(&["write-tree"], &env, None).ok();
+    // Only the tree's name is asked for, so a blob the store lacks is no fault (G1405).
+    let tree = git
+        .run_with(&["write-tree", "--missing-ok"], &env, None)
+        .ok();
     let _ = std::fs::remove_file(index);
     tree
 }

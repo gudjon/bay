@@ -212,6 +212,12 @@ fn with_file(git: &Git, tree: &str, path: &str, text: &str) -> Result<String, Gi
 }
 
 /// `tree` with each of `paths` holding `text` under `mode`.
+///
+/// G1405 (seen 2026-12-28: a change that edits the policy failed five times on two machines,
+/// `write-tree exceeded 30s`): the other files of a written folder are `tree`'s own, and a
+/// blob-less store holds only those it read. `write-tree` looks for each, and for one it lacks
+/// it walks every pack before it fails. No blob is needed to name a tree, and the one that is new
+/// here is written above, so Git is told that one may be missing.
 fn with_files(
     git: &Git,
     tree: &str,
@@ -235,7 +241,7 @@ fn with_files(
     let resolved = git
         .run_with(&["read-tree", tree], &envs, None)
         .and_then(|_| git.run_with(&update, &envs, Some(entries.as_bytes())))
-        .and_then(|_| git.run_with(&["write-tree"], &envs, None));
+        .and_then(|_| git.run_with(&["write-tree", "--missing-ok"], &envs, None));
     remove_scratch_index(&index);
     resolved
 }
