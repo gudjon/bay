@@ -241,7 +241,10 @@ fn tries_again(name: &str) -> bool {
     let remote = test_box.path().join("repo-remote.git");
     settled(&executor);
     let commit = test_box.path().join("commit");
-    let text = "tree 1111111111111111111111111111111111111111\nauthor a <a@b> 1 +0000\ncommitter a <a@b> 1 +0000\n\nx\n";
+    // A tree no store holds, its id as long as this store's: 40 digits, or 64 under sha256.
+    let main = test_box.git_bare(&remote, &["rev-parse", "main"]);
+    let tree = "1".repeat(main.trim().len());
+    let text = format!("tree {tree}\nauthor a <a@b> 1 +0000\ncommitter a <a@b> 1 +0000\n\nx\n");
     std::fs::write(&commit, text).unwrap();
     let commit = commit.to_str().unwrap();
     let id = test_box.git_bare(&remote, &["hash-object", "-w", "-t", "commit", commit]);
