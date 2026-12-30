@@ -1485,6 +1485,31 @@ impl Git {
         self.run_with(args, &[], None)
     }
 
+    /// Runs the push `args`, and how long it waited for a lock. G1393 (seen 2026-12-23 to -30, four
+    /// times on an origin and once in a gate): another push held the one lock of the host's
+    /// reftable store, or Git's own upkeep did, and the whole push was given up. Such a refusal
+    /// moved no ref and says nothing of the names, so the same push runs again, a second later;
+    /// its leases still stand guard.
+    pub fn push_past_a_lock(
+        &self,
+        args: &[&str],
+    ) -> (Result<String, GitError>, std::time::Duration) {
+        let mut waited = std::time::Duration::ZERO;
+        for _ in 1..LOCK_TRIES {
+            let pushed = self.run(args);
+            if !pushed
+                .as_ref()
+                .is_err_and(|error| store_locked(&error.message()))
+            {
+                return (pushed, waited);
+            }
+            let wait = std::time::Duration::from_secs(1);
+            thread::sleep(wait);
+            waited += wait;
+        }
+        (self.run(args), waited)
+    }
+
     /// Runs `git <args>` with extra environment and optional stdin; returns trimmed stdout.
     ///
     /// # Errors
@@ -4513,6 +4538,16 @@ const READ_FAULTS: [&str; 4] = [
     "early EOF",
     "unexpected disconnect",
 ];
+
+/// How many times a push meets a held store lock before it is given up
+/// ([`Git::push_past_a_lock`]).
+const LOCK_TRIES: u32 = 4;
+
+/// Whether a refused push says that another writer held the one lock of the host's reftable store.
+#[must_use]
+pub fn store_locked(why: &str) -> bool {
+    why.contains("cannot lock references")
+}
 
 /// The words of a push refused because a ref moved under it: a lease, a lock held by another
 /// writer, a fetch first.

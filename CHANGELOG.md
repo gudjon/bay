@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.205
+
+- A `bay talk` sent while the host's ref store is locked for a moment arrives. It was dropped as refused.
+
 ## 0.7.204
 
 - A compaction that another runner did first is told in one line, no longer as a refusal of the host.

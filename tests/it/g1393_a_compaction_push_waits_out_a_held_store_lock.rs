@@ -2,7 +2,7 @@
 //! and a runner's whole compaction push was given up with "cannot lock references"). The refusal
 //! moved no ref, so the push runs again a second later.
 //!
-//! Guard to mutate: in `src/compact.rs`, `LOCK_TRIES` 1 (the pass reports the refusal).
+//! Guard to mutate: in `src/git.rs`, `LOCK_TRIES` 1 (the pass reports the refusal).
 
 #![cfg(unix)]
 

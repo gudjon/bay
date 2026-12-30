@@ -10,8 +10,6 @@
 
 use crate::support;
 
-use std::collections::BTreeSet;
-
 use support::shards::{
     TwoRunners, listed_runners, movable, moved, name_order, pass, remaining, shard, two_runners,
 };
@@ -40,6 +38,7 @@ fn a_name_another_runner_moved_first_is_a_lost_race_and_the_rest_moves() {
         .find(|name| shard(name) == next)
         .unwrap()
         .clone();
+    let held = test_box.git_bare(&host, &["rev-parse", &gone]);
     let refusal = format!(
         "#!/bin/sh\nwhile read old new ref; do if [ \"$ref\" = '{gone}' ]; then env -u GIT_QUARANTINE_PATH git update-ref -d '{gone}'; echo \"error: cannot lock ref '{gone}': unable to resolve reference '{gone}'\" >&2; exit 1; fi; done\nexit 0\n"
     );
@@ -65,19 +64,17 @@ fn a_name_another_runner_moved_first_is_a_lost_race_and_the_rest_moves() {
     assert!(said.contains("nothing is lost"), "{said}");
     assert!(!said.contains("lock"), "{said}");
 
-    // AND the next passes move every other name, but the chain of that name's change
-    let owner = changes
-        .iter()
-        .find(|change| change.contains(&gone))
-        .unwrap();
-    let kept: BTreeSet<String> = [owner[0].clone()].into_iter().collect();
+    // AND the name is not held out: listed again, it moves with every other one. (A runner that
+    // moves a name records it in the index too; this one only deleted it, so it is put back.)
+    test_box.git_bare(&host, &["config", "--unset", "hook.moved-first.event"]);
+    test_box.git_bare(&host, &["update-ref", &gone, &held]);
     for _ in 0..32 {
-        if remaining(&test_box, &host, &changes).is_subset(&kept) {
+        if remaining(&test_box, &host, &changes).is_empty() {
             break;
         }
         let (_, errors) = moved(&pass(&test_box, &first));
         assert!(errors.is_empty(), "{errors:?}");
     }
     let left = remaining(&test_box, &host, &changes);
-    assert!(left.is_subset(&kept), "{left:?}");
+    assert!(left.is_empty(), "{left:?}");
 }

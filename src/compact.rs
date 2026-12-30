@@ -2093,7 +2093,7 @@ pub fn run(
     let (moved, left_out) = to_move(&taken, &written.left_out)?;
     let args = push_args(repo.remote(), &appended, &moved);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (pushed, waited) = push_past_a_lock(repo, &args);
+    let (pushed, waited) = repo.git.push_past_a_lock(&args);
     let took = began.elapsed().saturating_sub(waited);
     let ended = crate::live::unix_now();
     // A quick refusal (a lease another runner won) says nothing of what a push costs, nor does a
@@ -2124,34 +2124,6 @@ pub fn run(
         talks_unread: unread,
         left_out,
     }))
-}
-
-/// How many times a compaction push meets a held store lock before its names wait for a later pass.
-const LOCK_TRIES: u32 = 4;
-
-/// Runs the push `args`, and how long it waited for a lock. G1393 (seen 2026-12-23 to -30, four
-/// times on an origin and once in a gate): another push held the one lock of the host's reftable
-/// store, or Git's own upkeep did, and the whole compaction push was given up. Such a refusal
-/// moved no ref and says nothing of the names, so the same push runs again, a second later; its
-/// leases still stand guard.
-fn push_past_a_lock(
-    repo: &Repo,
-    args: &[&str],
-) -> (Result<String, crate::git::GitError>, std::time::Duration) {
-    let mut waited = std::time::Duration::ZERO;
-    for _ in 1..LOCK_TRIES {
-        let pushed = repo.git.run(args);
-        if !pushed
-            .as_ref()
-            .is_err_and(|error| error.message().contains("cannot lock references"))
-        {
-            return (pushed, waited);
-        }
-        let wait = std::time::Duration::from_secs(1);
-        std::thread::sleep(wait);
-        waited += wait;
-    }
-    (repo.git.run(args), waited)
 }
 
 /// The names a pass moves, each with its tip, and each name it leaves out with why (G1063).

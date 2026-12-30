@@ -373,10 +373,13 @@ pub(crate) enum Pushed {
 pub(crate) fn push(repo: &Repo, refspecs: &[String]) -> Pushed {
     let mut args = vec!["push", "-q", "--atomic", repo.remote()];
     args.extend(refspecs.iter().map(String::as_str));
-    match repo.git.run(&args) {
+    match repo.git.push_past_a_lock(&args).0 {
         Ok(_) => Pushed::Yes,
+        // G1396 (seen 2026-12-30: a talk was dropped as refused while another writer held the one
+        // lock of the host's store): no judgement of the talk, so it is kept and goes later.
         Err(GitError::Failed { stderr, .. })
-            if stderr.contains("[remote rejected]") || stderr.contains("[rejected]") =>
+            if !crate::git::store_locked(&stderr)
+                && (stderr.contains("[remote rejected]") || stderr.contains("[rejected]")) =>
         {
             let reason = Reason::ALL.iter().copied().find(|reason| {
                 reason.code().starts_with("TALK_") && stderr.contains(reason.code())
