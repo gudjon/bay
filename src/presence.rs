@@ -147,7 +147,7 @@ impl Beat {
     /// ends the wait between passes ([`Self::owes_an_end`]). G860 still holds: no write on a
     /// piece's own path, and one write at a time, beside the pass; and a piece that
     /// starts where no other runner plans post work ([`Self::watched`]) makes no write due, so a
-    /// runner alone in its environments pushes its presence once a heartbeat, as before.
+    /// runner alone in its environments pushes its presence no more often for it.
     #[must_use]
     pub fn posting(mut self, posting: Posting) -> Self {
         self.posting = Some(posting);
@@ -191,16 +191,22 @@ impl Beat {
 
     /// G1413 (a measurement of one server, 2026-12-30: 50 Git processes started a second, about 5
     /// of them for the pushes of idle runners' presences): as [`Self::due`], but a write that says
-    /// again that there is nothing to do waits [`calm_after`]. Any news is due as before, and so is
-    /// a write after one that did not reach the remote.
-    fn due_with(&self, heartbeat: Duration, holding: Option<&str>, queue_depth: usize) -> bool {
+    /// again that there is nothing to do waits [`calm_after`]. An operation, a waiting change and a
+    /// post piece are due as before, and so is a write after one that did not reach the remote. A
+    /// changed setting of this box, such as its environments, is said at the next write.
+    fn due_with(
+        &self,
+        (heartbeat, takeover): (Duration, Duration),
+        holding: Option<&str>,
+        queue_depth: usize,
+    ) -> bool {
         let reached = self
             .outcome
             .as_ref()
             .is_some_and(|outcome| outcome["pushed"] == true);
         let again = self.calm && reached && calm(holding, queue_depth, &self.pieces());
         self.due(if again {
-            calm_after(heartbeat, Duration::from_secs(self.interval_s))
+            calm_after(heartbeat, Duration::from_secs(self.interval_s), takeover)
         } else {
             heartbeat
         })
@@ -289,6 +295,7 @@ impl Beat {
         // G984: the thread ends when `work` panics too, so a panic never leaves this executor's
         // presence beating, fresh and holding, beside a pass that does nothing.
         let mut started = self.beside.take();
+        let set_out = ticker.last;
         let out = crate::working::with_beside(
             |done| {
                 if !ended_before(&mut started, &mut ticker.outcome, done) {
@@ -313,7 +320,10 @@ impl Beat {
         // G779: a beat the thread made is this executor's last write, so the next operation's
         // beat waits its heartbeat from it rather than pushing again at once.
         if ticker.outcome.is_some() {
-            self.last = ticker.last;
+            // The thread may only have taken an earlier write's outcome.
+            if ticker.last != set_out {
+                self.last = ticker.last;
+            }
             self.said = ticker.said;
             self.calm = ticker.calm;
             self.outcome = ticker.outcome;
@@ -336,7 +346,8 @@ impl Beat {
     /// heartbeat old and said the post pieces as they are now (G1241). Best effort: the outcome
     /// goes to [`Self::outcome`] and the outcome file.
     pub fn publish(&mut self, repo: &Repo, holding: Option<&str>, queue_depth: usize) {
-        if !self.due_with(repo.config.heartbeat(), holding, queue_depth) {
+        let limits = (repo.config.heartbeat(), repo.config.takeover());
+        if !self.due_with(limits, holding, queue_depth) {
             return;
         }
         self.last = Some(Instant::now());
@@ -361,8 +372,8 @@ impl Beat {
         if self.beside.as_ref().is_some_and(JoinHandle::is_finished) {
             self.settle();
         }
-        let heartbeat = shared.config.heartbeat();
-        if self.beside.is_some() || !self.due_with(heartbeat, holding, queue_depth) {
+        let limits = (shared.config.heartbeat(), shared.config.takeover());
+        if self.beside.is_some() || !self.due_with(limits, holding, queue_depth) {
             return;
         }
         self.last = Some(Instant::now());
@@ -437,12 +448,18 @@ const fn calm(holding: Option<&str>, queue_depth: usize, pieces: &[Value]) -> bo
 /// G1413: how long after a write that said there is nothing to do the next one that says so is due:
 /// a heartbeat and a half, which a runner that looks once a heartbeat meets at every second look.
 /// Its presence stays live for the same time as before ([`live_window_s`]), so a runner that stops
-/// is missed no later. Where that window would not outlast one lost write, a heartbeat, as before.
-fn calm_after(heartbeat: Duration, interval: Duration) -> Duration {
+/// is missed no later. Where that window, or the age it reads stale at ([`stale_after_s`]), would not
+/// outlast one lost write, a heartbeat, as before. A reader behind an origin that sends presences on
+/// late (`crate::origin`) can still miss it for some seconds after a lost write.
+fn calm_after(heartbeat: Duration, interval: Duration, takeover: Duration) -> Duration {
     let calm = heartbeat + heartbeat / 2;
     // The runner looks once an interval, so a write can come that much later than it is due.
     let cadence = heartbeat.as_secs().max(interval.as_secs());
-    if (calm + interval) * 2 <= Duration::from_secs(live_window_of(cadence)) {
+    let stale = STALE_CADENCES
+        .saturating_mul(cadence)
+        .max(takeover.as_secs());
+    let window = Duration::from_secs(live_window_of(cadence).min(stale));
+    if (calm + interval) * 2 <= window {
         calm
     } else {
         heartbeat
@@ -1391,7 +1408,7 @@ mod tests {
     /// news, or a last write that said work or never reached the remote, after a heartbeat.
     #[test]
     fn only_a_repeated_nothing_to_do_waits_longer_than_a_heartbeat() {
-        let heartbeat = Duration::from_secs(20);
+        let heartbeat = (Duration::from_secs(20), Duration::from_secs(120));
         let posting = Posting::default();
         let mut beat = Beat::new(None, Duration::from_secs(5)).posting(posting.clone());
         beat.last = Instant::now().checked_sub(Duration::from_secs(22));
@@ -1417,9 +1434,10 @@ mod tests {
     #[test]
     fn one_lost_write_of_an_idle_runner_never_reads_as_gone() {
         let s = Duration::from_secs;
-        assert_eq!(calm_after(s(10), s(10)), s(15));
-        for (heartbeat, interval) in [(20, 20), (60, 60)] {
-            assert_eq!(calm_after(s(heartbeat), s(interval)), s(heartbeat));
+        assert_eq!(calm_after(s(10), s(10), s(120)), s(15));
+        for (heartbeat, interval, takeover) in [(20, 20, 120), (60, 60, 120), (10, 10, 30)] {
+            let after = calm_after(s(heartbeat), s(interval), s(takeover));
+            assert_eq!(after, s(heartbeat));
         }
     }
 

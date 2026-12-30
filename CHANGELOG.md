@@ -2,7 +2,7 @@
 
 ## 0.7.220
 
-- An idle runner pushes its presence about half as often; a stopped runner is noticed as soon as before.
+- By default an idle runner pushes its presence half as often; a stopped runner is noticed as soon as before.
 
 ## 0.7.219
 

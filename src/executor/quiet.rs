@@ -37,7 +37,7 @@ pub struct Quiet {
 impl Quiet {
     /// The wait after a pass that ran nothing. `ends` is a look at this box alone, every
     /// [`LINE_PROBE`], that ends the wait at once, as a post piece that ended does (G1241); `room`,
-    /// asked once an interval, ends it when work this box held back can start. The runner's presence goes on through `beat`, each heartbeat. False when no listing from before
+    /// asked once an interval, ends it when work this box held back can start. The runner's presence goes on through `beat`. False when no listing from before
     /// that pass is held: the caller then waits as after any pass, and calls [`Self::look`] as its
     /// next pass begins.
     pub fn wait(

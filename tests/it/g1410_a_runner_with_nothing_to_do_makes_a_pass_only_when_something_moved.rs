@@ -159,11 +159,12 @@ fn an_idle_runners_presence_goes_on_with_no_pass() {
     // GIVEN a runner in its quiet wait, which lasts a minute
     let (test_box, _repo, executor, _child) = idle_runner("10");
     let before = settled(&executor);
-    // THEN its presence goes on, with no pass: the first change may be that pass's own write
+    // THEN its presence goes on, with no pass, at every second look (G1413): the first change may
+    // be that pass's own write
     for _ in 0..2 {
         let said = presence(&test_box);
         assert!(
-            within(Duration::from_secs(20), || presence(&test_box) != said),
+            within(Duration::from_secs(28), || presence(&test_box) != said),
             "its presence stands still"
         );
     }
