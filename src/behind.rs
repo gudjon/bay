@@ -59,7 +59,8 @@ pub fn drafts(repo: &Repo, chain: &Chain, record: &ChangeRecord) -> Result<Optio
     )
 }
 
-/// The newest of the `linked` drafts at or before `held` in a chain of change `id` set aside here.
+/// The draft that `held` and the `linked` drafts share, as a chain of change `id` set aside here says:
+/// `held` itself when a linked one joined after it, else the newest linked one before it.
 fn before_parting(
     repo: &Repo,
     chain: &Chain,
@@ -67,23 +68,38 @@ fn before_parting(
     held: &str,
     linked: &[String],
 ) -> Result<Option<String>, String> {
-    let older = up_to(repo, chain, id, held)?;
-    Ok(older.into_iter().find(|draft| linked.contains(draft)))
+    let shares = |draft: &String| linked.contains(draft);
+    for (newer, older) in around(repo, chain, id, held)? {
+        if newer.iter().any(shares) {
+            return Ok(Some(held.to_owned()));
+        }
+        if let Some(shared) = older.into_iter().find(shares) {
+            return Ok(Some(shared));
+        }
+    }
+    Ok(None)
 }
 
-/// The drafts at or before `held`, the newest first, of each chain of change `id` set aside here.
-fn up_to(repo: &Repo, chain: &Chain, id: &str, held: &str) -> Result<Vec<String>, String> {
+/// The drafts that joined a chain after one, and those from that one back.
+type Around = (Vec<String>, Vec<String>);
+
+/// For each chain of change `id` set aside here that holds `held`: the drafts that joined after it, and
+/// those from it back, the newest first.
+fn around(repo: &Repo, chain: &Chain, id: &str, held: &str) -> Result<Vec<Around>, String> {
     let kept = format!("{}{id}/", crate::names::KEPT);
     let heads = repo
         .git
         .run(&["for-each-ref", "--format=%(objectname)", &kept])
         .map_err(|error| error.message())?;
-    let mut older = Vec::new();
+    let mut found = Vec::new();
     for head in heads.lines() {
-        let aside = chain.joined_from(head).map_err(|error| error.message())?;
-        older.extend(aside.into_iter().skip_while(|draft| draft != held));
+        let mut newer = chain.joined_from(head).map_err(|error| error.message())?;
+        if let Some(at) = newer.iter().position(|draft| draft == held) {
+            let older = newer.split_off(at);
+            found.push((newer, older));
+        }
     }
-    Ok(older)
+    Ok(found)
 }
 
 /// The tree of the `newest` draft with what the view, frozen as `mine`, changed since the draft both
@@ -142,7 +158,9 @@ fn unshared(repo: &Repo, id: &str, mine: &str, newest: &str) -> Result<Vec<Strin
     let chain = Chain::new(&repo.git);
     let mut drafts = std::collections::BTreeSet::new();
     for held in view::held(repo, id) {
-        drafts.extend(up_to(repo, &chain, id, &held)?);
+        for (_, older) in around(repo, &chain, id, &held)? {
+            drafts.extend(older);
+        }
         drafts.insert(held);
     }
     let touched: Result<Vec<Vec<String>>, String> = std::iter::once(here)

@@ -12,7 +12,9 @@
 //! none in `src/start.rs` `bring_in_trunk` (nor after a refresh); `src/start.rs` `resume`, no `retention_cut = false`
 //! (a change opened again reads as cut); G1404: `unshared`, only `held`, or `src/repo.rs` `settle_chain`, no `view::held`
 //! (each: a text taken back here returns), or
-//! `Chain::joined_from`, never `linked_since_cut` (so for a change opened by `bay start`); `src/change.rs` `is_cut`, only the mark (one an older bay
+//! `Chain::joined_from`, never `linked_since_cut` (so for a change opened by `bay start`), or
+//! `linked_since_cut`, no `retention_cut` (a state is given as a draft); `before_parting`, no `newer`
+//! (a conflict where nobody here changed a thing); `src/change.rs` `is_cut`, only the mark (one an older bay
 //! opened again shows a state as its draft); `src/publish.rs` `abandoned_keeps`, the head's draft (the
 //! cut drops the newest one).
 #![cfg(unix)]
@@ -293,14 +295,18 @@ fn cut_and_opened_again(
     here: impl Fn(&Path),
     there: impl Fn(&Path),
 ) -> (Machines, String, PathBuf) {
-    cut_and_opened_again_after(here, (|_: &Machines, _: &str, _: &Path| (), false), there)
+    cut_and_opened_again_after(
+        here,
+        (|_: &Machines, _: &str, _: &Path| (), Seen::Nothing),
+        there,
+    )
 }
 
 /// [`cut_and_opened_again`], where the first machine does `alone` before the cut, and
-/// reaches nobody. With `seen_cut` it reads the change while that is cut.
+/// reaches nobody. It reads the change when `seen` says.
 fn cut_and_opened_again_after(
     here: impl Fn(&Path),
-    (alone, seen_cut): (impl Fn(&Machines, &str, &Path), bool),
+    (alone, seen): (impl Fn(&Machines, &str, &Path), Seen),
     there: impl Fn(&Path),
 ) -> (Machines, String, PathBuf) {
     let team = Machines::new();
@@ -325,23 +331,34 @@ fn cut_and_opened_again_after(
     team.submit(&team.first);
     alone(&team, &change, &first);
     team.submit(&team.second);
-    cut_there(&team, &change, seen_cut, there);
+    cut_there(&team, &change, seen, there);
     (team, change, first)
 }
 
+/// What the first machine reads of what the second one does.
+#[derive(Clone, Copy, PartialEq)]
+enum Seen {
+    Nothing,
+    Draft,
+    Cut,
+}
+
 /// The second machine's draft of `change`, its end there and its cut, and `there` in it opened again.
-fn cut_there(team: &Machines, change: &str, seen_cut: bool, there: impl Fn(&Path)) {
+fn cut_there(team: &Machines, change: &str, seen: Seen, there: impl Fn(&Path)) {
     let on_second = |args: &[&str]| team.test_box.bay_ok(&team.second, args);
     // A draft between the two, the one the cut keeps.
     let started = on_second(&["start", change]);
     let view = Path::new(started["detail"]["view"].as_str().unwrap());
     std::fs::write(view.join("src/between.rs"), "between\n").unwrap();
     on_second(&["merge", change]);
+    if seen == Seen::Draft {
+        team.test_box.bay_ok(&team.first, &["status", change]);
+    }
     on_second(&["abandon", change]);
     let runner = team.test_box.clone_of(&team.remote, "runner");
     let ran = team.test_box.bay_ok(&runner, &["runner", "run", "--once"]);
     assert!(ran.to_string().contains("retention_cut"), "{ran}");
-    if seen_cut {
+    if seen == Seen::Cut {
         team.test_box.bay_ok(&team.first, &["status", change]);
     }
     let started = on_second(&["start", change]);
@@ -519,8 +536,8 @@ fn an_edit_taken_back_before_the_cut_never_comes_back_with_no_word() {
         merge_alone(team, change);
     };
     let there = |view: &Path| std::fs::write(view.join("src/new.rs"), "new\n").unwrap();
-    for seen_cut in [false, true] {
-        let (team, change, _) = cut_and_opened_again_after(here, (alone, seen_cut), there);
+    for seen in [Seen::Nothing, Seen::Cut] {
+        let (team, change, _) = cut_and_opened_again_after(here, (alone, seen), there);
 
         // WHEN the older view is merged, THEN the older text is shown, not taken
         refused_over(&team, &change, "src/a.rs");
@@ -534,7 +551,12 @@ fn an_older_text_of_a_change_opened_here_never_comes_back_after_a_cut() {
     let put = |text: &'static str| {
         move |view: &Path| std::fs::write(view.join("src/a.rs"), text).unwrap()
     };
-    for (alone, seen_cut) in [(true, false), (true, true), (false, false), (false, true)] {
+    for (alone, seen) in [
+        (true, Seen::Nothing),
+        (true, Seen::Cut),
+        (false, Seen::Nothing),
+        (false, Seen::Cut),
+    ] {
         let team = Machines::new();
         team.test_box
             .commit_config(&team.first, "[retention]\nwindow_s = 0\n");
@@ -548,7 +570,7 @@ fn an_older_text_of_a_change_opened_here_never_comes_back_after_a_cut() {
             put("main\n")(&view);
             merge_alone(&team, &change);
         }
-        cut_there(&team, &change, seen_cut, |view| {
+        cut_there(&team, &change, seen, |view| {
             std::fs::write(view.join("src/new.rs"), "new\n").unwrap();
             if !alone {
                 put("main\n")(view);
@@ -577,4 +599,49 @@ fn merge_alone(team: &Machines, change: &str) {
     let (code, offline) = merge(team, change);
     std::fs::rename(&away, &team.remote).unwrap();
     assert_eq!(offline["waiting_for"], "remote", "{code} {offline}");
+}
+
+#[test]
+fn a_view_with_no_edit_since_a_draft_the_cut_one_came_after_is_in_no_conflict() {
+    // GIVEN a view with no edit since its draft, and a chain read here that says the draft the cut
+    // kept came after that one
+    let here = |view: &Path| std::fs::write(view.join("src/a.rs"), "first text\n").unwrap();
+    let there = |view: &Path| std::fs::write(view.join("src/a.rs"), "newer\n").unwrap();
+    let nobody = |_: &Machines, _: &str, _: &Path| ();
+    let (team, change, _) = cut_and_opened_again_after(here, (nobody, Seen::Draft), there);
+    let (code, merged) = merge(&team, &change);
+    assert_eq!(code, 0, "{merged}");
+    assert_eq!(on_main(&team), "newer", "{merged}");
+}
+
+#[test]
+fn a_first_state_that_cannot_be_read_is_no_cut() {
+    // GIVEN a chain of two drafts whose first state holds a record nobody can read
+    let team = Machines::new();
+    team.push("pushed\n");
+    let change = team.submit(&team.first);
+    let git = bay::git::Git::new(&team.first);
+    let chain = bay::change::Chain::new(&git);
+    let head = chain.head(&change).unwrap().unwrap();
+    let draft = chain.newest_draft(&change).unwrap();
+    let blob = git
+        .run_with(&["hash-object", "-w", "--stdin"], &[], Some(b"{"))
+        .unwrap();
+    let entry = format!("100644 blob {blob}\tchange.json\n");
+    let bad = git
+        .run_with(&["mktree"], &[], Some(entry.as_bytes()))
+        .unwrap();
+    let commit = |tree: &str, parents: &[&str]| {
+        let mut args = vec!["commit-tree", tree, "-m", "state"];
+        for parent in parents {
+            args.extend(["-p", parent]);
+        }
+        git.run(&args).unwrap()
+    };
+    let newer = commit(&format!("{draft}^{{tree}}"), &[&draft]);
+    let first = commit(&bad, &[&draft]);
+    let last = commit(&format!("{head}^{{tree}}"), &[&first, &newer]);
+
+    // THEN its drafts are given, never a state in their place
+    assert_eq!(chain.joined_from(&last).unwrap(), [newer, draft]);
 }
