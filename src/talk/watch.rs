@@ -48,7 +48,7 @@ fn fresh_for(failed: u32) -> u64 {
 /// One listing of a remote's talk refs, as every wait of the clone reads it.
 #[derive(Debug, PartialEq, Eq)]
 struct Listing {
-    /// When it was asked for, before the remote answered, in milliseconds.
+    /// When it was asked for, before the remote answered, or when a failed try ended, in milliseconds.
     at: u64,
     /// How many tries in a row the remote did not answer, this one the last.
     failed: u32,
@@ -129,8 +129,9 @@ fn listing(place: &Repo) -> Option<Listing> {
             failed: 0,
             refs,
         },
+        // From its end: a remote that hangs answers no sooner for the next wait.
         Err(_) => Listing {
-            at,
+            at: now_ms(),
             failed: last.map_or(0, |last| last.failed).saturating_add(1),
             refs: String::new(),
         },
@@ -161,11 +162,11 @@ struct Place {
 pub(super) struct Watch {
     me: String,
     places: Vec<Place>,
-    /// The digest of what concerned the agent before the last full read, when that read left
-    /// nothing to do again.
-    seen: Option<String>,
-    /// The digest as of this poll, for [`Watch::read`] to keep.
-    now: Option<String>,
+    /// For each place, the digest of what concerned the agent before the last full read; empty
+    /// when that read left something to do again.
+    seen: Vec<String>,
+    /// The digests as of this poll, for [`Watch::read`] to keep.
+    now: Vec<String>,
     /// The seconds of the schedule since the last full read, and those it may go without one.
     since: u64,
     resync: u64,
@@ -177,8 +178,8 @@ impl Watch {
         Self {
             me: crate::change::talk_actor_name(),
             places: Vec::new(),
-            seen: None,
-            now: None,
+            seen: Vec::new(),
+            now: Vec::new(),
             since: 0,
             resync: 0,
         }
@@ -187,23 +188,30 @@ impl Watch {
     /// What to do at this poll, `slept` seconds of the schedule after the last.
     pub(super) fn poll(&mut self, slept: u64) -> Poll {
         self.since = self.since.saturating_add(slept);
-        self.now = None;
-        if self.places.is_empty() || self.since >= self.resync {
+        self.now = Vec::new();
+        if self.places.is_empty() {
             return Poll::Read;
         }
-        let mut digest = Sha256::new();
+        let due = self.since >= self.resync;
+        let mut now = Vec::new();
         for (at, place) in self.places.iter().enumerate() {
+            let mut digest = Sha256::new();
             match listing(&place.repo).filter(|listing| listing.failed == 0) {
                 Some(listing) => {
                     digest.update(concerning(&listing.refs, &self.me, &place.asked));
                 }
-                None if at == 0 => return Poll::Away,
-                // The place before the home: one that does not answer holds back nothing of the home.
+                None if at == 0 => return if due { Poll::Read } else { Poll::Away },
                 None => {}
             }
             digest.update(local(&place.repo, &self.me));
+            let digest = crate::agent_settings::hex(&digest.finalize());
+            let moved = self.seen.get(at).is_some_and(|seen| *seen != digest);
+            now.push(digest);
+            // What moved in the home does not wait for the place before it, which may hang.
+            if moved && at + 1 < self.places.len() {
+                return Poll::Read;
+            }
         }
-        let now = crate::agent_settings::hex(&digest.finalize());
         // A talk kept here goes to the remote with a full read; one the host does not take yet
         // makes no wait of the machine read at every poll.
         let kept = self.since >= KEPT_S
@@ -211,13 +219,14 @@ impl Watch {
                 .places
                 .iter()
                 .any(|place| !super::kept::waiting(&place.repo).is_empty());
-        let same = !kept && self.seen.as_ref() == Some(&now);
-        self.now = Some(now);
+        let same = !due && !kept && self.seen == now;
+        self.now = now;
         if same { Poll::Unchanged } else { Poll::Read }
     }
 
     /// Records the full read this poll made and its `outcome`. One that left something to do
-    /// again (a fetch that failed, a talk it refused, an entry the remote did not take) is made again at the next poll.
+    /// again (a fetch that failed, a talk it refused, an entry the remote did not take) is made
+    /// again at the next poll.
     pub(super) fn read(&mut self, repo: &Repo, outcome: Option<&Value>) {
         let none = |list: &Value| list.as_array().is_some_and(Vec::is_empty);
         let done = outcome.is_some_and(|outcome| {
@@ -227,12 +236,13 @@ impl Watch {
                 && none(&outcome["refused"])
                 && none(&outcome["failed"])
         });
-        self.seen = self.now.take().filter(|_| done);
+        let now = std::mem::take(&mut self.now);
+        self.seen = if done { now } else { Vec::new() };
         self.since = 0;
         self.resync = super::poll::spread(RESYNC_S);
         // A read that failed keeps the places: a remote that is away is then asked by one wait.
         if done || self.places.is_empty() {
-            let places = super::home::placed(repo)
+            let places = super::home::placed(repo, &self.me)
                 .into_iter()
                 .map(|place| asked(&place, &self.me).map(|asked| Place { repo: place, asked }));
             self.places = places.collect::<Result<_, _>>().unwrap_or_default();
@@ -253,12 +263,13 @@ fn concerning(refs: &str, me: &str, asked: &HashSet<String>) -> String {
         .collect()
 }
 
-/// The talks `me` asked that this clone holds and that may still get an entry.
+/// The talks `me` asked that this clone holds and that may still get an entry: an answered one
+/// too, whose answer may be superseded.
 fn asked(place: &Repo, me: &str) -> Result<HashSet<String>, String> {
     let talks = talks_but(
         &place.git,
         TALK_PREFIX,
-        |_| true,
+        |closed| closed.asker != me || closed.close,
         |talk| talk.asker() == me && !talk.has("close"),
     )?;
     Ok(talks.into_iter().map(|talk| talk.name).collect())

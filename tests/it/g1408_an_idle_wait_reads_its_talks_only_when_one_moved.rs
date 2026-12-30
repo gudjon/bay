@@ -7,7 +7,8 @@
 //! Guards to mutate: `src/talk/watch.rs` `Watch::poll`: `same` set to false (each poll reads in
 //! full); `src/talk/send.rs` `push`: the `pushing` call left out (the wait does not learn of the talk
 //! its own agent sent, so the answer does not wake it before the next full read); `src/talk/accept.rs`
-//! `accept`: `outcome.fetched` left true (a talk whose fetch failed counts as read).
+//! `accept`: `outcome.fetched` left true (a talk whose fetch failed counts as read);
+//! `src/talk/watch.rs` `asked`: each closed talk skipped (a replaced answer wakes no one).
 
 #![cfg(unix)]
 
@@ -116,6 +117,35 @@ fn a_talk_whose_fetch_failed_is_fetched_at_the_next_poll() {
     std::thread::sleep(Duration::from_secs(9));
     std::fs::remove_file(&down).unwrap();
     assert!(woke(wait, Duration::from_secs(20)).contains(id));
+}
+
+#[test]
+fn an_answer_that_replaces_another_wakes_the_agent_that_asked() {
+    let case = hosted_talk();
+    let (code, sent) = case.talk(
+        "agent",
+        &["agent-b", "Pick the codec", "--decision", "codec"],
+    );
+    assert_eq!(code, 0, "{sent}");
+    let id = sent["detail"]["talk"].as_str().unwrap();
+    let answer = |value: &str, more: &[&str]| {
+        let args = [&["--answer", id, value], more].concat();
+        let (code, answered) = case.talk("agent-b", &args);
+        assert_eq!(code, 0, "{answered}");
+        answered["detail"]["answer"].as_str().unwrap().to_owned()
+    };
+    let first = answer("av1", &[]);
+    let trace = case.test_box.path().join("first.trace");
+    let said = woke(wait(&case, &trace, "100"), Duration::from_secs(20));
+    assert!(said.contains("is answered with av1"), "{said}");
+
+    // A full read each 48 s or more whatever moved: later than this test looks.
+    let trace = case.test_box.path().join("next.trace");
+    let next = wait(&case, &trace, "100");
+    settled(&trace);
+    answer("vp9", &["--supersedes", &first]);
+    let said = woke(next, Duration::from_secs(20));
+    assert!(said.contains("is answered with vp9"), "{said}");
 }
 
 #[test]

@@ -99,12 +99,18 @@ fn receive_with(repo: &Repo, reader: Reader) -> Option<Value> {
     };
     let mut outcome = receive_in(&home, reader);
     if super::home::old_due(repo, crate::live::unix_now())
-        && let Some(old) = receive_in(repo, reader).filter(|old| old["state"] == "accepted")
+        && let Some(old) = receive_in(repo, reader)
     {
-        outcome = Some(match outcome {
-            Some(new) => both(new, &old),
-            None => old,
-        });
+        outcome = match outcome {
+            Some(new) if old["state"] == "accepted" => Some(both(new, &old)),
+            None if old["state"] == "accepted" => Some(old),
+            // G1408: the old place did not answer, so a talk of it may be missing here.
+            Some(mut new) if old["state"] == "not_fetched" => {
+                new["fetched"] = json!(false);
+                Some(new)
+            }
+            outcome => outcome,
+        };
     }
     outcome
 }
@@ -118,6 +124,9 @@ fn both(mut new: Value, old: &Value) -> Value {
     }
     if old["pushed"] == true {
         new["pushed"] = json!(true);
+    }
+    if old["fetched"] == false {
+        new["fetched"] = json!(false);
     }
     new
 }

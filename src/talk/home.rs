@@ -143,13 +143,27 @@ pub fn each<T>(repo: &Repo, mut read: impl FnMut(&Repo) -> T) -> Vec<T> {
     found
 }
 
-/// The places [`each`] reads, opened, for a wait that goes back to them.
+/// The places whose talks of `me` a wait watches, opened: the home, and `repo` itself when it names
+/// none or still holds an open talk of `me`. (An old place with none is looked at each
+/// [`OLD_PLACE_S`], by a full read.)
 #[must_use]
-pub fn placed(repo: &Repo) -> Vec<Repo> {
-    held(repo)
-        .into_iter()
-        .chain(Repo::open_quick(&repo.opened_in).ok())
+pub fn placed(repo: &Repo, me: &str) -> Vec<Repo> {
+    let home = held(repo);
+    let here = home.is_none() || old_open(repo, me);
+    home.into_iter()
+        .chain(
+            here.then(|| Repo::open_quick(&repo.opened_in).ok())
+                .flatten(),
+        )
         .collect()
+}
+
+/// Whether a talk to or from `me` is open in `repo` itself.
+fn old_open(repo: &Repo, me: &str) -> bool {
+    super::open_talks(&repo.git, super::TALK_PREFIX, |talk| {
+        talk.who == me || talk.from_name() == me
+    })
+    .is_ok_and(|open| !open.is_empty())
 }
 
 /// Whether talk is on for `repo`: by the policy of its home when it names one.
@@ -191,11 +205,7 @@ pub fn old_due(repo: &Repo, now: u64) -> bool {
         .common_dir
         .join("bay")
         .join(format!("talk-old-{}.json", key_of(&me)));
-    let open = super::open_talks(&repo.git, super::TALK_PREFIX, |talk| {
-        talk.who == me || talk.from_name() == me
-    })
-    .is_ok_and(|open| !open.is_empty());
-    super::poll::once_in(&path, now, OLD_PLACE_S, open)
+    super::poll::once_in(&path, now, OLD_PLACE_S, old_open(repo, &me))
 }
 
 /// `text` as a file name.
