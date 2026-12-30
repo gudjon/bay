@@ -8,7 +8,9 @@
 //! `src/executor/quiet.rs` `wait`, the comparison with `before` left out (the change waits out the
 //! longest wait), `publish_beside` left out (the presence stands still), `ends` left out (a
 //! drain waits for the interval's end), `room` left out (a post check the box's load held back
-//! waits out the longest wait), or `most` left out (no pass comes by the clock); in `idle` again,
+//! waits out the longest wait), or `most` left out (no pass comes by the clock); in `src/executor.rs`, `leaves` left out of the
+//! wait for the line (a drain that comes just after a pass waits out the interval), or `seen_here`
+//! left out of `leaves` (passes with no pause while a drain waits for a post check); in `idle` again,
 //! `parked.2` or `untaken` left out (a ref the pass could not read waits as long); in `listed`, main named with every other branch (Git asks the hosted remote, which an origin keeps
 //! bay's refs off), or the branches left out (one waits out the longest wait).
 
@@ -28,6 +30,10 @@ use support::{TestBox, check_files, passing_result, result_json};
 
 /// The runner's config: it merges the branches of these names (G1390).
 const BRANCHES: &str = "[runner]\nmerge_branches = [\"merge/*\"]\n";
+
+/// Long before a minute, the longest quiet wait, is over. It bounds when a runner begins, never when
+/// it is done: a merge that takes 2 s took 30 s more on a box whose disk was busy (2026-12-30).
+const SOON: Duration = Duration::from_secs(45);
 
 /// A child killed when the test ends, so a failed assertion never leaves it running.
 struct Reaped(std::process::Child);
@@ -97,10 +103,14 @@ fn idle_runner(interval_s: &str) -> (TestBox, PathBuf, PathBuf, Reaped) {
     (test_box, repo, executor, child)
 }
 
-/// Whether `change` lands on `bare` long before a minute, the longest quiet wait, is over.
-fn lands_soon(test_box: &TestBox, bare: &Path, change: &str) -> bool {
-    within(Duration::from_secs(25), || {
-        test_box.trunk_change_ids(bare).contains(&change.to_owned())
+/// Whether the runner begins `change`, just submitted to `bare`, long before a minute, the
+/// longest quiet wait, is over: its take is the next commit of the change's record.
+fn begins_soon(test_box: &TestBox, bare: &Path, change: &str) -> bool {
+    let record = format!("refs/bay/changes/{change}");
+    let head = || test_box.git_bare(bare, &["for-each-ref", "--format=%(objectname)", &record]);
+    let submitted = head();
+    within(SOON, || {
+        head() != submitted || test_box.trunk_change_ids(bare).contains(&change.to_owned())
     })
 }
 
@@ -145,9 +155,9 @@ fn an_idle_runner_makes_a_pass_every_sixth_interval() {
 }
 
 #[test]
-fn a_change_submitted_to_an_idle_runner_is_taken_at_once() {
-    // GIVEN a runner in its quiet wait, which would last a minute
-    let (test_box, repo, executor, _child) = idle_runner("10");
+fn an_idle_runners_presence_goes_on_with_no_pass() {
+    // GIVEN a runner in its quiet wait, which lasts a minute
+    let (test_box, _repo, executor, _child) = idle_runner("10");
     let before = settled(&executor);
     // THEN its presence goes on, with no pass: the first change may be that pass's own write
     for _ in 0..2 {
@@ -162,13 +172,20 @@ fn a_change_submitted_to_an_idle_runner_is_taken_at_once() {
         before,
         "it made a pass with nothing to do"
     );
-    // WHEN a change is submitted, THEN it lands long before that minute is over
+}
+
+#[test]
+fn a_change_submitted_to_an_idle_runner_is_taken_at_once() {
+    // GIVEN a runner in its quiet wait, which would last a minute
+    let (test_box, repo, executor, _child) = idle_runner("10");
+    settled(&executor);
+    // WHEN a change is submitted, THEN the runner begins it long before that minute is over
     let (one, view) = test_box.start_and_edit(&repo);
     let (code, queued) = result_json(test_box.bay(&view).arg("merge"));
     assert_eq!(code, 0, "{queued}");
     let remote = test_box.path().join("repo-remote.git");
     assert!(
-        lands_soon(&test_box, &remote, &one),
+        begins_soon(&test_box, &remote, &one),
         "the change waits out the quiet wait"
     );
 }
@@ -189,7 +206,7 @@ fn a_change_an_origin_alone_holds_is_taken_at_once() {
     let (code, queued) = result_json(test_box.bay(&view).arg("merge"));
     assert_eq!(code, 0, "{queued}");
     assert!(
-        lands_soon(&test_box, &origin, &one),
+        begins_soon(&test_box, &origin, &one),
         "the change waits out the quiet wait"
     );
 }
@@ -208,9 +225,10 @@ fn a_branch_pushed_to_an_idle_runner_is_taken_at_once() {
     git(&["commit", "-q", "-m", "a new file"]);
     git(&["push", "-q", "origin", "merge/one"]);
     assert!(
-        within(Duration::from_secs(25), || test_box
-            .git_bare(&remote, &["ls-tree", "-r", "--name-only", "main"])
-            .contains("src/new.rs")),
+        within(SOON, || {
+            let taken = ["for-each-ref", "refs/bay/branch/merge/one"];
+            !test_box.git_bare(&remote, &taken).trim().is_empty()
+        }),
         "the branch waits out the quiet wait"
     );
 }
@@ -229,7 +247,7 @@ fn a_post_check_the_load_held_back_starts_soon_after_the_load_ends() {
     // WHEN the box has room, THEN the check starts long before a minute is over
     test_box.git_ok(&owner, &["config", "--unset", "bay.checkStartLoad1"]);
     assert!(
-        within(Duration::from_secs(25), || runs_of(&runs) > 0),
+        within(SOON, || runs_of(&runs) > 0),
         "the check waits out the quiet wait"
     );
 }
@@ -250,8 +268,8 @@ fn tries_again(name: &str) -> bool {
     let id = test_box.git_bare(&remote, &["hash-object", "-w", "-t", "commit", commit]);
     test_box.git_bare(&remote, &["update-ref", name, id.trim()]);
     let before = passes(&executor);
-    // By the clock alone, one pass comes as the ref appears and the next 30 s after it.
-    within(Duration::from_secs(27), || passes(&executor) >= before + 3)
+    // By the clock alone, one pass comes as the ref appears, and the third a minute after it.
+    within(SOON, || passes(&executor) >= before + 3)
 }
 
 #[test]
@@ -264,18 +282,72 @@ fn a_branch_that_could_not_be_read_is_asked_for_again_an_interval_later() {
     assert!(tries_again("refs/heads/merge/broken"));
 }
 
-#[test]
-fn a_drain_stops_a_runner_in_its_quiet_wait_before_the_interval_is_over() {
+/// Whether a drain asked once the runner made `after` passes stops it well inside its interval.
+fn drains_after(after: u64) -> bool {
     let (test_box, _repo, executor, mut child) = idle_runner("30");
-    settled(&executor);
+    assert!(
+        within(Duration::from_secs(150), || passes(&executor) >= after),
+        "the runner makes no passes"
+    );
+    // The pass is over, and the runner waits.
+    std::thread::sleep(Duration::from_secs(4));
     let asked = test_box.bay_ok(&executor, &["runner", "drain"]);
     assert_eq!(asked["decision"], "ok", "{asked}");
+    within(Duration::from_secs(20), || {
+        child.0.try_wait().unwrap().is_some()
+    })
+}
+
+#[test]
+fn a_drain_stops_a_runner_in_its_quiet_wait_before_the_interval_is_over() {
+    assert!(drains_after(3), "the runner does not stop");
+}
+
+/// A runner asked to stop while a post check runs keeps its interval: a pass that saw the drain
+/// and had to leave it ends no wait after it, or passes would follow each other with no pause.
+#[test]
+fn a_drain_a_pass_saw_ends_no_wait_while_a_post_check_runs() {
+    // GIVEN a looping runner whose post check runs for 40 s
+    let test_box = TestBox::new();
+    let repo = test_box.repo_any("repo");
+    let began = test_box.path().join("began");
+    let log = test_box.relay(&format!("echo suite >> '{}'", began.display()));
+    let slow = format!("if [ \"$1\" = suite ]; then\n{log}\nsleep 40\nfi");
+    let mut files = check_files(&slow, &passing_result(1), 1, 60);
+    for (path, text) in &mut files {
+        if path == ".bay/policy.toml" {
+            text.push_str("\n[[check]]\nid = \"suite\"\nenvironment = \"local\"\nstage = \"post\"\ncommand = \"scripts/bay-check suite\"\nadapter = [\"scripts/bay-check\"]\nexpected_minimum = 1\ntimeout_s = 150\n");
+        }
+    }
+    files.push((
+        ".bay/config.toml".to_owned(),
+        "[runner]\npost = true\nbisect_post = false\n".to_owned(),
+    ));
+    test_box.seed_with_check(&repo, &[("src/a.rs", "fn a() {}\n")], &files);
+    land(&test_box, &repo, "src", "src/one.rs");
+    let mut child = looping(&test_box, &repo, "5");
     assert!(
-        within(Duration::from_secs(20), || child
-            .0
-            .try_wait()
-            .unwrap()
-            .is_some()),
+        within(Duration::from_secs(60), || runs_of(&began) > 0),
+        "the post check does not start"
+    );
+    // WHEN a drain is asked, THEN the runner makes a pass an interval, not one after another
+    let asked = test_box.bay_ok(&repo, &["runner", "drain"]);
+    assert_eq!(asked["decision"], "ok", "{asked}");
+    let before = passes(&repo);
+    std::thread::sleep(Duration::from_secs(20));
+    let made = passes(&repo) - before;
+    assert!(made <= 6, "{made} passes in 20 s, at an interval of 5 s");
+    // AND it stops once the check ends
+    assert!(
+        within(Duration::from_secs(60), || {
+            child.0.try_wait().unwrap().is_some()
+        }),
         "the runner does not stop"
     );
+}
+
+/// The wait after a runner's first pass is the one after any pass with work.
+#[test]
+fn a_drain_stops_a_runner_in_any_wait_before_the_interval_is_over() {
+    assert!(drains_after(1), "the runner does not stop");
 }

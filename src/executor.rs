@@ -186,6 +186,9 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
         crate::log::push(&repo, &Keys::load(&repo.git).executor_name);
         retries = !once;
         ran.extend(ref_format.take());
+        // G1410: whether this pass's end sees the drain or the new binary asked now: one that
+        // comes later ends the wait after it, and one it saw and left ends none.
+        let seen_here = drain.asked() || binary.changed();
         roll.pass(ran.len());
         // Between passes, never inside an operation: the re-exec point. G589: a drain asked of
         // this runner comes first: it stops there once its post pieces end, and its service
@@ -257,20 +260,21 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
         // runs in the next pass, at once: a pass that took the head before it read the chains
         // visits no change that landed meanwhile, which used to take it again.
         if !ends_yielded(&ran) {
-            let leaves = || drain.asked() || binary.changed();
-            // A drain or a new binary that this pass's end did not act on ends no wait at once.
+            let leaves = || !seen_here && (drain.asked() || binary.changed());
             let idle = ran.is_empty()
                 && unreleased.is_none()
                 && !post.holds()
                 && !parked.waits_on_a_runner()
                 && !parked.2
                 && !notes.iter().any(untaken)
-                && !leaves()
+                && !seen_here
                 && Queue::live_here(&repo).is_ok_and(|line| line.is_empty());
             // Post work the box's load held back starts within an interval of the load's end.
             let room = || post.held_back && matches!(crate::load::busy(&repo.git), Ok(None));
             if !(idle && quiet.wait(&repo, interval, (&leaves, &room), &mut beat)) {
-                wait_for_line(&repo, interval, &mut woke, &|| beat.owes_an_end());
+                wait_for_line(&repo, interval, &mut woke, &|| {
+                    leaves() || beat.owes_an_end()
+                });
                 quiet.look(&repo, idle);
             }
         }
@@ -349,17 +353,18 @@ const LINE_PROBE: Duration = Duration::from_secs(2);
 /// of it only on its next pass): the wait between passes is `interval`, or less once the line's
 /// head on the remote is one this store has not read: the next pass starts at once and visits
 /// it. `woke` is the head a wait already ended for, so a head the next pass could not read ends
-/// no second wait. G1241: it ends too once a post piece ended (`owes_an_end`,
-/// [`crate::presence::Beat::owes_an_end`]), so the next pass's beat says so at once.
+/// no second wait. `ends` ends it at once too: G1241, a post piece ended
+/// ([`crate::presence::Beat::owes_an_end`]), so the next pass's beat says so; G1410, a drain or
+/// a new binary came since the pass looked for one.
 fn wait_for_line(
     repo: &Repo,
     interval: Duration,
     woke: &mut Option<(u64, String)>,
-    owes_an_end: &dyn Fn() -> bool,
+    ends: &dyn Fn() -> bool,
 ) {
     let began = Instant::now();
     loop {
-        if owes_an_end() {
+        if ends() {
             return;
         }
         if let Some(head) = crate::queue::moved_head(repo)
