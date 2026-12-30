@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.220
+
+- An idle runner pushes its presence about half as often; a stopped runner is noticed as soon as before.
+
 ## 0.7.219
 
 - With `BAY_CLOUD=1`, `bay merge` also updates the session's own pushed branch, so its pull request closes once bay merged it.

@@ -7,12 +7,13 @@
 //! names the executor, its machine (`bay.machine`, never a pid), the producer it writes evidence
 //! as (`bay.producerName`, when it names one: G807), its bay and Git versions, the
 //! check environments the box serves (`bay.checkEnvironment`), the time the pass began, the
-//! longest gap it leaves between two writes while idle (`cadence_s`), the operation whose lease
+//! cadence its live window is counted in (`cadence_s`), the operation whose lease
 //! it holds as it writes, if any (`holding`, G1029), and the live queue depth it saw. Under a key
 //! registry it is signed by the executor key, and the host hook takes it only from the executor it
 //! is named for.
 //!
-//! A looping executor writes it at most once per heartbeat (`[runner] heartbeat_s`). A write
+//! A looping executor writes it at most once per heartbeat (`[runner] heartbeat_s`), and one with
+//! nothing to do each heartbeat and a half (G1413, [`calm_after`]). A write
 //! costs a fixed number of git spawns (one config read, four plumbing calls, one push) whatever
 //! the queue or the history holds, and a pass within a heartbeat of the last write spawns none.
 //! The write is best effort: a failure never stops the executor, and its outcome is kept in
@@ -108,6 +109,8 @@ pub struct Beat {
     /// G1241: the environments where another runner plans post work too, as the pass that
     /// started the runner's pieces read them ([`Self::watched`]).
     watched: BTreeSet<String>,
+    /// G1413: whether the last write said that there was nothing to do ([`calm`]).
+    calm: bool,
     /// The last write's outcome, for `--once`'s detail.
     pub outcome: Option<Value>,
     /// The write [`Self::publish_beside`] started, until its outcome is taken.
@@ -126,6 +129,7 @@ impl Beat {
             posting: None,
             said: Vec::new(),
             watched: BTreeSet::new(),
+            calm: false,
             outcome: None,
             beside: None,
         }
@@ -183,6 +187,23 @@ impl Beat {
                         .as_str()
                         .is_some_and(|environment| self.watched.contains(environment))
             })
+    }
+
+    /// G1413 (a measurement of one server, 2026-12-30: 50 Git processes started a second, about 5
+    /// of them for the pushes of idle runners' presences): as [`Self::due`], but a write that says
+    /// again that there is nothing to do waits [`calm_after`]. Any news is due as before, and so is
+    /// a write after one that did not reach the remote.
+    fn due_with(&self, heartbeat: Duration, holding: Option<&str>, queue_depth: usize) -> bool {
+        let reached = self
+            .outcome
+            .as_ref()
+            .is_some_and(|outcome| outcome["pushed"] == true);
+        let again = self.calm && reached && calm(holding, queue_depth, &self.pieces());
+        self.due(if again {
+            calm_after(heartbeat, Duration::from_secs(self.interval_s))
+        } else {
+            heartbeat
+        })
     }
 
     /// G1241: whether a post piece the last write said has ended since, and no write runs beside
@@ -258,6 +279,7 @@ impl Beat {
             posting: self.posting.clone(),
             said: self.said.clone(),
             watched: self.watched.clone(),
+            calm: self.calm,
             outcome: None,
             beside: None,
         };
@@ -293,6 +315,7 @@ impl Beat {
         if ticker.outcome.is_some() {
             self.last = ticker.last;
             self.said = ticker.said;
+            self.calm = ticker.calm;
             self.outcome = ticker.outcome;
         }
         out
@@ -313,13 +336,14 @@ impl Beat {
     /// heartbeat old and said the post pieces as they are now (G1241). Best effort: the outcome
     /// goes to [`Self::outcome`] and the outcome file.
     pub fn publish(&mut self, repo: &Repo, holding: Option<&str>, queue_depth: usize) {
-        if !self.due(repo.config.heartbeat()) {
+        if !self.due_with(repo.config.heartbeat(), holding, queue_depth) {
             return;
         }
         self.last = Some(Instant::now());
         let keys = Keys::load(&repo.git);
         let record = self.record(repo, &keys, holding, queue_depth);
         self.said = said(&record);
+        self.calm = calm(holding, queue_depth, &self.said);
         self.outcome = Some(written(repo, &keys, &record));
     }
 
@@ -337,13 +361,15 @@ impl Beat {
         if self.beside.as_ref().is_some_and(JoinHandle::is_finished) {
             self.settle();
         }
-        if self.beside.is_some() || !self.due(shared.config.heartbeat()) {
+        let heartbeat = shared.config.heartbeat();
+        if self.beside.is_some() || !self.due_with(heartbeat, holding, queue_depth) {
             return;
         }
         self.last = Some(Instant::now());
         let keys = Keys::load(&shared.git);
         let record = self.record(shared, &keys, holding, queue_depth);
         self.said = said(&record);
+        self.calm = calm(holding, queue_depth, &self.said);
         let repo = Arc::clone(shared);
         self.beside = Some(std::thread::spawn(move || written(&repo, &keys, &record)));
     }
@@ -399,6 +425,27 @@ impl Beat {
             repo.config.progress_deadline().as_secs()
         ));
         record
+    }
+}
+
+/// G1413: whether a write says that there is nothing to do: no operation held, an empty line and no
+/// post piece.
+const fn calm(holding: Option<&str>, queue_depth: usize, pieces: &[Value]) -> bool {
+    holding.is_none() && queue_depth == 0 && pieces.is_empty()
+}
+
+/// G1413: how long after a write that said there is nothing to do the next one that says so is due:
+/// a heartbeat and a half, which a runner that looks once a heartbeat meets at every second look.
+/// Its presence stays live for the same time as before ([`live_window_s`]), so a runner that stops
+/// is missed no later. Where that window would not outlast one lost write, a heartbeat, as before.
+fn calm_after(heartbeat: Duration, interval: Duration) -> Duration {
+    let calm = heartbeat + heartbeat / 2;
+    // The runner looks once an interval, so a write can come that much later than it is due.
+    let cadence = heartbeat.as_secs().max(interval.as_secs());
+    if (calm + interval) * 2 <= Duration::from_secs(live_window_of(cadence)) {
+        calm
+    } else {
+        heartbeat
     }
 }
 
@@ -797,8 +844,11 @@ pub fn served_by_others(
 /// this as one that may have ended already (`crate::bisect`).
 #[must_use]
 pub fn live_window_s(record: &Value) -> u64 {
-    let cadence = record["cadence_s"].as_u64().unwrap_or(10);
-    cadence * STALE_CADENCES + 30
+    live_window_of(record["cadence_s"].as_u64().unwrap_or(10))
+}
+
+const fn live_window_of(cadence_s: u64) -> u64 {
+    cadence_s.saturating_mul(STALE_CADENCES).saturating_add(30)
 }
 
 /// The producer `keys` write evidence as, when this clone names one (`bay.producerName`). A
@@ -1285,7 +1335,7 @@ fn reads_depth(fresh: bool, since_began: Duration, heartbeat: Duration) -> bool 
 
 #[cfg(test)]
 mod tests {
-    use super::{Beat, Posting, age, ended_before, member_until, reads_depth};
+    use super::{Beat, Posting, age, calm_after, ended_before, member_until, reads_depth};
     use serde_json::json;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
@@ -1335,6 +1385,42 @@ mod tests {
         let _ = beat.beside.take().unwrap().join();
         // AND with no write beside the runner, the ended piece ends the wait
         assert!(beat.owes_an_end(), "an ended piece ends the wait");
+    }
+
+    /// G1413: a write that says again that there is nothing to do is due half a heartbeat later;
+    /// news, or a last write that said work or never reached the remote, after a heartbeat.
+    #[test]
+    fn only_a_repeated_nothing_to_do_waits_longer_than_a_heartbeat() {
+        let heartbeat = Duration::from_secs(20);
+        let posting = Posting::default();
+        let mut beat = Beat::new(None, Duration::from_secs(5)).posting(posting.clone());
+        beat.last = Instant::now().checked_sub(Duration::from_secs(22));
+        beat.calm = true;
+        beat.outcome = Some(json!({"pushed": true}));
+        assert!(!beat.due_with(heartbeat, None, 0), "nothing new to say");
+        assert!(beat.due_with(heartbeat, Some("abcd2345.1"), 0), "it holds");
+        assert!(beat.due_with(heartbeat, None, 1), "a change waits");
+        posting.lock().unwrap().push(json!({"environment": "gpu"}));
+        assert!(beat.due_with(heartbeat, None, 0), "a piece runs");
+        posting.lock().unwrap().clear();
+        beat.outcome = Some(json!({"pushed": false}));
+        assert!(beat.due_with(heartbeat, None, 0), "the last was lost");
+        beat.outcome = Some(json!({"pushed": true}));
+        beat.calm = false;
+        assert!(beat.due_with(heartbeat, None, 0), "the last said work");
+        beat.calm = true;
+        beat.last = Instant::now().checked_sub(Duration::from_secs(31));
+        assert!(beat.due_with(heartbeat, None, 0), "it is due in the end");
+    }
+
+    /// G1413: a runner whose write was lost once still reads live until its next one.
+    #[test]
+    fn one_lost_write_of_an_idle_runner_never_reads_as_gone() {
+        let s = Duration::from_secs;
+        assert_eq!(calm_after(s(10), s(10)), s(15));
+        for (heartbeat, interval) in [(20, 20), (60, 60)] {
+            assert_eq!(calm_after(s(heartbeat), s(interval)), s(heartbeat));
+        }
     }
 
     /// G1236: a beat due early in the work, because the beat before the take was nearly a
