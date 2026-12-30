@@ -475,7 +475,12 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
         )?;
         if red_of(entry).is_none()
             && policy
-                .unwoken(entry, &check::changed_paths(git, &since, &tip)?)
+                .unwoken_since(
+                    git,
+                    entry,
+                    &check::changed_paths(git, &since, &tip)?,
+                    (&since, &tip),
+                )
                 .is_some()
         {
             continue;
@@ -1214,8 +1219,11 @@ fn overdue(
         return false;
     };
     old != start
-        && check::changed_paths(git, start, old)
-            .map_or(true, |changed| policy.unwoken(entry, &changed).is_none())
+        && check::changed_paths(git, start, old).map_or(true, |changed| {
+            policy
+                .unwoken_since(git, entry, &changed, (start, old))
+                .is_none()
+        })
 }
 
 /// G822: the runner that runs `entry`: of `me` and the runners whose presence reads live

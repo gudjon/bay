@@ -435,7 +435,11 @@ pub fn checks(
         for entry in entries {
             // As post-merge judgement reads it: a check the commit does not wake is not
             // required of it. A person's approval is never implied by the paths (G288).
-            let own = if !entry.is_approval() && policy.unwoken(entry, &changed).is_some() {
+            let own = if !entry.is_approval()
+                && policy
+                    .unwoken_since(git, entry, &changed, (&base, commit))
+                    .is_some()
+            {
                 "not_required"
             } else {
                 let check = CheckId::new(&entry.id, &entry.environment);

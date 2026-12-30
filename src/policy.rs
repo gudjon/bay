@@ -1221,10 +1221,49 @@ impl Policy {
     /// policy change is checked twice, and a check that never ran would check nothing.
     #[must_use]
     pub fn unwoken(&self, entry: &CheckEntry, changed: &[String]) -> Option<NotRequired> {
-        let paths = self.paths();
-        let policy_change = changed
-            .iter()
-            .any(|file| paths.iter().any(|path| covers(path, file)));
+        self.unwoken_by(entry, changed, self.policy_change(changed))
+    }
+
+    /// [`Policy::unwoken`] of what already landed: `changed` between `from` and `to`, two commits of
+    /// main. G1409 (a fleet measurement, 2026-12-30: 70 of 605 landings changed the adapter or the
+    /// entry of some check, and each one ran every post check again): a policy change was judged
+    /// twice before it merged, so here it wakes a post check only when it changed that check, its
+    /// entry or the object of one of its own adapter paths. `.gitattributes` and an input provider
+    /// still wake each check, as does a policy bay cannot read at either end.
+    #[must_use]
+    pub fn unwoken_since(
+        &self,
+        git: &Git,
+        entry: &CheckEntry,
+        changed: &[String],
+        (from, to): (&str, &str),
+    ) -> Option<NotRequired> {
+        let woken = self.policy_change(changed)
+            && (entry.stage != Stage::Post
+                || self.shared_change(changed)
+                || !same_post(git, entry, (from, to)));
+        self.unwoken_by(entry, changed, woken)
+    }
+
+    /// Whether `changed` holds a path this policy is made of ([`Policy::paths`]).
+    fn policy_change(&self, changed: &[String]) -> bool {
+        any_covers(&self.paths(), changed)
+    }
+
+    /// Whether `changed` holds a policy path that belongs to no one check: `.gitattributes` or an
+    /// adapter path of an input provider.
+    fn shared_change(&self, changed: &[String]) -> bool {
+        let mut shared = vec![GITATTRIBUTES.to_owned()];
+        shared.extend(self.inputs.iter().flat_map(|input| input.adapter.clone()));
+        any_covers(&shared, changed)
+    }
+
+    fn unwoken_by(
+        &self,
+        entry: &CheckEntry,
+        changed: &[String],
+        policy_change: bool,
+    ) -> Option<NotRequired> {
         // S9: a path whose change touches only comments does not wake a `logic_only` check.
         let logic = self.logic_changes(entry, changed);
         (!policy_change && !entry.wakes(&logic)).then(|| {
@@ -3186,6 +3225,29 @@ pub fn globs_match(globs: &[String], path: &str) -> bool {
             Some(excluded) => matched && !glob_matches(excluded, path),
             None => matched || glob_matches(glob, path),
         })
+}
+
+/// Whether one of `paths` covers a file of `changed` ([`covers`]).
+fn any_covers(paths: &[String], changed: &[String]) -> bool {
+    changed
+        .iter()
+        .any(|file| paths.iter().any(|path| covers(path, file)))
+}
+
+/// G1409: whether the policies at `from` and `to` hold post check `entry` as one definition (its
+/// entry and the object of each of its adapter paths, [`manifest_entry`]) and the same input
+/// providers. `false` when either end has no such check or no policy bay can read.
+fn same_post(git: &Git, entry: &CheckEntry, (from, to): (&str, &str)) -> bool {
+    let at = |commit: &str| {
+        let policy = load_at(git, commit).ok().flatten()?;
+        let post = policy
+            .post
+            .iter()
+            .find(|post| post.id == entry.id && post.environment == entry.environment)?;
+        let inputs = serde_json::to_value(&policy.inputs).ok()?;
+        Some((post.definition_digest.clone(), inputs))
+    };
+    at(from).is_some_and(|before| at(to) == Some(before))
 }
 
 /// G891: why a check whose `when_paths` list `globs` matches no path of `changed` is not

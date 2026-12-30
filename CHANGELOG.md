@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.216
+
+- A landing that changes one post check's entry or adapter files no longer runs every other post check.
+
 ## 0.7.215
 
 - An idle agent's wait for talk starts a full read only when something for that agent changed.

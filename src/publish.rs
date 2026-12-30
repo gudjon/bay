@@ -15069,13 +15069,14 @@ fn answers_of(
             record
         })
         .collect();
+    let base = format!("{commit}^1");
     let mut out = Vec::new();
     for entry in &policy.post {
         let id = evidence::CheckId::new(&entry.id, &entry.environment);
         let mut row = json!({"check": entry.id, "environment": entry.environment});
         let skipped = policy
             .check(&id)
-            .and_then(|check| policy.unwoken(check, changed));
+            .and_then(|check| policy.unwoken_since(git, check, changed, (&base, commit)));
         if recorded {
             // NEW-6: whether this landing requires the check, which no answer may yet say.
             row["required"] = json!(skipped.is_none());
