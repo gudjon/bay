@@ -4,7 +4,8 @@
 //!
 //! Guards to mutate: `src/behind.rs` `catch_up`, an empty list (nothing is named);
 //! `src/publish.rs` `land_with`, no `taken_in` (a merge names nothing); `taken_in`, no `retain`
-//! (main's own files are named); `src/start.rs` `resume`, no `name_taken_in` on a refusal (a start
+//! (main's own files are named), or
+//! `theirs` read from `caught` (a file edited here that main changed too is named); `src/start.rs` `resume`, no `name_taken_in` on a refusal (a start
 //! that main conflicts with names nothing, and the next one is no longer behind).
 use crate::g1397_a_plain_merge_never_undoes_a_newer_draft::behind;
 use crate::support::*;
@@ -76,4 +77,64 @@ fn a_start_that_main_conflicts_with_names_them_too() {
     assert_eq!(refused["reason"], "MERGE_CONFLICT", "{refused}");
     let named = &refused["detail"]["taken_in"];
     assert_eq!(*named, json!(["src/a.rs", "src/b.rs"]), "{refused}");
+}
+
+#[test]
+fn a_file_edited_here_that_main_changed_too_is_not_named() {
+    // GIVEN both views on a main with a long file, edited here at its top
+    let (team, change) = behind();
+    let long = |last: &str| format!("top\n{}{last}\n", "line\n".repeat(20));
+    team.push_main(&long("bottom"));
+    team.test_box.bay_ok(&team.second, &["start", &change]);
+    team.test_box.bay_ok(&team.second, &["merge", &change]);
+    team.test_box.bay_ok(&team.first, &["start", &change]);
+    let here = crate::g1397_a_plain_merge_never_undoes_a_newer_draft::view_of(&team, &change);
+    let edited = long("bottom").replacen("top", "edited here", 1);
+    std::fs::write(here.join("src/b.rs"), edited).unwrap();
+
+    // WHEN main changes its end, and the other machine takes that in and edits another file
+    team.push_main(&long("main moved"));
+    team.test_box.bay_ok(&team.second, &["start", &change]);
+    team.edit(&team.second, &change, "edited there again\n");
+    team.test_box.bay_ok(&team.second, &["merge", &change]);
+
+    // THEN only that other file is named
+    let merged = team
+        .test_box
+        .bay_ok(&team.first, &["merge", &change, "--wait"]);
+    let named = &merged["detail"]["taken_in"];
+    assert_eq!(*named, json!(["src/a.rs"]), "{merged}");
+}
+
+#[test]
+fn a_conflict_with_the_newer_draft_names_the_files_it_took_in_too() {
+    // GIVEN one file both machines changed, and one only the other did
+    let (team, change) = behind();
+    let here = crate::g1397_a_plain_merge_never_undoes_a_newer_draft::view_of(&team, &change);
+    std::fs::write(here.join("src/a.rs"), "edited here\n").unwrap();
+    let started = team.test_box.bay_ok(&team.second, &["start", &change]);
+    let there = std::path::Path::new(started["detail"]["view"].as_str().unwrap());
+    std::fs::write(there.join("src/new.rs"), "new\n").unwrap();
+    team.test_box.bay_ok(&team.second, &["merge", &change]);
+
+    let (_, refused) = result_json(team.test_box.bay(&team.first).args(["merge", &change]));
+    let detail = &refused["detail"];
+    assert_eq!(detail["conflicts"], json!(["src/a.rs"]), "{refused}");
+    assert_eq!(detail["taken_in"], json!(["src/new.rs"]), "{refused}");
+}
+
+#[test]
+fn an_edit_the_newer_draft_took_back_is_named() {
+    // GIVEN the change's edit, which the other machine put back to main's text
+    let (team, change) = behind();
+    let main = crate::g1397_a_plain_merge_never_undoes_a_newer_draft::on_main(&team);
+    let started = team.test_box.bay_ok(&team.second, &["start", &change]);
+    let there = std::path::Path::new(started["detail"]["view"].as_str().unwrap());
+    std::fs::write(there.join("src/a.rs"), format!("{}\n", main.trim_end())).unwrap();
+    std::fs::write(there.join("src/new.rs"), "new\n").unwrap();
+    team.test_box.bay_ok(&team.second, &["merge", &change]);
+
+    let taken = team.test_box.bay_ok(&team.first, &["start", &change]);
+    let named = &taken["detail"]["taken_in"];
+    assert_eq!(*named, json!(["src/a.rs", "src/new.rs"]), "{taken}");
 }

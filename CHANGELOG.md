@@ -4,8 +4,8 @@
 
 - A session's stop is not refused for edits a checkpoint holds when a refusal came in after it.
 - A stop is refused for an edit whose saved draft another machine's newer draft overtook.
-- When one side emptied a file the other side changed, bay names the file. It kept one side with no word.
-- `taken_in` names no file that only main changed, and a refusal after the merge names them too.
+- When one side emptied a file that the other side changed, bay names the file as a conflict.
+- `taken_in` names no file that only main changed, and a refusal gives the list too.
 
 ## 0.7.208
 

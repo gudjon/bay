@@ -196,10 +196,16 @@ fn stood_on(view: &Git, newest: &str) -> Result<String, String> {
         .map_err(|error| error.message())
 }
 
-/// G1400: the files `caught`, on the main commit `base`, changed in a view that held `mine`, less
-/// those only main changed since `old`, the one the view stood on. It is told, never relied on: a
+/// G1400: the files the `newest` draft, on the main commit `base`, changed in a view that held `mine`
+/// and holds `caught` now, less those only main changed since `old`, the one the view stood on, and
+/// the `conflicts`, which the refusal names. It is told, never relied on: a
 /// name Git cannot give is left out, and no fault of it stops a merge that is done.
-fn taken_in(view: &Git, (old, mine): (&str, &str), (base, caught): (&str, &str)) -> Vec<String> {
+fn taken_in(
+    view: &Git,
+    (old, mine, caught): (&str, &str, &str),
+    (base, newest): (&str, &str),
+    conflicts: &[String],
+) -> Vec<String> {
     let changed = |from: &str, to: &str| -> std::collections::BTreeSet<String> {
         let args = ["diff", "--name-only", "--no-renames", "-z", from, to];
         let out = view.run_bytes(&args, &[], None).unwrap_or_default();
@@ -208,15 +214,22 @@ fn taken_in(view: &Git, (old, mine): (&str, &str), (base, caught): (&str, &str))
             .map(|name| String::from_utf8_lossy(name).into_owned())
             .collect()
     };
-    let edited = [changed(old, mine), changed(base, caught)];
+    let (theirs, here) = (changed(base, newest), changed(old, mine));
+    let differs = changed(newest, caught);
     let mut files = changed(mine, caught);
-    files.retain(|file| edited.iter().any(|edited| edited.contains(file)));
+    files.retain(|file| {
+        // Main's own text there: the newer draft took an edit back, unless one made here still stands.
+        let taken_back = here.contains(file) && !differs.contains(file);
+        (theirs.contains(file) || taken_back) && !conflicts.contains(file)
+    });
     files.into_iter().collect()
 }
 
 /// `result`, naming the `files` a command took in ([`catch_up`]).
 #[must_use]
 pub fn name_taken_in(mut result: BayResult, files: &[String]) -> BayResult {
+    // A retry may take the same file in again.
+    let files: std::collections::BTreeSet<&String> = files.iter().collect();
     if !files.is_empty() {
         result.detail.get_or_insert_with(|| json!({}))["taken_in"] = json!(files);
     }
@@ -343,8 +356,10 @@ pub fn catch_up(
     assets::fill_tree(repo, &path, filled, &covered)?;
     // Last: one cut short before it merges the same draft again, which changes nothing.
     view::set_draft(repo, id, &newest)?;
+    let listed = conflicts.as_deref().unwrap_or_default();
+    let named = taken_in(&view, (&old, &mine, &caught), (&base, &newest), listed);
     let Some(paths) = conflicts else {
-        return Ok(Ok(taken_in(&view, (&old, &mine), (&base, &caught))));
+        return Ok(Ok(named));
     };
     let at = path.display().to_string();
     let detail = [
@@ -353,5 +368,6 @@ pub fn catch_up(
         ("mine", &mine),
         ("view", &at),
     ];
-    Ok(Err(both_changed(id, &paths, detail)))
+    let refusal = both_changed(id, &paths, detail);
+    Ok(Err(name_taken_in(refusal, &named)))
 }
