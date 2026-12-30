@@ -5,8 +5,9 @@
 //!
 //! Guards to mutate, in `src/cloud.rs`:
 //! - `own_branch`: `None` always (the pull request stays open).
-//! - `own_branch`: drop `shared` or `pushed_here` (work nobody checked moves a branch others use).
-//! - `own_branch_behind`: `Some` when the branch is not there (a branch nobody asked for).
+//! - `own_branch`: drop the targets or `made_here` (work nobody checked moves a branch others use).
+//! - `is_older`: `true` always (a branch with another's newer work is called behind, or to be closed).
+//! - `own_branch_there`: `Some` when the branch is not there (a branch nobody asked for).
 //! - `sent`: `own_branch` before `push` (a slow push of it takes the time the work needs), or drop a
 //!   warning (nobody hears that the pull request shows older work, or is still open).
 
@@ -131,7 +132,7 @@ fn a_branch_the_session_never_sent_stays_its_own() {
 }
 
 #[test]
-fn a_branch_that_cannot_follow_is_said_and_stops_no_merge() {
+fn a_branch_with_other_work_is_said_and_stops_no_merge() {
     let team = team();
     let dir = team.session("hosted/one");
     team.git(&dir, &["commit", "-q", "--allow-empty", "-m", "elsewhere"]);
@@ -142,53 +143,83 @@ fn a_branch_that_cannot_follow_is_said_and_stops_no_merge() {
     let sent = team.merge(&dir);
     assert_eq!(sent["decision"], "queued", "{sent}");
     assert_eq!(team.there("hosted/one"), theirs, "never forced");
-    let warnings = sent["detail"]["warnings"].as_array().unwrap();
-    let behind = |warning: &&Value| warning["code"] == "own_branch_behind";
-    let warned = warnings.iter().find(behind);
-    assert_eq!(warned.unwrap()["branch"], "hosted/one", "{sent}");
-    assert_ne!(team.there("merge/hosted--one"), "");
+    let warned = sent["detail"]["warnings"].to_string();
+    assert!(warned.contains("holds other work"), "{sent}");
+    assert!(!warned.contains("git push"), "{sent}");
+    team.test_box
+        .bay_ok(&team.repo, &["runner", "run", "--once"]);
+    // Merged: that pull request holds work nobody merged, so nobody is told to close it.
+    let merged = team.merge(&dir);
+    assert_eq!(merged["decision"], "merged", "{merged}");
+    assert!(merged["detail"]["warnings"].is_null(), "{merged}");
 }
 
 #[test]
-fn a_branch_this_clone_did_not_push_is_never_moved() {
+fn a_clone_of_one_branch_brings_its_own_branch_along() {
     let team = team();
-    let dir = team.session("hosted/one");
-    team.git(&dir, &["push", "-q", "origin", "hosted/one:shared"]);
-    // Another's branch, taken up here: a push by this clone is no proof for a later state of it.
-    team.git(&dir, &["fetch", "-q", "origin"]);
-    team.git(&dir, &["switch", "-q", "-c", "shared", "origin/main"]);
-    team.git(&dir, &["reflog", "expire", "--expire=now", "--all"]);
-    let before = team.there("shared");
+    let url = format!("file://{}", team.remote.display());
+    let clone = ["clone", "-q", "--depth=1", &url, "narrow"];
+    team.test_box.git_ok(team.test_box.path(), &clone);
+    let dir = team.test_box.path().join("narrow");
+    team.git(&dir, &["config", "user.name", "one"]);
+    team.git(&dir, &["config", "user.email", "one@example.invalid"]);
+    team.git(&dir, &["switch", "-q", "-c", "hosted/one"]);
+    team.git(&dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    team.git(&dir, &["push", "-q", "-u", "origin", "hosted/one"]);
     std::fs::write(dir.join("src/b.rs"), "two\n").unwrap();
     let sent = team.merge(&dir);
-    assert_eq!(team.there("shared"), before, "{sent}");
-    assert_ne!(team.there("merge/shared"), "");
+    let tip = team.git(&dir, &["rev-parse", "HEAD"]);
+    assert_eq!(team.there("hosted/one"), tip, "{sent}");
+}
+
+#[test]
+fn a_branch_that_ends_in_anothers_commit_is_never_moved() {
+    let team = team();
+    let dir = team.session("theirs");
+    team.git(&dir, &["commit", "-q", "--allow-empty", "-m", "by another"]);
+    team.git(&dir, &["push", "-q", "origin", "theirs"]);
+    let before = team.there("theirs");
+    // The session takes that branch up in a clone of its own.
+    let clone = ["clone", "-q", team.remote.to_str().unwrap(), "second"];
+    team.test_box.git_ok(team.test_box.path(), &clone);
+    let dir = team.test_box.path().join("second");
+    team.git(&dir, &["config", "user.name", "two"]);
+    team.git(&dir, &["config", "user.email", "two@example.invalid"]);
+    team.git(&dir, &["switch", "-q", "theirs"]);
+    std::fs::write(dir.join("src/b.rs"), "two\n").unwrap();
+    let sent = team.merge(&dir);
+    assert_eq!(team.there("theirs"), before, "{sent}");
+    assert_ne!(team.there("merge/theirs"), "");
     let warned = sent["detail"]["warnings"].to_string();
-    assert!(warned.contains("git push origin shared"), "{sent}");
+    assert!(warned.contains("git push origin theirs"), "{sent}");
     team.test_box
         .bay_ok(&team.repo, &["runner", "run", "--once"]);
-    // Merged since: the pull request of that branch is not closed by the runner's answer.
+    // Merged since: the runner's answer closed no pull request of that branch.
     let merged = team.merge(&dir);
     assert_eq!(merged["decision"], "merged", "{merged}");
     let warned = merged["detail"]["warnings"].to_string();
-    assert!(warned.contains("may still be open"), "{merged}");
+    assert!(warned.contains("Close it"), "{merged}");
 }
 
 #[test]
-fn a_target_is_never_moved_even_when_this_clone_pushed_it() {
+fn a_target_is_never_moved_or_advised_even_when_this_clone_made_its_commit() {
     let team = team();
     let dir = team.session("staging");
+    team.git(&dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
     team.git(&dir, &["push", "-q", "origin", "staging"]);
     let before = team.there("staging");
     std::fs::write(dir.join("src/b.rs"), "two\n").unwrap();
-    team.merge(&dir);
+    let sent = team.merge(&dir);
     assert_eq!(team.there("staging"), before);
+    let warned = sent["detail"]["warnings"].to_string();
+    assert!(!warned.contains("own_branch_behind"), "{sent}");
 }
 
 #[test]
 fn a_slow_push_of_the_own_branch_takes_nothing_from_the_work() {
     let team = team();
     let dir = team.session("hosted/one");
+    team.git(&dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
     team.git(&dir, &["push", "-q", "origin", "hosted/one"]);
     let pushes = team.test_box.path().join("pushes");
     // Git names the pushed ref on the hook's stdin; the own branch alone is slow.

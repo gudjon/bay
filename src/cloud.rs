@@ -227,17 +227,10 @@ fn why_of(stopped: &BayResult) -> String {
 fn sent(work: &Work, asked: bool, until: Instant) -> Result<BayResult, Stop> {
     // The same work asked again hears the same answer, and one that ended is pushed no more.
     if let Some(answer) = answer(work)?.filter(ended) {
-        // Merged with the branch behind: the runner's answer closed no pull request of it.
-        let open = (answer.state == State::Merged)
-            .then(|| own_branch_behind(work))
-            .flatten()
-            .map(|_| {
-                let note = format!(
-                    "{} is behind this commit there: a pull request of it may still be open, though bay merged the work. Close it.",
-                    work.here
-                );
-                json!({"code": "own_branch_behind", "branch": work.here, "note": note})
-            });
+        let older = own_branch_there(work).filter(|there| is_older(work, there));
+        let open = older
+            .filter(|_| answer.state == State::Merged)
+            .map(|_| still_open(work));
         return Ok(with_warning(told(work, &answer), open));
     }
     let trunk = work
@@ -261,7 +254,11 @@ fn sent(work: &Work, asked: bool, until: Instant) -> Result<BayResult, Stop> {
     }
     // After the work itself, which it must never hold up.
     let behind = own_branch(work);
-    Ok(with_warning(awaited(work, asked, until), behind))
+    let result = awaited(work, asked, until);
+    // Merged meanwhile: the runner's answer closed no pull request of a branch that is behind.
+    let merged = result.decision == Decision::Landed;
+    let behind = behind.map(|behind| if merged { still_open(work) } else { behind });
+    Ok(with_warning(result, behind))
 }
 
 /// How long the session's own branch may take: it is worth less than the wait for the answer.
@@ -269,36 +266,57 @@ const OWN_BRANCH_MOST: Duration = Duration::from_secs(15);
 
 /// G1412: brings the session's own branch on the remote to this commit when the runners merge
 /// another name. A pull request is made of that branch: without the last commit it shows older work,
-/// and stays open. Only a branch this very clone pushed as it is there now: any other may be shared,
-/// and the session decides. The warning when it stays behind, which stops no merge.
+/// and stays open. Only a branch that ends in a commit this very clone made, and no target: any
+/// other may be shared, and the session decides. The warning when it stays behind, which stops no
+/// merge.
 fn own_branch(work: &Work) -> Option<Value> {
-    let there = own_branch_behind(work)?;
     let name = format!("refs/heads/{}", work.here);
-    // A target moves by a promotion alone, whoever pushed it before.
+    // A target moves by a promotion alone, whoever pushed it before, and is no pull request.
     let mut targets = work.repo.config.targets.iter();
-    let shared = targets.any(|target| target.reference() == name);
-    let why = if shared || !pushed_here(work, &there) {
-        "this clone did not push it".to_owned()
-    } else {
+    if targets.any(|target| target.reference() == name) {
+        return None;
+    }
+    let there = own_branch_there(work)?;
+    let (here, remote) = (&work.here, work.repo.remote());
+    if !is_older(work, &there) {
+        let note = format!(
+            "{here} there holds other work than this: a pull request of it does not show what was sent."
+        );
+        return Some(behind(work, "it holds other work", &note));
+    }
+    let why = if made_here(work, &there) {
         let refspec = format!("{}:{name}", work.tip);
-        let push = ["push", "-q", work.repo.remote(), &refspec];
+        let push = ["push", "-q", remote, &refspec];
         match work.git.run_status_for(&push, OWN_BRANCH_MOST) {
             Ok((0, ..)) => return None,
             Ok((_, _, said)) => said.trim().to_owned(),
             Err(error) => error.message(),
         }
+    } else {
+        "its last commit was not made in this clone".to_owned()
     };
     let note = format!(
-        "{here} may lack this commit there, and a pull request of it then shows older work. If it is this session's own: `git push {remote} {here}`.",
-        here = work.here,
-        remote = work.repo.remote()
+        "{here} may lack this commit there, and a pull request of it then shows older work. If it is this session's own: `git push {remote} {here}`."
     );
-    Some(json!({"code": "own_branch_behind", "branch": work.here, "why": why, "note": note}))
+    Some(behind(work, &why, &note))
+}
+
+fn behind(work: &Work, why: &str, note: &str) -> Value {
+    json!({"code": "own_branch_behind", "branch": work.here, "why": why, "note": note})
+}
+
+/// The warning once the work is merged and the session's own branch lacks its last commit.
+fn still_open(work: &Work) -> Value {
+    let note = format!(
+        "bay merged the work, and {} there lacks its last commit: a pull request of it may still be open. Close it.",
+        work.here
+    );
+    behind(work, "the work merged first", &note)
 }
 
 /// The commit the session's own branch has on the remote, when the runners merge another name and
 /// it is not this commit. `None` too when it is not there, or the remote does not say.
-fn own_branch_behind(work: &Work) -> Option<String> {
+fn own_branch_there(work: &Work) -> Option<String> {
     if work.here == work.branch {
         return None;
     }
@@ -306,13 +324,21 @@ fn own_branch_behind(work: &Work) -> Option<String> {
     (there != work.tip).then_some(there)
 }
 
-/// Whether this clone pushed `there` to the session's own branch: Git's own log of it says so.
-fn pushed_here(work: &Work, there: &str) -> bool {
-    let name = format!("refs/remotes/{}/{}", work.repo.remote(), work.here);
-    let log = work.git.run(&["reflog", "show", "--format=%H %gs", &name]);
+/// Whether `there` is part of this checkout's work; a commit this clone does not have is not.
+fn is_older(work: &Work, there: &str) -> bool {
+    work.repo.git.exists(there) && work.git.is_ancestor(there, &work.tip).unwrap_or(false)
+}
+
+/// Whether this clone made the commit `there`: Git's own log of the checkout says so, also in a
+/// clone of one branch, which keeps no log of what it pushed.
+fn made_here(work: &Work, there: &str) -> bool {
+    let log = work.git.run(&["reflog", "show", "--format=%H %gs", "HEAD"]);
     log.is_ok_and(|log| {
         log.lines()
-            .any(|line| line == format!("{there} update by push"))
+            .filter_map(|line| line.split_once(' '))
+            .any(|(commit, how)| {
+                commit == there && (how.starts_with("commit") || how.contains("Merge made by"))
+            })
     })
 }
 

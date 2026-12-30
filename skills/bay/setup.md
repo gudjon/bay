@@ -60,10 +60,11 @@ What you do decides the speed for every agent:
   - Without bay, push `merge/<name>`, then read the answer:
     `git fetch -q origin refs/bay/branch/merge/<name> && git log -1 --format=%B FETCH_HEAD`. `FETCH_HEAD:answer.json`
     is the same as JSON (`state`; `commit`: the tip it answers). No ref yet, or another `commit`: read again in a minute.
-  - Its own branch, when this clone pushed it, gets the same commit, so its pull request shows what bay merged;
+  - Its own branch, when it ends in a commit this clone made, gets the same commit, so its pull request shows what bay merged;
     otherwise `detail.warnings` says that it is behind.
     Do not name the host's own branches (`claude/*`) in `merge_branches`: sessions push unfinished work there.
-  - Set the host's environment up once: allow `getbay.io` in its network list, set the variable `BAY_CLOUD=1`, and
+  - Set the host's environment up once: allow `getbay.io` beside its default network list
+    (the installer also reads GitHub's releases), set the variable `BAY_CLOUD=1`, and
     give it this setup script (it runs as root):
     `export PATH="$HOME/.local/bin:$PATH"; curl -fsSL https://getbay.io/install.sh -o /tmp/bay.sh && sh /tmp/bay.sh && install -m 755 "$HOME/.local/bin/bay" /usr/local/bin/bay && bay --version`
   - Hooks do not run in every hosted session, so put this in the repository's agent file and in the host's project
