@@ -67,19 +67,23 @@ fn before_parting(
     held: &str,
     linked: &[String],
 ) -> Result<Option<String>, String> {
+    let older = up_to(repo, chain, id, held)?;
+    Ok(older.into_iter().find(|draft| linked.contains(draft)))
+}
+
+/// The drafts at or before `held`, the newest first, of each chain of change `id` set aside here.
+fn up_to(repo: &Repo, chain: &Chain, id: &str, held: &str) -> Result<Vec<String>, String> {
     let kept = format!("{}{id}/", crate::names::KEPT);
     let heads = repo
         .git
         .run(&["for-each-ref", "--format=%(objectname)", &kept])
         .map_err(|error| error.message())?;
+    let mut older = Vec::new();
     for head in heads.lines() {
         let aside = chain.joined_from(head).map_err(|error| error.message())?;
-        let mut older = aside.into_iter().skip_while(|draft| draft != held);
-        if let Some(shared) = older.find(|draft| linked.contains(draft)) {
-            return Ok(Some(shared));
-        }
+        older.extend(aside.into_iter().skip_while(|draft| draft != held));
     }
-    Ok(None)
+    Ok(older)
 }
 
 /// The tree of the `newest` draft with what the view, frozen as `mine`, changed since the draft both
@@ -134,12 +138,15 @@ fn unshared(repo: &Repo, id: &str, mine: &str, newest: &str) -> Result<Vec<Strin
     };
     let here =
         stood_on(&Git::new(repo.view_path(id)), newest).and_then(|main| changed(&main, mine));
+    // An edit taken back since is in an older draft alone.
+    let chain = Chain::new(&repo.git);
+    let mut drafts = std::collections::BTreeSet::new();
+    for held in view::held(repo, id) {
+        drafts.extend(up_to(repo, &chain, id, &held)?);
+        drafts.insert(held);
+    }
     let touched: Result<Vec<Vec<String>>, String> = std::iter::once(here)
-        .chain(
-            view::held(repo, id)
-                .iter()
-                .map(|held| from_main(held, held)),
-        )
+        .chain(drafts.iter().map(|draft| from_main(draft, draft)))
         .collect();
     // The drafts the view held may be gone: then each path counts as changed here.
     if let Ok(touched) = touched {

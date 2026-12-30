@@ -1439,11 +1439,14 @@ impl Repo {
                 let _ = git.run(&["update-ref", &name, &remote, ""]);
             }
             Some(local) if local == remote => {}
+            // A cut holds no older draft. With a view here the chain is set aside below: its drafts
+            // say what that view changed (G1404).
             Some(local)
                 if git.is_ancestor(&local, &remote).unwrap_or(false)
-                    || crate::change::Chain::new(git)
-                        .cut_at(&remote)
-                        .is_some_and(|record| record.id == change) =>
+                    || crate::view::held(self, change).is_empty()
+                        && crate::change::Chain::new(git)
+                            .cut_at(&remote)
+                            .is_some_and(|record| record.id == change) =>
             {
                 let _ = git.run(&["update-ref", &name, &remote, &local]);
             }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.211
+
+- An edit you took back offline no longer returns with no word when the change was cut and opened again.
+
 ## 0.7.210
 
 - `bay start` onto a newer main writes over no file that Git does not track. It names the file.
