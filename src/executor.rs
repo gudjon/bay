@@ -55,6 +55,7 @@ use crate::signing::Keys;
 
 mod drain;
 mod post;
+mod quiet;
 mod reftable;
 mod roll;
 
@@ -125,6 +126,8 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
     }
     // G788: the line's head a wait between passes last ended for.
     let mut woke = None;
+    // G1410: what the remote held before the last pass, which a runner with nothing to do waits by.
+    let mut quiet = quiet::Quiet::default();
     // G807: whether this runner published its presence: a pass has begun.
     let mut started = false;
     // G980: a runner started on a clone that holds a hold runs no pass until it is taken back.
@@ -254,7 +257,18 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
         // runs in the next pass, at once: a pass that took the head before it read the chains
         // visits no change that landed meanwhile, which used to take it again.
         if !ends_yielded(&ran) {
-            wait_for_line(&repo, interval, &mut woke, &|| beat.owes_an_end());
+            let leaves = || drain.asked() || binary.changed();
+            // A drain or a new binary that this pass's end did not act on ends no wait at once.
+            let idle = ran.is_empty()
+                && unreleased.is_none()
+                && !post.holds()
+                && !parked.waits_on_a_runner()
+                && !leaves()
+                && Queue::live_here(&repo).is_ok_and(|line| line.is_empty());
+            if !(idle && quiet.wait(&repo, interval, &leaves, &mut beat)) {
+                wait_for_line(&repo, interval, &mut woke, &|| beat.owes_an_end());
+                quiet.look(&repo, idle);
+            }
         }
     }
 }
@@ -2091,6 +2105,14 @@ impl Parked {
             self.1.remove(&op_id);
             self.0.remove(&op_id);
         }
+    }
+
+    /// G1410: whether a parked operation waits on another live runner, whose lease or presence each
+    /// pass judges: a runner that may have to take it over makes its passes.
+    fn waits_on_a_runner(&self) -> bool {
+        self.1
+            .values()
+            .any(|stand| matches!(stand.under, Under::Left { .. } | Under::Held { .. }))
     }
 
     /// Whether `op_id` waits, and nothing it waits on moved, within its stand's time: a head

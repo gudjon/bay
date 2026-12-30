@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.217
+
+- A runner with nothing to do makes a pass when something moved, or every sixth interval, not every interval.
+
 ## 0.7.216
 
 - A landing that changes one post check's entry or adapter files no longer runs every other post check.
