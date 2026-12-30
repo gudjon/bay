@@ -14756,7 +14756,15 @@ pub fn post_answers(
     };
     let changed = check::changed_paths(git, &base, commit)?;
     let records = evidence::records_for(git, &tree_of(git, commit)?)?;
-    answers_of(git, &policy, commit, &changed, records, registry, recorded)
+    answers_of(
+        git,
+        &policy,
+        (&base, commit),
+        &changed,
+        records,
+        registry,
+        recorded,
+    )
 }
 
 /// [`post_answers`] of each landed `(commit, tree)`, in their order, read in a few batches for
@@ -14802,11 +14810,11 @@ pub fn post_answers_many(
     let changed = check::changed_paths_many(git, &pairs)?;
     let records = evidence::records_for_many(git, &trees)?;
     let mut out: Vec<Vec<serde_json::Value>> = landings.iter().map(|_| Vec::new()).collect();
-    for (((at, _, policy), changed), records) in judged.iter().zip(changed).zip(records) {
+    for (((at, base, policy), changed), records) in judged.iter().zip(changed).zip(records) {
         out[*at] = answers_of(
             git,
             policy,
-            landings[*at].0,
+            (base, landings[*at].0),
             &changed,
             records,
             registry,
@@ -14836,7 +14844,8 @@ pub fn own_answers(
         Err(policy::LoadError::Git(why)) => return Err(why),
     };
     let records = evidence::records_for(git, tree)?;
-    answers_of(git, &policy, commit, &[], records, registry, true)
+    // No diff, so nothing reads the base.
+    answers_of(git, &policy, (commit, commit), &[], records, registry, true)
 }
 
 /// G1202: the units of `units` that passed in the records on landed `commit`'s `tree` that
@@ -15052,7 +15061,7 @@ pub fn unanswered(row: &serde_json::Value) -> bool {
 fn answers_of(
     git: &Git,
     policy: &policy::Policy,
-    commit: &str,
+    (base, commit): (&str, &str),
     changed: &[String],
     records: Vec<evidence::EvidenceRecord>,
     registry: Option<&crate::registry::Registry>,
@@ -15069,14 +15078,13 @@ fn answers_of(
             record
         })
         .collect();
-    let base = format!("{commit}^1");
     let mut out = Vec::new();
     for entry in &policy.post {
         let id = evidence::CheckId::new(&entry.id, &entry.environment);
         let mut row = json!({"check": entry.id, "environment": entry.environment});
         let skipped = policy
             .check(&id)
-            .and_then(|check| policy.unwoken_since(git, check, changed, (&base, commit)));
+            .and_then(|check| policy.unwoken_since(git, check, changed, (base, commit)));
         if recorded {
             // NEW-6: whether this landing requires the check, which no answer may yet say.
             row["required"] = json!(skipped.is_none());

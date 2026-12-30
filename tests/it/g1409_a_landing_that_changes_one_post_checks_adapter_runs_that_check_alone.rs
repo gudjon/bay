@@ -2,15 +2,17 @@
 //!
 //! A fleet measurement of 2026-12-30: 70 of 605 landings changed the policy file or an adapter
 //! path of some check, and after each one every post check ran, whether or not the landing changed
-//! it. Before a merge that stays so: a policy change is judged twice. After it, a post check runs
-//! when a path matches its `when_paths`, when its own entry or one of its own adapter files changed,
-//! or when `.gitattributes` did; and the green tip owes no more than the runner runs.
+//! it. Before a merge that stays so. After it, a post check runs when a path matches its
+//! `when_paths`, when its own entry or one of its own adapter files changed, or when
+//! `.gitattributes` did; and the green tip owes no more than the runner runs.
 //!
-//! The guard to mutate: `Policy::unwoken_since` (`src/policy.rs`): judge the landing by
-//! `self.policy_change(changed)` alone and `b` runs too; make `same_post` always true and `a` does
-//! not; leave `shared_change` out and `.gitattributes` wakes neither. In `answers_of`
-//! (`src/publish.rs`), `policy.unwoken` again: no tip is green, since `b` owes an answer it never
-//! gives.
+//! The guard to mutate: `Policy::waits` (`src/policy.rs`): wake by `self.policy_change` and `b`
+//! runs too; make `same_post` always true and `a` does not; leave `shared_change` out and
+//! `.gitattributes` wakes neither; compare the landings after the answered one only and the new
+//! form of `a` never runs; compare the two ends only and what was put back leaves no tip green. In
+//! `tips` (`src/bisect.rs`), `unrun` always false: a check no path wakes never runs on a long line.
+//! In `answers_of` (`src/publish.rs`), `policy.unwoken` again: no tip is green, since `b` owes an
+//! answer it never gives.
 
 // Each case runs a shell adapter, so these run on Unix only.
 #![cfg(unix)]
@@ -138,6 +140,71 @@ fn an_edit_of_a_checks_entry_wakes_that_check() {
         ["b"],
         "the entry of a did not change"
     );
+}
+
+/// The run on the landing that changes `a` is of `a` as its base has it, so the next one is of the
+/// new form, and it is the last.
+#[test]
+fn the_new_form_of_a_check_runs_once_on_the_next_landing() {
+    let (test_box, repo, _) = trunk();
+    land(&test_box, &repo, &[("a.txt", "a2\n")]);
+    assert_eq!(ran(&test_box, &repo), ["a"]);
+    land(&test_box, &repo, &[("z.txt", "1\n")]);
+    assert_eq!(ran(&test_box, &repo), ["a"], "its new form ran nowhere yet");
+    land(&test_box, &repo, &[("z.txt", "2\n")]);
+    assert_eq!(ran(&test_box, &repo), Vec::<String>::new());
+    let (main, green) = tips(&test_box, &repo);
+    assert_eq!(green, main);
+}
+
+/// Both landings owe the check, so a tip is green only once it runs.
+#[test]
+fn what_a_later_landing_put_back_wakes_the_check() {
+    for (path, was) in [("a.txt", "a\n"), ("edge/a/x", "1\n")] {
+        let (test_box, repo, _) = trunk();
+        land(&test_box, &repo, &[(path, "other\n")]);
+        land(&test_box, &repo, &[(path, was), ("z.txt", "1\n")]);
+        assert_eq!(ran(&test_box, &repo), ["a"], "{path}");
+        let (main, green) = tips(&test_box, &repo);
+        assert_eq!(green, main, "{path}");
+    }
+}
+
+/// The green tip reads back to a check's last answer, and only so far.
+#[test]
+fn a_check_with_no_run_on_a_long_line_runs_though_no_path_wakes_it() {
+    let (test_box, repo, _) = trunk();
+    let remote = test_box.path().join("repo-remote.git");
+    let lengthen = |by: usize, from: &str| {
+        let mut parent = test_box.git_bare(&remote, &["rev-parse", "main"]);
+        for at in 0..by {
+            let base = parent.trim().to_owned();
+            let index = test_box.path().join("long-line-index");
+            let text = test_box.path().join("long-line-text");
+            std::fs::write(&text, format!("{from}{at}\n")).unwrap();
+            let blob = test_box.git_bare(&remote, &["hash-object", "-w", text.to_str().unwrap()]);
+            let git = |args: &[&str]| {
+                let out = test_box
+                    .git(&remote)
+                    .env("GIT_INDEX_FILE", &index)
+                    .args(args)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{out:?}");
+                String::from_utf8(out.stdout).unwrap()
+            };
+            git(&["read-tree", &base]);
+            let entry = format!("100644,{},z.txt", blob.trim());
+            git(&["update-index", "--add", "--cacheinfo", &entry]);
+            let tree = git(&["write-tree"]);
+            parent = git(&["commit-tree", tree.trim(), "-p", &base, "-m", "a landing"]);
+        }
+        test_box.git_bare(&remote, &["update-ref", "refs/heads/main", parent.trim()]);
+    };
+    lengthen(40, "short");
+    assert_eq!(ran(&test_box, &repo), Vec::<String>::new(), "a run is near");
+    lengthen(40, "long");
+    assert_eq!(ran(&test_box, &repo), ["a", "b"]);
 }
 
 #[test]

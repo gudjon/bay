@@ -1226,10 +1226,10 @@ impl Policy {
 
     /// [`Policy::unwoken`] of what already landed: `changed` between `from` and `to`, two commits of
     /// main. G1409 (a fleet measurement, 2026-12-30: 70 of 605 landings changed the adapter or the
-    /// entry of some check, and each one ran every post check again): a policy change was judged
-    /// twice before it merged, so here it wakes a post check only when it changed that check, its
-    /// entry or the object of one of its own adapter paths. `.gitattributes` and an input provider
-    /// still wake each check, as does a policy bay cannot read at either end.
+    /// entry of some check, and each one ran every post check again): a landed policy change wakes
+    /// a post check only when it changed that check, its entry or the object of one of its own
+    /// adapter paths. `.gitattributes` and an input provider still wake each check, as does a policy
+    /// bay cannot read at either end.
     #[must_use]
     pub fn unwoken_since(
         &self,
@@ -1243,6 +1243,40 @@ impl Policy {
                 || self.shared_change(changed)
                 || !same_post(git, entry, (from, to)));
         self.unwoken_by(entry, changed, woken)
+    }
+
+    /// G1409: whether post check `entry` waits for a run on main's tip. `line` is main's
+    /// first-parent landings, newest first, from the tip to the one the check was last answered on.
+    ///
+    /// A landing after that answer wakes it as [`Policy::unwoken_since`] says, each by its own
+    /// diff: a path or an entry one landing changed and a later one put back leaves both landings
+    /// owing the check, and the range as a whole shows no change.
+    ///
+    /// The answered landing counts by its definition of the check alone. A post check runs as the
+    /// first parent of its landing defines it, so a landing that changes a check is answered by the
+    /// check as it was before; the next landing runs it as it is now, once.
+    #[must_use]
+    pub fn waits(&self, git: &Git, entry: &CheckEntry, line: &[Landed]) -> bool {
+        let Some((answered, after)) = line.split_last() else {
+            return true;
+        };
+        let changed: Vec<String> = after
+            .iter()
+            .flat_map(|landed| landed.changed.iter().cloned())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if self
+            .unwoken_by(entry, &changed, self.shared_change(&changed))
+            .is_none()
+        {
+            return true;
+        }
+        let own = self.paths();
+        let was = answered.parent.as_deref().unwrap_or(&answered.commit);
+        line.iter()
+            .filter(|landed| any_covers(&own, &landed.changed))
+            .any(|landed| !same_post(git, entry, (was, &landed.commit)))
     }
 
     /// Whether `changed` holds a path this policy is made of ([`Policy::paths`]).
@@ -3232,6 +3266,15 @@ fn any_covers(paths: &[String], changed: &[String]) -> bool {
     changed
         .iter()
         .any(|file| paths.iter().any(|path| covers(path, file)))
+}
+
+/// A landing of main: its commit, its first parent (none for main's first commit) and the paths
+/// its diff against that parent changes.
+#[derive(Clone, Debug)]
+pub struct Landed {
+    pub commit: String,
+    pub parent: Option<String>,
+    pub changed: Vec<String>,
 }
 
 /// G1409: whether the policies at `from` and `to` hold post check `entry` as one definition (its

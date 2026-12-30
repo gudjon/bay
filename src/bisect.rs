@@ -416,6 +416,9 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
         .and_then(|time| time.trim().parse::<u64>().ok());
     let machine = crate::live::machine(git).ok();
     let mut pieces: Vec<Piece> = Vec::new();
+    // Read once a pass, when the first check asks.
+    let read = std::cell::OnceCell::new();
+    let diffs = || -> &[crate::policy::Landed] { read.get_or_init(|| landed_line(git, &landings)) };
     for entry in entries {
         if pieces
             .iter()
@@ -442,7 +445,7 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
         let Some(electors) = electors(entry, machine.as_deref(), &live, &unable) else {
             continue;
         };
-        let due = || overdue(git, &policy, entry, &tip, now);
+        let due = || overdue(git, &policy, entry, (&tip, &diffs), now);
         let slow = slower(
             &landings,
             entry,
@@ -473,17 +476,18 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
             (last, &landings),
             (&tip, &id),
         )?;
-        if red_of(entry).is_none()
-            && policy
-                .unwoken_since(
-                    git,
-                    entry,
-                    &check::changed_paths(git, &since, &tip)?,
-                    (&since, &tip),
-                )
-                .is_some()
-        {
-            continue;
+        // G1409: a check with no run on a full span runs there, woken or not: the green tip reads
+        // back to a check's last answer and names none past its reach
+        // ([`crate::red::DEFAULT_REACH`]), and a policy change no longer runs each check on the way.
+        let unrun = last.is_none() && landings.len() == RAN_SPAN;
+        if red_of(entry).is_none() && !unrun {
+            let to_since = diffs()
+                .iter()
+                .position(|landed| landed.commit == since)
+                .and_then(|at| diffs().get(..=at));
+            if to_since.is_some_and(|line| !policy.waits(git, entry, line)) {
+                continue;
+            }
         }
         let (post, rerun) = post_request(failing.units, &tip);
         // One post check an environment a pass: the next pass plans the next (#123).
@@ -1008,6 +1012,38 @@ fn main_line(git: &Git, registry: Option<&Registry>, tip: &str) -> Vec<Landing> 
         .collect()
 }
 
+/// The landings of `line` ([`main_line`]), newest first, each with its first parent, which is the
+/// landing before it, and its own diff. Empty when Git cannot read them: the runner then runs a
+/// check rather than leave it.
+fn landed_line(git: &Git, line: &[Landing]) -> Vec<crate::policy::Landed> {
+    let mut parents: Vec<Option<String>> = line
+        .iter()
+        .skip(1)
+        .map(|(commit, _)| Some(commit.clone()))
+        .collect();
+    if let Some((oldest, _)) = line.last() {
+        parents.push(rev(git, &format!("{oldest}^1")).ok());
+    }
+    let pairs: Vec<(&str, &str)> = line
+        .iter()
+        .zip(&parents)
+        .filter_map(|((commit, _), parent)| Some((commit.as_str(), parent.as_deref()?)))
+        .collect();
+    let Ok(changed) = check::changed_paths_many(git, &pairs) else {
+        return Vec::new();
+    };
+    // Only the oldest may have no parent, so the diffs are in the order of `line`.
+    let mut changed = changed.into_iter();
+    line.iter()
+        .zip(parents)
+        .map(|((commit, _), parent)| crate::policy::Landed {
+            commit: commit.clone(),
+            changed: changed.next().unwrap_or_default(),
+            parent,
+        })
+        .collect()
+}
+
 /// How many landings back from the tip this box last recorded each of `entries` (G433), or
 /// another producer answered it there ([`answered_elsewhere`], G625), on main's line from the
 /// tip (`line`); a check answered on none is absent. With it, where it was last answered
@@ -1186,11 +1222,11 @@ fn left_to(
 /// `entry`'s timeout old (by `now`) wakes it under `policy`: then the check has waited that
 /// long for an answer on main's line, and [`left_to`] lets any runner run it. A line bay cannot
 /// read is overdue, so the runner runs the check.
-fn overdue(
+fn overdue<'a>(
     git: &Git,
     policy: &crate::policy::Policy,
     entry: &crate::policy::CheckEntry,
-    tip: &str,
+    (tip, landed): (&str, &impl Fn() -> &'a [crate::policy::Landed]),
     now: u64,
 ) -> bool {
     let span = RAN_SPAN.to_string();
@@ -1218,12 +1254,12 @@ fn overdue(
     let Some(&(old, _)) = line.iter().find(|(_, at)| *at <= before) else {
         return false;
     };
+    let at = |commit: &str| landed().iter().position(|landed| landed.commit == commit);
     old != start
-        && check::changed_paths(git, start, old).map_or(true, |changed| {
-            policy
-                .unwoken_since(git, entry, &changed, (start, old))
-                .is_none()
-        })
+        && at(old)
+            .zip(at(start))
+            .and_then(|(old, start)| landed().get(old..=start))
+            .is_none_or(|line| policy.waits(git, entry, line))
 }
 
 /// G822: the runner that runs `entry`: of `me` and the runners whose presence reads live

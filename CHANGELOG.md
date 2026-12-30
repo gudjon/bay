@@ -3,6 +3,7 @@
 ## 0.7.216
 
 - A landing that changes one post check's entry or adapter files no longer runs every other post check.
+- A post check that no landing wakes runs once in 64 landings, so `bay status --green-tip` keeps naming one.
 
 ## 0.7.215
 
