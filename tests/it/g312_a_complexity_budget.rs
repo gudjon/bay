@@ -200,7 +200,10 @@ const FLAGS: usize = 132;
 ///   ended read as sent, and its sender waited for nothing; now the send says nobody read it.
 /// - 0.7.187, one reason (`COMMAND_INVALID`, G1371): a mistyped flag under `--json` left stdout
 ///   empty, so an agent had to find the cause in another stream; now the result names it.
-const REASONS: usize = 76;
+/// - 0.7.218, one reason (`CLOUD_REFUSED`, G1411): an agent in a hosted session pushed, fetched
+///   and read an answer with a page of Git commands; now `bay merge` does it, and says plainly
+///   what such a session cannot do.
+const REASONS: usize = 77;
 const WORDS: usize = 7;
 
 /// The commands of the contract that are not hidden, nor under a hidden command.

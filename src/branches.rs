@@ -159,7 +159,7 @@ impl Answer {
     }
 
     /// The answer in words: the message of its commit.
-    fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         let mut text = format!(
             "{}: {} at {}\n\n{}\n",
             self.state.word(),
@@ -360,7 +360,7 @@ pub(crate) fn takes_branches(actor: &str) -> bool {
 }
 
 /// Whether `branch` is one that `pattern` names: its one `*` stands for anything, as Git reads it.
-fn names(pattern: &str, branch: &str) -> bool {
+pub(crate) fn names(pattern: &str, branch: &str) -> bool {
     pattern.split_once('*').is_some_and(|(before, after)| {
         branch.len() >= before.len() + after.len()
             && branch.starts_with(before)
@@ -712,6 +712,11 @@ fn read(repo: &Repo, commit: &str) -> Option<Held> {
         at,
         answer: serde_json::from_str(&text).ok()?,
     })
+}
+
+/// The answer at `commit`, for the session that pushed the branch (G1411).
+pub(crate) fn answer_at(repo: &Repo, commit: &str) -> Option<Answer> {
+    read(repo, commit).map(|held| held.answer)
 }
 
 /// Writes `answer` on `parent`, the answer this store holds, and pushes it by compare-and-swap;

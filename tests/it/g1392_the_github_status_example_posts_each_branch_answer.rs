@@ -1,7 +1,9 @@
 //! G1392: `examples/notify/github-status` posts what bay did with a branch as a commit status, once
-//! per answer, and leaves every other event alone.
+//! per answer, and leaves every other event alone. G1411: the pull request whose newest commit it is
+//! gets a refusal as a comment, and is closed once bay merged it, as GitHub sees no merge.
 //!
-//! Guard to mutate: the `kind` test in the example (an unrelated event posts a status).
+//! Guards to mutate, in the example: the `kind` test (an unrelated event posts a status); the test
+//! of `head.sha` in `pulls` (a pull request built on this one is closed too).
 
 #![cfg(unix)]
 
@@ -20,11 +22,16 @@ fn a_branch_answer_is_a_commit_status_and_another_event_is_none() {
     let dir = test_box.path().join("plugin");
     std::fs::create_dir_all(&dir).unwrap();
     let calls = dir.join("calls");
+    let pulls = serde_json::json!([
+        {"number": 7, "state": "open", "head": {"sha": "a1b2"}},
+        {"number": 8, "state": "open", "head": {"sha": "c3d4"}},
+        {"number": 9, "state": "closed", "head": {"sha": "a1b2"}},
+    ]);
     write_executable(&dir.join("github-status"), PLUGIN);
     write_executable(
         &dir.join("gh"),
         &format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ncase \"$*\" in */pulls) echo '{pulls}' ;; esac\n",
             calls.display()
         ),
     );
@@ -44,9 +51,28 @@ fn a_branch_answer_is_a_commit_status_and_another_event_is_none() {
     assert!(!calls.exists());
     send(
         serde_json::json!({"kind": "branch", "state": "refused", "commit": "a1b2",
-        "line": "x ".repeat(200)}),
+        "line": "x ".repeat(200), "conflicts": ["src/a.rs"], "next": "merge main"}),
     );
-    let calls = std::fs::read_to_string(&calls).unwrap();
+    let refused = std::fs::read_to_string(&calls).unwrap();
+    assert!(refused.contains("issues/7/comments"), "{refused}");
+    assert!(
+        refused.contains("- `src/a.rs`\n\nNext: merge main"),
+        "{refused}"
+    );
+    assert!(!refused.contains("state=closed"), "{refused}");
+    send(
+        serde_json::json!({"kind": "branch", "state": "merged", "commit": "a1b2",
+        "line": "on main", "merged": "e5f6"}),
+    );
+    let merged = std::fs::read_to_string(&calls).unwrap();
+    let merged = merged.strip_prefix(&refused).unwrap();
+    assert!(merged.contains("into main as e5f6"), "{merged}");
+    assert!(
+        merged.contains("PATCH\nrepos/team/project/pulls/7\n-f\nstate=closed\n"),
+        "{merged}"
+    );
+    assert!(!merged.contains("/8") && !merged.contains("/9"), "{merged}");
+    let calls = refused;
     assert!(
         calls.contains("repos/team/project/statuses/a1b2\n"),
         "{calls}"

@@ -49,20 +49,23 @@ What you do decides the speed for every agent:
   then merge it, or give it up in one step: `bay abandon <change> --adopt --why <reason>`. With
   `[runner] abandon_idle_days = 14` in `.bay/config.toml`, a runner gives up each change never submitted, with no
   new revision and no heartbeat of its actor for 14 days.
-- **Let sessions without bay push a branch.** A hosted session (a Claude cloud thread) has plain Git and pushes
-  branches only. With `[runner] merge_branches = ["merge/*"]` in `.bay/config.toml`, a runner merges each branch
-  of those names through the same line and checks; whoever may push such a branch may ask for a merge. Tell those
-  sessions, in the repository's agent file:
-  - Work on `merge/<name>` from the newest main, and push it when it is done. Never push main.
-  - Then read bay's answer: `git fetch -q origin refs/bay/branch/merge/<name> && git log -1 --format=%B FETCH_HEAD`.
-    `git show FETCH_HEAD:answer.json` is the same as JSON (`state`: `taken`, `waiting`, `retrying`, `merged`,
-    `refused`; `commit`: the tip it answers). It names what failed, or the files in conflict. No ref yet, or
-    another `commit`: read it again in a minute.
-  - Refused: fix it on the same branch and push again. Merged: start the next work on a new branch from the new main.
-  The changes' actor is `bay-branches`; where requests are signed it is `bay-branches@<name>`, signed with the
-  runner machine's enrolled agent key (`bay.agentKey`), and a machine without one takes no branch. Each answer is also an event of kind `branch` for `[plugin.notify]`; bay's
-  `examples/notify/github-status` shows it as a commit status on GitHub. bay deletes no branch, and an answer goes
-  once its branch is deleted.
+- **Let sessions that may push only branches merge.** A hosted session (a Claude cloud thread) cannot write bay's
+  refs. With `[runner] merge_branches = ["merge/*"]` in `.bay/config.toml`, a runner merges each branch of those
+  names through the same line and checks; whoever may push such a branch may ask for a merge.
+  - With bay in the session, set `BAY_CLOUD=1` in its environment. It works in its own clone, no `bay start`:
+    `bay merge -m "<what changed>"` commits, pushes the branch, waits (90 s; `--wait` alone waits 9 minutes) and
+    gives the runner's answer. `queued` is not merged: run `bay merge` again to go on waiting, or `bay status` to
+    look. Refused: do its `next_step`, then merge again. Start the next work from the new main.
+    The commands that need more than a branch (`start`, `undo`, `talk`) say so.
+  - Without bay, push `merge/<name>`, then read the answer:
+    `git fetch -q origin refs/bay/branch/merge/<name> && git log -1 --format=%B FETCH_HEAD`. `FETCH_HEAD:answer.json`
+    is the same as JSON (`state`; `commit`: the tip it answers). No ref yet, or another `commit`: read again in a minute.
+  - Tell those sessions so in the repository's agent file: hooks do not run in every hosted session.
+  - The changes' actor is `bay-branches`; where requests are signed it is `bay-branches@<name>`, signed with the
+    runner machine's enrolled agent key (`bay.agentKey`), and a machine without one takes no branch.
+  - Each answer is also an event of kind `branch` for `[plugin.notify]`. bay's `examples/notify/github-status` shows
+    it as a commit status on GitHub, comments a refusal on the pull request, and closes it once merged. bay deletes no
+    branch, and an answer goes once its branch is deleted.
 - **Mark the lists everybody adds to** (`tasks.md merge=union` in `.gitattributes` on main): two changes that each
   add a line then both merge. `bay setup` names them (`detail.shared_lists`). Only for lists of single lines: Git
   then never asks, and can put two longer blocks into each other.

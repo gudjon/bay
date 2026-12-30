@@ -1526,6 +1526,53 @@ fn set_up(dir: &std::path::Path, args: SetupArgs) -> BayResult {
     )
 }
 
+/// G1411: the answer of a command run where bay may push branches only ([`bay::cloud`]); `None`
+/// anywhere else, and for a command that reads, or tends this machine alone.
+fn in_cloud(cli: &Cli) -> Option<BayResult> {
+    use bay::cloud::refused;
+    if !bay::cloud::on() {
+        return None;
+    }
+    Some(match &cli.command {
+        Command::Merge {
+            change: Some(_), ..
+        } => refused("merge <change>"),
+        Command::Merge { from: Some(_), .. } => refused("merge --from"),
+        Command::Merge { wait, .. } if wait.expedite.is_some() => refused("merge --expedite"),
+        Command::Merge { message, wait, .. } => bay::cloud::merge(
+            &cli.dir,
+            message.as_deref(),
+            wait.wait
+                .map(|most| most.map_or(bay::cloud::WAIT_MOST, std::time::Duration::from_secs)),
+        ),
+        Command::Status {
+            change: None,
+            all: false,
+            actor: None,
+            lineage: None,
+            branches: false,
+            since: None,
+            green_tip: false,
+            checks: false,
+            waits: false,
+            stuck: false,
+            otlp: false,
+            ..
+        } => bay::cloud::status(&cli.dir),
+        Command::Start { .. } => refused("start"),
+        Command::Save { .. } => refused("save"),
+        Command::Undo { .. } => refused("undo"),
+        Command::Share { .. } => refused("share"),
+        Command::Abandon { .. } => refused("abandon"),
+        Command::Pause { .. } => refused("pause"),
+        Command::Approve { .. } => refused("approve"),
+        Command::Reject { .. } => refused("reject"),
+        Command::Talk(_) => refused("talk"),
+        Command::Runner { .. } => refused("runner"),
+        _ => return None,
+    })
+}
+
 /// G1386: a looping runner's clone is mended before anything here reads its config.
 fn mend_first(cli: &Cli) {
     if let Command::Runner {
@@ -1547,10 +1594,10 @@ fn main() -> ExitCode {
     let cli = parse();
     let (otlp, short) = (otlp_of(&cli.command), shortened(&cli));
     mend_first(&cli);
-    if let Some(mut saved) = saved_listing(&cli) {
+    if let Some(mut answer) = in_cloud(&cli).or_else(|| saved_listing(&cli)) {
         bay::update::auto();
-        bay::status::shorten(&mut saved, short.as_deref());
-        return finish_as(&cli.dir, &saved, cli.json, otlp.as_ref());
+        bay::status::shorten(&mut answer, short.as_deref());
+        return finish_as(&cli.dir, &answer, cli.json, otlp.as_ref());
     }
     if let Some(refusal) = config_refusal(&cli) {
         return render(&refusal, cli.json);

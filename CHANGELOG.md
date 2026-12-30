@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.218
+
+- With `BAY_CLOUD=1`, `bay merge` pushes a branch, waits, and gives the runner's answer, where only branches may be pushed.
+- In that session `bay status` reads the answer again, and what needs more than a branch says so.
+- `examples/notify/github-status` comments a refusal on the pull request and closes it once bay merged it.
+
 ## 0.7.217
 
 - A runner with nothing to do makes a pass when something moved, or every sixth interval, not every interval.

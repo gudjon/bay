@@ -8,7 +8,7 @@
 //! status` shows its operation), a conflict, a superseded start and an approval still owed.
 //!
 //! Guards to mutate:
-//! - `src/result.rs`, `impl Serialize for BayResult`: `next_step: self.reason.map(Reason::next),`
+//! - `src/result.rs`, `impl Serialize for BayResult`: `next_step`
 //!   (make it `next_step: None,`): no refusal carries `next_step`, and every driven case fails.
 //! - `src/contract.rs` `reasons`: `"next_step": reason.next(),` (drop the line): the listing
 //!   carries no next step, and the first case fails.

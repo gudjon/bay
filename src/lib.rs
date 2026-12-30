@@ -21,6 +21,7 @@ pub mod check;
 pub mod check_refusals;
 pub mod claims;
 pub mod clock;
+pub mod cloud;
 pub mod comments;
 pub mod commit_graph;
 pub mod compact;

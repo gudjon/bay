@@ -561,6 +561,7 @@ mod tests {
                 fetched_at: "2026-10-20T00:00:00Z".to_owned(),
             }),
             human: None,
+            next: None,
         };
         let value: Value = serde_json::from_str(&result.to_json().unwrap()).unwrap();
         let fields: Vec<&String> = value.as_object().unwrap().keys().collect();

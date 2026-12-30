@@ -98,6 +98,7 @@
         "UPDATE_PINNED",
         "TALK_REFUSED",
         "TALK_UNREAD",
+        "CLOUD_REFUSED",
         "OUTSIDE_MERGE",
         "EVIDENCE_WITHDRAWN",
         "PROMOTION_REFUSED",

@@ -206,6 +206,9 @@ reasons! {
     TalkRefused => "TALK_REFUSED", ["read", "repair"], "after_fix", false;
     // G1317: an urgent talk was sent, and no bay of its recipient took it in the wait.
     TalkUnread => "TALK_UNREAD", ["read", "wait"], "after_wait", false;
+    // G1411: a session that may push branches only (`BAY_CLOUD=1`) asked for more than that, or
+    // for a merge its checkout or main's config is not ready for; `detail.why` says which.
+    CloudRefused => "CLOUD_REFUSED", ["read", "repair"], "after_fix", false;
     // G77: `bay talk --to-change` names a
     // trunk commit that is no executor-signed bay publication, so no lander can be read from it.
     UnattributedLanding => "OUTSIDE_MERGE", ["read"], "never", false;
@@ -359,6 +362,8 @@ pub struct BayResult {
     pub freshness: Option<Freshness>,
     /// A command's own human rendering, when it has one (doctor's status line).
     pub human: Option<String>,
+    /// The next step of this very result, in place of its reason's (G1411).
+    pub next: Option<String>,
 }
 
 /// `bay.result/1` as it is written: the fields of [`BayResult`] in their order, with `say` after
@@ -386,7 +391,7 @@ struct Wire<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_when: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    next_step: Option<&'static str>,
+    next_step: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     waiting_for: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -569,7 +574,7 @@ impl Serialize for BayResult {
             detail: detail.as_ref(),
             allowed: self.allowed.as_deref(),
             retry_when: self.retry_when,
-            next_step: self.reason.map(Reason::next),
+            next_step: self.next.as_deref().or(self.reason.map(Reason::next)),
             waiting_for,
             elapsed_s: self.elapsed_s,
             evidence: self.evidence.as_deref(),
@@ -600,6 +605,7 @@ impl BayResult {
             receipt: None,
             freshness: None,
             human: None,
+            next: None,
         }
     }
 
@@ -1393,6 +1399,7 @@ impl Reason {
             Self::TalkUnread => {
                 "The talk stays sent. Ask someone else, or run the same command again: it sends nothing new and waits again."
             }
+            Self::CloudRefused => "Read `detail.why`, put it right, then `bay merge` again.",
             Self::TalkRefused => {
                 "Read `detail.why`, correct or supersede the talk as it says, then `bay talk` again."
             }
@@ -1605,6 +1612,7 @@ impl Reason {
             Self::TalkUnread => {
                 "Sent, but it has not reached that agent: it may not be running. It stays sent and arrives when the agent is back."
             }
+            Self::CloudRefused => "Not done: read why in the detail, put it right, then try again.",
             Self::TalkRefused => {
                 "Not sent: read why in the detail, fix the message, then send it again."
             }
@@ -1956,6 +1964,9 @@ impl BayResult {
         if let Some(reason) = self.reason {
             return reason.say(detail);
         }
+        if let Some(said) = detail.and_then(sent_say) {
+            return said.to_owned();
+        }
         match self.decision {
             Decision::Landed if text_at(detail, &["/unchecked"]).is_some() => {
                 "Saved and added to main; no checks are set up here, so nothing was checked."
@@ -2036,6 +2047,19 @@ impl BayResult {
             },
         }
     }
+}
+
+/// G1411: the work of a session that may push branches only, before a runner said a word of it
+/// ([`crate::cloud`]): with no runner alive, it never says that bay adds it next.
+fn sent_say(detail: &Value) -> Option<&'static str> {
+    Some(match detail.get("work_sent")?.as_str()? {
+        "nothing_new" => "Nothing to add: main has all of this work.",
+        "no" => "Nothing of this work is sent yet; bay merge sends it.",
+        "no_runner" => {
+            "Sent, but no runner works on this project now, so it waits until one does: tell the user."
+        }
+        _ => "Sent; no runner answered yet. Run bay status in a minute.",
+    })
 }
 
 /// G1373 (seen 2026-12-28: a held `bay follow` said "Done", so nobody looked at a worktree that
@@ -3904,7 +3928,7 @@ mod tests {
             );
             assert!(!reason.retry_when().is_empty(), "{code} has no retry_when");
         }
-        assert_eq!(Reason::ALL.len(), 76);
+        assert_eq!(Reason::ALL.len(), 77);
     }
 
     #[test]

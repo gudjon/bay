@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Shows what bay did with a branch as a commit status on GitHub.
+"""Shows what bay did with a branch on GitHub: a commit status, and the pull request's end.
 
 A `[plugin.notify]` adapter for a repository with `[runner] merge_branches`: bay sends each
-event as JSON on stdin, and this one posts the `branch` events to the commit they answer. Copy it
-into `scripts/`, make it executable, and name your repository in `.bay/config.toml`:
+event as JSON on stdin, and this one acts on the `branch` events. Copy it into `scripts/`, make it
+executable, and name your repository in `.bay/config.toml`:
 
     [plugin.notify]
     command = "scripts/github-status <owner>/<repository>"
 
+Each answer is a commit status, `bay`, on the commit it answers. An open pull request whose newest
+commit that is also gets the answer as a comment when bay refused it, and is closed when bay merged
+it: bay adds one commit of its own to main, so GitHub does not see the merge itself.
+
 It runs on each runner, with that machine's own `gh` login, which must be allowed to write commit
-statuses.
+statuses, issues and pull requests.
 """
 
 import json
@@ -17,6 +21,37 @@ import subprocess
 import sys
 
 STATES = {"merged": "success", "refused": "failure", "waiting": "pending"}
+
+
+def api(path: str, *fields: str, method: str = "POST") -> int:
+    args = ["gh", "api", "-X", method, f"repos/{sys.argv[1]}/{path}"]
+    for field in fields:
+        args += ["-f", field]
+    return subprocess.run(args, stdout=subprocess.DEVNULL, check=False).returncode
+
+
+def pulls(commit: str) -> list[int]:
+    """The open pull requests whose newest commit is `commit`."""
+    read = subprocess.run(
+        ["gh", "api", f"repos/{sys.argv[1]}/commits/{commit}/pulls"],
+        stdout=subprocess.PIPE,
+        check=False,
+    )
+    if read.returncode != 0:
+        return []
+    return [
+        pull["number"]
+        for pull in json.loads(read.stdout)
+        if pull["state"] == "open" and pull["head"]["sha"] == commit
+    ]
+
+
+def comment(event: dict) -> str:
+    if event["state"] == "merged":
+        at = f" as {event['merged']}" if event.get("merged") else ""
+        return f"bay merged this into main{at}."
+    files = "".join(f"\n- `{path}`" for path in event.get("conflicts") or [])
+    return f"bay did not merge this: {event['line']}{files}\n\nNext: {event['next']}"
 
 
 def main() -> int:
@@ -27,21 +62,17 @@ def main() -> int:
     words = " ".join(event["line"].split())
     if len(words) > 140:  # GitHub refuses a longer one
         words = words[:139] + "…"
-    return subprocess.run(
-        [
-            "gh",
-            "api",
-            f"repos/{sys.argv[1]}/statuses/{event['commit']}",
-            "-f",
-            f"state={state}",
-            "-f",
-            "context=bay",
-            "-f",
-            f"description={words}",
-        ],
-        stdout=subprocess.DEVNULL,
-        check=False,
-    ).returncode
+    commit = event["commit"]
+    code = api(
+        f"statuses/{commit}", f"state={state}", "context=bay", f"description={words}"
+    )
+    if state == "pending":
+        return code
+    for number in pulls(commit):
+        code = api(f"issues/{number}/comments", f"body={comment(event)}") or code
+        if state == "success":
+            code = api(f"pulls/{number}", "state=closed", method="PATCH") or code
+    return code
 
 
 if __name__ == "__main__":
