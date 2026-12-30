@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.201
+
+- A runner's compaction push waits out a lock that another writer holds on the origin's refs, and runs again.
+
 ## 0.7.200
 
 - A runner can merge branches that plain Git pushed: name them in `[runner] merge_branches`.
