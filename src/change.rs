@@ -1148,23 +1148,24 @@ impl<'a> Chain<'a> {
         }
         let first = format!("^{}", record.base_first);
         let args = ["rev-list", "--first-parent", "--parents", head, &first];
-        let mut linked = Vec::new();
-        for line in self.git.run(&args)?.lines() {
-            let parents: Vec<&str> = line.split_whitespace().skip(1).collect();
-            match parents.as_slice() {
+        let walked = self.git.run(&args)?;
+        let (mut linked, mut opened) = (Vec::new(), None);
+        for line in walked.lines() {
+            let commits: Vec<&str> = line.split_whitespace().collect();
+            match commits.as_slice() {
                 // The chain's first state: past it the walk would run on through the draft.
-                [draft] => {
+                [state, draft] => {
                     linked.push((*draft).to_owned());
+                    opened = Some(*state);
                     break;
                 }
-                [_, draft] | [_, draft, _] => linked.push((*draft).to_owned()),
-                _ => {
-                    return Err(ChainError::BadRecord(format!(
-                        "a state commit of {head} has {} parents",
-                        parents.len()
-                    )));
-                }
+                [_, _, draft] | [_, _, draft, _] => linked.push((*draft).to_owned()),
+                _ => break,
             }
+        }
+        // The walk ran on past a cut the change was opened again from.
+        if opened.is_none_or(|state| self.record_at(state).is_err()) {
+            linked = self.linked_since_cut(head, &walked)?;
         }
         let mut seen = std::collections::BTreeSet::new();
         let mut joined: Vec<String> = linked
@@ -1174,6 +1175,31 @@ impl<'a> Chain<'a> {
             .collect();
         joined.reverse();
         Ok(joined)
+    }
+
+    /// The drafts of [`Chain::joined_from`], from its walk `walked` of `rev-list --parents`, down to the
+    /// cut the change was opened again from. G1404: a cut links the draft it kept first, and then
+    /// requests, so read as another state it gave a request, and the main commit under that draft, as
+    /// drafts, and that commit read as a draft both sides of a merge had seen.
+    fn linked_since_cut(&self, head: &str, walked: &str) -> Result<Vec<String>, ChainError> {
+        let lines = walked.lines().map(|line| line.split_whitespace().collect());
+        let commits: Vec<Vec<&str>> = lines.collect();
+        let states: Vec<&str> = commits.iter().map(|commits| commits[0]).collect();
+        let records = self.records_at(&states)?;
+        let mut linked = Vec::new();
+        for (at, commits) in commits.iter().enumerate() {
+            let cut = !matches!(records.get(at + 1), Some(Some(_)));
+            let Some(draft) = commits.get(if cut { 1 } else { 2 }) else {
+                break;
+            };
+            linked.push((*draft).to_owned());
+            if cut {
+                return Ok(linked);
+            }
+        }
+        Err(ChainError::BadRecord(format!(
+            "a state commit of {head} links no draft"
+        )))
     }
 
     /// The draft the author made last: the first of [`Chain::joined`].

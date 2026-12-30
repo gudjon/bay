@@ -11,7 +11,8 @@
 //! `caught` (a manifest in conflict is a raw error), or all of it (the bytes put here go), or no `show_conflicts` (it is not in the view), and
 //! none in `src/start.rs` `bring_in_trunk` (nor after a refresh); `src/start.rs` `resume`, no `retention_cut = false`
 //! (a change opened again reads as cut); G1404: `unshared`, only `held`, or `src/repo.rs` `settle_chain`, no `view::held`
-//! (each: a text taken back here returns); `src/change.rs` `is_cut`, only the mark (one an older bay
+//! (each: a text taken back here returns), or
+//! `Chain::joined_from`, never `linked_since_cut` (so for a change opened by `bay start`); `src/change.rs` `is_cut`, only the mark (one an older bay
 //! opened again shows a state as its draft); `src/publish.rs` `abandoned_keeps`, the head's draft (the
 //! cut drops the newest one).
 #![cfg(unix)]
@@ -323,24 +324,29 @@ fn cut_and_opened_again_after(
     here(&first);
     team.submit(&team.first);
     alone(&team, &change, &first);
-    let on_second = |args: &[&str]| team.test_box.bay_ok(&team.second, args);
     team.submit(&team.second);
+    cut_there(&team, &change, seen_cut, there);
+    (team, change, first)
+}
+
+/// The second machine's draft of `change`, its end there and its cut, and `there` in it opened again.
+fn cut_there(team: &Machines, change: &str, seen_cut: bool, there: impl Fn(&Path)) {
+    let on_second = |args: &[&str]| team.test_box.bay_ok(&team.second, args);
     // A draft between the two, the one the cut keeps.
-    let started = on_second(&["start", &change]);
+    let started = on_second(&["start", change]);
     let view = Path::new(started["detail"]["view"].as_str().unwrap());
     std::fs::write(view.join("src/between.rs"), "between\n").unwrap();
-    on_second(&["merge", &change]);
-    on_second(&["abandon", &change]);
+    on_second(&["merge", change]);
+    on_second(&["abandon", change]);
     let runner = team.test_box.clone_of(&team.remote, "runner");
     let ran = team.test_box.bay_ok(&runner, &["runner", "run", "--once"]);
     assert!(ran.to_string().contains("retention_cut"), "{ran}");
     if seen_cut {
-        team.test_box.bay_ok(&team.first, &["status", &change]);
+        team.test_box.bay_ok(&team.first, &["status", change]);
     }
-    let started = on_second(&["start", &change]);
+    let started = on_second(&["start", change]);
     there(Path::new(started["detail"]["view"].as_str().unwrap()));
-    on_second(&["merge", &change]);
-    (team, change, first)
+    on_second(&["merge", change]);
 }
 
 #[test]
@@ -510,11 +516,7 @@ fn an_edit_taken_back_before_the_cut_never_comes_back_with_no_word() {
     let here = |view: &Path| std::fs::write(view.join("src/a.rs"), "first text\n").unwrap();
     let alone = |team: &Machines, change: &str, view: &Path| {
         std::fs::write(view.join("src/a.rs"), "main\n").unwrap();
-        let away = team.remote.with_extension("away");
-        std::fs::rename(&team.remote, &away).unwrap();
-        let (code, offline) = merge(team, change);
-        std::fs::rename(&away, &team.remote).unwrap();
-        assert_eq!(offline["waiting_for"], "remote", "{code} {offline}");
+        merge_alone(team, change);
     };
     let there = |view: &Path| std::fs::write(view.join("src/new.rs"), "new\n").unwrap();
     for seen_cut in [false, true] {
@@ -523,4 +525,56 @@ fn an_edit_taken_back_before_the_cut_never_comes_back_with_no_word() {
         // WHEN the older view is merged, THEN the older text is shown, not taken
         refused_over(&team, &change, "src/a.rs");
     }
+}
+
+#[test]
+fn an_older_text_of_a_change_opened_here_never_comes_back_after_a_cut() {
+    // GIVEN a change opened on main itself, whose edit was put back to main's text here, in a draft
+    // that reached nobody, or by the newer draft
+    let put = |text: &'static str| {
+        move |view: &Path| std::fs::write(view.join("src/a.rs"), text).unwrap()
+    };
+    for (alone, seen_cut) in [(true, false), (true, true), (false, false), (false, true)] {
+        let team = Machines::new();
+        team.test_box
+            .commit_config(&team.first, "[retention]\nwindow_s = 0\n");
+        let on_first = |args: &[&str]| team.test_box.bay_ok(&team.first, args);
+        let started = on_first(&["start", "OPENED", "--paths", "src/"]);
+        let change = started["change"].as_str().unwrap().to_owned();
+        let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());
+        put("first text\n")(&view);
+        on_first(&["merge", &change]);
+        if alone {
+            put("main\n")(&view);
+            merge_alone(&team, &change);
+        }
+        cut_there(&team, &change, seen_cut, |view| {
+            std::fs::write(view.join("src/new.rs"), "new\n").unwrap();
+            if !alone {
+                put("main\n")(view);
+            }
+        });
+
+        // THEN its chain gives only drafts: no request, and no commit of main
+        let git = bay::git::Git::new(&team.second);
+        let joined = bay::change::Chain::new(&git).joined(&change).unwrap();
+        for draft in &joined {
+            let files = team
+                .test_box
+                .git_bare(&team.remote, &["ls-tree", "-r", "--name-only", draft]);
+            assert!(files.contains("src/between.rs"), "{draft} of {joined:?}");
+        }
+
+        // AND when the older view is merged, the file is named
+        refused_over(&team, &change, "src/a.rs");
+    }
+}
+
+/// A merge from the first machine while it reaches nobody.
+fn merge_alone(team: &Machines, change: &str) {
+    let away = team.remote.with_extension("away");
+    std::fs::rename(&team.remote, &away).unwrap();
+    let (code, offline) = merge(team, change);
+    std::fs::rename(&away, &team.remote).unwrap();
+    assert_eq!(offline["waiting_for"], "remote", "{code} {offline}");
 }
