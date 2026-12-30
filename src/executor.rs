@@ -370,10 +370,38 @@ fn ends(result: BayResult, retries: bool, dir: &Path, interval: Duration) -> Opt
     }
     crate::stderr_line!(
         "bay runner: this pass failed, the next tries again: {}",
-        result.say()
+        failed_why(&result)
     );
     std::thread::sleep(interval);
     None
+}
+
+/// The characters of a fault a failed pass's line keeps.
+const FAILED_WHY_KEPT: usize = 600;
+
+/// The words of a failed pass's line in a runner's log: the fault itself, on one line.
+///
+/// G1406 (seen 2026-12-29: while the host was away for half an hour, two runners each logged about
+/// fifty failed passes as "Nothing was changed: bay could not finish"): the plain sentence leaves
+/// Git's words, and a long fault, to `detail`, which a log does not show. A credential in the
+/// words is masked, and a long fault keeps its start.
+fn failed_why(result: &BayResult) -> String {
+    let fault = result.detail.as_ref().and_then(|detail| {
+        ["", "/why", "/error", "/message"]
+            .iter()
+            .find_map(|at| detail.pointer(at)?.as_str())
+    });
+    let words = fault.map(|text| {
+        let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        let line = crate::check::masked(&lines.collect::<Vec<_>>().join("; "));
+        match line.char_indices().nth(FAILED_WHY_KEPT) {
+            Some((end, _)) => format!("{}…", &line[..end]),
+            None => line,
+        }
+    });
+    words
+        .filter(|words| !words.is_empty())
+        .unwrap_or_else(|| result.say())
 }
 
 /// Whether the repository at `dir` is gone: no `HEAD` is left in its git directory, a linked
@@ -3290,6 +3318,22 @@ mod tests {
     use crate::queue::{Entry, Queue};
     use crate::result::{BayResult, Decision, Reason};
     use std::collections::HashSet;
+
+    #[test]
+    fn a_failed_passs_line_masks_a_credential_and_keeps_a_long_faults_start() {
+        let said = |text: String| super::failed_why(&crate::result::BayResult::failed(text));
+        // GIVEN a fault of two lines whose URL holds a password THEN one line without it
+        let line =
+            said("git fetch failed:\n  fatal: https://me:hunter2@host/r.git is away\n".into());
+        assert!(line.starts_with("git fetch failed:; fatal: "), "{line}");
+        assert!(!line.contains("hunter2"), "{line}");
+        // AND a long one keeps its start; one with no words says the plain sentence
+        assert_eq!(
+            said("é".repeat(5000)).chars().count(),
+            super::FAILED_WHY_KEPT + 1
+        );
+        assert!(said(String::new()).starts_with("Nothing was changed"));
+    }
 
     #[test]
     fn a_binary_an_update_replaced_before_the_runner_looked_is_watched_at_its_path() {

@@ -3,6 +3,9 @@
 //! has made a pass says why a later pass failed and tries again at its next pass; the remote
 //! back, it lands what waits.
 //!
+//! G1406 (seen 2026-12-29): the line of a failed pass holds Git's own words, not only that bay
+//! could not finish. Guard to mutate: in `src/executor.rs` `failed_why`, answer `result.say()`.
+//!
 //! Guard to mutate: in `src/executor.rs` `ends`, return the failed pass's result whatever
 //! `retries` says (the runner exits while the remote is away, and the second change waits).
 
@@ -67,6 +70,13 @@ fn a_looping_runner_outlives_a_failed_pass() {
         "the runner exited: {}",
         std::fs::read_to_string(&stderr).unwrap()
     );
+    let log = std::fs::read_to_string(&stderr).unwrap();
+    let line = log
+        .lines()
+        .find(|line| line.contains("this pass failed"))
+        .unwrap();
+    assert!(line.contains("fatal:"), "the line names no cause: {line}");
+    assert!(line.contains("repo-remote.git"), "{line}");
     std::fs::rename(&away, &remote).unwrap();
 
     // THEN it keeps running, and lands the next change once the remote is back

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.214
+
+- The log line of a runner's failed pass says why it failed, in Git's own words.
+
 ## 0.7.213
 
 - A change that edits the policy no longer fails with `write-tree exceeded 30s` in a blob-less store.
