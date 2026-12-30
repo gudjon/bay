@@ -2104,7 +2104,7 @@ pub fn run(
     {
         keep(record, (moved.len(), took), ended, remote.len());
     }
-    pushed.map_err(|error| refused_push(&error.message(), &moved, took, refusals.as_deref()))?;
+    pushed.map_err(|error| not_pushed(repo, &error, &moved, took, refusals.as_deref()))?;
     settle_local(&repo.git, &appended, &moved);
     look_again(repo);
     let new: usize = fresh
@@ -2258,6 +2258,47 @@ fn lost_race(refusal: &str) -> bool {
             .all(|line| line.ends_with("(stale info)") || line.ends_with("(atomic push failed)"))
 }
 
+/// Whether `refusal` names only refs the remote no longer lists. G1395 (seen 2026-12-29 and -30 on
+/// an origin with two runners): another runner's push deleted them between this push's listing and
+/// its writes, and the host then says it cannot lock a ref it cannot resolve, not `stale info`. A
+/// name the remote still lists is one it cannot lock, and so is each one when it cannot be asked.
+fn moved_first(repo: &Repo, refusal: &str, moved: &[(String, String)]) -> bool {
+    let names = unlockable(refusal, moved);
+    if names.is_empty() || !refusal.contains("unable to resolve reference") {
+        return false;
+    }
+    let mut args = vec!["ls-remote", repo.remote()];
+    args.extend(names);
+    repo.git
+        .run(&args)
+        .is_ok_and(|listed| listed.trim().is_empty())
+}
+
+/// What a push of `names` names says that another runner's push came before.
+fn raced(names: usize, took: std::time::Duration) -> String {
+    format!(
+        "another runner moved a shard of this push first, so its {names} names stay for a later \
+         pass ({:.1} s); nothing is lost",
+        took.as_secs_f64(),
+    )
+}
+
+/// What a compaction push of `moved` that the host refused says: a race another runner won, however
+/// the host words it, or the refusal.
+fn not_pushed(
+    repo: &Repo,
+    refusal: &crate::git::GitError,
+    moved: &[(String, String)],
+    took: std::time::Duration,
+    refusals: Option<&std::path::Path>,
+) -> String {
+    let refusal = refusal.message();
+    if moved_first(repo, &refusal, moved) {
+        return raced(moved.len(), took);
+    }
+    refused_push(&refusal, moved, took, refusals)
+}
+
 /// What a refused compaction push of `moved` that took `took` says. Each name the
 /// host could not lock goes into `refusals`, so the next pushes leave it out.
 fn refused_push(
@@ -2267,12 +2308,7 @@ fn refused_push(
     refusals: Option<&std::path::Path>,
 ) -> String {
     if lost_race(refusal) {
-        return format!(
-            "another runner moved a shard of this push first, so its {} names stay for a later \
-             pass ({:.1} s); nothing is lost",
-            moved.len(),
-            took.as_secs_f64(),
-        );
+        return raced(moved.len(), took);
     }
     let unlocked = unlockable(refusal, moved);
     let mut said = format!(
