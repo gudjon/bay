@@ -263,9 +263,13 @@ pub fn run(dir: &Path, once: bool, interval: Duration) -> BayResult {
                 && unreleased.is_none()
                 && !post.holds()
                 && !parked.waits_on_a_runner()
+                && !parked.2
+                && !notes.iter().any(untaken)
                 && !leaves()
                 && Queue::live_here(&repo).is_ok_and(|line| line.is_empty());
-            if !(idle && quiet.wait(&repo, interval, &leaves, &mut beat)) {
+            // Post work the box's load held back starts within an interval of the load's end.
+            let room = || post.held_back && matches!(crate::load::busy(&repo.git), Ok(None));
+            if !(idle && quiet.wait(&repo, interval, (&leaves, &room), &mut beat)) {
                 wait_for_line(&repo, interval, &mut woke, &|| beat.owes_an_end());
                 quiet.look(&repo, idle);
             }
@@ -1184,6 +1188,7 @@ fn pass(
     }
     let mut chains = chain.read_all().map_err(|error| error.message())?;
     parked.keep(&chains, &unread);
+    parked.2 = !unread.is_empty();
     // G789: as the heads taken first left it, read again only when one of them moved it.
     let queue = match seen.after {
         Some(queue) if first == 0 && !took_branches => queue,
@@ -1376,7 +1381,8 @@ fn pass(
     }
     ran.extend(recovered.take());
     // A box at or above a check-start load limit starts no post piece.
-    let plans = !leaving(watch) && !box_busy(shared);
+    post.held_back = box_busy(shared);
+    let plans = !leaving(watch) && !post.held_back;
     ran.extend(post_pass(shared, post, plans, (beat, depth, &mut arrivals)));
     // Seen (2026-10-27): a retention cut costs a fetch of its chain, and one that
     // does not happen leaves the chain due again; read inside the loop, hundreds of closed chains
@@ -1652,7 +1658,8 @@ fn between(
     let repo: &Repo = shared;
     repo.fetch_evidence(&Keys::load(&repo.git));
     notes.extend(red_owners(repo, records));
-    let plans = !leaving(watch) && !box_busy(shared);
+    post.held_back = box_busy(shared);
+    let plans = !leaving(watch) && !post.held_back;
     ran.extend(post::rows(post_started(
         shared,
         post,
@@ -1674,6 +1681,12 @@ fn box_busy(repo: &Repo) -> bool {
         crate::stderr_line!("bay runner: post work waits: {why}");
     }
     true
+}
+
+/// G1410: whether pass note `note` says the branches a runner merges could not be read or taken in:
+/// the next pass comes an interval later, as the branch does not move again.
+fn untaken(note: &Value) -> bool {
+    note.get("branches").is_some_and(Value::is_null)
 }
 
 /// Whether a looping runner is leaving: its binary changed, or a drain is asked (G589). A
@@ -1919,6 +1932,9 @@ pub(crate) fn tmp_pack_is_stale(entry: &std::fs::DirEntry) -> bool {
 struct Parked(
     HashMap<String, Vec<(String, String)>>,
     HashMap<String, Stand>,
+    /// G1410: whether the last pass could not read a change from the remote: its ref does not move
+    /// again, so the next pass comes an interval later, not when something moves.
+    bool,
 );
 
 /// What an answer was given under, and until when it holds.

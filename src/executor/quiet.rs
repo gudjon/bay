@@ -36,15 +36,15 @@ pub struct Quiet {
 
 impl Quiet {
     /// The wait after a pass that ran nothing. `ends` is a look at this box alone, every
-    /// [`LINE_PROBE`], that ends the wait at once, as a post piece that ended does (G1241). The
-    /// runner's presence goes on through `beat`, each heartbeat. False when no listing from before
+    /// [`LINE_PROBE`], that ends the wait at once, as a post piece that ended does (G1241); `room`,
+    /// asked once an interval, ends it when work this box held back can start. The runner's presence goes on through `beat`, each heartbeat. False when no listing from before
     /// that pass is held: the caller then waits as after any pass, and calls [`Self::look`] as its
     /// next pass begins.
     pub fn wait(
         &mut self,
         repo: &Arc<Repo>,
         interval: Duration,
-        ends: &dyn Fn() -> bool,
+        (ends, room): (&dyn Fn() -> bool, &dyn Fn() -> bool),
         beat: &mut Beat,
     ) -> bool {
         let Some(before) = self.before.take() else {
@@ -66,7 +66,7 @@ impl Quiet {
                 std::thread::sleep(left.min(LINE_PROBE));
             }
             self.before = listed(repo);
-            if self.before.as_ref() != Some(&before) || began.elapsed() >= most {
+            if self.before.as_ref() != Some(&before) || began.elapsed() >= most || room() {
                 return true;
             }
             beat.publish_beside(repo, None, 0);

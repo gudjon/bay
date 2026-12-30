@@ -7,12 +7,14 @@
 //! Guards to mutate: in `src/executor.rs`, `idle` always false (a pass each interval); in
 //! `src/executor/quiet.rs` `wait`, the comparison with `before` left out (the change waits out the
 //! longest wait), `publish_beside` left out (the presence stands still), `ends` left out (a
-//! drain waits for the interval's end), or `most` left out (no pass comes by the clock); in
-//! `listed`, main named with every other branch (Git asks the hosted remote, which an origin keeps
+//! drain waits for the interval's end), `room` left out (a post check the box's load held back
+//! waits out the longest wait), or `most` left out (no pass comes by the clock); in `idle` again,
+//! `parked.2` or `untaken` left out (a ref the pass could not read waits as long); in `listed`, main named with every other branch (Git asks the hosted remote, which an origin keeps
 //! bay's refs off), or the branches left out (one waits out the longest wait).
 
 #![cfg(unix)]
 
+use crate::g822_a_post_check_runs_on_one_live_runner::{land, runs_of, two_runners_with};
 use crate::g879_an_origin_sends_its_hosted_remote_every_push_it_takes::serve_once;
 use crate::g1003_a_landing_never_waits_on_the_hosted_remote::mirroring_with;
 use crate::support;
@@ -211,6 +213,52 @@ fn a_branch_pushed_to_an_idle_runner_is_taken_at_once() {
             .contains("src/new.rs")),
         "the branch waits out the quiet wait"
     );
+}
+
+/// The load of the box moves no ref.
+#[test]
+fn a_post_check_the_load_held_back_starts_soon_after_the_load_ends() {
+    let test_box = TestBox::new();
+    let (owner, _other, runs) = two_runners_with(&test_box, 60, "", "");
+    land(&test_box, &owner, "src", "src/one.rs");
+    // GIVEN a box at its load limit, and a post check due on main's tip
+    test_box.git_ok(&owner, &["config", "bay.checkStartLoad1", "0"]);
+    let _child = looping(&test_box, &owner, "10");
+    settled(&owner);
+    assert_eq!(runs_of(&runs), 0, "the check ran on a busy box");
+    // WHEN the box has room, THEN the check starts long before a minute is over
+    test_box.git_ok(&owner, &["config", "--unset", "bay.checkStartLoad1"]);
+    assert!(
+        within(Duration::from_secs(25), || runs_of(&runs) > 0),
+        "the check waits out the quiet wait"
+    );
+}
+
+/// Whether the runner makes a pass each interval while the remote holds `name`, a ref whose commit
+/// it cannot fetch: that ref does not move again once the remote can be read.
+fn tries_again(name: &str) -> bool {
+    let (test_box, _repo, executor, _child) = idle_runner("5");
+    let remote = test_box.path().join("repo-remote.git");
+    settled(&executor);
+    let commit = test_box.path().join("commit");
+    let text = "tree 1111111111111111111111111111111111111111\nauthor a <a@b> 1 +0000\ncommitter a <a@b> 1 +0000\n\nx\n";
+    std::fs::write(&commit, text).unwrap();
+    let commit = commit.to_str().unwrap();
+    let id = test_box.git_bare(&remote, &["hash-object", "-w", "-t", "commit", commit]);
+    test_box.git_bare(&remote, &["update-ref", name, id.trim()]);
+    let before = passes(&executor);
+    // By the clock alone, one pass comes as the ref appears and the next 30 s after it.
+    within(Duration::from_secs(27), || passes(&executor) >= before + 3)
+}
+
+#[test]
+fn a_change_that_could_not_be_read_is_asked_for_again_an_interval_later() {
+    assert!(tries_again("refs/bay/changes/abcd2345"));
+}
+
+#[test]
+fn a_branch_that_could_not_be_read_is_asked_for_again_an_interval_later() {
+    assert!(tries_again("refs/heads/merge/broken"));
 }
 
 #[test]

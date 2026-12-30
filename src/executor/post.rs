@@ -33,6 +33,8 @@ pub struct Post {
     running: Vec<Running>,
     /// Whether each pass waits for the pieces it started (`--once`).
     pub waits: bool,
+    /// G1410: whether the last pass started no piece because the box is at a load limit.
+    pub held_back: bool,
     /// The journal words each kind's planned rows said the pass before.
     said: BTreeMap<String, String>,
     /// G981: the pieces `running` holds, as the runner's presence says them.
@@ -46,6 +48,7 @@ impl Post {
         Self {
             running: Vec::new(),
             waits,
+            held_back: false,
             said: BTreeMap::new(),
             posting: crate::presence::Posting::default(),
         }
