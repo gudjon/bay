@@ -227,7 +227,18 @@ fn why_of(stopped: &BayResult) -> String {
 fn sent(work: &Work, asked: bool, until: Instant) -> Result<BayResult, Stop> {
     // The same work asked again hears the same answer, and one that ended is pushed no more.
     if let Some(answer) = answer(work)?.filter(ended) {
-        return Ok(told(work, &answer));
+        // Merged with the branch behind: the runner's answer closed no pull request of it.
+        let open = (answer.state == State::Merged)
+            .then(|| own_branch_behind(work))
+            .flatten()
+            .map(|_| {
+                let note = format!(
+                    "{} is behind this commit there: a pull request of it may still be open, though bay merged the work. Close it.",
+                    work.here
+                );
+                json!({"code": "own_branch_behind", "branch": work.here, "note": note})
+            });
+        return Ok(with_warning(told(work, &answer), open));
     }
     let trunk = work
         .repo
@@ -245,63 +256,93 @@ fn sent(work: &Work, asked: bool, until: Instant) -> Result<BayResult, Stop> {
         ));
         return Ok(result);
     }
-    // Before the work itself: once a runner answers, the pull request must hold that commit.
-    let behind = own_branch(work);
-    let mut result = delivered(work, asked, until)?;
-    if let Some(warning) = behind {
-        let human = result.human.take().unwrap_or_default();
-        let note = warning["note"].as_str().unwrap_or_default();
-        result.human = Some(format!("{human}\n{note}"));
-        let mut detail = result.detail.take().unwrap_or_else(|| json!({}));
-        if let Some(warnings) = detail["warnings"].as_array_mut() {
-            warnings.push(warning);
-        } else {
-            detail["warnings"] = json!([warning]);
-        }
-        result.detail = Some(detail);
-    }
-    Ok(result)
-}
-
-/// G1412: brings the session's own branch on the remote to this commit when it is there and the
-/// runners merge another name. A pull request is made of that branch: without the last commit it
-/// looks unmerged for ever. The warning when it stays behind, which stops no merge.
-fn own_branch(work: &Work) -> Option<Value> {
-    if work.here == work.branch {
-        return None;
-    }
-    let name = format!("refs/heads/{}", work.here);
-    let why = match listed(work, &name) {
-        // Never sent by the session: bay sends no branch nobody asked for.
-        Ok(None) => return None,
-        Ok(Some(there)) if there == work.tip => return None,
-        Ok(Some(_)) => {
-            let refspec = format!("{}:{name}", work.tip);
-            let pushed = work.git.run(&["push", "-q", work.repo.remote(), &refspec]);
-            pushed.err()?.message()
-        }
-        Err(stopped) => why_of(&stopped),
-    };
-    Some(json!({
-        "code": "own_branch_behind",
-        "branch": work.here,
-        "why": why,
-        "note": format!(
-            "{} on the remote lacks this commit, so a pull request of it shows older work.",
-            work.here
-        ),
-    }))
-}
-
-/// Pushes the work and waits until `until` for its answer.
-fn delivered(work: &Work, asked: bool, until: Instant) -> Result<BayResult, Stop> {
     if let Some(cut_off) = push(work)? {
         return Ok(cut_off);
     }
+    // After the work itself, which it must never hold up.
+    let behind = own_branch(work);
+    Ok(with_warning(awaited(work, asked, until), behind))
+}
+
+/// How long the session's own branch may take: it is worth less than the wait for the answer.
+const OWN_BRANCH_MOST: Duration = Duration::from_secs(15);
+
+/// G1412: brings the session's own branch on the remote to this commit when the runners merge
+/// another name. A pull request is made of that branch: without the last commit it shows older work,
+/// and stays open. Only a branch this very clone pushed as it is there now: any other may be shared,
+/// and the session decides. The warning when it stays behind, which stops no merge.
+fn own_branch(work: &Work) -> Option<Value> {
+    let there = own_branch_behind(work)?;
+    let name = format!("refs/heads/{}", work.here);
+    // A target moves by a promotion alone, whoever pushed it before.
+    let mut targets = work.repo.config.targets.iter();
+    let shared = targets.any(|target| target.reference() == name);
+    let why = if shared || !pushed_here(work, &there) {
+        "this clone did not push it".to_owned()
+    } else {
+        let refspec = format!("{}:{name}", work.tip);
+        let push = ["push", "-q", work.repo.remote(), &refspec];
+        match work.git.run_status_for(&push, OWN_BRANCH_MOST) {
+            Ok((0, ..)) => return None,
+            Ok((_, _, said)) => said.trim().to_owned(),
+            Err(error) => error.message(),
+        }
+    };
+    let note = format!(
+        "{here} may lack this commit there, and a pull request of it then shows older work. If it is this session's own: `git push {remote} {here}`.",
+        here = work.here,
+        remote = work.repo.remote()
+    );
+    Some(json!({"code": "own_branch_behind", "branch": work.here, "why": why, "note": note}))
+}
+
+/// The commit the session's own branch has on the remote, when the runners merge another name and
+/// it is not this commit. `None` too when it is not there, or the remote does not say.
+fn own_branch_behind(work: &Work) -> Option<String> {
+    if work.here == work.branch {
+        return None;
+    }
+    let there = listed(work, &format!("refs/heads/{}", work.here)).ok()??;
+    (there != work.tip).then_some(there)
+}
+
+/// Whether this clone pushed `there` to the session's own branch: Git's own log of it says so.
+fn pushed_here(work: &Work, there: &str) -> bool {
+    let name = format!("refs/remotes/{}/{}", work.repo.remote(), work.here);
+    let log = work.git.run(&["reflog", "show", "--format=%H %gs", &name]);
+    log.is_ok_and(|log| {
+        log.lines()
+            .any(|line| line == format!("{there} update by push"))
+    })
+}
+
+/// `result` with `warning` in its detail, and its note in the words before the next step.
+fn with_warning(mut result: BayResult, warning: Option<Value>) -> BayResult {
+    let Some(warning) = warning else {
+        return result;
+    };
+    let note = warning["note"].as_str().unwrap_or_default();
+    let human = result.human.take().unwrap_or_default();
+    let (said, next) = human
+        .rfind("\nNext: ")
+        .map_or((human.as_str(), ""), |at| human.split_at(at));
+    result.human = Some(format!("{said}\n{note}{next}"));
+    let mut detail = result.detail.take().unwrap_or_else(|| json!({}));
+    if let Some(warnings) = detail["warnings"].as_array_mut() {
+        warnings.push(warning);
+    } else {
+        detail["warnings"] = json!([warning]);
+    }
+    result.detail = Some(detail);
+    result
+}
+
+/// Waits until `until` for the answer to the work that is sent.
+fn awaited(work: &Work, asked: bool, until: Instant) -> BayResult {
     // With no runner alive the answer comes to nobody who waits a minute: said at once, unless the
     // session named how long it waits (a runner may start for this very push).
     if !asked && runner_gone(work).is_some() {
-        return Ok(unanswered(work));
+        return unanswered(work);
     }
     loop {
         // The work is sent: a read that fails now is tried again, and never hides that.
@@ -310,15 +351,15 @@ fn delivered(work: &Work, asked: bool, until: Instant) -> Result<BayResult, Stop
             Err(error) => (None, Some(why_of(&error))),
         };
         if let Some(answer) = answer.as_ref().filter(|answer| stands(answer)) {
-            return Ok(told(work, answer));
+            return told(work, answer);
         }
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Ok(match (answer, unread) {
+            return match (answer, unread) {
                 (Some(answer), _) => told(work, &answer),
                 (None, None) => unanswered(work),
                 (None, Some(why)) => unread_yet(work, &why),
-            });
+            };
         }
         std::thread::sleep(ASK_EVERY.min(left));
     }
@@ -583,7 +624,8 @@ fn unanswered(work: &Work) -> BayResult {
 
 #[cfg(test)]
 mod tests {
-    use super::{WAIT_MOST, wait};
+    use super::{BayResult, Decision, WAIT_MOST, wait, with_warning};
+    use serde_json::json;
     use std::time::Duration;
 
     #[test]
@@ -591,5 +633,20 @@ mod tests {
         assert_eq!(wait(None), WAIT_MOST);
         assert_eq!(wait(Some(3600)), WAIT_MOST);
         assert_eq!(wait(Some(60)), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_warning_stands_before_the_next_step() {
+        let mut result = BayResult::new(Decision::Queued);
+        result.human = Some("It is sent.\nNext: wait".to_owned());
+        let warned = with_warning(result, Some(json!({"note": "It is behind."})));
+        assert_eq!(
+            warned.human.as_deref(),
+            Some("It is sent.\nIt is behind.\nNext: wait")
+        );
+        assert_eq!(
+            warned.detail.unwrap()["warnings"][0]["note"],
+            "It is behind."
+        );
     }
 }

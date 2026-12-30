@@ -5,8 +5,10 @@
 //!
 //! Guards to mutate, in `src/cloud.rs`:
 //! - `own_branch`: `None` always (the pull request stays open).
-//! - `own_branch`: push when the branch is not there (a branch nobody asked for).
-//! - `sent`: drop the warning (nobody hears that the pull request shows older work).
+//! - `own_branch`: drop `shared` or `pushed_here` (work nobody checked moves a branch others use).
+//! - `own_branch_behind`: `Some` when the branch is not there (a branch nobody asked for).
+//! - `sent`: `own_branch` before `push` (a slow push of it takes the time the work needs), or drop a
+//!   warning (nobody hears that the pull request shows older work, or is still open).
 
 #![cfg(unix)]
 
@@ -50,7 +52,7 @@ fn team() -> Team {
     let mut files = check_files("", &passing_result(1), 1, 60);
     files.push((
         ".bay/config.toml".to_owned(),
-        "[runner]\nmerge_branches = [\"merge/*\"]\n\n[plugin.notify]\ncommand = \"scripts/github-status team/project\"\n"
+        "[runner]\nmerge_branches = [\"merge/*\"]\n\n[[target]]\nname = \"staging\"\n\n[plugin.notify]\ncommand = \"scripts/github-status team/project\"\n"
             .to_owned(),
     ));
     test_box.seed_with_check(&repo, &[("src/a.rs", "one\n")], &files);
@@ -123,6 +125,8 @@ fn a_branch_the_session_never_sent_stays_its_own() {
     let sent = team.merge(&dir);
     assert_eq!(sent["decision"], "queued", "{sent}");
     assert_eq!(team.there("hosted/one"), "");
+    let warned = sent["detail"]["warnings"].to_string();
+    assert!(!warned.contains("own_branch_behind"), "{sent}");
     assert_ne!(team.there("merge/hosted--one"), "");
 }
 
@@ -143,4 +147,65 @@ fn a_branch_that_cannot_follow_is_said_and_stops_no_merge() {
     let warned = warnings.iter().find(behind);
     assert_eq!(warned.unwrap()["branch"], "hosted/one", "{sent}");
     assert_ne!(team.there("merge/hosted--one"), "");
+}
+
+#[test]
+fn a_branch_this_clone_did_not_push_is_never_moved() {
+    let team = team();
+    let dir = team.session("hosted/one");
+    team.git(&dir, &["push", "-q", "origin", "hosted/one:shared"]);
+    // Another's branch, taken up here: a push by this clone is no proof for a later state of it.
+    team.git(&dir, &["fetch", "-q", "origin"]);
+    team.git(&dir, &["switch", "-q", "-c", "shared", "origin/main"]);
+    team.git(&dir, &["reflog", "expire", "--expire=now", "--all"]);
+    let before = team.there("shared");
+    std::fs::write(dir.join("src/b.rs"), "two\n").unwrap();
+    let sent = team.merge(&dir);
+    assert_eq!(team.there("shared"), before, "{sent}");
+    assert_ne!(team.there("merge/shared"), "");
+    let warned = sent["detail"]["warnings"].to_string();
+    assert!(warned.contains("git push origin shared"), "{sent}");
+    team.test_box
+        .bay_ok(&team.repo, &["runner", "run", "--once"]);
+    // Merged since: the pull request of that branch is not closed by the runner's answer.
+    let merged = team.merge(&dir);
+    assert_eq!(merged["decision"], "merged", "{merged}");
+    let warned = merged["detail"]["warnings"].to_string();
+    assert!(warned.contains("may still be open"), "{merged}");
+}
+
+#[test]
+fn a_target_is_never_moved_even_when_this_clone_pushed_it() {
+    let team = team();
+    let dir = team.session("staging");
+    team.git(&dir, &["push", "-q", "origin", "staging"]);
+    let before = team.there("staging");
+    std::fs::write(dir.join("src/b.rs"), "two\n").unwrap();
+    team.merge(&dir);
+    assert_eq!(team.there("staging"), before);
+}
+
+#[test]
+fn a_slow_push_of_the_own_branch_takes_nothing_from_the_work() {
+    let team = team();
+    let dir = team.session("hosted/one");
+    team.git(&dir, &["push", "-q", "origin", "hosted/one"]);
+    let pushes = team.test_box.path().join("pushes");
+    // Git names the pushed ref on the hook's stdin; the own branch alone is slow.
+    write_executable(
+        &dir.join(".git/hooks/pre-push"),
+        &format!(
+            "#!/bin/sh\nread -r line; echo \"$line\" >> '{}'\ncase \"$line\" in *refs/heads/hosted/*) exec sleep 60 ;; esac\n",
+            pushes.display()
+        ),
+    );
+    std::fs::write(dir.join("src/b.rs"), "two\n").unwrap();
+    let sent = team.merge(&dir);
+    let tip = team.git(&dir, &["rev-parse", "HEAD"]);
+    assert_eq!(team.there("merge/hosted--one"), tip, "{sent}");
+    let warned = sent["detail"]["warnings"].to_string();
+    assert!(warned.contains("own_branch_behind"), "{sent}");
+    let pushes = std::fs::read_to_string(&pushes).unwrap();
+    let first = pushes.lines().next().unwrap();
+    assert!(first.contains("refs/heads/merge/hosted--one"), "{pushes}");
 }
