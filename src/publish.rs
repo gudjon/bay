@@ -127,7 +127,7 @@ const PAUSE_TIMEOUT_S: u64 = 600;
 
 /// Ends the process at a named publication boundary when `BAY_TEST_KILL_AT` names it.
 /// Used only by the crash tests (G4, G5); a real kill leaves the same state.
-fn kill_point(name: &str) {
+pub(crate) fn kill_point(name: &str) {
     if !TEST_HOOKS {
         return;
     }
@@ -2374,6 +2374,17 @@ pub fn execute(
 /// G438: the sentinel by which a visit on shared reads asks [`execute`] to read afresh.
 const READ_AGAIN: &str = "this visit read shared state and may run its operation: read again";
 
+/// [`enqueue`]'s answer when the place it took is gone by its next read of the line: another
+/// runner ran the operation from that place meanwhile.
+const PLACE_GONE: &str = "the queue reservation vanished";
+
+/// Asks for the visit again ([`READ_AGAIN`]) after its place went, with none of its reads kept:
+/// main as this visit read it may lack the landing that took the place.
+fn place_gone(ctx: &Ctx) -> String {
+    ctx.repo.forget_reads();
+    READ_AGAIN.to_owned()
+}
+
 /// S1 (bay 0.6.0): [`execute`]'s visit of operation `op_id` of change `id` as far as the queue
 /// gate, made by a runner while its own work runs (`crate::executor`): the operation gets its
 /// place in line, or its refusal or its wait, each written as a pass writes it. `None` when the
@@ -2385,7 +2396,7 @@ const READ_AGAIN: &str = "this visit read shared state and may run its operation
 /// A fault of bay's own; refusals are results.
 pub fn place(repo: &Repo, id: &str, op_id: &str, step: &Step) -> Result<Option<BayResult>, String> {
     match execute_once(repo, id, op_id, step, Visit::Place, &mut None) {
-        Err(why) if why == LEFT_FOR_PASS => Ok(None),
+        Err(why) if why == LEFT_FOR_PASS || why == READ_AGAIN => Ok(None),
         other => other.map(Some),
     }
 }
@@ -5958,11 +5969,11 @@ fn queue_gate(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Gate, String> {
         // a change that comes while it runs waits behind it instead of publishing beside it.
         None => {
             crate::queue::join(ctx.repo, signer.as_ref(), op_id, &ctx.id)?;
+            kill_point("joined-empty-line");
             queue = crate::queue::Queue::read(ctx.repo)?;
-            queue
-                .head()
-                .cloned()
-                .ok_or("the queue reservation vanished")?
+            // Seen 2026-12-29: another runner landed the change from this place before the read,
+            // and the visit was logged as failed. The chain says what became of it.
+            queue.head().cloned().ok_or_else(|| place_gone(ctx))?
         }
     };
     if head.op_id == op_id {
@@ -6002,7 +6013,14 @@ fn queue_gate(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Gate, String> {
         return unless_red(ctx, op_id, trunk, Gate::Head(entry.seq));
     }
     let revision = ctx.op(op_id).revision.clone();
-    let mut queued = enqueue(ctx, op_id, &revision, Reason::Queued)?;
+    // Nothing is claimed yet, so a visit whose place is gone may start again.
+    let mut queued = enqueue(ctx, op_id, &revision, Reason::Queued).map_err(|why| {
+        if why == PLACE_GONE {
+            place_gone(ctx)
+        } else {
+            why
+        }
+    })?;
     // G867: a looping runner visits this wait again at the holder's next beat, which names its
     // batch, not only once the line or main moves (`executor::Parked`).
     if ctx.batch_unnamed.take()
@@ -6751,10 +6769,7 @@ fn enqueue(
     if queue.of(op_id).is_none() {
         queue = join_with_record(ctx, signer.as_ref(), op_id, revision)?;
     }
-    let entry = queue
-        .of(op_id)
-        .cloned()
-        .ok_or("the queue reservation vanished")?;
+    let entry = queue.of(op_id).cloned().ok_or(PLACE_GONE)?;
     if !waits_in_line(ctx.op(op_id)) {
         mark_queued(ctx.op_mut(op_id));
         ctx.save(revision, None, &format!("queued {op_id} at {}", entry.seq))?;

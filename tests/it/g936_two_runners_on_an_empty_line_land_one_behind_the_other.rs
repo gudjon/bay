@@ -15,6 +15,11 @@
 //! alone on trunk, and checked again at its turn), and `placed_meanwhile` (answer `None`: the
 //! first change's push, free of the place another runner gave it, fails, and both are checked
 //! again together).
+//!
+//! Seen 2026-12-29: a runner took a place for a change, another runner landed the change from that
+//! place before the first read the line, and the first logged the merged change as failed. It
+//! visits the change again with fresh reads. Guard to mutate: `place_gone` (keep the reads: the
+//! merged change is reported as superseded; answer `PLACE_GONE`: as failed).
 
 #![cfg(unix)]
 
@@ -187,4 +192,92 @@ fn a_change_another_runner_placed_while_it_ran_free_lands_from_that_place() {
     // THEN B, live now, gives one a place, checks two ahead behind it, and two lands on one's
     // record once A lands one from that place
     two_lands_behind_one(&held, &a, &b, &one, runner_a);
+}
+
+/// Starts one pass of the runner in `clone` and waits until it stops at `boundary`. Returns the
+/// process and the file that lets it go on.
+fn stopped_at(held: &Held, clone: &Path, boundary: &str) -> (std::process::Child, PathBuf) {
+    let release = held.test_box.path().join(boundary);
+    let runner = held
+        .test_box
+        .bay_process(clone)
+        .env("BAY_TEST_PAUSE_AT", boundary)
+        .env("BAY_TEST_PAUSE_FILE", &release)
+        .args(["--json", "runner", "run", "--once"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let paused = held.test_box.path().join(format!("{boundary}.paused"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !paused.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the runner never reached {boundary}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    (runner, release)
+}
+
+/// Lets the stopped runner A go on once `id` is on main: its pass, and its next one, report no
+/// failure, and nothing is checked again.
+fn goes_on_with_no_failure(
+    held: &Held,
+    a: &Path,
+    id: &str,
+    (runner, release): (std::process::Child, PathBuf),
+) {
+    let on_main = held.test_box.trunk_change_ids(&held.remote);
+    assert!(on_main.iter().any(|it| it == id), "{on_main:?}");
+    let checks = held.requests().len();
+    std::fs::write(release, "go").unwrap();
+    let ran = finished(runner);
+    assert_eq!(
+        support::queued::ran_for(&ran, id)["decision"],
+        "merged",
+        "{ran}"
+    );
+    let after = held.pass(a);
+    for pass in [&ran, &after] {
+        assert!(!pass.to_string().contains("failed"), "{pass}");
+    }
+    assert_eq!(
+        held.requests().len(),
+        checks,
+        "checked again: {ran} {after}"
+    );
+}
+
+#[test]
+fn a_place_in_an_empty_line_that_another_runner_ran_first_is_no_failure() {
+    // GIVEN two live runners, and A stopped just after it took a place for one in an empty line
+    let (held, a, b) = two_runners();
+    held.pass(&b);
+    held.go();
+    let one = submitted(&held, "one", "ui");
+    let stopped = stopped_at(&held, &a, "joined-empty-line");
+    // WHEN B lands one from that place before A reads the line
+    held.pass(&b);
+    // THEN A sees that one is done
+    goes_on_with_no_failure(&held, &a, &one, stopped);
+}
+
+#[test]
+fn a_place_behind_a_head_that_another_runner_ran_first_is_no_failure() {
+    // GIVEN B with its claim on one, the head, and A stopped just after it took a place for two
+    let (held, a, b) = two_runners();
+    held.pass(&a);
+    held.go();
+    // Both are there before B's pass begins: a runner at work places what arrives meanwhile.
+    submitted(&held, "one", "ui");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let two = submitted(&held, "two", "ui");
+    let (runner_b, release_b) = stopped_at(&held, &b, "after-claim");
+    let stopped = stopped_at(&held, &a, "place-pushed");
+    // WHEN B lands one, then two from that place, before A reads the line
+    std::fs::write(release_b, "go").unwrap();
+    finished(runner_b);
+    held.pass(&b);
+    // THEN A sees that two is done
+    goes_on_with_no_failure(&held, &a, &two, stopped);
 }

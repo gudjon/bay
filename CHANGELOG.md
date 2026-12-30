@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.212
+
+- A runner no longer reports a change as failed when another runner merged it from the same place in line.
+
 ## 0.7.211
 
 - An edit you took back offline no longer returns with no word when the change was cut and opened again.

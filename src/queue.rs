@@ -1056,6 +1056,7 @@ pub fn join_riding(
         };
         if push_place(repo, &name, &reservation, riders.as_ref()) {
             let _ = repo.git.run(&["update-ref", &name, &reservation]);
+            crate::publish::kill_point("place-pushed");
             // Two executors that queue one operation at once both reserve a place. The later
             // one always sees the earlier, since its number is above it, and releases its own,
             // so the operation holds one place.
