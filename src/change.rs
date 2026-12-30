@@ -1126,6 +1126,71 @@ impl<'a> Chain<'a> {
         }
     }
 
+    /// G1397: each draft of the chain once, the last one to join it first. A runner's record links
+    /// the draft it judged again, so after a newer draft was checkpointed the head state alone names
+    /// the older one ([`Chain::latest_draft`]); what joined last is what the author made last. One
+    /// call reads the whole chain, down to the change's first base.
+    ///
+    /// # Errors
+    ///
+    /// [`ChainError::NotFound`] or a git fault.
+    pub fn joined(&self, id: &str) -> Result<Vec<String>, ChainError> {
+        let head = self.head(id)?.ok_or(ChainError::NotFound)?;
+        self.joined_from(&head)
+    }
+
+    /// [`Chain::joined`] of the chain whose head is `head`.
+    ///
+    /// # Errors
+    ///
+    /// A git fault, or a commit that is no state of a chain.
+    pub fn joined_from(&self, head: &str) -> Result<Vec<String>, ChainError> {
+        let record = self.record_at(head)?;
+        if record.retention_cut {
+            return self.drafts_from(head);
+        }
+        let first = format!("^{}", record.base_first);
+        let args = ["rev-list", "--first-parent", "--parents", head, &first];
+        let mut linked = Vec::new();
+        for line in self.git.run(&args)?.lines() {
+            let parents: Vec<&str> = line.split_whitespace().skip(1).collect();
+            match parents.as_slice() {
+                // The chain's first state: past it the walk would run on through the draft.
+                [draft] => {
+                    linked.push((*draft).to_owned());
+                    break;
+                }
+                [_, draft] | [_, draft, _] => linked.push((*draft).to_owned()),
+                _ => {
+                    return Err(ChainError::BadRecord(format!(
+                        "a state commit of {head} has {} parents",
+                        parents.len()
+                    )));
+                }
+            }
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut joined: Vec<String> = linked
+            .into_iter()
+            .rev()
+            .filter(|draft| seen.insert(draft.clone()))
+            .collect();
+        joined.reverse();
+        Ok(joined)
+    }
+
+    /// The draft the author made last: the first of [`Chain::joined`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Chain::joined`].
+    pub fn newest_draft(&self, id: &str) -> Result<String, ChainError> {
+        self.joined(id)?
+            .into_iter()
+            .next()
+            .ok_or(ChainError::NotFound)
+    }
+
     /// Every draft the chain links, newest first.
     ///
     /// # Errors

@@ -1018,6 +1018,8 @@ struct Ctx<'a> {
     /// The producer whose evidence notes go in the chain's next push, atomically, so
     /// the remote holds them by the time the chain names the candidate checked.
     evidence_rides: Option<String>,
+    /// What Git said of this process's last push of the chain alone, when it failed.
+    refused: Option<String>,
     /// G860: the executor whose log holds a terminal record that waits for the batch's one push
     /// ([`push_owed`]).
     owed_log: Option<String>,
@@ -1146,6 +1148,7 @@ impl<'a> Ctx<'a> {
             membership: Membership::Alone,
             push_mode: PushMode::Now,
             evidence_rides: None,
+            refused: None,
             owed_log: None,
             riding_from: None,
             unpushed_from: None,
@@ -1438,11 +1441,12 @@ impl<'a> Ctx<'a> {
         }
         let refspec = format!("{}:{name}", self.head);
         args.extend([self.repo.remote(), refspec.as_str()]);
-        let pushed = self.repo.git.run(&args).is_ok();
-        if pushed {
+        let pushed = self.repo.git.run(&args);
+        self.refused = pushed.as_ref().err().map(GitError::message);
+        if pushed.is_ok() {
             self.took();
         }
-        pushed
+        pushed.is_ok()
     }
 
     /// G1012: this process's head, to ride another push ([`crate::queue::Riders`]), leased as
@@ -1824,6 +1828,12 @@ fn submit_land(
     }
 
     step.set("freeze");
+    let from_view = draft.given().is_none();
+    if from_view
+        && let Some(refusal) = crate::behind::catch_up(repo, &ctx.chain, &ctx.record, &trunk)?
+    {
+        return Ok(refusal);
+    }
     let revision = match drafted(&mut ctx, &trunk, draft)? {
         Ok(revision) => revision,
         Err(refusal) => return Ok(refusal),
@@ -1925,7 +1935,7 @@ fn submit_land(
         {
             op.op_id.clone()
         }
-        _ => submit(&mut ctx, &revision, ask)?,
+        _ => submit(&mut ctx, &revision, ask, from_view)?,
     };
     if ctx.op(&op_id).state == OpState::Blocked
         && let Some(refusal) = retry_blocked(&mut ctx, &op_id, &revision, &trunk)?
@@ -8525,7 +8535,7 @@ fn drafted(
         Some(given) => Some(given.to_owned()),
         None if ctx.record.viewless && !view::exists(&ctx.repo.view_path(&ctx.id)) => Some(
             ctx.chain
-                .latest_draft(&ctx.id)
+                .newest_draft(&ctx.id)
                 .map_err(|error| error.message())?,
         ),
         None => None,
@@ -8580,7 +8590,7 @@ fn given_draft(
     };
     let latest = ctx
         .chain
-        .latest_draft(&ctx.id)
+        .newest_draft(&ctx.id)
         .map_err(|error| error.message())?;
     let revision = if latest != given
         && crate::change::same_draft(git, given, &latest).map_err(|error| error.message())?
@@ -8624,7 +8634,7 @@ fn freeze(ctx: &Ctx, said: Option<&str>) -> Result<Result<String, BayResult>, St
     }
     let latest = ctx
         .chain
-        .latest_draft(id)
+        .newest_draft(id)
         .map_err(|error| error.message())?;
     let frozen = freeze_draft(&view, &ctx.record.base, "draft").map_err(|error| error.message())?;
     let revision = if crate::change::same_draft(&repo.git, &frozen, &latest)
@@ -8638,7 +8648,6 @@ fn freeze(ctx: &Ctx, said: Option<&str>) -> Result<Result<String, BayResult>, St
     if view::journal(repo, id) == Some(view::Journal::Ready) {
         view::set_journal(repo, id, view::Journal::Checkpointed)?;
     }
-    view::set_draft(repo, id, &revision)?;
     Ok(Ok(revision))
 }
 
@@ -8653,7 +8662,13 @@ fn observe_inputs(ctx: &mut Ctx) -> Result<(), String> {
 
 /// Appends the request for a new operation; the compare-and-swap allocates its number. An
 /// `expedite` reason is part of the signed request.
-fn submit(ctx: &mut Ctx, revision: &str, expedite: Option<&str>) -> Result<String, String> {
+/// `from_view`: the revision is what the change's view holds now.
+fn submit(
+    ctx: &mut Ctx,
+    revision: &str,
+    expedite: Option<&str>,
+    from_view: bool,
+) -> Result<String, String> {
     let request_digest = digest(&json!({
         "change": ctx.id,
         "revision": revision,
@@ -8716,6 +8731,9 @@ fn submit(ctx: &mut Ctx, revision: &str, expedite: Option<&str>) -> Result<Strin
         .request_commit(&request, revision, &format!("request {op_id}"))
         .map_err(|error| error.message())?;
     ctx.op_mut(&op_id).request_id = Some(request_id.clone());
+    if from_view {
+        view::set_next(ctx.repo, &ctx.id, revision)?;
+    }
     ctx.save_or_moved(revision, Some(&request_id), &format!("request {op_id}"))?;
     kill_point("before-request-push");
     match ctx.push_chain_and_request(&request_id) {
@@ -8731,6 +8749,11 @@ fn submit(ctx: &mut Ctx, revision: &str, expedite: Option<&str>) -> Result<Strin
         // The remote chain moved while this request was written (an executor appended): the
         // caller re-reads the chain and writes the request again.
         Err(None) => return Err(CHAIN_MOVED.to_owned()),
+    }
+    // G1397: only now does the chain link it for good. A request that lost a race leaves the view
+    // on the draft it held, so the next try merges the winner's draft in.
+    if from_view {
+        view::set_draft(ctx.repo, &ctx.id, revision)?;
     }
     admit(ctx, &op_id, revision)?;
     Ok(op_id)
@@ -8781,7 +8804,7 @@ fn abandon_change(
     ctx.chain.sign_with(agent);
     let draft = ctx
         .chain
-        .latest_draft(id)
+        .newest_draft(id)
         .map_err(|error| error.message())?;
     let mut request = json!({
         "schema": REQUEST_SCHEMA,
@@ -15479,7 +15502,11 @@ pub fn retain(repo: &Repo, id: &str, cut: Cut) -> Result<Option<String>, String>
     ctx.wrote(head.clone());
     ctx.record = record;
     if !ctx.push_chain() {
-        return Err(format!("the retention cut of {id} could not be pushed"));
+        // G1398: the host's words, so a lock held a moment is told from a refusal of the cut.
+        let why = ctx.refused.as_deref().map(host_said).unwrap_or_default();
+        return Err(format!(
+            "the retention cut of {id} could not be pushed: {why}"
+        ));
     }
     Ok(Some(head))
 }

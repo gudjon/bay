@@ -5,7 +5,7 @@
 //!
 //! Guards to mutate: `src/start.rs` `newer_tip`, give `adopted` back at once (the fix never
 //! merges); `older_view`, `Ok(false)` for a person (an older push merges as the newest), or no look
-//! at the draft the view held (an edit put back is dropped); `src/publish.rs` `freeze`, no
+//! at the draft the view held (an edit put back is dropped); `src/publish.rs` `submit`, no
 //! `set_draft` (a view whose edit was submitted is taken for an edit still).
 
 #![cfg(unix)]
@@ -63,19 +63,24 @@ fn a_refused_branch_pushed_again_with_the_fix_merges_in_the_same_change() {
 }
 
 /// One author's two machines on a repository whose check passes, and the branch `outside`.
-struct Machines {
-    test_box: TestBox,
-    first: PathBuf,
-    second: PathBuf,
-    remote: PathBuf,
+pub(crate) struct Machines {
+    pub(crate) test_box: TestBox,
+    pub(crate) first: PathBuf,
+    pub(crate) second: PathBuf,
+    pub(crate) remote: PathBuf,
 }
 
 impl Machines {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
+        Self::checked_by("true")
+    }
+
+    /// As [`Machines::new`], with the shell lines `before` run first in the check.
+    pub(crate) fn checked_by(before: &str) -> Self {
         let test_box = TestBox::new();
         let first = test_box.repo_any("repo");
         let remote = test_box.path().join("repo-remote.git");
-        let files = check_files("true", &passing_result(1), 1, 60);
+        let files = check_files(before, &passing_result(1), 1, 60);
         test_box.seed_with_check(&first, &[("src/a.rs", "main\n")], &files);
         test_box.git_ok(&first, &["branch", "-q", "outside"]);
         let second = test_box.clone_of(&remote, "second");
@@ -87,7 +92,7 @@ impl Machines {
         }
     }
 
-    fn push(&self, text: &str) {
+    pub(crate) fn push(&self, text: &str) {
         let git = |args: &[&str]| self.test_box.git_ok(&self.first, args);
         git(&["switch", "-q", "outside"]);
         std::fs::write(self.first.join("src/a.rs"), text).unwrap();
@@ -99,7 +104,7 @@ impl Machines {
     }
 
     /// Submits the branch from `machine`, and gives the change.
-    fn submit(&self, machine: &Path) -> String {
+    pub(crate) fn submit(&self, machine: &Path) -> String {
         let args = ["merge", "--from", "origin/outside"];
         let (_, queued) = result_json(self.test_box.bay(machine).args(args));
         assert_eq!(queued["decision"], "queued", "{queued}");
@@ -107,7 +112,7 @@ impl Machines {
     }
 
     /// Writes `text` in the view `machine` has of `change`.
-    fn edit(&self, machine: &Path, change: &str, text: &str) {
+    pub(crate) fn edit(&self, machine: &Path, change: &str, text: &str) {
         let status = self.test_box.bay_ok(machine, &["status", change]);
         let view = status["detail"]["leftovers"][0]["view"]
             .as_str()
@@ -115,7 +120,7 @@ impl Machines {
         std::fs::write(Path::new(view).join("src/a.rs"), text).unwrap();
     }
 
-    fn push_main(&self, text: &str) {
+    pub(crate) fn push_main(&self, text: &str) {
         std::fs::write(self.first.join("src/b.rs"), text).unwrap();
         for args in [
             &["add", "src/b.rs"][..],
@@ -127,7 +132,7 @@ impl Machines {
     }
 
     /// Merges the branch from the first machine: the text on main then.
-    fn merge(&self) -> String {
+    pub(crate) fn merge(&self) -> String {
         let args = ["merge", "--from", "origin/outside", "--wait"];
         let (code, merged) = result_json(self.test_box.bay(&self.first).args(args));
         assert_eq!(code, 0, "{merged}");

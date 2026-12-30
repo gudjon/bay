@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.206
+
+- `bay merge` or `bay start` in a view that is behind takes in the newer draft first.
+- When both machines changed the same lines, bay names the files and keeps both versions.
+- An edit saved before a refusal was recorded is kept in the next view and merge.
+- A submit or landing that meets a locked ref store on the host runs again. It failed before.
+
 ## 0.7.205
 
 - A `bay talk` sent while the host's ref store is locked for a moment arrives. It was dropped as refused.

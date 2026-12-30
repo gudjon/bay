@@ -2093,7 +2093,7 @@ pub fn run(
     let (moved, left_out) = to_move(&taken, &written.left_out)?;
     let args = push_args(repo.remote(), &appended, &moved);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (pushed, waited) = repo.git.push_past_a_lock(&args);
+    let (pushed, waited) = crate::git::lock_waited(|| repo.git.run(&args));
     let took = began.elapsed().saturating_sub(waited);
     let ended = crate::live::unix_now();
     // A quick refusal (a lease another runner won) says nothing of what a push costs, nor does a

@@ -5,7 +5,8 @@
 //! The push runs again a second later. A lock held longer leaves the talk here, and a later call
 //! sends it.
 //!
-//! Guards to mutate: in `src/git.rs`, `LOCK_TRIES` 1 (the first talk is not sent at once); in
+//! Guards to mutate: in `src/git.rs`, no `push_locked` in `tried_again` (the first talk is not
+//! sent at once); in
 //! `src/talk/send.rs` `push`, no `store_locked` (the second one is dropped as refused).
 
 #![cfg(unix)]

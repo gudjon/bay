@@ -114,6 +114,10 @@ pub fn start(dir: &Path, request: &StartRequest) -> BayResult {
 /// G1041: why the idle wait's refresh stopped when a write reached the view since its checkpoint.
 pub const WRITE_DURING_REFRESH: &str = "the view holds a write made during the refresh";
 
+/// G1397: why a checkpoint or the idle wait's refresh leaves a view that is behind its change.
+const NEWER_DRAFT: &str = "the change has a newer draft from another machine or session: \
+    bay start brings it into the view";
+
 /// G1041: what the idle wait's refresh asks right before the view moves: `Some(why)` stops it
 /// there (the session started a turn), `None` lets it go on.
 pub type Busy<'a> = &'a dyn Fn() -> Option<String>;
@@ -2637,15 +2641,10 @@ fn older_view(repo: &Repo, record: &ChangeRecord) -> Result<bool, String> {
     if runners {
         return Ok(true);
     }
-    let Some(held) = view::draft(repo, &record.id) else {
-        return Ok(false);
-    };
-    // A draft the chain does not link was never submitted: an edit still.
-    Ok(!differs(&held)?
-        && chain
-            .drafts(&record.id)
-            .map_err(|error| error.message())?
-            .contains(&held))
+    match crate::behind::drafts(repo, &chain, record)? {
+        Some((shared, _)) => Ok(!differs(&shared)?),
+        None => Ok(false),
+    }
 }
 
 /// Makes the view of `record`'s change again at its newest draft. It writes nothing to the chain,
@@ -2739,7 +2738,7 @@ fn view_holds_work(repo: &Repo, chain: &Chain, change: &str, me: &str) -> Option
     if owner.as_deref() == Some(me) {
         return None;
     }
-    let held = match chain.latest_draft(change) {
+    let held = match chain.newest_draft(change) {
         Ok(draft) => view::uncheckpointed(&path, &draft).unwrap_or(true),
         Err(_) => true,
     };
@@ -3032,7 +3031,7 @@ fn resume(
         }
     }
     let claim = claim_unwon(repo, &chain, &mut head, &mut record)?;
-    let latest = chain.latest_draft(id).map_err(|error| error.message())?;
+    let latest = newest_draft(&chain, id)?;
     // (Seen 2026-10-30: `start <change> --paths` kept the change's old
     // paths, so the only way to widen a change was a new change at the back of the line): the
     // change declares the paths it does not cover yet and keeps its place. So does
@@ -3076,6 +3075,13 @@ fn resume(
         unsaved_kept = view::discard(repo, id, &latest).map_err(|error| error.message())?;
     }
     if view::exists(&view_path) {
+        // G1397: before the checkpoint, which would record the older files as the newest draft.
+        if busy.is_some() && crate::behind::drafts(repo, &chain, &record)?.is_some() {
+            return Err(NEWER_DRAFT.to_owned());
+        }
+        if let Some(refusal) = crate::behind::catch_up(repo, &chain, &record, &trunk)? {
+            return Ok(refusal);
+        }
         match checkpoint_view(repo, &chain, &head, &mut record, &latest)? {
             Checkpoint::Made(new_head, frozen) => {
                 head = new_head;
@@ -3224,8 +3230,10 @@ fn checkpoint_view(
         return Ok(Checkpoint::Marked(marked));
     }
     if crate::change::same_draft(&repo.git, &frozen, latest).map_err(|error| error.message())? {
+        view::set_draft(repo, &id, latest)?;
         return Ok(Checkpoint::Same);
     }
+    view::set_next(repo, &id, &frozen)?;
     let head = chain
         .append(head, record, &frozen, "checkpoint")
         .map_err(|error| error.message())?;
@@ -3260,8 +3268,17 @@ fn checkpoint_here(repo: &Repo, id: &str) -> Result<BayResult, String> {
             "why": "the change has no complete view here"}))
         .with_change(id));
     }
+    // G1397: the view never moves under its session here, so its next start or merge catches up.
+    if crate::behind::drafts(repo, &chain, &record)?.is_some() {
+        return Ok(BayResult::ok(json!({
+            "view": view_path.display().to_string(),
+            "checkpointed": false,
+            "why": NEWER_DRAFT,
+        }))
+        .with_change(id));
+    }
     chain.sign_with(agent_signer(repo, &record.actor.name)?);
-    let latest = chain.latest_draft(id).map_err(|error| error.message())?;
+    let latest = newest_draft(&chain, id)?;
     let draft = match checkpoint_view(repo, &chain, &head, &mut record, &latest)? {
         Checkpoint::Made(_, draft) => Some(draft),
         Checkpoint::Same => None,
@@ -3382,6 +3399,7 @@ fn bring_in_trunk(
     }
     trunk.clone_into(&mut record.base);
     trunk.clone_into(&mut record.observed_remote);
+    view::set_next(repo, &record.id, &rebased)?;
     chain
         .append(head, record, &rebased, "resume: trunk moved")
         .map_err(|error| error.message())?;
@@ -3408,9 +3426,9 @@ fn test_write_during_refresh(view: &Path) {
     }
 }
 
-/// The newest draft of change `id` ([`Chain::latest_draft`]).
+/// The newest draft of change `id` ([`Chain::newest_draft`]).
 fn newest_draft(chain: &Chain, id: &str) -> Result<String, String> {
-    chain.latest_draft(id).map_err(|error| error.message())
+    chain.newest_draft(id).map_err(|error| error.message())
 }
 
 /// `after` in the order given, each change once.

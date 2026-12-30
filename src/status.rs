@@ -1973,7 +1973,7 @@ fn red_on_paths(repo: &Repo, trunk: &str, changes: &mut [Value]) {
             let Some(id) = row["change"].as_str() else {
                 continue;
             };
-            let Ok(latest) = chain.latest_draft(id) else {
+            let Ok(latest) = chain.newest_draft(id) else {
                 continue;
             };
             let Ok((_, record)) = chain.read(id) else {
@@ -2289,7 +2289,7 @@ fn leftover_row(
         json!(record.state)
     };
     let path = repo.view_path(id);
-    let latest = chain.latest_draft(id).map_err(|error| error.message())?;
+    let latest = chain.newest_draft(id).map_err(|error| error.message())?;
     let published = landed.then(|| last_revision(record, &latest));
     // G735: the view of an ended change is checked again only when what it holds moved, or
     // its last check is older than VIEW_CHECK_KEPT_S; `checked_s` says how old.

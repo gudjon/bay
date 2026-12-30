@@ -63,6 +63,17 @@ struct JournalFile {
     /// view an older bay made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     draft: Option<String>,
+    /// G1397: the draft of the view a command is about to append to the chain ([`set_next`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    next: Option<String>,
+}
+
+/// What a journal write says of the drafts it names.
+#[derive(Clone, Copy)]
+enum Held<'a> {
+    Same,
+    Draft(&'a str),
+    Next(&'a str),
 }
 
 use crate::live::unix_now;
@@ -230,7 +241,7 @@ pub fn journal(repo: &Repo, id: &str) -> Option<Journal> {
 ///
 /// The journal cannot be written.
 pub fn set_journal(repo: &Repo, id: &str, state: Journal) -> Result<(), String> {
-    write_journal(repo, id, state, None, None)
+    write_journal(repo, id, state, None, Held::Same)
 }
 
 /// G1389: the draft the view of change `id` last held: the one it was made at, or the last one
@@ -248,11 +259,33 @@ pub fn draft(repo: &Repo, id: &str) -> Option<String> {
 /// The journal cannot be written.
 pub fn set_draft(repo: &Repo, id: &str, draft: &str) -> Result<(), String> {
     match read_journal(repo, id) {
-        Some(file) if file.draft.as_deref() != Some(draft) => {
-            write_journal(repo, id, file.state, None, Some(draft))
+        Some(file) if file.next.is_some() || file.draft.as_deref() != Some(draft) => {
+            write_journal(repo, id, file.state, None, Held::Draft(draft))
         }
         _ => Ok(()),
     }
+}
+
+/// G1397: records, before the chain links it, that the view of change `id` holds `draft`, so a
+/// command killed between the two leaves a journal that still says it. [`set_draft`] follows.
+///
+/// # Errors
+///
+/// The journal cannot be written.
+pub fn set_next(repo: &Repo, id: &str, draft: &str) -> Result<(), String> {
+    match read_journal(repo, id) {
+        Some(file) => write_journal(repo, id, file.state, None, Held::Next(draft)),
+        None => Ok(()),
+    }
+}
+
+/// G1397: the drafts the view of change `id` may last have held, the likelier first: the one a
+/// command was about to append, which counts only when a chain links it, and [`draft`]'s.
+#[must_use]
+pub fn held(repo: &Repo, id: &str) -> Vec<String> {
+    read_journal(repo, id)
+        .map(|file| file.next.into_iter().chain(file.draft).collect())
+        .unwrap_or_default()
 }
 
 /// G520: the actor the view of change `id` is for, from its journal; `None` when the view has
@@ -335,17 +368,17 @@ pub fn take_over(repo: &Repo, id: &str, actor: &str) -> Result<Option<String>, S
     if file.actor.as_deref() == Some(actor) {
         return Ok(None);
     }
-    write_journal(repo, id, file.state, Some(actor), None)?;
+    write_journal(repo, id, file.state, Some(actor), Held::Same)?;
     Ok(file.actor)
 }
 
-/// Writes the journal of change `id` with `state`, and `actor` and `draft`, else the ones it holds.
+/// Writes the journal of change `id` with `state`, `actor`, else the one it holds, and what `held` says of its drafts.
 fn write_journal(
     repo: &Repo,
     id: &str,
     state: Journal,
     actor: Option<&str>,
-    draft: Option<&str>,
+    held: Held<'_>,
 ) -> Result<(), String> {
     // A temporary file of this writer's own: two processes recording the same journal at once
     // (two `bay status` runs) each rename a whole file, and the later rename wins.
@@ -359,17 +392,23 @@ fn write_journal(
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    let (created_unix, held_actor, held_draft) = read_journal(repo, id).map_or_else(
-        || (unix_now(), None, None),
-        |file| (file.created_unix, file.actor, file.draft),
+    let (created_unix, held_actor, was, was_next) = read_journal(repo, id).map_or_else(
+        || (unix_now(), None, None, None),
+        |file| (file.created_unix, file.actor, file.draft, file.next),
     );
+    let (draft, next) = match held {
+        Held::Same => (was, was_next),
+        Held::Draft(draft) => (Some(draft.to_owned()), None),
+        Held::Next(next) => (was, Some(next.to_owned())),
+    };
     let file = JournalFile {
         change: id.to_owned(),
         state,
         at: now_rfc3339(),
         created_unix,
         actor: actor.map(str::to_owned).or(held_actor),
-        draft: draft.map(str::to_owned).or(held_draft),
+        draft,
+        next,
     };
     let text = serde_json::to_string(&file).map_err(|error| error.to_string())?;
     std::fs::write(&tmp, text).map_err(|error| format!("{}: {error}", tmp.display()))?;
@@ -1325,8 +1364,14 @@ pub fn create(repo: &Repo, id: &str, commit: &str, paths: &[String]) -> Result<P
         stderr: why,
     };
     let actor = crate::change::actor_name();
-    write_journal(repo, id, Journal::Creating, Some(&actor), Some(commit))
-        .map_err(journal_error)?;
+    write_journal(
+        repo,
+        id,
+        Journal::Creating,
+        Some(&actor),
+        Held::Draft(commit),
+    )
+    .map_err(journal_error)?;
     repo.git.run(&[
         "worktree",
         "add",

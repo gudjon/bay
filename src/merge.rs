@@ -22,6 +22,15 @@ pub fn merge_onto(git: &Git, trunk: &str, draft: &str) -> Result<Merge, GitError
     merge_tree(git, None, trunk, draft)
 }
 
+/// `theirs` merged onto `ours` from the `base` given, not the one Git finds.
+///
+/// # Errors
+///
+/// A git fault (a conflict is not one: it is [`Merge::Conflict`]).
+pub fn merge_from(git: &Git, base: &str, ours: &str, theirs: &str) -> Result<Merge, GitError> {
+    merge_tree(git, Some(base), ours, theirs)
+}
+
 /// The tree that reverts `commit` onto `trunk` (`bay undo`):
 /// `git merge-tree --write-tree --merge-base=<commit> <trunk> <commit>^`.
 ///

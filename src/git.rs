@@ -1485,31 +1485,6 @@ impl Git {
         self.run_with(args, &[], None)
     }
 
-    /// Runs the push `args`, and how long it waited for a lock. G1393 (seen 2026-12-23 to -30, four
-    /// times on an origin and once in a gate): another push held the one lock of the host's
-    /// reftable store, or Git's own upkeep did, and the whole push was given up. Such a refusal
-    /// moved no ref and says nothing of the names, so the same push runs again, a second later;
-    /// its leases still stand guard.
-    pub fn push_past_a_lock(
-        &self,
-        args: &[&str],
-    ) -> (Result<String, GitError>, std::time::Duration) {
-        let mut waited = std::time::Duration::ZERO;
-        for _ in 1..LOCK_TRIES {
-            let pushed = self.run(args);
-            if !pushed
-                .as_ref()
-                .is_err_and(|error| store_locked(&error.message()))
-            {
-                return (pushed, waited);
-            }
-            let wait = std::time::Duration::from_secs(1);
-            thread::sleep(wait);
-            waited += wait;
-        }
-        (self.run(args), waited)
-    }
-
     /// Runs `git <args>` with extra environment and optional stdin; returns trimmed stdout.
     ///
     /// # Errors
@@ -1742,6 +1717,9 @@ impl Git {
             }
             note_retry(args, &output.stderr);
             std::thread::sleep(wait);
+            if push_locked(args, &output.stderr) {
+                LOCK_WAITED.set(LOCK_WAITED.get() + wait);
+            }
             began = std::time::Instant::now();
             output = self.output(args, envs, input, timeout)?;
         }
@@ -4467,13 +4445,15 @@ const RACED_FETCH_WAIT: std::time::Duration = std::time::Duration::from_millis(2
 const HOST_WAITED_OUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Whether a failed `git <args>`, whose last try took `took`, is tried again: a push of bay's
-/// records the host refused ([`host_refused`]), a fetch that lost a ref to another writer of its
+/// records the host refused ([`host_refused`]), a push that met the host's store locked
+/// ([`push_locked`]), a fetch that lost a ref to another writer of its
 /// store ([`fetch_raced`]), or a call that reached no host ([`host_unreached`]). G1154 (an outage
 /// drill, 2026-12-12): not a call that waited [`HOST_WAITED_OUT`] or longer and never connected.
 fn tried_again(args: &[&str], stderr: &[u8], took: std::time::Duration) -> bool {
     let waited_out = took >= HOST_WAITED_OUT && never_connected(&String::from_utf8_lossy(stderr));
     host_refused(args, stderr)
         || fetch_raced(args, stderr)
+        || push_locked(args, stderr)
         || (host_unreached(args, stderr) && !waited_out)
 }
 
@@ -4539,9 +4519,29 @@ const READ_FAULTS: [&str; 4] = [
     "unexpected disconnect",
 ];
 
-/// How many times a push meets a held store lock before it is given up
-/// ([`Git::push_past_a_lock`]).
-const LOCK_TRIES: u32 = 4;
+std::thread_local! {
+    /// How long this thread's pushes waited for another writer's lock ([`push_locked`]).
+    static LOCK_WAITED: std::cell::Cell<std::time::Duration> =
+        const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// What `push` gives, and how long its pushes waited for another writer's lock of a host's store,
+/// for a caller that times what a push costs.
+pub fn lock_waited<T>(push: impl FnOnce() -> T) -> (T, std::time::Duration) {
+    let before = LOCK_WAITED.get();
+    let pushed = push();
+    (pushed, LOCK_WAITED.get().saturating_sub(before))
+}
+
+/// G1393 (seen 2026-12-23 to -30, on an origin and in a gate), G1398: whether a failed
+/// `git <args>` is a push, atomic or of one ref, that met the one lock of the host's reftable store, held by
+/// another push or by Git's own upkeep. It moved no ref and says nothing of the names, so it is
+/// tried again as it is; its leases still stand guard.
+fn push_locked(args: &[&str], stderr: &[u8]) -> bool {
+    args.first() == Some(&"push")
+        && (args.contains(&"--atomic") || one_ref(&args[1..]))
+        && store_locked(&String::from_utf8_lossy(stderr))
+}
 
 /// Whether a refused push says that another writer held the one lock of the host's reftable store.
 #[must_use]
@@ -4575,6 +4575,11 @@ fn status_of(output: &Output) -> (i32, String, String) {
             .to_owned(),
         String::from_utf8_lossy(&output.stderr).trim().to_owned(),
     )
+}
+
+/// Whether the words of a `push` name one ref after its remote.
+fn one_ref(words: &[&str]) -> bool {
+    words.iter().filter(|word| !word.starts_with('-')).count() == 2
 }
 
 /// Whether the words of a `push` or `fetch` after its remote name only bay's records: every
