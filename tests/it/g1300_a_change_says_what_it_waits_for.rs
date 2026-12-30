@@ -109,6 +109,11 @@ fn a_pause_shows_until_the_change_goes_on_and_is_summed_after_it_merged() {
     assert_eq!(before["session"]["person_s"], 0, "{read}");
     assert_eq!(before["session"]["unseen_s"], 0, "{read}");
     assert!(before["session"]["idle_s"].as_u64() >= Some(2), "{read}");
+    // The change that held most of that time is named, with its idle part.
+    let longest = &before["longest"][0];
+    assert_eq!(longest["change"], id.as_str(), "{read}");
+    assert_eq!(longest["idle_s"], before["session"]["idle_s"], "{read}");
+    assert_eq!(longest["took_s"], before["total_s"], "{read}");
 }
 
 /// GIVEN a change that is open, then merged

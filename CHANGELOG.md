@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.203
+
+- `bay status --waits --json` names the changes that were open longest before their first submit, with their idle time.
+
 ## 0.7.202
 
 - `bay status --waits --json` gives each deploy reason its part of the last day (`last_day_s`), beside its week.

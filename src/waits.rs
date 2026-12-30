@@ -606,7 +606,11 @@ fn around_requests(
             continue;
         };
         if let Some(start) = started.get(&held.id) {
-            before.push(Before::of(first.saturating_sub(*start), &held.record));
+            before.push(Before::of(
+                &held.id,
+                first.saturating_sub(*start),
+                &held.record,
+            ));
         }
         let until = last[held.id.as_str()];
         refused.done.push(Time {
@@ -620,6 +624,7 @@ fn around_requests(
 
 /// One landing's time from its start to its first land request, and what is known of it.
 struct Before {
+    change: String,
     seconds: u64,
     spent: Option<Spent>,
     /// Each wait its actor named that is over: what for, and the seconds.
@@ -627,8 +632,9 @@ struct Before {
 }
 
 impl Before {
-    fn of(seconds: u64, record: &ChangeRecord) -> Self {
+    fn of(change: &str, seconds: u64, record: &ChangeRecord) -> Self {
         Self {
+            change: change.to_owned(),
             seconds,
             spent: record.spent,
             paused: record
@@ -650,6 +656,20 @@ fn before_submit(before: &[Before]) -> Value {
     }
     let mut times: Vec<u64> = before.iter().map(|one| one.seconds).collect();
     times.sort_unstable();
+    // A few changes held open can be most of it (seen 2026-12-30: 5 of 752 held 79% of the idle time).
+    let mut longest: Vec<&Before> = before.iter().collect();
+    longest.sort_by_key(|one| (Reverse(one.seconds), one.change.as_str()));
+    let longest: Vec<Value> = longest
+        .into_iter()
+        .take(LONGEST)
+        .map(|one| {
+            json!({
+                "change": one.change,
+                "took_s": one.seconds,
+                "idle_s": one.spent.map(|spent| spent.idle_s),
+            })
+        })
+        .collect();
     let mut paused: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
     for (kind, seconds) in before.iter().flat_map(|one| &one.paused) {
         let sum = paused.entry(kind).or_default();
@@ -674,6 +694,7 @@ fn before_submit(before: &[Before]) -> Value {
             "person_s": sum(|one| one.person_s),
             "unseen_s": sum(|one| one.unseen_s),
         })),
+        "longest": longest,
         "paused": paused,
         "means": "work and waiting together; session splits it where the agent's session left a record, and may hold work on other changes",
     })
@@ -913,5 +934,35 @@ mod tests {
         // Of two deploys, the last day holds the newer one.
         let ran = [ran("east", "a", 150), ran("east", "b", 160)];
         assert_eq!(super::reasons(&ran, "east", 0, 155)[0]["last_day_s"], 5);
+    }
+
+    /// GIVEN more changes than a row names, one of them with no session record
+    /// WHEN the time before their first submit is summed
+    /// THEN the longest are named, longest first, and an unknown idle time stays unknown
+    #[test]
+    fn the_changes_open_longest_before_their_submit_are_named_first() {
+        let before = |change: &str, seconds: u64, idle: Option<u64>| super::Before {
+            change: change.to_owned(),
+            seconds,
+            spent: idle.map(|idle_s| super::Spent {
+                idle_s,
+                ..super::Spent::default()
+            }),
+            paused: Vec::new(),
+        };
+        let read = super::before_submit(&[
+            before("a", 10, Some(1)),
+            before("b", 40, Some(30)),
+            before("c", 20, None),
+            before("d", 30, Some(5)),
+        ]);
+        assert_eq!(
+            read["longest"],
+            json!([
+                {"change": "b", "took_s": 40, "idle_s": 30},
+                {"change": "d", "took_s": 30, "idle_s": 5},
+                {"change": "c", "took_s": 20, "idle_s": null},
+            ])
+        );
     }
 }
