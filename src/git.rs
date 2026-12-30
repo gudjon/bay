@@ -2360,10 +2360,11 @@ impl Git {
         if !readable {
             return None;
         }
-        let reading = [
+        let mut reading = vec![
             "for-each-ref".to_owned(),
             format!("--format={}", plan.format()),
         ];
+        reading.extend(plan.places().into_iter().map(str::to_owned));
         let mut cmd = Command::new("git");
         cmd.arg(format!("--git-dir={}", at.display()))
             .args(&reading);

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::watch::{AWAY_S, Poll};
 use crate::repo::Repo;
 
 /// The poll interval of a live session and the first interval of an idle wait.
@@ -38,6 +39,20 @@ fn tick() -> Duration {
         .and_then(|text| text.parse().ok())
         .unwrap_or(1000);
     Duration::from_millis(millis)
+}
+
+/// [`tick`] in milliseconds.
+pub(super) fn second_ms() -> u64 {
+    u64::try_from(tick().as_millis()).unwrap_or(1000)
+}
+
+/// G1408: `seconds`, or up to a fifth less, so the waits of a machine that started together do not
+/// go on asking together.
+pub(super) fn spread(seconds: u64) -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| u64::from(since.subsec_nanos()) / 1000);
+    seconds - (nanos.wrapping_add(u64::from(std::process::id()))) % (seconds / 5 + 1)
 }
 
 /// The time of `actor`'s last fetch of its talks, under `bay/` of the clone that holds them.
@@ -95,8 +110,10 @@ pub fn registry_due(repo: &Repo, now: u64) -> bool {
 const LOGS_POLL_S: u64 = 300;
 
 /// G1315: fetches the runners' logs, which name the owner of each red of main, when no wait of
-/// this clone did in the last [`LOGS_POLL_S`].
-pub fn logs(repo: &Repo, now: u64) {
+/// this clone did in the last [`LOGS_POLL_S`]. Whether the logs may hold what this wait has not
+/// heard: another wait's fetch counts for two polls, as it may not have ended at the first (G1408).
+#[must_use]
+pub fn logs(repo: &Repo, now: u64) -> bool {
     let path = repo.common_dir.join("bay").join("logs-poll.json");
     // A test that scales the schedule scales this too.
     let every = if tick() < Duration::from_secs(1) {
@@ -107,6 +124,7 @@ pub fn logs(repo: &Repo, now: u64) {
     if once_in(&path, now, every, false) {
         crate::log::fetch(repo);
     }
+    every == 1 || read_last(&path).is_none_or(|last| now < last.saturating_add(2 * MAX_POLL_S))
 }
 
 /// Whether a live session's poll ([`live`]) is due at `now`. Reads only.
@@ -152,7 +170,7 @@ pub fn command(repo: &Repo, now: u64) -> Option<Value> {
 /// nothing where talk is off.
 #[must_use]
 pub fn wait(repo: &Repo, max_s: u64) -> (u8, Value) {
-    wait_for(repo, max_s, &mut crate::awaiting::Heard::default)
+    wait_for(repo, max_s, &mut |_| crate::awaiting::Heard::default())
 }
 
 /// G873: [`wait`], which also wakes on what `heard` hears at each poll (the outcomes of the
@@ -160,27 +178,34 @@ pub fn wait(repo: &Repo, max_s: u64) -> (u8, Value) {
 /// wait that reaches [`STILL_S`] (or `max_s`) while one still waits wakes the session with what
 /// still waits, so the wait its next stop starts goes on listening; one that reaches `max_s` with
 /// nothing to tell says `limit`; one whose agent ended (`ended`) ends.
+///
+/// G1408: a poll reads the talks in full only when a ref that concerns the actor moved
+/// ([`super::watch`]). `heard` is told whether it did.
 #[must_use]
 pub fn wait_for(
     repo: &Repo,
     max_s: u64,
-    heard: &mut dyn FnMut() -> crate::awaiting::Heard,
+    heard: &mut dyn FnMut(bool) -> crate::awaiting::Heard,
 ) -> (u8, Value) {
     let talk = super::home::on(repo);
     let mut polls = 0u32;
     let mut empty = 0u32;
     let mut slept = 0u64;
+    let mut watch = super::watch::Watch::new();
+    let mut found = if talk { watch.poll(0) } else { Poll::Unchanged };
     loop {
-        let accepted = talk
-            .then(|| super::accept::receive_idle(repo))
-            .flatten()
-            .filter(|outcome| {
-                outcome["acked"]
-                    .as_array()
-                    .is_some_and(|acked| !acked.is_empty())
-            });
+        let read = found == Poll::Read;
+        let outcome = read.then(|| super::accept::receive_idle(repo)).flatten();
+        if read {
+            watch.read(repo, outcome.as_ref());
+        }
+        let accepted = outcome.filter(|outcome| {
+            outcome["acked"]
+                .as_array()
+                .is_some_and(|acked| !acked.is_empty())
+        });
         polls += u32::from(talk);
-        let now = heard();
+        let now = heard(read || !talk);
         if now.ended {
             return (0, json!({"woken": false, "polls": polls, "ended": true}));
         }
@@ -199,7 +224,7 @@ pub fn wait_for(
             return (0, json!({"woken": false, "polls": polls, "off": true}));
         }
         empty += 1;
-        let step = interval(empty);
+        let step = spread(interval(empty));
         let bound = if now.waiting > 0 {
             max_s.min(STILL_S)
         } else {
@@ -214,8 +239,24 @@ pub fn wait_for(
             }
             return (0, json!({"woken": false, "polls": polls, "limit": true}));
         }
-        std::thread::sleep(tick() * u32::try_from(step).unwrap_or(u32::MAX));
-        slept += step;
+        // With no listing to go by, it looks again within the step.
+        let mut left = step;
+        while left > 0 {
+            let part = if found == Poll::Away {
+                left.min(AWAY_S)
+            } else {
+                left
+            };
+            std::thread::sleep(tick() * u32::try_from(part).unwrap_or(u32::MAX));
+            left -= part;
+            slept += part;
+            if talk {
+                found = watch.poll(part);
+            }
+            if found != Poll::Away {
+                break;
+            }
+        }
     }
 }
 

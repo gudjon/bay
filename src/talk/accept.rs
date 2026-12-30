@@ -31,7 +31,8 @@
 //! fetched or written), or `error` with `why`: never an empty inbox in disguise), and the lists
 //! `acked`, `closed`, `refused` (a talk that fails accept, or one the `[talk]` table does not
 //! allow) and `failed` (a talk
-//! whose entry could not be written here), and `pushed`. One talk that fails never stops the
+//! whose entry could not be written here), and `pushed`; and `fetched: false` when the fetch of the
+//! talks failed, so one may be missing here (G1408). One talk that fails never stops the
 //! others.
 
 use std::collections::BTreeMap;
@@ -188,6 +189,8 @@ struct Outcome {
     refused: Vec<Value>,
     failed: Vec<Value>,
     pushed: bool,
+    /// Whether the fetch brought what the remote holds (G1408).
+    fetched: bool,
 }
 
 impl Outcome {
@@ -200,6 +203,7 @@ impl Outcome {
             refused: Vec::new(),
             failed: Vec::new(),
             pushed: false,
+            fetched: true,
         }
     }
 
@@ -213,6 +217,9 @@ impl Outcome {
             "refused": self.refused, "failed": self.failed, "pushed": self.pushed});
         if let Some(why) = self.why {
             value["why"] = json!(why);
+        }
+        if !self.fetched {
+            value["fetched"] = json!(false);
         }
         value
     }
@@ -272,13 +279,14 @@ fn accept(repo: &Repo, trust: &Trust, reader: Reader) -> Result<Outcome, String>
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         (fetched, listed)
     });
-    fetched?;
+    let fetched = fetched?;
     let Some((remote, registry_tip)) = listed else {
         return Ok(Outcome::new("not_fetched")
             .why("the remote did not list this actor's talks".to_owned()));
     };
     let trust = refreshed(repo, trust.clone(), registry_tip.as_deref())?;
     let mut outcome = Outcome::new("accepted");
+    outcome.fetched = fetched;
     outcome.failed = super::kept::send(repo);
     let talks = talks_matching(&repo.git, &prefix)?;
     let key = match &trust {
@@ -925,7 +933,8 @@ const SENT_FETCH_MAX: usize = 64;
 /// compacted the talk. A name the remote lacks fails the whole fetch, this actor's own talks with
 /// it: no talk to this actor arrived while a talk it sent was compacted before its close came here.
 /// The talks it sent are those it asked: one passed on for it (G1319) is fetched as its own is.
-fn fetch_talks(repo: &Repo, own: &str, me: &str) -> Result<(), String> {
+/// Whether the fetch went.
+fn fetch_talks(repo: &Repo, own: &str, me: &str) -> Result<bool, String> {
     let now = crate::live::unix_now();
     let recent = |moved: u64| super::replies::recent(moved, now);
     let asked = talks_but(
@@ -964,6 +973,5 @@ fn fetch_talks(repo: &Repo, own: &str, me: &str) -> Result<(), String> {
     }
     let mut args = vec!["fetch", "-q", "--no-tags", repo.remote()];
     args.extend(refspecs.iter().map(String::as_str));
-    let _ = repo.git.run(&args);
-    Ok(())
+    Ok(repo.git.run(&args).is_ok())
 }

@@ -23,11 +23,11 @@ use crate::repo::Repo;
 /// sent: a host that was away for a day would then lose it at the first lock.)
 const TRY_S: u64 = 24 * 3600;
 
-fn dir(repo: &Repo) -> PathBuf {
+pub(super) fn dir(repo: &Repo) -> PathBuf {
     repo.common_dir.join("bay").join("talk-kept")
 }
 
-fn refused_dir(repo: &Repo) -> PathBuf {
+pub(super) fn refused_dir(repo: &Repo) -> PathBuf {
     repo.common_dir.join("bay").join("talk-refused")
 }
 

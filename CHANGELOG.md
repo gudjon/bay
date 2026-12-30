@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.215
+
+- An idle agent's wait for talk starts a full read only when something for that agent changed.
+- The waiting agents of one machine share one look at the remote, at most four times a minute.
+- `bay talk --waiting` lists only the talks of the agent it names, not every ref of the remote.
+
 ## 0.7.214
 
 - The log line of a runner's failed pass says why it failed, in Git's own words.

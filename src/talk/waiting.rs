@@ -18,7 +18,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::send::{Stop, finish, open};
+use super::send::{Stop, finish, open_to_read};
 use super::standing::{reader_now, rows_under};
 use super::{Refusal, TALK_PREFIX, refs_of};
 use crate::repo::Repo;
@@ -38,7 +38,7 @@ fn list(dir: &Path, agents: &[String]) -> Result<BayResult, Stop> {
     for name in agents {
         crate::names::operator_name(name).map_err(Refusal::invalid)?;
     }
-    let (repo, _, _) = open(dir)?;
+    let repo = open_to_read(dir)?;
     let mut rows = waiting_in(&repo, agents)?;
     // G1318: a talk of the time before the repository had a home is still in the repository.
     if repo.is_home() {

@@ -56,7 +56,7 @@ fn reads_in(started: &[Vec<String>], origin: &Path) -> usize {
     let dir = format!("--git-dir={}", origin.display());
     started
         .iter()
-        .filter(|argv| argv.len() == 3 && argv[0] == dir && argv[1] == "for-each-ref")
+        .filter(|argv| argv.len() > 3 && argv[0] == dir && argv[1] == "for-each-ref")
         .filter(|argv| argv[2].starts_with("--format=%(objectname)%09%(refname)"))
         .count()
 }

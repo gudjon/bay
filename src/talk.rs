@@ -72,6 +72,7 @@ pub mod standing;
 mod urgent;
 mod waiting;
 pub mod wake;
+mod watch;
 
 pub use accept::{end_questions, receive};
 pub use backbrief::{Backbrief, backbrief};

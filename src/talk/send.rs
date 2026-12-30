@@ -147,6 +147,17 @@ pub(super) fn open(dir: &Path) -> Result<(Repo, Trust, Actor), Stop> {
     trusted(super::home::mailbox(Repo::open(dir)?)?)
 }
 
+/// [`open`] for a read of other agents' talks, which judges no signature and acts as nobody: no
+/// keys are read, and the repository is opened from what the last open read.
+///
+/// G1407 (a measurement, 2026-12-30: a watcher of each agent asks what waits for it twice a
+/// minute, 52,000 times in 16 hours on one machine, and one ask started 29 Git processes).
+pub(super) fn open_to_read(dir: &Path) -> Result<Repo, Stop> {
+    let repo = super::home::mailbox(Repo::open_quick(dir)?)?;
+    allowed(&repo, None)?;
+    Ok(repo)
+}
+
 /// [`open`] for a command about the talk `id`. A talk sent before the repository had a home is
 /// still answered where it is.
 pub(super) fn open_for(dir: &Path, id: &str) -> Result<(Repo, Trust, Actor), Stop> {
@@ -371,6 +382,7 @@ pub(crate) enum Pushed {
 /// Pushes `refspecs` to the configured remote.
 /// All or nothing (G328): a talk's refs never reach the host in part.
 pub(crate) fn push(repo: &Repo, refspecs: &[String]) -> Pushed {
+    super::watch::pushing(repo);
     let mut args = vec!["push", "-q", "--atomic", repo.remote()];
     args.extend(refspecs.iter().map(String::as_str));
     match repo.git.run(&args) {

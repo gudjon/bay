@@ -1123,7 +1123,7 @@ fn talk_wait(dir: &Path, input: &str) -> Outcome {
     let began = std::time::Instant::now();
     let mut binary = crate::executor::OwnBinary::now("talk-wait");
     let mut reds = crate::notice::Reds::default();
-    let mut heard = || {
+    let mut heard = |read: bool| {
         // The payload on stdin is read once, so the new bay takes the session from its environment.
         let mut carried = vec![(WAITED, (waited + began.elapsed().as_secs()).to_string())];
         if let Some(session) = &session {
@@ -1143,14 +1143,17 @@ fn talk_wait(dir: &Path, input: &str) -> Outcome {
             return crate::awaiting::Heard::default();
         };
         let mut heard = crate::awaiting::hear(&repo, actor, session.as_deref());
-        // G1321: and the replies to the talks this actor sent.
+        // G1321: and the replies to the talks this actor sent, which only a full read brings (G1408).
         let now = crate::live::unix_now();
-        heard
-            .lines
-            .push_str(&crate::talk::replies::wake(&repo, actor, now));
+        if read {
+            heard
+                .lines
+                .push_str(&crate::talk::replies::wake(&repo, actor, now));
+        }
         // G1315: and the reds of main its changes own, found on any machine.
-        if let Some(session) = &session {
-            crate::talk::poll::logs(&repo, now);
+        if let Some(session) = &session
+            && crate::talk::poll::logs(&repo, now)
+        {
             heard.lines.push_str(&reds.hear(&repo, actor, session));
         }
         heard

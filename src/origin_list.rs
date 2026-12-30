@@ -6,6 +6,12 @@
 //! 0.02 s and 7 MB). A listing of the store's origin on this machine is read there by one
 //! `for-each-ref`, and its patterns match as `ls-remote` matches them ([`Plan::answer`]). A
 //! listing this module does not read ([`plan`]) runs as before.
+//!
+//! G1407 (a measurement, 2026-12-30: 26 agents of one machine each asked twice a minute what
+//! waits for them, and each read listed all 5,590 refs of the origin to find one agent's; 34 ms,
+//! and 3 ms for its own directory): the `for-each-ref` reads only under the directory each
+//! pattern names ([`Plan::places`]), so a name that only ends like the pattern, such as
+//! `refs/remotes/o/refs/heads/dev`, is not listed. bay asks for no such name.
 
 /// The `for-each-ref` format that writes a ref as `ls-remote` writes it, with the peeled value
 /// of a tag on the next line under the tag's name and `^{}`.
@@ -73,6 +79,24 @@ impl Plan<'_> {
     #[must_use]
     pub fn format(&self) -> &'static str {
         if self.refs_only { REFS } else { PEELED }
+    }
+
+    /// G1407: where in the origin the names this listing may hold are: for each pattern the
+    /// directory before its first `*`, or the one ref it names (a tag, for its peeled value).
+    #[must_use]
+    pub fn places(&self) -> Vec<&str> {
+        let place = |pattern: &&'_ str| -> usize {
+            let end = pattern.find(['*', '^']).unwrap_or(pattern.len());
+            if pattern[end..].starts_with('*') {
+                pattern[..end].rfind('/').map_or(end, |slash| slash + 1)
+            } else {
+                end
+            }
+        };
+        self.patterns
+            .iter()
+            .map(|pattern| &pattern[..place(pattern)])
+            .collect()
     }
 
     /// What `ls-remote` writes for this listing, from `listed`, the output of `for-each-ref`
@@ -224,6 +248,30 @@ a7\trefs/bay/lease/abc\nb8\trefs/bay/lease/zab\n";
         assert!(!glob("*/refs/tags/v1", "/refs/tags/v1^{}"));
         assert!(glob("*/a*b*c", "/a-b-b-c"));
         assert!(!glob("*/a*b*c", "/a-c-b"));
+    }
+
+    #[test]
+    fn a_listing_reads_only_under_the_directories_its_patterns_name() {
+        let listing = plan(&[
+            "ls-remote",
+            "origin",
+            "refs/bay/queue/*",
+            "refs/heads/dev",
+            "refs/bay/lease/ab*",
+            "refs/*/x",
+            "refs/tags/v1^{}",
+        ])
+        .unwrap();
+        assert_eq!(
+            listing.places(),
+            [
+                "refs/bay/queue/",
+                "refs/heads/dev",
+                "refs/bay/lease/",
+                "refs/",
+                "refs/tags/v1"
+            ]
+        );
     }
 
     #[test]

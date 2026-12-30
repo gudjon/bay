@@ -143,6 +143,15 @@ pub fn each<T>(repo: &Repo, mut read: impl FnMut(&Repo) -> T) -> Vec<T> {
     found
 }
 
+/// The places [`each`] reads, opened, for a wait that goes back to them.
+#[must_use]
+pub fn placed(repo: &Repo) -> Vec<Repo> {
+    held(repo)
+        .into_iter()
+        .chain(Repo::open_quick(&repo.opened_in).ok())
+        .collect()
+}
+
 /// Whether talk is on for `repo`: by the policy of its home when it names one.
 #[must_use]
 pub fn on(repo: &Repo) -> bool {
