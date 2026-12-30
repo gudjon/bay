@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.204
+
+- A compaction that another runner did first is told in one line, no longer as a refusal of the host.
+- `bay merge --from <branch>` keeps an earlier edit you put back, and an edit made on another machine.
+
 ## 0.7.203
 
 - `bay status --waits --json` names the changes that were open longest before their first submit, with their idle time.

@@ -59,6 +59,10 @@ struct JournalFile {
     /// bay made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     actor: Option<String>,
+    /// G1389: the draft the view last held, kept across state changes ([`set_draft`]); absent in a
+    /// view an older bay made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    draft: Option<String>,
 }
 
 use crate::live::unix_now;
@@ -226,7 +230,29 @@ pub fn journal(repo: &Repo, id: &str) -> Option<Journal> {
 ///
 /// The journal cannot be written.
 pub fn set_journal(repo: &Repo, id: &str, state: Journal) -> Result<(), String> {
-    write_journal(repo, id, state, None)
+    write_journal(repo, id, state, None, None)
+}
+
+/// G1389: the draft the view of change `id` last held: the one it was made at, or the last one
+/// made from it. Its `HEAD` does not say: a draft made from a view leaves `HEAD` as it is, and a
+/// commit made in the view moves it.
+#[must_use]
+pub fn draft(repo: &Repo, id: &str) -> Option<String> {
+    read_journal(repo, id).and_then(|file| file.draft)
+}
+
+/// Records that the view of change `id` holds `draft` now. A view with no journal is left as it is.
+///
+/// # Errors
+///
+/// The journal cannot be written.
+pub fn set_draft(repo: &Repo, id: &str, draft: &str) -> Result<(), String> {
+    match read_journal(repo, id) {
+        Some(file) if file.draft.as_deref() != Some(draft) => {
+            write_journal(repo, id, file.state, None, Some(draft))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// G520: the actor the view of change `id` is for, from its journal; `None` when the view has
@@ -309,12 +335,18 @@ pub fn take_over(repo: &Repo, id: &str, actor: &str) -> Result<Option<String>, S
     if file.actor.as_deref() == Some(actor) {
         return Ok(None);
     }
-    write_journal(repo, id, file.state, Some(actor))?;
+    write_journal(repo, id, file.state, Some(actor), None)?;
     Ok(file.actor)
 }
 
-/// Writes the journal of change `id` with `state`, and `actor`, else the actor it holds.
-fn write_journal(repo: &Repo, id: &str, state: Journal, actor: Option<&str>) -> Result<(), String> {
+/// Writes the journal of change `id` with `state`, and `actor` and `draft`, else the ones it holds.
+fn write_journal(
+    repo: &Repo,
+    id: &str,
+    state: Journal,
+    actor: Option<&str>,
+    draft: Option<&str>,
+) -> Result<(), String> {
     // A temporary file of this writer's own: two processes recording the same journal at once
     // (two `bay status` runs) each rename a whole file, and the later rename wins.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -327,18 +359,17 @@ fn write_journal(repo: &Repo, id: &str, state: Journal, actor: Option<&str>) -> 
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    let before = read_journal(repo, id);
-    let created_unix = before
-        .as_ref()
-        .map_or_else(unix_now, |file| file.created_unix);
+    let (created_unix, held_actor, held_draft) = read_journal(repo, id).map_or_else(
+        || (unix_now(), None, None),
+        |file| (file.created_unix, file.actor, file.draft),
+    );
     let file = JournalFile {
         change: id.to_owned(),
         state,
         at: now_rfc3339(),
         created_unix,
-        actor: actor
-            .map(str::to_owned)
-            .or_else(|| before.and_then(|file| file.actor)),
+        actor: actor.map(str::to_owned).or(held_actor),
+        draft: draft.map(str::to_owned).or(held_draft),
     };
     let text = serde_json::to_string(&file).map_err(|error| error.to_string())?;
     std::fs::write(&tmp, text).map_err(|error| format!("{}: {error}", tmp.display()))?;
@@ -1294,7 +1325,8 @@ pub fn create(repo: &Repo, id: &str, commit: &str, paths: &[String]) -> Result<P
         stderr: why,
     };
     let actor = crate::change::actor_name();
-    write_journal(repo, id, Journal::Creating, Some(&actor)).map_err(journal_error)?;
+    write_journal(repo, id, Journal::Creating, Some(&actor), Some(commit))
+        .map_err(journal_error)?;
     repo.git.run(&[
         "worktree",
         "add",

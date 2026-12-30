@@ -8638,6 +8638,7 @@ fn freeze(ctx: &Ctx, said: Option<&str>) -> Result<Result<String, BayResult>, St
     if view::journal(repo, id) == Some(view::Journal::Ready) {
         view::set_journal(repo, id, view::Journal::Checkpointed)?;
     }
+    view::set_draft(repo, id, &revision)?;
     Ok(Ok(revision))
 }
 

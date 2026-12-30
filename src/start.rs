@@ -2597,37 +2597,72 @@ fn newer_tip(
     let (_, record) = Chain::new(&repo.git)
         .read(change)
         .map_err(|error| error.message())?;
-    if record
-        .from
-        .as_ref()
-        .is_some_and(|held| held.commit == from.commit)
-        && !older_view(repo, &record)
-    {
-        return Ok(adopted);
+    // Before the resume too: its checkpoint would record the older push as the newest draft.
+    let kept = if older_view(repo, &record)? {
+        newest_in_view(repo, &record)?
+    } else {
+        None
+    };
+    let held = record.from.as_ref().map(|held| &held.commit);
+    let mut answer = if held == Some(&from.commit) {
+        adopted
+    } else {
+        resume(repo, change, Some(reference), &request.paths, None, None)?
+    };
+    if let Some((kept, detail)) = kept.zip(answer.detail.as_mut()) {
+        detail["unsaved_kept"] = json!(kept.display().to_string());
     }
-    resume(repo, change, Some(reference), &request.paths, None, None)
+    Ok(answer)
 }
 
-/// G1390: whether the view of a branch's change holds an older push of the branch, which this
-/// machine took in before another one took the newest: submitted as they are, those files would
-/// merge as the newest. Nobody works in a runner's view, so there any other files than the
-/// draft's are such a push. In a person's they are one only when an earlier draft of the change
-/// is exactly them: any other file is an edit, and the author's to submit.
-fn older_view(repo: &Repo, record: &ChangeRecord) -> bool {
+/// G1390: whether the view of a branch's change holds an older draft than the change's newest,
+/// which another machine made: submitted as they are, its files would undo that one. Nobody works
+/// in a runner's view, so there any other files than the newest draft's are older ones. A person's
+/// view is older when nothing in it changed since the draft it last held ([`view::draft`]): any
+/// other difference is an edit, a return to an earlier text too, and the author's to submit.
+fn older_view(repo: &Repo, record: &ChangeRecord) -> Result<bool, String> {
     let path = repo.view_path(&record.id);
     if !view::exists(&path) {
-        return false;
+        return Ok(false);
     }
     let runners = crate::branches::takes_branches(&record.actor.name);
-    let Ok(drafts) = Chain::new(&repo.git).drafts(&record.id) else {
-        return runners;
-    };
-    let holds = |draft: &String| view::uncheckpointed(&path, draft).is_ok_and(|other| !other);
-    match drafts.split_first() {
-        Some((newest, _)) if holds(newest) => false,
-        Some((_, earlier)) => runners || earlier.iter().any(holds),
-        None => runners,
+    if !view::journal(repo, &record.id).is_some_and(view::Journal::is_complete) {
+        return Ok(runners);
     }
+    let chain = Chain::new(&repo.git);
+    let differs = |draft: &str| view::uncheckpointed(&path, draft).map_err(|error| error.message());
+    if !differs(&newest_draft(&chain, &record.id)?)? {
+        return Ok(false);
+    }
+    if runners {
+        return Ok(true);
+    }
+    let Some(held) = view::draft(repo, &record.id) else {
+        return Ok(false);
+    };
+    // A draft the chain does not link was never submitted: an edit still.
+    Ok(!differs(&held)?
+        && chain
+            .drafts(&record.id)
+            .map_err(|error| error.message())?
+            .contains(&held))
+}
+
+/// Makes the view of `record`'s change again at its newest draft. It writes nothing to the chain,
+/// so one cut short leaves no older push there as the newest draft. Gives the path a file that no
+/// draft holds, such as an ignored one, was moved aside to.
+fn newest_in_view(
+    repo: &Repo,
+    record: &ChangeRecord,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let newest = newest_draft(&Chain::new(&repo.git), &record.id)?;
+    let held = view::draft(repo, &record.id).unwrap_or_else(|| newest.clone());
+    // First: a removal cut short leaves a view that is made again, not one with files deleted.
+    view::set_journal(repo, &record.id, view::Journal::Creating)?;
+    let declared = inputs::paths(&record.declared_inputs);
+    let kept = view::discard(repo, &record.id, &held).map_err(|error| error.message())?;
+    view::create(repo, &record.id, &newest, &declared).map_err(|error| error.message())?;
+    Ok(kept)
 }
 
 /// G268: an outside branch opens a change of its own. A start whose `--from` is not the branch
@@ -3195,6 +3230,7 @@ fn checkpoint_view(
         .append(head, record, &frozen, "checkpoint")
         .map_err(|error| error.message())?;
     view::set_journal(repo, &id, view::Journal::Checkpointed)?;
+    view::set_draft(repo, &id, &frozen)?;
     Ok(Checkpoint::Made(head, frozen))
 }
 
@@ -3349,6 +3385,7 @@ fn bring_in_trunk(
     chain
         .append(head, record, &rebased, "resume: trunk moved")
         .map_err(|error| error.message())?;
+    view::set_draft(repo, &record.id, &rebased)?;
     Ok(Ok(changed))
 }
 
