@@ -286,7 +286,12 @@ fn ranked(waits: Vec<(String, Option<String>, Wait)>, ran: &[Ran], now: u64) -> 
                         "said_at": crate::clock::rfc3339_of(ran.at),
                     })
                 }));
-                row["reasons"] = json!(reasons(ran, place, now.saturating_sub(DAYS * DAY_S)));
+                row["reasons"] = json!(reasons(
+                    ran,
+                    place,
+                    now.saturating_sub(DAYS * DAY_S),
+                    now.saturating_sub(DAY_S)
+                ));
             }
             row
         })
@@ -310,22 +315,27 @@ fn held_at<'a>(ran: &'a [Ran], place: &str) -> Option<&'a Ran> {
 }
 
 /// What the deploys to `place` since `since` said they waited for, summed by reason, the longest
-/// first.
-fn reasons(ran: &[Ran], place: &str, since: u64) -> Vec<Value> {
-    let mut sums: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
-    for (why, seconds) in ran
+/// first, each with its part since `day`: a cause mended this week shows 0 there.
+fn reasons(ran: &[Ran], place: &str, since: u64, day: u64) -> Vec<Value> {
+    let mut sums: BTreeMap<&str, (u64, u64, u64)> = BTreeMap::new();
+    for (at, (why, seconds)) in ran
         .iter()
         .filter(|ran| ran.place == place && ran.at >= since)
-        .flat_map(|ran| &ran.waits)
+        .flat_map(|ran| ran.waits.iter().map(move |wait| (ran.at, wait)))
     {
         let sum = sums.entry(why).or_default();
         sum.0 += seconds;
         sum.1 += 1;
+        if at >= day {
+            sum.2 += seconds;
+        }
     }
     let mut sums: Vec<_> = sums.into_iter().collect();
-    sums.sort_by_key(|(why, (total, _))| (Reverse(*total), *why));
+    sums.sort_by_key(|(why, (total, ..))| (Reverse(*total), *why));
     sums.into_iter()
-        .map(|(why, (total, times))| json!({"why": why, "total_s": total, "times": times}))
+        .map(|(why, (total, times, last_day))| {
+            json!({"why": why, "total_s": total, "last_day_s": last_day, "times": times})
+        })
         .collect()
 }
 
@@ -898,7 +908,10 @@ mod tests {
         assert_eq!(rows[1]["longest"], json!([{"change": "y", "waited_s": 40}]));
         assert_eq!(
             rows[0]["reasons"],
-            json!([{"why": "in use", "total_s": 10, "times": 2}])
+            json!([{"why": "in use", "total_s": 10, "last_day_s": 0, "times": 2}])
         );
+        // Of two deploys, the last day holds the newer one.
+        let ran = [ran("east", "a", 150), ran("east", "b", 160)];
+        assert_eq!(super::reasons(&ran, "east", 0, 155)[0]["last_day_s"], 5);
     }
 }

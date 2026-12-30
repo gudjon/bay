@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.202
+
+- `bay status --waits --json` gives each deploy reason its part of the last day (`last_day_s`), beside its week.
+
 ## 0.7.201
 
 - A runner's compaction push waits out a lock that another writer holds on the origin's refs, and runs again.
