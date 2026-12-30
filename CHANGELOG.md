@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.209
+
+- A session's stop is not refused for edits a checkpoint holds when a refusal came in after it.
+
 ## 0.7.208
 
 - `bay merge` and `bay start` name the files another machine's newer draft put in the view.

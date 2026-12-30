@@ -32,7 +32,7 @@ use serde_json::Value;
 use support::TestBox;
 
 /// A probed Claude Code payload, its redacted session id and cwd rewritten to the test's.
-fn fixture(name: &str, session: &str, cwd: &Path) -> Value {
+pub(crate) fn fixture(name: &str, session: &str, cwd: &Path) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/claude-code-2.1.302")
         .join(name);
@@ -75,7 +75,12 @@ fn hook_env(
 }
 
 /// `bay hook <event>` with `payload` on stdin: its exit code and its stderr.
-fn hook_output(test_box: &TestBox, cwd: &Path, event: &str, payload: &Value) -> (i32, String) {
+pub(crate) fn hook_output(
+    test_box: &TestBox,
+    cwd: &Path,
+    event: &str,
+    payload: &Value,
+) -> (i32, String) {
     let mut child = test_box
         .bay_process(cwd)
         .args(["hook", event])

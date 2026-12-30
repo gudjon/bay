@@ -165,7 +165,7 @@ fn edits_of_the_same_line_on_both_machines_are_named_and_the_resolved_text_merge
 /// A change whose first submit a runner refuses only after the author's mend was checkpointed: the
 /// runner's record links the refused draft again, after the mend. Returns the machines, the change
 /// and the author's view, which still holds the mend.
-fn refused_after_a_checkpoint() -> (Machines, String, std::path::PathBuf) {
+pub(crate) fn refused_after_a_checkpoint() -> (Machines, String, std::path::PathBuf) {
     let failed = passing_result(1).replace("pass", "product_failure");
     let team = Machines::checked_by(&format!(
         "if grep -q broken src/a.rs; then\n{failed}\nexit 0\nfi"

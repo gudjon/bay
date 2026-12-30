@@ -228,7 +228,8 @@ fn record_line(payload: &Payload, extra: &serde_json::Map<String, Value>) -> Opt
             let (head, change) = chain.read(&id).ok()?;
             if payload.event == Event::Stop && payload.agent.is_none() {
                 let cut = chain.is_cut(&head);
-                at_stop = Some(AtStop { head, cut });
+                let last = crate::view::draft(&repo, &id);
+                at_stop = Some(AtStop { head, cut, last });
             }
             let view = repo.view_path(&id);
             (change.actor, change.actor_source, Some(id), Some(view))
@@ -870,10 +871,11 @@ fn no_executor(repo: &Repo, state_dir: &Path, line: &mut Value, text: &mut Strin
 }
 
 /// The session's own stop in a view: the change's state commit and whether it is a retention
-/// cut, as the record read them.
+/// cut, as the record read them, and the draft the view last held.
 struct AtStop {
     head: String,
     cut: bool,
+    last: Option<String>,
 }
 
 /// The fields one step in the view of change `id` adds to its line: the files it wrote and, at
@@ -890,7 +892,8 @@ fn step_fields(
     use crate::writes::{Edits, Wrote};
     let (wrote, edits) = match at_stop {
         Some(at) => {
-            let (wrote, edits) = crate::writes::stop(view, state, &at.head, at.cut);
+            let (wrote, edits) =
+                crate::writes::stop(view, state, (&at.head, at.cut), at.last.as_deref());
             (Some(wrote), Some(edits))
         }
         None => (crate::writes::step(view, state, step), None),

@@ -115,7 +115,9 @@ pub enum Edits {
 
 /// The session's stop: [`Step::Diff`], and whether the view holds edits that its
 /// change's latest draft does not record (uncheckpointed edits). `head` is the
-/// change's state commit and `cut` whether it is a retention cut.
+/// change's state commit and `cut` whether it is a retention cut. G1401: `last`, the draft the
+/// view last held, records them too: a refusal recorded after a checkpoint links the draft it
+/// judged again, so the head no longer names the checkpoint.
 ///
 /// A checkpoint stages every file through the view's own index and writes that index as the
 /// draft (`crate::change::freeze_draft`), so the draft records the view's edits when the index
@@ -126,10 +128,15 @@ pub enum Edits {
 /// entry in the index and the working tree. A sparse view's absent files are not listed, so
 /// they are not edits; an untracked file, a nested repository or a conflict always is.
 #[must_use]
-pub fn stop(view: &Path, state: &Path, head: &str, cut: bool) -> (Wrote, Edits) {
+pub fn stop(
+    view: &Path,
+    state: &Path,
+    (head, cut): (&str, bool),
+    last: Option<&str>,
+) -> (Wrote, Edits) {
     match diff(view, state, Step::Diff) {
         Ok((wrote, now)) => {
-            let edits = match uncheckpointed(view, head, cut, &now) {
+            let edits = match uncheckpointed(view, (head, cut), last, &now) {
                 Ok(None) => Edits::Checkpointed,
                 Ok(Some(digest)) => Edits::Uncheckpointed(digest),
                 Err(reason) => Edits::Unknown(reason),
@@ -180,23 +187,22 @@ struct Read {
     listed: Vec<(String, Listed)>,
 }
 
-/// `None` when the latest draft records every edit in the view, else a digest of the draft
-/// and the read.
+/// `None` when the latest draft, or `last`, records every edit in the view, else a digest of the
+/// draft and the read.
 fn uncheckpointed(
     view: &Path,
-    head: &str,
-    cut: bool,
+    (head, cut): (&str, bool),
+    last: Option<&str>,
     now: &Read,
 ) -> Result<Option<String>, &'static str> {
     let draft = latest_draft(view, head, cut)?;
-    let out = git(
-        view,
-        &["diff-tree", "-r", "-z", "--no-renames", "HEAD", &draft],
-        None,
-    )
-    .ok_or("draft_unreadable")?;
-    let drafted = draft_entries(&out)?;
-    if !edits_in(&now.listed, &drafted) {
+    let recorded = |draft: &str| {
+        let args = ["diff-tree", "-r", "-z", "--no-renames", "HEAD", draft];
+        let out = git(view, &args, None).ok_or("draft_unreadable")?;
+        Ok::<bool, &'static str>(!edits_in(&now.listed, &draft_entries(&out)?))
+    };
+    let other = last.filter(|last| *last != draft);
+    if recorded(&draft)? || other.is_some_and(|last| recorded(last).unwrap_or(false)) {
         return Ok(None);
     }
     // The ids, not the stats they were hashed at: a file that only settles past the racy window,
