@@ -123,9 +123,7 @@ fn large_changed(
 fn unshared(repo: &Repo, id: &str, mine: &str, newest: &str) -> Result<Vec<String>, String> {
     let changed = |from: &str, to: &str| {
         let args = ["diff", "--name-only", "--no-renames", "-z", from, to];
-        let out = repo.git.run(&args).map_err(|error| error.message())?;
-        let paths = out.split('\0').filter(|path| !path.is_empty());
-        Ok::<Vec<String>, String>(paths.map(str::to_owned).collect())
+        listed(&repo.git, &args)
     };
     let mut paths = changed(mine, newest)?;
     // Each from the main commit it stands on: the newest draft's may be newer, and what main changed
@@ -174,9 +172,21 @@ fn written(view: &Git, paths: Vec<String>) -> Vec<String> {
     paths
 }
 
+/// The paths Git names with `args`, which hold `-z`. A name that is no UTF-8 is given as near as text
+/// can: main may hold one, and it must stop no command.
+fn listed(git: &Git, args: &[&str]) -> Result<Vec<String>, String> {
+    let out = git.run_bytes(args, &[], None);
+    let out = out.map_err(|error| error.message())?;
+    let names = out.split(|byte| *byte == 0).filter(|name| !name.is_empty());
+    Ok(names
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+        .collect())
+}
+
 /// The ignored files of the view `view` that a move from commit `mine` to `caught` would write over
 /// or delete: one at the path of a file it adds, or in the place of a folder of one. With `filled`,
-/// the large files of that commit are written too, and so is a file outside the view's sparse set.
+/// the large files of that commit are written too, and so is a file outside the view's sparse set;
+/// without, a file made since `mine` that Git does not ignore counts as well.
 /// Git takes such a file for one nobody needs; every other file is in `mine`.
 ///
 /// # Errors
@@ -189,13 +199,11 @@ pub fn in_the_way(
     filled: Option<&str>,
 ) -> Result<Vec<String>, String> {
     let (view, root) = view;
-    let list = |args: &[&str]| -> Result<Vec<String>, String> {
-        let out = view.run(args).map_err(|error| error.message())?;
-        let paths = out.split('\0').filter(|path| !path.is_empty());
-        Ok(paths.map(str::to_owned).collect())
-    };
     let range = ["--diff-filter=A", "-z", mine, caught];
-    let mut added = list(&[&["diff", "--name-only", "--no-renames"], &range[..]].concat())?;
+    let mut added = listed(
+        view,
+        &[&["diff", "--name-only", "--no-renames"], &range[..]].concat(),
+    )?;
     // The files the manifest of large files adds are written too.
     let held = assets::manifest_at(view, mine)?;
     if let Some(filled) = filled {
@@ -219,17 +227,21 @@ pub fn in_the_way(
         .filter_map(|path| path.split('/').next())
         .map(|top| format!(":(top,literal){top}"))
         .collect();
-    let mut args = vec!["ls-files", "-z", "-o", "-i", "--exclude-standard", "--"];
+    let mut args = vec!["ls-files", "-z", "-o"];
+    if filled.is_some() {
+        args.extend(["-i", "--exclude-standard"]);
+    }
+    args.push("--");
     args.extend(tops.iter().map(String::as_str));
-    let mut ignored = list(&args)?;
-    ignored.retain(|file| {
+    let mut found = listed(view, &args)?;
+    found.retain(|file| {
         added
             .iter()
             .any(|path| inputs::within(file, path) || inputs::within(path, file))
             // A large file of the view's own draft: the store holds its bytes.
             && !held.iter().any(|entry| entry.path == *file)
     });
-    Ok(ignored)
+    Ok(found)
 }
 
 /// The commit of main that the view `view` and the `newest` draft both stand on.
@@ -250,11 +262,8 @@ fn taken_in(
 ) -> Vec<String> {
     let changed = |from: &str, to: &str| -> std::collections::BTreeSet<String> {
         let args = ["diff", "--name-only", "--no-renames", "-z", from, to];
-        let out = view.run_bytes(&args, &[], None).unwrap_or_default();
-        let names = out.split(|byte| *byte == 0).filter(|name| !name.is_empty());
-        names
-            .map(|name| String::from_utf8_lossy(name).into_owned())
-            .collect()
+        let names = listed(view, &args).unwrap_or_default();
+        names.into_iter().collect()
     };
     let (theirs, here) = (changed(base, newest), changed(old, mine));
     let differs = changed(newest, caught);

@@ -6,7 +6,8 @@
 //! `-f` (the late edit is lost), no `update-ref` (Git compares with a commit the index does not
 //! hold, and the late edit's case is red); `src/behind.rs`, `taken` that looks at the file's own
 //! path alone (an ignored link to a folder is lost), and no `written` (a file main never writes into
-//! the view stops the start).
+//! the view stops the start); `in_the_way`, `-i` for each caller (a new file is lost), and `listed`
+//! that fails on a name that is no UTF-8.
 #![cfg(unix)]
 
 use crate::g1389_merge_from_takes_the_branchs_newer_commits::Machines;
@@ -150,4 +151,33 @@ fn an_edit_and_an_unfinished_git_merge_come_onto_main() {
     assert_eq!(text("src/a.rs"), "edited here\n");
     assert_eq!(text("src/b.rs"), "main moved\n");
     assert!(!std::path::Path::new(&mark).exists());
+}
+
+#[test]
+fn a_file_made_while_main_adds_one_there_is_kept() {
+    // GIVEN no file yet where main adds one, and one that Git does not ignore made at the last moment
+    let (team, change, view) = main_moved(Some("src/new.rs"));
+    let mut command = team.test_box.bay(&team.first);
+    command.env("BAY_TEST_REFRESH_WRITE", "src/new.rs");
+    let refused = result_json(command.args(["start", &change])).1;
+
+    let conflicts = &refused["detail"]["conflicts"];
+    assert_eq!(*conflicts, json!(["src/new.rs"]), "{refused}");
+    let kept = std::fs::read_to_string(view.join("src/new.rs")).unwrap();
+    assert_eq!(kept, "written during the refresh\n");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_of_main_whose_name_is_no_text_stops_no_start() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let (team, change, view) = main_moved(None);
+    let name = std::ffi::OsStr::from_bytes(b"\xff.rs");
+    std::fs::write(team.first.join(name), "main's\n").unwrap();
+    team.test_box.git_ok(&team.first, &["add", "--all"]);
+    team.push_main("main moved again\n");
+
+    team.test_box.bay_ok(&team.first, &["start", &change]);
+    let taken = std::fs::read_to_string(view.join("src/b.rs")).unwrap();
+    assert_eq!(taken, "main moved again\n");
 }

@@ -3455,7 +3455,7 @@ enum Moved {
 }
 
 /// G1403: moves the view at `path`, saved as commit `draft`, onto commit `rebased`, and writes over
-/// no file: neither one changed since, nor one Git ignores, which no draft holds.
+/// no file: neither one changed since, nor one Git does not track, which no draft holds.
 fn move_onto_main(path: &Path, draft: &str, rebased: &str) -> Result<Moved, String> {
     // Looked for here: in a sparse view, Git 2.56 writes over such a file despite the flag below.
     let files = crate::behind::in_the_way((&Git::new(path), path), draft, rebased, None)?;
@@ -3491,8 +3491,8 @@ fn move_onto_main(path: &Path, draft: &str, rebased: &str) -> Result<Moved, Stri
     Ok(Moved::InTheWay(files))
 }
 
-/// G1041: in a test build, `BAY_TEST_REFRESH_WRITE` names a file of the view that gets one more
-/// line right before the idle wait's refresh freezes the view again: a write that reached the view
+/// G1041: in a test build, `BAY_TEST_REFRESH_WRITE` names a file of the view that is made or gets
+/// one more line right before the idle wait's refresh freezes the view again: a write that reached the view
 /// during the refresh. A release build never reads it.
 fn test_write_during_refresh(view: &Path) {
     use std::io::Write as _;
@@ -3504,6 +3504,7 @@ fn test_write_during_refresh(view: &Path) {
     };
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .append(true)
+        .create(true)
         .open(view.join(name))
     {
         let _ = writeln!(file, "written during the refresh");
