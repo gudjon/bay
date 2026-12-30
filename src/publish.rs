@@ -455,17 +455,13 @@ pub fn land_with(
             draft.given().is_some(),
         )
     {
-        return next;
+        return crate::behind::name_taken_in(next, &step.taken_in.take());
     }
     let mut result = with_receipt(&repo, &id, step.get(), result);
     // G80: every result says which trunk it reflects, and when that trunk was fetched.
     result.freshness = result.freshness.or_else(|| repo.freshness());
     crate::talk::name_open_talks(&mut result, open_talks);
-    let taken_in = step.taken_in.take();
-    if !taken_in.is_empty() {
-        result.detail.get_or_insert_with(|| json!({}))["taken_in"] = json!(taken_in);
-    }
-    result
+    crate::behind::name_taken_in(result, &step.taken_in.take())
 }
 
 /// `land --wait` (run the publication here and return its outcome). A claim

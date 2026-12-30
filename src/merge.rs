@@ -1,6 +1,7 @@
 //! Merging a draft onto trunk without touching any workspace.
 
 use crate::git::{Git, GitError};
+use std::collections::BTreeSet;
 
 /// Git's variable naming the tree it reads `.gitattributes` from (`--attr-source`).
 pub const ATTR_SOURCE: &str = "GIT_ATTR_SOURCE";
@@ -59,11 +60,34 @@ pub fn merge_unshared(
     paths: &[String],
 ) -> Result<Merge, GitError> {
     // A link, which neither side is likely to hold: a file's mode alone then differs from the base's
-    // on both sides too, and is no clean merge.
-    let tree = with_files(git, base, paths, ("120000", NO_COMMON_TEXT))?;
+    // on both sides too, and is no clean merge. Against a link, Git merges two files as from an
+    // empty one, so a file that one side emptied has a file there (G1402).
+    let (emptied, others): (Vec<String>, Vec<String>) = {
+        let empty = emptied(git, ours, theirs)?;
+        paths.iter().cloned().partition(|path| empty.contains(path))
+    };
+    let tree = with_files(git, base, &others, ("120000", NO_COMMON_TEXT))?;
+    let tree = with_files(git, &tree, &emptied, ("100644", NO_COMMON_TEXT))?;
     let base = crate::change::commit_on_by(git, &tree, base, "no common text", ours)?;
     let none = git.run_with(&["mktree"], &[], Some(b""))?;
     merge_tree_by(git, Some(&base), ours, theirs, &none)
+}
+
+/// The files that hold no byte in one of the trees `ours` and `theirs` and differ in the other.
+fn emptied(git: &Git, ours: &str, theirs: &str) -> Result<BTreeSet<String>, GitError> {
+    let empty = git.run_with(&["hash-object", "--stdin"], &[], Some(b""))?;
+    let args = ["diff-tree", "-r", "-z", "--no-renames", ours, theirs];
+    let out = git.run(&args)?;
+    let mut fields = out.split('\0');
+    let mut found = BTreeSet::new();
+    while let (Some(entry), Some(path)) = (fields.next(), fields.next()) {
+        // `:<mode> <mode> <id> <id> <status>`
+        let ids: Vec<&str> = entry.split(' ').skip(2).take(2).collect();
+        if ids.iter().filter(|id| **id == empty.trim()).count() == 1 {
+            found.insert(path.to_owned());
+        }
+    }
+    Ok(found)
 }
 
 fn merge_tree(git: &Git, base: Option<&str>, ours: &str, theirs: &str) -> Result<Merge, GitError> {

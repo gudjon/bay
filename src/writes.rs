@@ -201,8 +201,16 @@ fn uncheckpointed(
         let out = git(view, &args, None).ok_or("draft_unreadable")?;
         Ok::<bool, &'static str>(!edits_in(&now.listed, &draft_entries(&out)?))
     };
-    let other = last.filter(|last| *last != draft);
-    if recorded(&draft)? || other.is_some_and(|last| recorded(last).unwrap_or(false)) {
+    // Only one the chain still links: a draft whose push another machine's overtook is in none.
+    let linked = |last: &&str| {
+        let args = ["merge-base", "--is-ancestor", last, head];
+        *last != draft && git(view, &args, None).is_some()
+    };
+    if recorded(&draft)?
+        || last
+            .filter(linked)
+            .is_some_and(|last| recorded(last).unwrap_or(false))
+    {
         return Ok(None);
     }
     // The ids, not the stats they were hashed at: a file that only settles past the racy window,

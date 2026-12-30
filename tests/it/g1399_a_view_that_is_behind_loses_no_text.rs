@@ -390,6 +390,25 @@ fn a_file_only_main_changed_since_is_in_no_conflict() {
 }
 
 #[test]
+fn a_file_one_side_emptied_is_named_too() {
+    // G1402: Git merges two files with no common one as from an empty file, so the empty side read
+    // as unchanged. GIVEN a file emptied here or there, and text in it on the other side
+    for (here, there) in [("", "newer\n"), ("first text\n", "")] {
+        let put = |text: &'static str| {
+            move |view: &Path| std::fs::write(view.join("src/a.rs"), text).unwrap()
+        };
+        let there = |view: &Path| {
+            put(there)(view);
+            std::fs::write(view.join("src/new.rs"), "new\n").unwrap();
+        };
+
+        // WHEN the older view is merged, THEN the file is named
+        let (team, change, _) = cut_and_opened_again(put(here), there);
+        refused_over(&team, &change, "src/a.rs");
+    }
+}
+
+#[test]
 fn a_file_mode_the_newer_draft_took_back_is_named_too() {
     use std::os::unix::fs::PermissionsExt;
     let mode = |path: PathBuf, mode: u32| {

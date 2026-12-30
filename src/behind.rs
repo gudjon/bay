@@ -134,9 +134,9 @@ fn unshared(repo: &Repo, id: &str, mine: &str, newest: &str) -> Result<Vec<Strin
         let main = repo.git.run(&["merge-base", commit, newest]);
         changed(&main.map_err(|error| error.message())?, tree)
     };
-    let stood = Git::new(repo.view_path(id)).run(&["rev-parse", "HEAD"]);
-    let stood = stood.map_err(|error| error.message())?;
-    let touched: Result<Vec<Vec<String>>, String> = std::iter::once(from_main(&stood, mine))
+    let here =
+        stood_on(&Git::new(repo.view_path(id)), newest).and_then(|main| changed(&main, mine));
+    let touched: Result<Vec<Vec<String>>, String> = std::iter::once(here)
         .chain(
             view::held(repo, id)
                 .iter()
@@ -190,12 +190,55 @@ fn in_the_way(view: &Git, mine: &str, caught: &str, filled: &str) -> Result<Vec<
     Ok(ignored)
 }
 
-/// G1400: the files `caught` changed in a view that held `mine`.
-fn taken_in(view: &Git, mine: &str, caught: &str) -> Result<Vec<String>, String> {
-    let named = view.run(&["diff", "--name-only", "--no-renames", "-z", mine, caught]);
-    let named = named.map_err(|error| error.message())?;
-    let files = named.split('\0').filter(|file| !file.is_empty());
-    Ok(files.map(str::to_owned).collect())
+/// The commit of main that the view `view` and the `newest` draft both stand on.
+fn stood_on(view: &Git, newest: &str) -> Result<String, String> {
+    view.run(&["merge-base", "HEAD", newest])
+        .map_err(|error| error.message())
+}
+
+/// G1400: the files `caught`, on the main commit `base`, changed in a view that held `mine`, less
+/// those only main changed since `old`, the one the view stood on. It is told, never relied on: a
+/// name Git cannot give is left out, and no fault of it stops a merge that is done.
+fn taken_in(view: &Git, (old, mine): (&str, &str), (base, caught): (&str, &str)) -> Vec<String> {
+    let changed = |from: &str, to: &str| -> std::collections::BTreeSet<String> {
+        let args = ["diff", "--name-only", "--no-renames", "-z", from, to];
+        let out = view.run_bytes(&args, &[], None).unwrap_or_default();
+        let names = out.split(|byte| *byte == 0).filter(|name| !name.is_empty());
+        names
+            .map(|name| String::from_utf8_lossy(name).into_owned())
+            .collect()
+    };
+    let edited = [changed(old, mine), changed(base, caught)];
+    let mut files = changed(mine, caught);
+    files.retain(|file| edited.iter().any(|edited| edited.contains(file)));
+    files.into_iter().collect()
+}
+
+/// `result`, naming the `files` a command took in ([`catch_up`]).
+#[must_use]
+pub fn name_taken_in(mut result: BayResult, files: &[String]) -> BayResult {
+    if !files.is_empty() {
+        result.detail.get_or_insert_with(|| json!({}))["taken_in"] = json!(files);
+    }
+    result
+}
+
+/// The refusal over `conflicts`, the paths both the view and the newer draft changed.
+fn both_changed(id: &str, conflicts: &[String], detail: [(&str, &str); 4]) -> BayResult {
+    let mut said = json!({
+        "conflicts": conflicts,
+        "next": "another machine or session submitted a newer draft of this change that \
+            changes the same lines; the view holds both, with conflict markers in the \
+            listed paths: resolve them there, then bay merge. A binary file holds the \
+            newer draft's version; yours is in the commit `mine` names. A file that one \
+            side deleted has no markers: keep it or delete it",
+    });
+    for (key, value) in detail {
+        said[key] = json!(value);
+    }
+    BayResult::blocked(Reason::MergeConflict)
+        .with_change(id)
+        .with_detail(said)
 }
 
 /// Merges the change's newest draft into its view when the view is behind it, from the draft the
@@ -271,6 +314,7 @@ pub fn catch_up(
             .run(&["update-ref", &kept, &mine])
             .map_err(|error| error.message())?;
     }
+    let old = stood_on(&view, &newest).unwrap_or_else(|_| base.clone());
     // Not forced: the index holds `mine`, so Git refuses to write over a file changed since.
     let writes = Git::new(&path).fetching().writing_tree();
     writes
@@ -300,22 +344,14 @@ pub fn catch_up(
     // Last: one cut short before it merges the same draft again, which changes nothing.
     view::set_draft(repo, id, &newest)?;
     let Some(paths) = conflicts else {
-        return Ok(Ok(taken_in(&view, &mine, &caught)?));
+        return Ok(Ok(taken_in(&view, (&old, &mine), (&base, &caught))));
     };
-    Ok(Err({
-        BayResult::blocked(Reason::MergeConflict)
-            .with_change(id.clone())
-            .with_detail(json!({
-                "conflicts": paths,
-                "trunk": trunk,
-                "base": base,
-                "mine": mine,
-                "view": path.display().to_string(),
-                "next": "another machine or session submitted a newer draft of this change that \
-                    changes the same lines; the view holds both, with conflict markers in the \
-                    listed paths: resolve them there, then bay merge. A binary file holds the \
-                    newer draft's version; yours is in the commit `mine` names. A file that one \
-                    side deleted has no markers: keep it or delete it",
-            }))
-    }))
+    let at = path.display().to_string();
+    let detail = [
+        ("trunk", trunk),
+        ("base", &base),
+        ("mine", &mine),
+        ("view", &at),
+    ];
+    Ok(Err(both_changed(id, &paths, detail)))
 }

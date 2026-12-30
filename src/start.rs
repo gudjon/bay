@@ -3095,7 +3095,10 @@ fn resume(
                 checkpointed = true;
             }
             Checkpoint::Same => {}
-            Checkpoint::Marked(paths) => return Ok(markers_left(repo, id, &paths, &trunk)),
+            Checkpoint::Marked(paths) => {
+                let refusal = markers_left(repo, id, &paths, &trunk);
+                return Ok(crate::behind::name_taken_in(refusal, &taken_in));
+            }
         }
         view::keep_declared(repo, id, &inputs::paths(&record.declared_inputs))
             .map_err(|error| error.message())?;
@@ -3116,7 +3119,10 @@ fn resume(
             &saved,
         )? {
             Ok(taken) => draft = taken,
-            Err(refusal) => return Ok(refusal.with_change(id)),
+            Err(refusal) => {
+                let refusal = refusal.with_change(id);
+                return Ok(crate::behind::name_taken_in(refusal, &taken_in));
+            }
         }
     }
     let moved_paths = if trunk == record.base {
@@ -3124,7 +3130,7 @@ fn resume(
     } else {
         match bring_in_trunk(repo, &chain, &head, &mut record, &draft, &trunk, busy)? {
             Ok(changed) => changed,
-            Err(refusal) => return Ok(refusal),
+            Err(refusal) => return Ok(crate::behind::name_taken_in(refusal, &taken_in)),
         }
     };
     // H7, G72: the view keeps the agent product's hook-settings file, at the commit it holds now.
