@@ -2608,18 +2608,26 @@ fn newer_tip(
     resume(repo, change, Some(reference), &request.paths, None, None)
 }
 
-/// G1390: whether a runner's view of a branch's change holds other files than the change's draft.
-/// Nobody works in such a view, so they are an older push of the branch, which this machine took
-/// in before another one took the newest: submitted as they are, that push would merge.
+/// G1390: whether the view of a branch's change holds an older push of the branch, which this
+/// machine took in before another one took the newest: submitted as they are, those files would
+/// merge as the newest. Nobody works in a runner's view, so there any other files than the
+/// draft's are such a push. In a person's they are one only when an earlier draft of the change
+/// is exactly them: any other file is an edit, and the author's to submit.
 fn older_view(repo: &Repo, record: &ChangeRecord) -> bool {
     let path = repo.view_path(&record.id);
-    crate::branches::takes_branches(&record.actor.name)
-        && view::exists(&path)
-        && Chain::new(&repo.git)
-            .latest_draft(&record.id)
-            .map_or(true, |draft| {
-                view::uncheckpointed(&path, &draft).unwrap_or(true)
-            })
+    if !view::exists(&path) {
+        return false;
+    }
+    let runners = crate::branches::takes_branches(&record.actor.name);
+    let Ok(drafts) = Chain::new(&repo.git).drafts(&record.id) else {
+        return runners;
+    };
+    let holds = |draft: &String| view::uncheckpointed(&path, draft).is_ok_and(|other| !other);
+    match drafts.split_first() {
+        Some((newest, _)) if holds(newest) => false,
+        Some((_, earlier)) => runners || earlier.iter().any(holds),
+        None => runners,
+    }
 }
 
 /// G268: an outside branch opens a change of its own. A start whose `--from` is not the branch

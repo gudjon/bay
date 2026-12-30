@@ -3,6 +3,7 @@
 ## 0.7.203
 
 - `bay status --waits --json` names the changes that were open longest before their first submit, with their idle time.
+- `bay merge --from <branch>` no longer submits an older push that this machine still holds. It takes the newest one.
 
 ## 0.7.202
 
