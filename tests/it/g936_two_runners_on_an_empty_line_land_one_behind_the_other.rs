@@ -18,8 +18,10 @@
 //!
 //! Seen 2026-12-29: a runner took a place for a change, another runner landed the change from that
 //! place before the first read the line, and the first logged the merged change as failed. It
-//! visits the change again with fresh reads. Guard to mutate: `place_gone` (keep the reads: the
-//! merged change is reported as superseded; answer `PLACE_GONE`: as failed).
+//! visits the change again with fresh reads. Guards to mutate: the `PLACE_GONE` arms of
+//! `execute` (keep the reads: the merged change is reported as superseded; begin no new visit: a
+//! released place is reported as failed) and of `land_with` (drop it: `bay merge --wait` says
+//! failed).
 
 #![cfg(unix)]
 
@@ -197,19 +199,32 @@ fn a_change_another_runner_placed_while_it_ran_free_lands_from_that_place() {
 /// Starts one pass of the runner in `clone` and waits until it stops at `boundary`. Returns the
 /// process and the file that lets it go on.
 fn stopped_at(held: &Held, clone: &Path, boundary: &str) -> (std::process::Child, PathBuf) {
+    command_stopped_at(held, clone, boundary, &["runner", "run", "--once"])
+}
+
+/// [`stopped_at`], for the bay command `args`.
+fn command_stopped_at(
+    held: &Held,
+    clone: &Path,
+    boundary: &str,
+    args: &[&str],
+) -> (std::process::Child, PathBuf) {
     let release = held.test_box.path().join(boundary);
-    let runner = held
+    let mut runner = held
         .test_box
         .bay_process(clone)
         .env("BAY_TEST_PAUSE_AT", boundary)
         .env("BAY_TEST_PAUSE_FILE", &release)
-        .args(["--json", "runner", "run", "--once"])
+        .arg("--json")
+        .args(args)
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
     let paused = held.test_box.path().join(format!("{boundary}.paused"));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     while !paused.exists() {
+        let ended = runner.try_wait().unwrap().is_some();
+        assert!(!ended, "it ended before {boundary}: {}", finished(runner));
         assert!(
             std::time::Instant::now() < deadline,
             "the runner never reached {boundary}"
@@ -252,12 +267,12 @@ fn goes_on_with_no_failure(
 fn a_place_in_an_empty_line_that_another_runner_ran_first_is_no_failure() {
     // GIVEN two live runners, and A stopped just after it took a place for one in an empty line
     let (held, a, b) = two_runners();
-    held.pass(&b);
+    let _ = held.pass(&b);
     held.go();
     let one = submitted(&held, "one", "ui");
     let stopped = stopped_at(&held, &a, "joined-empty-line");
     // WHEN B lands one from that place before A reads the line
-    held.pass(&b);
+    let _ = held.pass(&b);
     // THEN A sees that one is done
     goes_on_with_no_failure(&held, &a, &one, stopped);
 }
@@ -266,7 +281,7 @@ fn a_place_in_an_empty_line_that_another_runner_ran_first_is_no_failure() {
 fn a_place_behind_a_head_that_another_runner_ran_first_is_no_failure() {
     // GIVEN B with its claim on one, the head, and A stopped just after it took a place for two
     let (held, a, b) = two_runners();
-    held.pass(&a);
+    let _ = held.pass(&a);
     held.go();
     // Both are there before B's pass begins: a runner at work places what arrives meanwhile.
     submitted(&held, "one", "ui");
@@ -276,8 +291,64 @@ fn a_place_behind_a_head_that_another_runner_ran_first_is_no_failure() {
     let stopped = stopped_at(&held, &a, "place-pushed");
     // WHEN B lands one, then two from that place, before A reads the line
     std::fs::write(release_b, "go").unwrap();
-    finished(runner_b);
-    held.pass(&b);
+    let _ = finished(runner_b);
+    let _ = held.pass(&b);
     // THEN A sees that two is done
     goes_on_with_no_failure(&held, &a, &two, stopped);
+}
+
+#[test]
+fn a_place_released_as_it_was_taken_is_taken_again_in_the_same_pass() {
+    // GIVEN two live runners, and A stopped just after it took a place for one in an empty line
+    let (held, a, b) = two_runners();
+    let _ = held.pass(&b);
+    held.go();
+    let one = submitted(&held, "one", "ui");
+    let (runner, release) = stopped_at(&held, &a, "joined-empty-line");
+    // WHEN that place is released, and one has not merged
+    let opened = bay::repo::Repo::open(&b).unwrap();
+    let place = bay::queue::Queue::read(&opened)
+        .unwrap()
+        .of_change(&one)
+        .cloned()
+        .unwrap();
+    let signer = bay::signing::Signer {
+        key: held.keys.executor.clone(),
+        name: EXECUTOR.to_owned(),
+    };
+    bay::queue::release(&opened, Some(&signer), place.seq, &place.op_id, "deadline").unwrap();
+    std::fs::write(release, "go").unwrap();
+    // THEN A takes another place, and merges one in that pass
+    let ran = finished(runner);
+    assert_eq!(
+        support::queued::ran_for(&ran, &one)["decision"],
+        "merged",
+        "{ran}"
+    );
+}
+
+#[test]
+fn a_merge_that_waits_reports_the_merge_another_runner_made_from_its_place() {
+    // GIVEN B live, and a waiting merge of one, stopped just after it took a place for it
+    let (held, _, b) = two_runners();
+    let _ = held.pass(&b);
+    held.go();
+    let one = submitted(&held, "one", "ui");
+    // The author's store knows of B, as any read of the fleet leaves it.
+    let presences = "+refs/bay/executor/*:refs/bay/executor/*";
+    held.test_box
+        .git_ok(&held.repo, &["fetch", "-q", "origin", presences]);
+    let (merge, release) = command_stopped_at(
+        &held,
+        &held.repo,
+        "joined-empty-line",
+        &["merge", &one, "--wait"],
+    );
+    // WHEN B lands one from that place before the merge reads the line
+    let _ = held.pass(&b);
+    assert!(held.test_box.trunk_change_ids(&held.remote).contains(&one));
+    std::fs::write(release, "go").unwrap();
+    // THEN the merge says that one is merged
+    let said = finished(merge);
+    assert_eq!(said["decision"], "merged", "{said}");
 }

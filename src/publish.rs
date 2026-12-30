@@ -439,7 +439,10 @@ pub fn land_with(
             None if wait => wait_land(&repo, &id, &step, (expedite, draft)),
             None => submit_land(&repo, &id, &step, false, (expedite, draft)),
         };
-        if result.as_ref().is_err_and(|why| why == CHAIN_MOVED) {
+        if result
+            .as_ref()
+            .is_err_and(|why| why == CHAIN_MOVED || why == PLACE_GONE)
+        {
             continue;
         }
         break;
@@ -1996,11 +1999,17 @@ fn submit_land(
     if online
         && !left_to_a_runner
         && nothing_to_check(&repo.git, &trunk, &revision).unwrap_or(false)
-        && let Ok(result) = execute_op(&mut ctx, &op_id, trunk.clone())
     {
-        ctx.tell_deferred();
-        logged_in_session(&ctx, &op_id, &result);
-        return Ok(with_main_changed(result, moved));
+        match execute_op(&mut ctx, &op_id, trunk.clone()) {
+            Ok(result) => {
+                ctx.tell_deferred();
+                logged_in_session(&ctx, &op_id, &result);
+                return Ok(with_main_changed(result, moved));
+            }
+            // A runner ran it meanwhile: [`land`] reads the outcome, never "queued".
+            Err(why) if why == PLACE_GONE => return Err(why),
+            Err(_) => {}
+        }
     }
     let op = ctx.op(&op_id);
     let refused = asked
@@ -2362,28 +2371,32 @@ pub fn execute(
     kill_point("visit-begins");
     // An approval the first try re-armed is the second's too: the chain no longer says it.
     let mut approved = None;
-    match execute_once(repo, id, op_id, step, Visit::Pass, &mut approved) {
-        Err(why) if why == READ_AGAIN => {
-            repo.read_again();
-            execute_once(repo, id, op_id, step, Visit::Pass, &mut approved)
+    for _ in 0..2 {
+        match execute_once(repo, id, op_id, step, Visit::Pass, &mut approved) {
+            Err(why) if why == READ_AGAIN => repo.read_again(),
+            // Main as this visit read it may lack the landing that took the place, so the next
+            // try is a visit of its own, with none of these reads.
+            Err(why) if why == PLACE_GONE => {
+                repo.forget_reads();
+                repo.begin_visit(std::time::Instant::now());
+            }
+            other => return other,
         }
-        other => other,
     }
+    execute_once(repo, id, op_id, step, Visit::Pass, &mut approved)
 }
 
 /// G438: the sentinel by which a visit on shared reads asks [`execute`] to read afresh.
 const READ_AGAIN: &str = "this visit read shared state and may run its operation: read again";
 
-/// [`enqueue`]'s answer when the place it took is gone by its next read of the line: another
-/// runner ran the operation from that place meanwhile.
-const PLACE_GONE: &str = "the queue reservation vanished";
+/// The answer when the place an operation just took is gone by the next read of the line: another
+/// runner ran the operation from it, or released it. At the queue gate nothing is claimed yet, so
+/// [`execute`] and [`land`] start again and read what became of it.
+const PLACE_GONE: &str = "the place this operation took in line was gone before it was read";
 
-/// Asks for the visit again ([`READ_AGAIN`]) after its place went, with none of its reads kept:
-/// main as this visit read it may lack the landing that took the place.
-fn place_gone(ctx: &Ctx) -> String {
-    ctx.repo.forget_reads();
-    READ_AGAIN.to_owned()
-}
+/// [`enqueue`]'s fault when the place it took is gone. The queue gate answers [`PLACE_GONE`] for
+/// it; every other caller holds a claim, and a claimed operation is not simply started again.
+const VANISHED: &str = "the queue reservation vanished";
 
 /// S1 (bay 0.6.0): [`execute`]'s visit of operation `op_id` of change `id` as far as the queue
 /// gate, made by a runner while its own work runs (`crate::executor`): the operation gets its
@@ -2396,7 +2409,7 @@ fn place_gone(ctx: &Ctx) -> String {
 /// A fault of bay's own; refusals are results.
 pub fn place(repo: &Repo, id: &str, op_id: &str, step: &Step) -> Result<Option<BayResult>, String> {
     match execute_once(repo, id, op_id, step, Visit::Place, &mut None) {
-        Err(why) if why == LEFT_FOR_PASS || why == READ_AGAIN => Ok(None),
+        Err(why) if why == LEFT_FOR_PASS || why == PLACE_GONE => Ok(None),
         other => other.map(Some),
     }
 }
@@ -2465,7 +2478,7 @@ fn execute_once(
     let result = execute_op(&mut ctx, op_id, trunk);
     // G694: a visit that re-armed an approved operation and then reads again (G438) runs the
     // candidate that was approved, never a new one: the re-arm left no mark on the chain.
-    if matches!(&result, Err(why) if why == READ_AGAIN) {
+    if matches!(&result, Err(why) if why == READ_AGAIN || why == PLACE_GONE) {
         approved.clone_from(&ctx.approved);
     }
     ctx.tell_deferred();
@@ -5973,7 +5986,10 @@ fn queue_gate(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Gate, String> {
             queue = crate::queue::Queue::read(ctx.repo)?;
             // Seen 2026-12-29: another runner landed the change from this place before the read,
             // and the visit was logged as failed. The chain says what became of it.
-            queue.head().cloned().ok_or_else(|| place_gone(ctx))?
+            if queue.of(op_id).is_none() {
+                return Err(PLACE_GONE.to_owned());
+            }
+            queue.head().cloned().ok_or(PLACE_GONE)?
         }
     };
     if head.op_id == op_id {
@@ -6013,10 +6029,9 @@ fn queue_gate(ctx: &mut Ctx, op_id: &str, trunk: &str) -> Result<Gate, String> {
         return unless_red(ctx, op_id, trunk, Gate::Head(entry.seq));
     }
     let revision = ctx.op(op_id).revision.clone();
-    // Nothing is claimed yet, so a visit whose place is gone may start again.
     let mut queued = enqueue(ctx, op_id, &revision, Reason::Queued).map_err(|why| {
-        if why == PLACE_GONE {
-            place_gone(ctx)
+        if why == VANISHED {
+            PLACE_GONE.to_owned()
         } else {
             why
         }
@@ -6769,7 +6784,7 @@ fn enqueue(
     if queue.of(op_id).is_none() {
         queue = join_with_record(ctx, signer.as_ref(), op_id, revision)?;
     }
-    let entry = queue.of(op_id).cloned().ok_or(PLACE_GONE)?;
+    let entry = queue.of(op_id).cloned().ok_or(VANISHED)?;
     if !waits_in_line(ctx.op(op_id)) {
         mark_queued(ctx.op_mut(op_id));
         ctx.save(revision, None, &format!("queued {op_id} at {}", entry.seq))?;
