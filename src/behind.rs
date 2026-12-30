@@ -190,11 +190,20 @@ fn in_the_way(view: &Git, mine: &str, caught: &str, filled: &str) -> Result<Vec<
     Ok(ignored)
 }
 
+/// G1400: the files `caught` changed in a view that held `mine`.
+fn taken_in(view: &Git, mine: &str, caught: &str) -> Result<Vec<String>, String> {
+    let named = view.run(&["diff", "--name-only", "--no-renames", "-z", mine, caught]);
+    let named = named.map_err(|error| error.message())?;
+    let files = named.split('\0').filter(|file| !file.is_empty());
+    Ok(files.map(str::to_owned).collect())
+}
+
 /// Merges the change's newest draft into its view when the view is behind it, from the draft the
 /// view last held, so its edits and the newer draft's are both in the next freeze. It writes
 /// nothing to the chain. `Some` is the `MERGE_CONFLICT` refusal when both changed the same lines:
 /// the view then holds the newest draft with the conflicts marked in its files. A view that still
-/// holds markers is left as it is; its freeze refuses them.
+/// holds markers is left as it is; its freeze refuses them. G1400: otherwise, the files the newer
+/// draft changed in the view, for the command to name.
 ///
 /// # Errors
 ///
@@ -204,9 +213,9 @@ pub fn catch_up(
     chain: &Chain,
     record: &ChangeRecord,
     trunk: &str,
-) -> Result<Option<BayResult>, String> {
+) -> Result<Result<Vec<String>, BayResult>, String> {
     let Some(Behind { shared, newest }) = drafts(repo, chain, record)? else {
-        return Ok(None);
+        return Ok(Ok(Vec::new()));
     };
     let id = &record.id;
     let path = repo.view_path(id);
@@ -221,7 +230,7 @@ pub fn catch_up(
     let held_words = words(shared.as_ref().unwrap_or(&newest))?;
     let mine = freeze_draft(&view, &base, &held_words).map_err(|error| error.message())?;
     if !crate::publish::conflict_marked(&repo.git, &base, &mine)?.is_empty() {
-        return Ok(None);
+        return Ok(Ok(Vec::new()));
     }
     let (tree, conflicts) = merged(repo, id, shared.as_deref(), &newest, &mine)?;
     let said = if words(&mine)? == held_words {
@@ -240,19 +249,17 @@ pub fn catch_up(
     };
     let in_the_way = in_the_way(&view, &mine, &caught, filled)?;
     if !in_the_way.is_empty() {
-        return Ok(Some(
-            BayResult::blocked(Reason::MergeConflict)
-                .with_change(id.clone())
-                .with_detail(json!({
-                    "conflicts": in_the_way,
-                    "trunk": trunk,
-                    "base": base,
-                    "view": path.display().to_string(),
-                    "next": "the change's newer draft from another machine or session adds the \
-                        listed files, and the view holds ignored files of the same names: move \
-                        them out of the view, then run the command again",
-                })),
-        ));
+        return Ok(Err(BayResult::blocked(Reason::MergeConflict)
+            .with_change(id.clone())
+            .with_detail(json!({
+                "conflicts": in_the_way,
+                "trunk": trunk,
+                "base": base,
+                "view": path.display().to_string(),
+                "next": "the change's newer draft from another machine or session adds the \
+                    listed files, and the view holds ignored files of the same names: move \
+                    them out of the view, then run the command again",
+            }))));
     }
     view::keep_declared(repo, id, &inputs::paths(&record.declared_inputs))
         .map_err(|error| error.message())?;
@@ -292,7 +299,10 @@ pub fn catch_up(
     assets::fill_tree(repo, &path, filled, &covered)?;
     // Last: one cut short before it merges the same draft again, which changes nothing.
     view::set_draft(repo, id, &newest)?;
-    Ok(conflicts.map(|paths| {
+    let Some(paths) = conflicts else {
+        return Ok(Ok(taken_in(&view, &mine, &caught)?));
+    };
+    Ok(Err({
         BayResult::blocked(Reason::MergeConflict)
             .with_change(id.clone())
             .with_detail(json!({

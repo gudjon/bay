@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.208
+
+- `bay merge` and `bay start` name the files another machine's newer draft put in the view.
+
 ## 0.7.207
 
 - A view older than a change that was cut and opened again never undoes the newer text.

@@ -43,6 +43,9 @@ pub struct Step {
     /// G864: the step this thread's network Git commands counted toward before this one began
     /// (`crate::git::at_step`); they count toward it again once this one ends.
     outer: &'static str,
+    /// G1400: the files a newer draft from another machine changed in the view this merge froze,
+    /// kept here as a wait reads the chain, and submits, more than once.
+    taken_in: RefCell<Vec<String>>,
 }
 
 impl Step {
@@ -54,6 +57,7 @@ impl Step {
             now: Cell::new(first),
             entered: RefCell::new(vec![(first, std::time::Instant::now())]),
             outer,
+            taken_in: RefCell::default(),
         }
     }
 
@@ -457,6 +461,10 @@ pub fn land_with(
     // G80: every result says which trunk it reflects, and when that trunk was fetched.
     result.freshness = result.freshness.or_else(|| repo.freshness());
     crate::talk::name_open_talks(&mut result, open_talks);
+    let taken_in = step.taken_in.take();
+    if !taken_in.is_empty() {
+        result.detail.get_or_insert_with(|| json!({}))["taken_in"] = json!(taken_in);
+    }
     result
 }
 
@@ -1829,10 +1837,11 @@ fn submit_land(
 
     step.set("freeze");
     let from_view = draft.given().is_none();
-    if from_view
-        && let Some(refusal) = crate::behind::catch_up(repo, &ctx.chain, &ctx.record, &trunk)?
-    {
-        return Ok(refusal);
+    if from_view {
+        match crate::behind::catch_up(repo, &ctx.chain, &ctx.record, &trunk)? {
+            Ok(files) => step.taken_in.borrow_mut().extend(files),
+            Err(refusal) => return Ok(refusal),
+        }
     }
     let revision = match drafted(&mut ctx, &trunk, draft)? {
         Ok(revision) => revision,

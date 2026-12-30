@@ -3073,6 +3073,7 @@ fn resume(
     let mut checkpointed = false;
     let complete = view::journal(repo, id).is_some_and(view::Journal::is_complete);
     let mut unsaved_kept = None;
+    let mut taken_in = Vec::new();
     if view::exists(&view_path) && !complete {
         // A half-made view (start was killed mid-creation, or its journal was lost) is made
         // again; any file in it that no draft holds is kept aside, never deleted.
@@ -3083,8 +3084,9 @@ fn resume(
         if busy.is_some() && crate::behind::drafts(repo, &chain, &record)?.is_some() {
             return Err(NEWER_DRAFT.to_owned());
         }
-        if let Some(refusal) = crate::behind::catch_up(repo, &chain, &record, &trunk)? {
-            return Ok(refusal);
+        match crate::behind::catch_up(repo, &chain, &record, &trunk)? {
+            Ok(named) => taken_in = named,
+            Err(refusal) => return Ok(refusal),
         }
         match checkpoint_view(repo, &chain, &head, &mut record, &latest)? {
             Checkpoint::Made(new_head, frozen) => {
@@ -3155,6 +3157,7 @@ fn resume(
         "base": record.base,
         "trunk_moved": trunk != old_base,
         "moved_paths": moved_paths,
+        "taken_in": taken_in,
         "checkpointed": checkpointed,
         "observed_versions": record.observed_versions,
         "pushed": pushed,
