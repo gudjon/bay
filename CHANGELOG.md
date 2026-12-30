@@ -3,6 +3,7 @@
 ## 0.7.202
 
 - `bay status --waits --json` gives each deploy reason its part of the last day (`last_day_s`), beside its week.
+- A branch whose change the line gave up on goes again by itself; its author has nothing to mend.
 
 ## 0.7.201
 

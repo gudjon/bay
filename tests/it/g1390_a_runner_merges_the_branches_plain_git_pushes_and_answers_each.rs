@@ -15,6 +15,7 @@
 //!   No fall-back to the last operation (an answer waits for ever once a newer revision replaced it).
 //! - `src/start.rs` `older_view`: `false` (an older push merges as the newest one).
 //! - `src/start.rs` `same_from`: `followed` `false` (a branch's third push meets an error).
+//! - `src/branches.rs` `of_bays_own`: `false` (the author is told to mend what the line gave up on).
 //! - `src/branches.rs` `actor`: always `ACTOR` (no request is signed); `takes_branches`: `false`
 //!   (another machine waits for the takeover window).
 
@@ -518,4 +519,54 @@ fn an_answer_that_waits_ends_when_a_newer_revision_of_its_change_is_refused() {
     let (answer, _) = team.answer("merge/a");
     assert_eq!(answer["state"], "refused", "{answer} {ran}");
     assert_eq!(answer["reason"], "CHECK_FAILED", "{answer}");
+}
+
+#[test]
+fn a_change_the_line_gave_up_on_goes_again_with_no_new_push() {
+    let team = team();
+
+    // GIVEN a host that lets nobody lock main
+    let held = team.test_box.path().join("held");
+    std::fs::write(&held, "").unwrap();
+    write_executable(
+        &team.remote.join("hooks/update"),
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = refs/heads/main ] && [ -e '{}' ] || exit 0\necho \"error: cannot lock ref '$1'\" >&2\nexit 1\n",
+            held.display()
+        ),
+    );
+    let tip = team.push("merge/a", Some("main"), &[("src/b.rs", "two\n")]);
+
+    // WHEN a runner gives up on its change
+    let ran = team.pass();
+
+    // THEN the branch is not told to mend anything
+    let (answer, words) = team.answer("merge/a");
+    assert_eq!(answer["reason"], "MERGE_RETRY_EXHAUSTED", "{answer} {ran}");
+    assert_eq!(answer["state"], "retrying", "{answer}");
+    assert!(words.contains("bay tries again by itself"), "{words}");
+
+    // AND once the lock is gone and the wait is over, the same commit merges
+    std::fs::remove_file(&held).unwrap();
+    let git = |args: &[&str]| team.test_box.git_ok(&team.cloud, args);
+    let old = team
+        .test_box
+        .git(&team.cloud)
+        .args(["commit-tree", "FETCH_HEAD^{tree}", "-p", "FETCH_HEAD"])
+        .args(["-m", &words])
+        .env("GIT_COMMITTER_DATE", "2001-01-01T00:00:00Z")
+        .output()
+        .unwrap();
+    let old = String::from_utf8(old.stdout).unwrap();
+    git(&[
+        "push",
+        "-q",
+        "origin",
+        &format!("{}:refs/bay/branch/merge/a", old.trim()),
+    ]);
+    let ran = team.pass();
+    let (answer, _) = team.answer("merge/a");
+    assert_eq!(answer["state"], "merged", "{answer} {ran}");
+    assert_eq!(answer["commit"], tip.as_str(), "{answer}");
+    assert_eq!(team.on_main("src/b.rs"), "two");
 }

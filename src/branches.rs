@@ -459,7 +459,12 @@ fn answered(mut answer: Answer, result: &Value) -> Answer {
         // Main already held all of it.
         Some("ok") if result["state"] == "no_effect" => State::Merged,
         Some("queued") => State::Waiting,
-        Some("blocked") if for_the_session(&result["retry_when"]) => State::Refused,
+        Some("blocked")
+            if for_the_session(&result["retry_when"])
+                && !of_bays_own(result["reason"].as_str()) =>
+        {
+            State::Refused
+        }
         // Nothing for the session to mend: another holds the change, a setting, or a fault.
         _ => State::Retrying,
     };
@@ -478,6 +483,20 @@ fn answered(mut answer: Answer, result: &Value) -> Answer {
 /// Whether a refusal with this `retry_when` waits for a new push of its branch.
 fn for_the_session(retry_when: &Value) -> bool {
     retry_when == "after_fix"
+}
+
+/// Whether a change stopped for `outcome` stopped for what bay met in the line, with nothing in
+/// the branch to mend: the same commit goes again.
+fn of_bays_own(outcome: Option<&str>) -> bool {
+    outcome.and_then(Reason::from_code).is_some_and(|reason| {
+        matches!(
+            reason,
+            Reason::QueueDeadlineExceeded
+                | Reason::PublishRetryExhausted
+                | Reason::PolicyChanged
+                | Reason::BranchDiverged
+        )
+    })
 }
 
 /// The paths a result lists, as names or as rows with a `path`.
@@ -572,6 +591,10 @@ fn settle_one(repo: &Repo, old: &Answer) -> Result<Option<Answer>, String> {
         // An approval, or a check that gave no answer: nothing new to say of it.
         Some(OpState::Blocked) if outcome == old.reason => return Ok(None),
         Some(OpState::Blocked) if waits_elsewhere(outcome.as_deref()) => State::Waiting,
+        // The same commit goes again, but not for ever.
+        Some(OpState::Blocked) if of_bays_own(outcome.as_deref()) && old.tries < TRIES_MOST => {
+            State::Retrying
+        }
         Some(OpState::Blocked | OpState::Failed) => State::Refused,
         // Under way.
         _ => return Ok(None),
@@ -589,11 +612,12 @@ fn settle_one(repo: &Repo, old: &Answer) -> Result<Option<Answer>, String> {
     };
     match state {
         State::Merged => answer.merged = shown["merged"].as_str().map(str::to_owned),
-        State::Retrying => {
+        State::Retrying if landed => {
             answer.say = format!("{change} merged without the newest commits of this branch.");
             answer.tries = 0;
         }
         _ => {
+            answer.fault = of_bays_own(outcome.as_deref());
             answer.failed = failed(&shown["evidence"]["records"]);
             if outcome.as_deref() == Some(Reason::MergeConflict.code()) {
                 let trunk = repo.read_trunk().map_err(|error| error.message())?;
@@ -775,7 +799,7 @@ fn forget(repo: &Repo, branch: &str, commit: &str) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Answer, Held, RETRY_MOST_S, RETRY_S, State, answered, is_due, names, retry_s,
+        Answer, Held, RETRY_MOST_S, RETRY_S, State, answered, is_due, names, of_bays_own, retry_s,
         takes_branches, waits_elsewhere,
     };
     use serde_json::json;
@@ -829,6 +853,8 @@ mod tests {
         assert!(waits_elsewhere(Some("APPROVAL_PENDING")));
         assert!(waits_elsewhere(Some("CHECK_UNKNOWN")));
         assert!(!waits_elsewhere(Some("CHECK_FAILED")));
+        assert!(of_bays_own(Some("MERGE_RETRY_EXHAUSTED")));
+        assert!(!of_bays_own(Some("CHECK_FAILED")) && !of_bays_own(None));
     }
 
     #[test]
