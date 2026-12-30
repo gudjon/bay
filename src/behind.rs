@@ -2,28 +2,32 @@
 //! view of one change; a draft submitted from one leaves the other's view on an older one. Frozen as
 //! it is, that view would put the older files over the newer draft, with no word to anyone.
 
-use crate::change::{Chain, ChangeRecord, commit_on_by, freeze_draft, newer_base};
+use crate::change::{Chain, ChangeRecord, ChangeState, commit_on_by, freeze_draft, newer_base};
 use crate::git::Git;
-use crate::merge::{Merge, merge_from};
+use crate::merge::{Merge, merge_from, merge_unshared};
 use crate::repo::Repo;
 use crate::result::{BayResult, Reason};
-use crate::{inputs, view};
+use crate::{assets, inputs, view};
 use serde_json::json;
 
-/// When the view of `record`'s change is behind its newest draft: the newest draft the view and the
-/// chain share, and that newest one. The shared draft is the one the view last held, or, when a
-/// checkpoint it made was set aside because the remote's chain moved apart from it
-/// ([`crate::names::KEPT`]), the one before the two chains parted. `None` too for a view that names
-/// no draft (an older bay made it), or none the chains link: nothing says then which files are edits.
+/// A view that is behind its change.
+pub struct Behind {
+    /// The newest draft the view and the chain share, when one is known. A retention cut leaves no
+    /// older draft, so a view from before one shares none with the change opened again (G1399).
+    pub shared: Option<String>,
+    /// The change's newest draft.
+    pub newest: String,
+}
+
+/// Whether the view of `record`'s change is behind its newest draft. The shared draft is the one
+/// the view last held, or, when a checkpoint it made was set aside because the remote's chain moved
+/// apart from it ([`crate::names::KEPT`]), the one before the two chains parted. `None` too for a
+/// view that names no draft (an older bay made it): nothing says then which files are edits.
 ///
 /// # Errors
 ///
 /// The chain cannot be read.
-pub fn drafts(
-    repo: &Repo,
-    chain: &Chain,
-    record: &ChangeRecord,
-) -> Result<Option<(String, String)>, String> {
+pub fn drafts(repo: &Repo, chain: &Chain, record: &ChangeRecord) -> Result<Option<Behind>, String> {
     let id = &record.id;
     if !view::journal(repo, id).is_some_and(view::Journal::is_complete) {
         return Ok(None);
@@ -37,14 +41,22 @@ pub fn drafts(
         return Ok(None);
     };
     let mut shared = held.iter().find(|held| linked.contains(held)).cloned();
+    // The chain took the draft a killed command was about to record: the view holds it, whatever a
+    // later command is about to append.
+    if held.len() > 1 && shared.is_some() && shared.as_ref() == held.first() {
+        view::set_draft(repo, id, &held[0])?;
+    }
     for held in &held {
         if shared.is_none() {
             shared = before_parting(repo, chain, id, held, &linked)?;
         }
     }
-    Ok(shared
-        .filter(|shared| *shared != newest)
-        .map(|shared| (shared, newest)))
+    // A landed change that was cut keeps the draft that landed, older than any the view made since.
+    let parted = shared.is_none() && record.state != ChangeState::Landed;
+    Ok(
+        (parted || shared.as_ref().is_some_and(|shared| *shared != newest))
+            .then_some(Behind { shared, newest }),
+    )
 }
 
 /// The newest of the `linked` drafts at or before `held` in a chain of change `id` set aside here.
@@ -70,6 +82,114 @@ fn before_parting(
     Ok(None)
 }
 
+/// The tree of the `newest` draft with what the view, frozen as `mine`, changed since the draft both
+/// `shared`, and the paths in conflict.
+fn merged(
+    repo: &Repo,
+    id: &str,
+    shared: Option<&str>,
+    newest: &str,
+    mine: &str,
+) -> Result<(String, Option<Vec<String>>), String> {
+    let merged = if let Some(shared) = shared {
+        merge_from(&repo.git, shared, newest, mine)
+    } else {
+        let paths = unshared(repo, id, mine, newest)?;
+        merge_unshared(&repo.git, mine, newest, mine, &paths)
+    };
+    match merged.map_err(|error| error.message())? {
+        Merge::Clean(tree) => Ok((tree, None)),
+        Merge::Conflict(paths, tree) => Ok((tree, Some(paths))),
+    }
+}
+
+/// The large files whose line in the list changed in the view, frozen as `mine`, since the
+/// `shared` draft.
+fn large_changed(
+    repo: &Repo,
+    shared: Option<&str>,
+    mine: &str,
+) -> Result<std::collections::BTreeSet<String>, String> {
+    let lines = |commit: &str| assets::manifest_at(&repo.git, commit);
+    let before = shared.map(lines).transpose()?.unwrap_or_default();
+    let changed = lines(mine)?.into_iter();
+    let changed = changed.filter(|line| !before.contains(line));
+    Ok(changed.map(|line| line.path).collect())
+}
+
+/// The paths the view, frozen as `mine`, and the `newest` draft hold differently, with no draft known
+/// that both saw, less those the view holds as main did and never changed: only the newest draft
+/// changed these. From main alone, a text the newest draft took out reads as one the view added.
+fn unshared(repo: &Repo, id: &str, mine: &str, newest: &str) -> Result<Vec<String>, String> {
+    let changed = |from: &str, to: &str| {
+        let args = ["diff", "--name-only", "--no-renames", "-z", from, to];
+        let out = repo.git.run(&args).map_err(|error| error.message())?;
+        let paths = out.split('\0').filter(|path| !path.is_empty());
+        Ok::<Vec<String>, String>(paths.map(str::to_owned).collect())
+    };
+    let mut paths = changed(mine, newest)?;
+    // Each from the main commit it stands on: the newest draft's may be newer, and what main changed
+    // between the two is no edit of anyone here.
+    let from_main = |commit: &str, tree: &str| {
+        let main = repo.git.run(&["merge-base", commit, newest]);
+        changed(&main.map_err(|error| error.message())?, tree)
+    };
+    let stood = Git::new(repo.view_path(id)).run(&["rev-parse", "HEAD"]);
+    let stood = stood.map_err(|error| error.message())?;
+    let touched: Result<Vec<Vec<String>>, String> = std::iter::once(from_main(&stood, mine))
+        .chain(
+            view::held(repo, id)
+                .iter()
+                .map(|held| from_main(held, held)),
+        )
+        .collect();
+    // The drafts the view held may be gone: then each path counts as changed here.
+    if let Ok(touched) = touched {
+        paths.retain(|path| touched.iter().any(|touched| touched.contains(path)));
+    }
+    Ok(paths)
+}
+
+/// The ignored files of the view `view` that a move from commit `mine` to `caught` would write over
+/// or delete: one at the path of a file it adds, or in the place of a folder of one. The large files
+/// are those of commit `filled`. Git takes such a file for one nobody needs; every other file is in `mine`.
+fn in_the_way(view: &Git, mine: &str, caught: &str, filled: &str) -> Result<Vec<String>, String> {
+    let list = |args: &[&str]| -> Result<Vec<String>, String> {
+        let out = view.run(args).map_err(|error| error.message())?;
+        let paths = out.split('\0').filter(|path| !path.is_empty());
+        Ok(paths.map(str::to_owned).collect())
+    };
+    let range = ["--diff-filter=A", "-z", mine, caught];
+    let mut added = list(&[&["diff", "--name-only", "--no-renames"], &range[..]].concat())?;
+    // The files the manifest of large files adds are written too.
+    let held = assets::manifest_at(view, mine)?;
+    added.extend(
+        assets::manifest_at(view, filled)?
+            .into_iter()
+            .map(|entry| entry.path)
+            .filter(|path| !held.iter().any(|entry| entry.path == *path)),
+    );
+    if added.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tops: std::collections::BTreeSet<String> = added
+        .iter()
+        .filter_map(|path| path.split('/').next())
+        .map(|top| format!(":(top,literal){top}"))
+        .collect();
+    let mut args = vec!["ls-files", "-z", "-o", "-i", "--exclude-standard", "--"];
+    args.extend(tops.iter().map(String::as_str));
+    let mut ignored = list(&args)?;
+    ignored.retain(|file| {
+        added
+            .iter()
+            .any(|path| inputs::within(file, path) || inputs::within(path, file))
+            // A large file of the view's own draft: the store holds its bytes.
+            && !held.iter().any(|entry| entry.path == *file)
+    });
+    Ok(ignored)
+}
+
 /// Merges the change's newest draft into its view when the view is behind it, from the draft the
 /// view last held, so its edits and the newer draft's are both in the next freeze. It writes
 /// nothing to the chain. `Some` is the `MERGE_CONFLICT` refusal when both changed the same lines:
@@ -85,7 +205,7 @@ pub fn catch_up(
     record: &ChangeRecord,
     trunk: &str,
 ) -> Result<Option<BayResult>, String> {
-    let Some((held, newest)) = drafts(repo, chain, record)? else {
+    let Some(Behind { shared, newest }) = drafts(repo, chain, record)? else {
         return Ok(None);
     };
     let id = &record.id;
@@ -96,18 +216,14 @@ pub fn catch_up(
             .run(&["log", "-1", "--format=%B", commit])
             .map_err(|error| error.message())
     };
-    crate::assets::offload_view(repo, &path)?;
+    assets::offload_view(repo, &path)?;
     let base = newer_base(&view, &record.base, trunk).unwrap_or_else(|| record.base.clone());
-    let held_words = words(&held)?;
+    let held_words = words(shared.as_ref().unwrap_or(&newest))?;
     let mine = freeze_draft(&view, &base, &held_words).map_err(|error| error.message())?;
     if !crate::publish::conflict_marked(&repo.git, &base, &mine)?.is_empty() {
         return Ok(None);
     }
-    let merged = merge_from(&repo.git, &held, &newest, &mine).map_err(|error| error.message())?;
-    let (tree, conflicts) = match merged {
-        Merge::Clean(tree) => (tree, None),
-        Merge::Conflict(paths, tree) => (tree, Some(paths)),
-    };
+    let (tree, conflicts) = merged(repo, id, shared.as_deref(), &newest, &mine)?;
     let said = if words(&mine)? == held_words {
         &newest
     } else {
@@ -115,20 +231,14 @@ pub fn catch_up(
     };
     let caught = commit_on_by(&repo.git, &tree, &base, &words(said)?, said)
         .map_err(|error| error.message())?;
-    // Git writes over a file it ignores; the freeze above holds every other one.
-    let added = [
-        "diff",
-        "--name-only",
-        "--diff-filter=A",
-        "-z",
-        &mine,
-        &caught,
-    ];
-    let added = repo.git.run(&added).map_err(|error| error.message())?;
-    let in_the_way: Vec<&str> = added
-        .split('\0')
-        .filter(|file| !file.is_empty() && path.join(file).symlink_metadata().is_ok())
-        .collect();
+    // A manifest with conflict markers names no files: the view then takes the newer draft's.
+    let manifest = |paths: &Vec<String>| paths.iter().any(|file| file == assets::MANIFEST);
+    let filled = if conflicts.as_ref().is_some_and(manifest) {
+        &newest
+    } else {
+        &caught
+    };
+    let in_the_way = in_the_way(&view, &mine, &caught, filled)?;
     if !in_the_way.is_empty() {
         return Ok(Some(
             BayResult::blocked(Reason::MergeConflict)
@@ -161,10 +271,25 @@ pub fn catch_up(
         .and_then(|_| writes.run(&["update-ref", "--no-deref", "HEAD", &caught]))
         .map_err(|error| error.message())?;
     let declared = inputs::paths(&record.declared_inputs);
-    let covered = |file: &str| {
-        declared.is_empty() || declared.iter().any(|outer| inputs::within(outer, file))
+    view::show_conflicts(
+        repo,
+        id,
+        &declared,
+        conflicts.as_deref().unwrap_or_default(),
+    )
+    .map_err(|error| error.message())?;
+    // With its list in conflict, a large file changed here since the shared draft stays as it is.
+    let kept = if *filled == newest {
+        large_changed(repo, shared.as_deref(), &mine)?
+    } else {
+        std::collections::BTreeSet::new()
     };
-    crate::assets::fill_tree(repo, &path, &caught, &covered)?;
+    let covered = |file: &str| {
+        let declared =
+            declared.is_empty() || declared.iter().any(|outer| inputs::within(outer, file));
+        declared && !kept.contains(file)
+    };
+    assets::fill_tree(repo, &path, filled, &covered)?;
     // Last: one cut short before it merges the same draft again, which changes nothing.
     view::set_draft(repo, id, &newest)?;
     Ok(conflicts.map(|paths| {
@@ -179,7 +304,8 @@ pub fn catch_up(
                 "next": "another machine or session submitted a newer draft of this change that \
                     changes the same lines; the view holds both, with conflict markers in the \
                     listed paths: resolve them there, then bay merge. A binary file holds the \
-                    newer draft's version; yours is in the commit `mine` names",
+                    newer draft's version; yours is in the commit `mine` names. A file that one \
+                    side deleted has no markers: keep it or delete it",
             }))
     }))
 }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.207
+
+- A view older than a change that was cut and opened again never undoes the newer text.
+- Taking in a newer draft never writes over a file that Git ignores.
+- When both sides changed one large file, the view holds `.bay-assets` with both lines.
+- A change opened again after its history was cut no longer reads as cut.
+- A file in conflict outside the declared paths is put in the view, whatever letters its name has.
+- The cut of an ended change keeps its newest draft.
+
 ## 0.7.206
 
 - `bay merge` or `bay start` in a view that is behind takes in the newer draft first.

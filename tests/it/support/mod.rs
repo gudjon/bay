@@ -249,7 +249,15 @@ impl TestBox {
     }
 
     pub fn git_ok(&self, dir: &Path, args: &[&str]) -> String {
-        let out = self.git(dir).args(args).output().unwrap();
+        let mut out = self.git(dir).args(args).output().unwrap();
+        // A plain push does not wait for another writer's lock on the host's refs, as bay's do.
+        for _ in 0..5 {
+            if !String::from_utf8_lossy(&out.stderr).contains("cannot lock references") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            out = self.git(dir).args(args).output().unwrap();
+        }
         assert!(
             out.status.success(),
             "git {args:?}: {}",

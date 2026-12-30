@@ -268,6 +268,7 @@ mod g1395_a_name_another_runner_moved_first_is_no_refusal;
 mod g1396_a_talk_waits_out_a_held_store_lock;
 mod g1397_a_plain_merge_never_undoes_a_newer_draft;
 mod g1398_a_submit_waits_out_a_held_store_lock;
+mod g1399_a_view_that_is_behind_loses_no_text;
 mod g13_a_submission_outlives_its_session;
 mod g140_a_reviewer_key_signs_only_review_records;
 mod g141_the_check_command_lives_only_in_the_policy;

@@ -1442,8 +1442,8 @@ impl Repo {
             Some(local)
                 if git.is_ancestor(&local, &remote).unwrap_or(false)
                     || crate::change::Chain::new(git)
-                        .record_at(&remote)
-                        .is_ok_and(|record| record.retention_cut && record.id == change) =>
+                        .cut_at(&remote)
+                        .is_some_and(|record| record.id == change) =>
             {
                 let _ = git.run(&["update-ref", &name, &remote, &local]);
             }

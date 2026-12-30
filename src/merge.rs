@@ -41,18 +41,61 @@ pub fn revert_onto(git: &Git, trunk: &str, commit: &str) -> Result<Merge, GitErr
     merge_tree(git, Some(commit), trunk, &format!("{commit}^"))
 }
 
+/// What stands in the base for a file of no known common text: it is no text of either side.
+const NO_COMMON_TEXT: &str = "bay: the two sides share no known text of this file\n";
+
+/// G1399: `theirs` merged onto `ours` from `base`, where each of `paths` has no known common text:
+/// one the two sides hold differently is a conflict, a file one of them lacks too, whatever its
+/// merge attributes say. From a guessed base, a line one side took out came back with no word.
+///
+/// # Errors
+///
+/// A git fault (a conflict is not one: it is [`Merge::Conflict`]).
+pub fn merge_unshared(
+    git: &Git,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    paths: &[String],
+) -> Result<Merge, GitError> {
+    // A link, which neither side is likely to hold: a file's mode alone then differs from the base's
+    // on both sides too, and is no clean merge.
+    let tree = with_files(git, base, paths, ("120000", NO_COMMON_TEXT))?;
+    let base = crate::change::commit_on_by(git, &tree, base, "no common text", ours)?;
+    let none = git.run_with(&["mktree"], &[], Some(b""))?;
+    merge_tree_by(git, Some(&base), ours, theirs, &none)
+}
+
 fn merge_tree(git: &Git, base: Option<&str>, ours: &str, theirs: &str) -> Result<Merge, GitError> {
+    // Item 1a: merge attributes (`merge=union` for an append-only list) come from
+    // `ours`, main, never from the change merged onto it, so no change picks how it is merged.
+    merge_tree_by(git, base, ours, theirs, ours)
+}
+
+/// [`merge_tree`], with the merge attributes of the tree `attributes`.
+fn merge_tree_by(
+    git: &Git,
+    base: Option<&str>,
+    ours: &str,
+    theirs: &str,
+    attributes: &str,
+) -> Result<Merge, GitError> {
     let base = base.map(|base| format!("--merge-base={base}"));
-    let mut args = vec!["merge-tree", "--write-tree", "--name-only", "--no-messages"];
+    // `-z`: without it Git quotes a path with a letter outside ASCII, and no file has that name.
+    let mut args = vec![
+        "merge-tree",
+        "--write-tree",
+        "-z",
+        "--name-only",
+        "--no-messages",
+    ];
     args.extend(base.as_deref());
     args.extend([ours, theirs]);
     // A content merge reads the blobs both sides changed: in a blob-less store, Git fetches them.
-    // Item 1a: merge attributes (`merge=union` for an append-only list) come from
-    // `ours`, main, never from the change merged onto it, so no change picks how it is merged.
     let (code, stdout, stderr) = git
         .fetching()
-        .run_status_with(&args, &[(ATTR_SOURCE, ours)])?;
-    let mut lines = stdout.lines();
+        .run_status_with(&args, &[(ATTR_SOURCE, attributes)])?;
+    let mut lines = stdout.split('\0');
     let tree = lines.next().unwrap_or_default().to_owned();
     // G211: Git also exits 1 for a revision it cannot read, printing no tree, so a conflict is
     // exit 1 with a tree id; anything else is a fault and builds no candidate.
@@ -141,6 +184,16 @@ pub(crate) fn remove_scratch_index(index: &std::path::Path) {
 
 /// `tree` with `path` holding `text`.
 fn with_file(git: &Git, tree: &str, path: &str, text: &str) -> Result<String, GitError> {
+    with_files(git, tree, &[path.to_owned()], ("100644", text))
+}
+
+/// `tree` with each of `paths` holding `text` under `mode`.
+fn with_files(
+    git: &Git,
+    tree: &str,
+    paths: &[String],
+    (mode, text): (&str, &str),
+) -> Result<String, GitError> {
     let blob = git.run_with(
         &["hash-object", "-w", "--stdin"],
         &[],
@@ -149,19 +202,15 @@ fn with_file(git: &Git, tree: &str, path: &str, text: &str) -> Result<String, Gi
     let index = scratch_file("index");
     let index_text = index.display().to_string();
     let envs = [("GIT_INDEX_FILE", index_text.as_str())];
+    let entries: Vec<String> = paths
+        .iter()
+        .map(|path| format!("{mode} {blob}\t{path}\0"))
+        .collect();
+    let entries = entries.concat();
+    let update = ["update-index", "--add", "--replace", "-z", "--index-info"];
     let resolved = git
         .run_with(&["read-tree", tree], &envs, None)
-        .and_then(|_| {
-            git.run_with(
-                &[
-                    "update-index",
-                    "--cacheinfo",
-                    &format!("100644,{blob},{path}"),
-                ],
-                &envs,
-                None,
-            )
-        })
+        .and_then(|_| git.run_with(&update, &envs, Some(entries.as_bytes())))
         .and_then(|_| git.run_with(&["write-tree"], &envs, None));
     remove_scratch_index(&index);
     resolved

@@ -1108,10 +1108,7 @@ impl<'a> Chain<'a> {
         let head = self.head(id)?.ok_or(ChainError::NotFound)?;
         let line = self.git.run(&["rev-list", "--parents", "-n", "1", &head])?;
         let parents: Vec<&str> = line.split_whitespace().skip(1).collect();
-        if self
-            .record_at(&head)
-            .is_ok_and(|record| record.retention_cut)
-        {
+        if self.is_cut(&head) {
             // A cut head is a root: its first parent is the landed revision.
             if let Some(revision) = parents.first() {
                 return Ok((*revision).to_owned());
@@ -1146,7 +1143,7 @@ impl<'a> Chain<'a> {
     /// A git fault, or a commit that is no state of a chain.
     pub fn joined_from(&self, head: &str) -> Result<Vec<String>, ChainError> {
         let record = self.record_at(head)?;
-        if record.retention_cut {
+        if self.is_cut(head) {
             return self.drafts_from(head);
         }
         let first = format!("^{}", record.base_first);
@@ -1215,10 +1212,7 @@ impl<'a> Chain<'a> {
         let mut drafts = Vec::new();
         loop {
             let parents = self.parents(&state)?;
-            if self
-                .record_at(&state)
-                .is_ok_and(|record| record.retention_cut)
-            {
+            if self.is_cut(&state) {
                 // A cut head is a root: its first parent is the landed revision.
                 if let Some(revision) = parents.first() {
                     drafts.push(revision.clone());
@@ -1352,6 +1346,27 @@ impl<'a> Chain<'a> {
             .git
             .run(&["rev-list", "--parents", "-n", "1", commit])?;
         Ok(line.split_whitespace().skip(1).map(str::to_owned).collect())
+    }
+
+    /// Whether `state` is a chain's retention cut, whose first parent is a draft. G1399: a change its
+    /// own actor opened again carried the cut's mark on (before 0.7.207), with a state before it.
+    #[must_use]
+    pub fn is_cut(&self, state: &str) -> bool {
+        self.cut_at(state).is_some()
+    }
+
+    /// The record of `state` when it is a cut ([`Chain::is_cut`]).
+    #[must_use]
+    pub fn cut_at(&self, state: &str) -> Option<ChangeRecord> {
+        let record = self.record_at(state).ok()?;
+        if !record.retention_cut {
+            return None;
+        }
+        let parents = self.parents(state).ok()?;
+        let first = parents.first();
+        first
+            .is_none_or(|first| self.record_at(first).is_err())
+            .then_some(record)
     }
 
     fn state_commit(

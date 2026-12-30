@@ -15307,6 +15307,7 @@ fn landed_keeps(ctx: &Ctx) -> Result<Option<Kept>, String> {
 /// A runner reads no requests ref, so the cut of a change merged from another clone and then
 /// abandoned left it out, the host refused the cut, and every pass tried it again. G1173: a change
 /// with no effect keeps the same, and so does a landed one whose record names no published commit.
+/// G1399: the draft is the newest one, which a runner's last record may not link.
 fn abandoned_keeps(ctx: &Ctx) -> Result<Option<Kept>, String> {
     let git = &ctx.repo.git;
     let parents = git
@@ -15317,6 +15318,17 @@ fn abandoned_keeps(ctx: &Ctx) -> Result<Option<Kept>, String> {
         .skip(2)
         .map(str::to_owned)
         .collect();
+    if ctx.record.state != ChangeState::Landed
+        && let Some(draft) = links.first_mut()
+        && let Some(newest) = ctx
+            .chain
+            .joined_from(&ctx.head)
+            .map_err(|error| error.message())?
+            .into_iter()
+            .next()
+    {
+        *draft = newest;
+    }
     if let Some(request) = ctx
         .record
         .operations
@@ -15452,7 +15464,7 @@ pub fn retention_due(repo: &Repo, chains: &[HeldChain]) -> Closed {
 pub fn retain(repo: &Repo, id: &str, cut: Cut) -> Result<Option<String>, String> {
     let step = Step::new("retention");
     let mut ctx = Ctx::load(repo, &step, id)?;
-    if ctx.refetch().is_err() || ctx.record.retention_cut {
+    if ctx.refetch().is_err() || ctx.chain.is_cut(&ctx.head) {
         return Ok(None);
     }
     // G1173: a change with no effect keeps what an abandoned one keeps, and so does a landed one

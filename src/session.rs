@@ -224,12 +224,11 @@ fn record_line(payload: &Payload, extra: &serde_json::Map<String, Value>) -> Opt
     let mut at_stop = None;
     let (actor, actor_source, change, view) = match repo.view_change(cwd) {
         Some(id) => {
-            let (head, change) = crate::change::Chain::new(&repo.git).read(&id).ok()?;
+            let chain = crate::change::Chain::new(&repo.git);
+            let (head, change) = chain.read(&id).ok()?;
             if payload.event == Event::Stop && payload.agent.is_none() {
-                at_stop = Some(AtStop {
-                    head,
-                    cut: change.retention_cut,
-                });
+                let cut = chain.is_cut(&head);
+                at_stop = Some(AtStop { head, cut });
             }
             let view = repo.view_path(&id);
             (change.actor, change.actor_source, Some(id), Some(view))

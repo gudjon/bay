@@ -1439,22 +1439,12 @@ pub fn keep_declared(repo: &Repo, id: &str, declared: &[String]) -> Result<(), G
     if declared.is_empty() {
         return Ok(());
     }
-    let path = repo.view_path(id);
-    // As at the view's creation (G212): the only calls that fetch, and only the added files.
-    let view = Git::new(&path).fetching().writing_tree();
-    let list = view.run(&["sparse-checkout", "list"])?;
-    let missing: Vec<&String> = declared
-        .iter()
-        .filter(|declared| !lists(&list, &sparse_pattern(declared)))
-        .collect();
+    let missing = show(repo, id, declared)?;
     if missing.is_empty() {
         return Ok(());
     }
-    let mut args = vec!["sparse-checkout".to_owned(), "add".to_owned()];
-    args.extend(missing.iter().map(|declared| sparse_pattern(declared)));
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    view.run(&args)?;
-    let head = view.run(&["rev-parse", "HEAD"])?;
+    let path = repo.view_path(id);
+    let head = Git::new(&path).run(&["rev-parse", "HEAD"])?;
     let covered = |file: &str| {
         missing
             .iter()
@@ -1465,6 +1455,50 @@ pub fn keep_declared(repo: &Repo, id: &str, declared: &[String]) -> Result<(), G
         stderr: why,
     })?;
     Ok(())
+}
+
+/// Puts each of the `conflicts` outside the `declared` paths into the view of change `id`. G1399: a
+/// file in conflict there, as the list of large files is, was named in the refusal and was nowhere
+/// in the view, so nobody could resolve it.
+///
+/// # Errors
+///
+/// A git fault.
+pub fn show_conflicts(
+    repo: &Repo,
+    id: &str,
+    declared: &[String],
+    conflicts: &[String],
+) -> Result<(), GitError> {
+    let hidden = |path: &&String| {
+        !declared
+            .iter()
+            .any(|outer| crate::inputs::within(outer, path))
+    };
+    let hidden: Vec<String> = conflicts.iter().filter(hidden).cloned().collect();
+    if declared.is_empty() || hidden.is_empty() {
+        return Ok(());
+    }
+    show(repo, id, &hidden).map(|_| ())
+}
+
+/// Adds to the sparse view of change `id` each of `paths` its sparse set lacks, with its files at
+/// the view's commit, and gives those added.
+fn show<'a>(repo: &Repo, id: &str, paths: &'a [String]) -> Result<Vec<&'a String>, GitError> {
+    // As at the view's creation (G212): the only calls that fetch, and only the added files.
+    let view = Git::new(repo.view_path(id)).fetching().writing_tree();
+    let list = view.run(&["sparse-checkout", "list"])?;
+    let missing: Vec<&String> = paths
+        .iter()
+        .filter(|path| !lists(&list, &sparse_pattern(path)))
+        .collect();
+    if !missing.is_empty() {
+        let mut args = vec!["sparse-checkout".to_owned(), "add".to_owned()];
+        args.extend(missing.iter().map(|path| sparse_pattern(path)));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        view.run(&args)?;
+    }
+    Ok(missing)
 }
 
 /// Puts the hook-settings file back into the sparse view of change `id` when its pattern is

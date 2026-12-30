@@ -2642,7 +2642,9 @@ fn older_view(repo: &Repo, record: &ChangeRecord) -> Result<bool, String> {
         return Ok(true);
     }
     match crate::behind::drafts(repo, &chain, record)? {
-        Some((shared, _)) => Ok(!differs(&shared)?),
+        Some(behind) => behind
+            .shared
+            .map_or(Ok(false), |shared| Ok(!differs(&shared)?)),
         None => Ok(false),
     }
 }
@@ -3045,6 +3047,8 @@ fn resume(
     let reopens = record.state == ChangeState::Abandoned;
     if reopens {
         record.state = ChangeState::Open;
+        // G1399: as an adoption's: this state is no cut, so its first parent is a state, no draft.
+        record.retention_cut = false;
     }
     // G1300: its actor picks the change up, so what it waited for is over. The idle wait's own
     // refresh is nobody picking it up.
@@ -3386,6 +3390,8 @@ fn bring_in_trunk(
     // view's base is trunk now (G416 reads it at the next freeze); the chain keeps the last
     // draft, which holds no markers, and `bay merge` refuses one that still does.
     if let Some(paths) = conflicts {
+        view::show_conflicts(repo, &record.id, &declared, &paths)
+            .map_err(|error| error.message())?;
         return Ok(Err(BayResult::blocked(Reason::MergeConflict)
             .with_change(record.id.clone())
             .with_detail(json!({

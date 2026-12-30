@@ -11,7 +11,7 @@
 use crate::g1389_merge_from_takes_the_branchs_newer_commits::Machines;
 use crate::support::*;
 
-fn behind() -> (Machines, String) {
+pub(crate) fn behind() -> (Machines, String) {
     let team = Machines::new();
     team.push("pushed\n");
     let change = team.submit(&team.first);
@@ -22,12 +22,12 @@ fn behind() -> (Machines, String) {
     (team, change)
 }
 
-fn on_main(team: &Machines) -> String {
+pub(crate) fn on_main(team: &Machines) -> String {
     team.test_box
         .git_bare(&team.remote, &["show", "main:src/a.rs"])
 }
 
-fn view_of(team: &Machines, change: &str) -> std::path::PathBuf {
+pub(crate) fn view_of(team: &Machines, change: &str) -> std::path::PathBuf {
     let status = team.test_box.bay_ok(&team.first, &["status", change]);
     let view = status["detail"]["leftovers"][0]["view"].as_str();
     view.unwrap_or_else(|| panic!("{status}")).into()
