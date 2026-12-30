@@ -73,6 +73,8 @@ struct Work {
     repo: Repo,
     /// Git on the checkout itself.
     git: Git,
+    /// The branch this checkout is on.
+    here: String,
     /// The branch the runners merge.
     branch: String,
     /// The checkout's commit.
@@ -144,9 +146,11 @@ fn open(dir: &Path) -> Result<Work, Stop> {
         first.replace('*', &here.replace('/', "--"))
     };
     let tip = head(&git)?;
+    let here = here.to_owned();
     Ok(Work {
         repo,
         git,
+        here,
         branch,
         tip,
     })
@@ -218,7 +222,7 @@ fn why_of(stopped: &BayResult) -> String {
     })
 }
 
-/// Pushes the committed work and waits until `until` for its answer; `asked` says whether the
+/// Sends the committed work, unless it has its answer, and waits until `until` for its answer; `asked` says whether the
 /// session named that wait.
 fn sent(work: &Work, asked: bool, until: Instant) -> Result<BayResult, Stop> {
     // The same work asked again hears the same answer, and one that ended is pushed no more.
@@ -241,6 +245,56 @@ fn sent(work: &Work, asked: bool, until: Instant) -> Result<BayResult, Stop> {
         ));
         return Ok(result);
     }
+    // Before the work itself: once a runner answers, the pull request must hold that commit.
+    let behind = own_branch(work);
+    let mut result = delivered(work, asked, until)?;
+    if let Some(warning) = behind {
+        let human = result.human.take().unwrap_or_default();
+        let note = warning["note"].as_str().unwrap_or_default();
+        result.human = Some(format!("{human}\n{note}"));
+        let mut detail = result.detail.take().unwrap_or_else(|| json!({}));
+        if let Some(warnings) = detail["warnings"].as_array_mut() {
+            warnings.push(warning);
+        } else {
+            detail["warnings"] = json!([warning]);
+        }
+        result.detail = Some(detail);
+    }
+    Ok(result)
+}
+
+/// G1412: brings the session's own branch on the remote to this commit when it is there and the
+/// runners merge another name. A pull request is made of that branch: without the last commit it
+/// looks unmerged for ever. The warning when it stays behind, which stops no merge.
+fn own_branch(work: &Work) -> Option<Value> {
+    if work.here == work.branch {
+        return None;
+    }
+    let name = format!("refs/heads/{}", work.here);
+    let why = match listed(work, &name) {
+        // Never sent by the session: bay sends no branch nobody asked for.
+        Ok(None) => return None,
+        Ok(Some(there)) if there == work.tip => return None,
+        Ok(Some(_)) => {
+            let refspec = format!("{}:{name}", work.tip);
+            let pushed = work.git.run(&["push", "-q", work.repo.remote(), &refspec]);
+            pushed.err()?.message()
+        }
+        Err(stopped) => why_of(&stopped),
+    };
+    Some(json!({
+        "code": "own_branch_behind",
+        "branch": work.here,
+        "why": why,
+        "note": format!(
+            "{} on the remote lacks this commit, so a pull request of it shows older work.",
+            work.here
+        ),
+    }))
+}
+
+/// Pushes the work and waits until `until` for its answer.
+fn delivered(work: &Work, asked: bool, until: Instant) -> Result<BayResult, Stop> {
     if let Some(cut_off) = push(work)? {
         return Ok(cut_off);
     }

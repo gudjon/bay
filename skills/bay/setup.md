@@ -60,7 +60,16 @@ What you do decides the speed for every agent:
   - Without bay, push `merge/<name>`, then read the answer:
     `git fetch -q origin refs/bay/branch/merge/<name> && git log -1 --format=%B FETCH_HEAD`. `FETCH_HEAD:answer.json`
     is the same as JSON (`state`; `commit`: the tip it answers). No ref yet, or another `commit`: read again in a minute.
-  - Tell those sessions so in the repository's agent file: hooks do not run in every hosted session.
+  - Its own branch, when the session pushed it, gets the same commit, so its pull request shows what bay merged.
+    Do not name the host's own branches (`claude/*`) in `merge_branches`: sessions push unfinished work there.
+  - Set the host's environment up once: allow `getbay.io` in its network list, set the variable `BAY_CLOUD=1`, and
+    give it this setup script (it runs as root):
+    `export PATH="$HOME/.local/bin:$PATH"; curl -fsSL https://getbay.io/install.sh | sh && ln -sf "$HOME/.local/bin/bay" /usr/local/bin/bay`
+  - Hooks do not run in every hosted session, so put this in the repository's agent file and in the host's project
+    instructions: "Finish work with `bay merge -m "<what changed>"`. It asks for a merge; the runner checks the work
+    and decides. Do its `next_step`. Say merged only when the result says `merged`. Never merge the pull request
+    yourself." When a person must approve each merge, use a check with `kind = "approval"` (below): bay
+    holds it, also when a session forgets.
   - The changes' actor is `bay-branches`; where requests are signed it is `bay-branches@<name>`, signed with the
     runner machine's enrolled agent key (`bay.agentKey`), and a machine without one takes no branch.
   - Each answer is also an event of kind `branch` for `[plugin.notify]`. bay's `examples/notify/github-status` shows

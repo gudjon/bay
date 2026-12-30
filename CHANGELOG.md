@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.219
+
+- With `BAY_CLOUD=1`, `bay merge` also updates the session's own pushed branch, so its pull request closes once bay merged it.
+- The skill's setup guide has a ready setup script and instructions for hosted sessions.
+
 ## 0.7.218
 
 - With `BAY_CLOUD=1`, `bay merge` pushes a branch, waits, and gives the runner's answer, where only branches may be pushed.
