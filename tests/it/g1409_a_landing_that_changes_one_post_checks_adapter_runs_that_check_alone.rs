@@ -10,8 +10,11 @@
 //! runs too; make `same_post` always true and `a` does not; leave `shared_change` out and
 //! `.gitattributes` wakes neither; compare the landings after the answered one only and the new
 //! form of `a` never runs; compare the two ends only and what was put back leaves no tip green. In
-//! `tips` (`src/bisect.rs`), `unrun` always false: a check no path wakes never runs on a long line.
-//! In `answers_of` (`src/publish.rs`), `policy.unwoken` again: no tip is green, since `b` owes an
+//! `tips` (`src/bisect.rs`), `unrun` always false: a check no path wakes never runs on a long line;
+//! `late` always false: it waits for good on an owner that does not run it; `since_answer` by the last run,
+//! not the last answer: a run that answered nothing ends the wait; `span` with no `red_reach`: the
+//! run comes too late. In `last_runs`, the tip's policy for each landing: the edit of one check
+//! hides what the other runners answered. In `answers_of` (`src/publish.rs`), `policy.unwoken` again: no tip is green, since `b` owes an
 //! answer it never gives.
 
 // Each case runs a shell adapter, so these run on Unix only.
@@ -21,6 +24,7 @@ use crate::support;
 
 use std::path::{Path, PathBuf};
 
+use crate::g822_a_post_check_runs_on_one_live_runner::{ran_post, runs_of, two_runners_with};
 use serde_json::Value;
 use support::{TestBox, check_files, passing_result, result_json};
 
@@ -34,6 +38,11 @@ fn post(id: &str, minimum: u32) -> String {
 /// A trunk with the pre check `tests` and the post checks `a` and `b`, each answered at its tip;
 /// returns the box, the repo and the policy text.
 fn trunk() -> (TestBox, PathBuf, String) {
+    trunk_with(1)
+}
+
+/// [`trunk`], whose check `b` expects `minimum` units; each run has one.
+fn trunk_with(minimum: u32) -> (TestBox, PathBuf, String) {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let mut files = check_files("", &passing_result(1), 1, 60);
@@ -41,7 +50,7 @@ fn trunk() -> (TestBox, PathBuf, String) {
     for (path, text) in &mut files {
         if path == ".bay/policy.toml" {
             text.push_str(&post("a", 1));
-            text.push_str(&post("b", 1));
+            text.push_str(&post("b", minimum));
             policy.clone_from(text);
         }
     }
@@ -170,41 +179,110 @@ fn what_a_later_landing_put_back_wakes_the_check() {
     }
 }
 
+/// Puts `count` landings that change `z.txt` alone on the remote's main, with no bay.
+fn lengthen(test_box: &TestBox, count: usize, word: &str) {
+    let remote = test_box.path().join("repo-remote.git");
+    let index = test_box.path().join("long-line-index");
+    let text = test_box.path().join("long-line-text");
+    let git = |args: &[&str]| {
+        let out = test_box
+            .git(&remote)
+            .env("GIT_INDEX_FILE", &index)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let mut tip = git(&["rev-parse", "main"]);
+    git(&["read-tree", &tip]);
+    for at in 0..count {
+        std::fs::write(&text, format!("{word}{at}\n")).unwrap();
+        let blob = git(&["hash-object", "-w", text.to_str().unwrap()]);
+        let entry = format!("100644,{blob},z.txt");
+        git(&["update-index", "--add", "--cacheinfo", &entry]);
+        let tree = git(&["write-tree"]);
+        tip = git(&["commit-tree", &tree, "-p", &tip, "-m", "a landing"]);
+    }
+    git(&["update-ref", "refs/heads/main", &tip]);
+}
+
 /// The green tip reads back to a check's last answer, and only so far.
 #[test]
-fn a_check_with_no_run_on_a_long_line_runs_though_no_path_wakes_it() {
+fn a_check_no_landing_wakes_runs_before_its_answer_is_out_of_reach() {
     let (test_box, repo, _) = trunk();
-    let remote = test_box.path().join("repo-remote.git");
-    let lengthen = |by: usize, from: &str| {
-        let mut parent = test_box.git_bare(&remote, &["rev-parse", "main"]);
-        for at in 0..by {
-            let base = parent.trim().to_owned();
-            let index = test_box.path().join("long-line-index");
-            let text = test_box.path().join("long-line-text");
-            std::fs::write(&text, format!("{from}{at}\n")).unwrap();
-            let blob = test_box.git_bare(&remote, &["hash-object", "-w", text.to_str().unwrap()]);
-            let git = |args: &[&str]| {
-                let out = test_box
-                    .git(&remote)
-                    .env("GIT_INDEX_FILE", &index)
-                    .args(args)
-                    .output()
-                    .unwrap();
-                assert!(out.status.success(), "{out:?}");
-                String::from_utf8(out.stdout).unwrap()
-            };
-            git(&["read-tree", &base]);
-            let entry = format!("100644,{},z.txt", blob.trim());
-            git(&["update-index", "--add", "--cacheinfo", &entry]);
-            let tree = git(&["write-tree"]);
-            parent = git(&["commit-tree", tree.trim(), "-p", &base, "-m", "a landing"]);
-        }
-        test_box.git_bare(&remote, &["update-ref", "refs/heads/main", parent.trim()]);
-    };
-    lengthen(40, "short");
-    assert_eq!(ran(&test_box, &repo), Vec::<String>::new(), "a run is near");
-    lengthen(40, "long");
+    lengthen(&test_box, 30, "near");
+    assert_eq!(ran(&test_box, &repo), Vec::<String>::new());
+    lengthen(&test_box, 30, "far");
     assert_eq!(ran(&test_box, &repo), ["a", "b"]);
+    let (main, green) = tips(&test_box, &repo);
+    assert_eq!(green, main);
+}
+
+/// A run that answered nothing is no answer: the next tip runs the check again.
+#[test]
+fn a_run_that_answers_nothing_does_not_end_the_wait_for_an_answer() {
+    let (test_box, repo, _) = trunk_with(2);
+    lengthen(&test_box, 70, "far");
+    assert_eq!(ran(&test_box, &repo), ["a", "b"]);
+    lengthen(&test_box, 1, "next");
+    assert_eq!(ran(&test_box, &repo), ["b"], "b answered nothing yet");
+}
+
+/// The check of `g822` that wakes on `src/` alone.
+const WAKES: &str = "when_paths = [\"src/**\"]\n";
+
+/// An edit of another check makes a new manifest; what a runner answered before it still counts.
+#[test]
+fn what_another_runner_answered_counts_after_the_policy_changed() {
+    let test_box = TestBox::new();
+    let (owner, other, runs) = two_runners_with(&test_box, 5, "", WAKES);
+    land(&test_box, &owner, &[("src/s0.rs", "0\n")]);
+    assert_eq!(ran_post(&test_box, &owner, 0), "suite");
+    let policy = test_box.git_ok(&owner, &["show", "origin/main:.bay/policy.toml"]);
+    let edited = policy.replace("revision = 1", "revision = 2").replacen(
+        "timeout_s = 60",
+        "timeout_s = 61",
+        1,
+    );
+    assert_ne!(edited, policy);
+    land(&test_box, &owner, &[(".bay/policy.toml", &edited)]);
+    land(&test_box, &owner, &[("z.txt", "1\n")]);
+    assert_eq!(
+        ran_post(&test_box, &other, 10),
+        "",
+        "suite and its paths did not change since its owner answered it"
+    );
+    assert_eq!(runs_of(&runs), 1);
+}
+
+/// The owner reads live and never runs the check: another runner takes it past the span.
+#[test]
+fn a_check_its_owner_leaves_past_the_span_runs_on_another() {
+    let test_box = TestBox::new();
+    let (owner, other, runs) = two_runners_with(&test_box, 120, "lease_s = 900\n", WAKES);
+    land(&test_box, &owner, &[("src/s0.rs", "0\n")]);
+    assert_eq!(ran_post(&test_box, &owner, 0), "suite");
+    lengthen(&test_box, 55, "near");
+    assert_eq!(ran_post(&test_box, &other, 0), "", "it is its owner's turn");
+    lengthen(&test_box, 15, "far");
+    assert_eq!(ran_post(&test_box, &other, 0), "", "its owner has its time");
+    assert_eq!(ran_post(&test_box, &other, 200), "suite");
+    assert_eq!(runs_of(&runs), 2);
+}
+
+/// `[red] reach` shorter than the span: the check runs before its answer is out of that.
+#[test]
+fn a_shorter_reach_brings_the_run_forward() {
+    let test_box = TestBox::new();
+    let red = "[red]\nwindow = 8\nreach = 8\n";
+    let (owner, _, _) = two_runners_with(&test_box, 600, red, WAKES);
+    land(&test_box, &owner, &[("src/s0.rs", "0\n")]);
+    assert_eq!(ran_post(&test_box, &owner, 0), "suite");
+    lengthen(&test_box, 5, "near");
+    assert_eq!(ran_post(&test_box, &owner, 0), "");
+    lengthen(&test_box, 1, "far");
+    assert_eq!(ran_post(&test_box, &owner, 0), "suite");
 }
 
 #[test]

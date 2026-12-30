@@ -1280,7 +1280,7 @@ impl Policy {
     }
 
     /// Whether `changed` holds a path this policy is made of ([`Policy::paths`]).
-    fn policy_change(&self, changed: &[String]) -> bool {
+    pub(crate) fn policy_change(&self, changed: &[String]) -> bool {
         any_covers(&self.paths(), changed)
     }
 

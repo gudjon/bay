@@ -114,6 +114,7 @@ fn listing(place: &Repo) -> Option<Listing> {
     // Another wait may have written it between the read and the lock.
     let last = Listing::read(&path);
     if last.as_ref().is_some_and(usable) {
+        let _ = lock.unlock();
         return last;
     }
     let at = now_ms();
@@ -137,6 +138,9 @@ fn listing(place: &Repo) -> Option<Listing> {
         },
     };
     found.write(&path);
+    // By word, not by its close: a process this one starts meanwhile holds a copy of the open file
+    // until it runs its own program, and the lock with it.
+    let _ = lock.unlock();
     Some(found)
 }
 

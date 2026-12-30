@@ -390,10 +390,14 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
     };
     let trust = (&writer, &policy);
     let landings = main_line(git, registry.as_ref(), &tip);
+    // Read once a pass, when the first check asks.
+    let read = std::cell::OnceCell::new();
+    let diffs =
+        || -> &[crate::policy::Landed] { read.get_or_init(|| landed_line(git, &tip, &landings)) };
     let (entries, ran) = in_turn(
         git,
         (registry.as_ref(), trust),
-        (&tip, &landings),
+        (&tip, &landings, &diffs),
         entries,
         &reds,
     );
@@ -416,9 +420,7 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
         .and_then(|time| time.trim().parse::<u64>().ok());
     let machine = crate::live::machine(git).ok();
     let mut pieces: Vec<Piece> = Vec::new();
-    // Read once a pass, when the first check asks.
-    let read = std::cell::OnceCell::new();
-    let diffs = || -> &[crate::policy::Landed] { read.get_or_init(|| landed_line(git, &landings)) };
+    let span = RAN_SPAN.min(repo.config.red_reach());
     for entry in entries {
         if pieces
             .iter()
@@ -446,6 +448,19 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
             continue;
         };
         let due = || overdue(git, &policy, entry, (&tip, &diffs), now);
+        // G1409: how many landings lie past the check's last answer: all of them with none.
+        let since_answer = last
+            .and_then(|last| last.answered)
+            .unwrap_or(landings.len());
+        let turn = own_turn(span);
+        let late = || {
+            red_of(entry).is_none()
+                && since_answer >= span
+                && landings
+                    .get(span - turn)
+                    .and_then(|(commit, _)| crate::red::landed_at(git, commit))
+                    .is_some_and(|at| at.saturating_add(entry.timeout_s) <= now)
+        };
         let slow = slower(
             &landings,
             entry,
@@ -457,7 +472,7 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
             (&keys.executor_name, &electors, &slow),
             last,
             (landed, now),
-            due,
+            (due, late),
         )
         .is_some()
         {
@@ -476,10 +491,10 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
             (last, &landings),
             (&tip, &id),
         )?;
-        // G1409: a check with no run on a full span runs there, woken or not: the green tip reads
-        // back to a check's last answer and names none past its reach
-        // ([`crate::red::DEFAULT_REACH`]), and a policy change no longer runs each check on the way.
-        let unrun = last.is_none() && landings.len() == RAN_SPAN;
+        // G1409: a check its paths seldom wake runs before its last answer leaves the span, woken or
+        // not: the green tip reads back to that answer and names none past its reach (`[red]
+        // reach`), and a policy change no longer runs each check on the way.
+        let unrun = since_answer >= turn;
         if red_of(entry).is_none() && !unrun {
             let to_since = diffs()
                 .iter()
@@ -695,10 +710,10 @@ fn on_main_line(git: &Git, tip: &str, main: &str) -> Result<bool, String> {
 /// recorded each, or another producer answered it ([`last_runs`]): a check no box has answered
 /// for half the red window first (G582), then a red check (G492), then the one answered longest
 /// ago (G433), then the ones no landing in the red window answers (`crate::red`'s pending).
-fn in_turn<'a>(
+fn in_turn<'a, 'd>(
     git: &Git,
     (registry, trust): (Option<&Registry>, (&Writer, &crate::policy::Policy)),
-    (tip, line): (&str, &[Landing]),
+    (tip, line, diffs): (&str, &[Landing], &impl Fn() -> &'d [crate::policy::Landed]),
     mut entries: Vec<&'a crate::policy::CheckEntry>,
     reds: &[Red],
 ) -> (
@@ -721,7 +736,7 @@ fn in_turn<'a>(
     // so it went first on every tip, and a check in the policy's tail (a Python check, fifth on its
     // box) ran on no tip for eight hours. The check this box ran longest ago goes first; ties
     // keep the rule above.
-    let ran = last_runs(trust, line, &entries);
+    let ran = last_runs(git, trust, (line, diffs()), &entries);
     // G582 (seen 2026-10-30: with one runner for its environment and red Python check
     // runs of ~30 min, a scripts check ran on no tip for 49 merges and passed the red window, so a
     // failure there could no longer be ranged): a red check goes first on each new tip, and one
@@ -1013,21 +1028,26 @@ fn main_line(git: &Git, registry: Option<&Registry>, tip: &str) -> Vec<Landing> 
 }
 
 /// The landings of `line` ([`main_line`]), newest first, each with its first parent, which is the
-/// landing before it, and its own diff. Empty when Git cannot read them: the runner then runs a
-/// check rather than leave it.
-fn landed_line(git: &Git, line: &[Landing]) -> Vec<crate::policy::Landed> {
-    let mut parents: Vec<Option<String>> = line
-        .iter()
-        .skip(1)
-        .map(|(commit, _)| Some(commit.clone()))
-        .collect();
-    if let Some((oldest, _)) = line.last() {
+/// landing before it, and its own diff. A `line` whose records bay could not read is empty, and is
+/// read here again from `tip`, without them. Empty when Git cannot read the landings: the runner
+/// then runs a check rather than leave it.
+fn landed_line(git: &Git, tip: &str, line: &[Landing]) -> Vec<crate::policy::Landed> {
+    let line: Vec<String> = if line.is_empty() {
+        let span = RAN_SPAN.to_string();
+        git.run(&["rev-list", "--first-parent", "--max-count", &span, tip])
+            .map(|out| out.lines().map(str::to_owned).collect())
+            .unwrap_or_default()
+    } else {
+        line.iter().map(|(commit, _)| commit.clone()).collect()
+    };
+    let mut parents: Vec<Option<String>> = line.iter().skip(1).cloned().map(Some).collect();
+    if let Some(oldest) = line.last() {
         parents.push(rev(git, &format!("{oldest}^1")).ok());
     }
     let pairs: Vec<(&str, &str)> = line
         .iter()
         .zip(&parents)
-        .filter_map(|((commit, _), parent)| Some((commit.as_str(), parent.as_deref()?)))
+        .filter_map(|(commit, parent)| Some((commit.as_str(), parent.as_deref()?)))
         .collect();
     let Ok(changed) = check::changed_paths_many(git, &pairs) else {
         return Vec::new();
@@ -1036,7 +1056,7 @@ fn landed_line(git: &Git, line: &[Landing]) -> Vec<crate::policy::Landed> {
     let mut changed = changed.into_iter();
     line.iter()
         .zip(parents)
-        .map(|((commit, _), parent)| crate::policy::Landed {
+        .map(|(commit, parent)| crate::policy::Landed {
             commit: commit.clone(),
             changed: changed.next().unwrap_or_default(),
             parent,
@@ -1048,25 +1068,42 @@ fn landed_line(git: &Git, line: &[Landing]) -> Vec<crate::policy::Landed> {
 /// another producer answered it there ([`answered_elsewhere`], G625), on main's line from the
 /// tip (`line`); a check answered on none is absent. With it, where it was last answered
 /// (G1091, [`LastRun::answered`]): a record of this box that answered nothing ([`answers`])
-/// is a run, so the order of [`in_turn`] counts it, but no answer. An answer older than that
-/// run is read from this box's own records on `line`, which are already read, so it costs no
-/// Git call; another producer's answer there is not read, so the range is wider, never narrower.
+/// is a run, so the order of [`in_turn`] counts it, but no answer.
+///
+/// G1409: another producer's record on a landing is read under the policy that landing was judged
+/// by, its first parent's, which `diffs` says changed: read under the tip's, each edit of one
+/// check hid what the other runners had answered of every check, and this box ran them all again.
 fn last_runs(
-    trust: (&Writer, &crate::policy::Policy),
-    line: &[Landing],
+    git: &Git,
+    (writer, policy): (&Writer, &crate::policy::Policy),
+    (line, diffs): (&[Landing], &[crate::policy::Landed]),
     entries: &[&crate::policy::CheckEntry],
 ) -> std::collections::HashMap<(String, String), LastRun> {
     let mut ran: std::collections::HashMap<(String, String), LastRun> =
         std::collections::HashMap::new();
+    let mut judged_by = Some(std::borrow::Cow::Borrowed(policy));
     for (ago, (commit, noted)) in line.iter().enumerate() {
         let records = &noted.records;
-        if ran.len() == entries.len() {
+        if ran.len() == entries.len() && ran.values().all(|last| last.answered.is_some()) {
             break;
+        }
+        // The landing before this one was judged by the policy this one left.
+        if ago > 0
+            && let Some(landed) = diffs.get(ago)
+            && judged_by
+                .as_ref()
+                .is_none_or(|policy| policy.policy_change(&landed.changed))
+        {
+            judged_by = landed
+                .parent
+                .as_deref()
+                .and_then(|base| crate::policy::load_at(git, base).ok().flatten())
+                .map(std::borrow::Cow::Owned);
         }
         let own: Vec<(CheckId, bool)> = records
             .iter()
             .filter(|record| {
-                record.producer.name == trust.0.name && record.kind == evidence::KIND_CHECK
+                record.producer.name == writer.name && record.kind == evidence::KIND_CHECK
             })
             .map(|record| (record.check.clone(), answers(record)))
             .collect();
@@ -1075,7 +1112,9 @@ fn last_runs(
             .filter(|record| record.kind == evidence::KIND_CHECK)
             .filter_map(|record| Some((record.check.clone(), crate::clock::unix_of(&record.at)?)))
             .collect();
-        let elsewhere = answered_elsewhere(trust, entries, (commit, noted));
+        let elsewhere = judged_by.as_deref().map_or_else(Vec::new, |policy| {
+            answered_elsewhere((writer, policy), entries, (commit, noted))
+        });
         for (check, answer) in own
             .into_iter()
             .chain(elsewhere.into_iter().map(|check| (check, true)))
@@ -1094,28 +1133,10 @@ fn last_runs(
                     at,
                     answered: None,
                 });
-                if answer && last.ago == ago {
+                if answer && last.answered.is_none() {
                     last.answered = Some(ago);
                 }
             }
-        }
-    }
-    for ((id, environment), last) in &mut ran {
-        if last.answered.is_none() {
-            let check = CheckId::new(id, environment);
-            last.answered = line
-                .iter()
-                .enumerate()
-                .skip(last.ago + 1)
-                .find(|(_, (_, noted))| {
-                    noted.records.iter().any(|record| {
-                        record.producer.name == trust.0.name
-                            && record.kind == evidence::KIND_CHECK
-                            && record.check == check
-                            && answers(record)
-                    })
-                })
-                .map(|(ago, _)| ago);
         }
     }
     ran
@@ -1188,12 +1209,16 @@ struct LastRun {
 /// answer on main's newest landings, [`overdue`] handed the check on even while its owner ran it.
 /// An owner whose presence says it runs the check now ([`runs_within`]) keeps it, whatever
 /// answered it, until that run ends; the runner cuts a run at the check's timeout.
+///
+/// G1409: a check no landing wakes goes to its owner before its last answer leaves the span
+/// ([`own_turn`]), and to any runner once it has left it and the landing the owner's turn began on
+/// is as old as the check's timeout (`late`). Main's tip may never be that old in a busy fleet.
 fn left_to(
     entry: &crate::policy::CheckEntry,
     (me, live, slow): (&str, &[Value], &BTreeSet<String>),
     last: Option<&LastRun>,
     (landed, now): (Option<u64>, u64),
-    overdue: impl FnOnce() -> bool,
+    (overdue, late): (impl FnOnce() -> bool, impl FnOnce() -> bool),
 ) -> Option<String> {
     let owner = owner_among(entry, me, live, slow);
     if owner == me {
@@ -1215,7 +1240,7 @@ fn left_to(
         None if overdue() => return None,
         None => {}
     }
-    Some(owner.to_owned())
+    (!late()).then(|| owner.to_owned())
 }
 
 /// G1019: whether a landing on main's newest [`RAN_SPAN`] landings from `tip` that is at least
@@ -1661,6 +1686,12 @@ fn answered_elsewhere(
 /// How far back main's line [`last_runs`] reads: a check this box ran on none of these many
 /// landings goes before every one it ran on.
 const RAN_SPAN: usize = 64;
+
+/// G1409: how many landings past its last answer a post check runs on its owner though none of
+/// them wakes it: three quarters of `span`, so another runner still has the last quarter.
+fn own_turn(span: usize) -> usize {
+    (span * 3 / 4).max(1)
+}
 
 /// G439: the oldest commit of main's newest [`RAN_SPAN`] first-parent commits from `tip`, the
 /// start of the range a post check that this box never answered there is asked about.
@@ -3190,7 +3221,7 @@ mod tests {
                 (me, live, &BTreeSet::new()),
                 None,
                 (Some(now - 60), now),
-                || true,
+                (|| true, || true),
             )
         };
         // 2,228 s into its run (the fleet case): it keeps the check.
