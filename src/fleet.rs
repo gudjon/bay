@@ -178,16 +178,18 @@ pub fn fetched_age_s(repo: &Repo) -> Option<u64> {
 /// `bay status`'s fetch of the remote's live refs into [`FLEET_PREFIX`], pruned to what the
 /// remote holds, then the record [`recorded`] reads. Best effort, as the trunk fetch is: a
 /// failed fetch keeps the earlier record, whose age `--all` shows. A summary commit the
-/// earlier record already held keeps the time it was first fetched.
-pub fn fetch(repo: &Repo) {
+/// earlier record already held keeps the time it was first fetched. Returns whether it fetched.
+pub fn fetch(repo: &Repo) -> bool {
     let at = now_rfc3339();
     // One fetch and one listing for both namespaces (G67 adds no spawn).
     let mut args = vec!["fetch", "-q", "--no-tags", "--prune", repo.remote()];
     let refspecs = refspecs();
     args.extend(refspecs.iter().map(String::as_str));
-    if repo.git.run(&args).is_ok() {
+    let fetched = repo.git.run(&args).is_ok();
+    if fetched {
         record(repo, &at);
     }
+    fetched
 }
 
 /// The refspecs of [`fetch`]: the live refs, the executors' presence, and (b) the

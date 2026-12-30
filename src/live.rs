@@ -967,6 +967,10 @@ fn start_pusher(work_root: &Path) {
 /// After a hook event: starts one detached paced `bay live push` unless one is running. Never fails
 /// the hook, never waits, and never touches the network itself.
 pub fn after_event(dir: &Path, input: &str) {
+    // G1411: a session that may push branches only has no summary to push.
+    if crate::cloud::on() {
+        return;
+    }
     let payload: Value = serde_json::from_str(input).unwrap_or(Value::Null);
     let cwd = crate::session::hook_cwd(&payload, dir);
     // G810: in the hook's own process, before its answer is printed.

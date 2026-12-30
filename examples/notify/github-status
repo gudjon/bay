@@ -7,6 +7,7 @@ executable, and name your repository in `.bay/config.toml`:
 
     [plugin.notify]
     command = "scripts/github-status <owner>/<repository>"
+    timeout_s = 60
 
 Each answer is a commit status, `bay`, on the commit it answers. An open pull request whose newest
 commit that is also gets the answer as a comment when bay refused it, and is closed when bay merged
@@ -30,8 +31,8 @@ def api(path: str, *fields: str, method: str = "POST") -> int:
     return subprocess.run(args, stdout=subprocess.DEVNULL, check=False).returncode
 
 
-def pulls(commit: str) -> list[int]:
-    """The open pull requests whose newest commit is `commit`."""
+def pulls(commit: str, main: str) -> list[int]:
+    """The open pull requests into `main` whose newest commit is `commit`."""
     read = subprocess.run(
         ["gh", "api", f"repos/{sys.argv[1]}/commits/{commit}/pulls"],
         stdout=subprocess.PIPE,
@@ -42,14 +43,16 @@ def pulls(commit: str) -> list[int]:
     return [
         pull["number"]
         for pull in json.loads(read.stdout)
-        if pull["state"] == "open" and pull["head"]["sha"] == commit
+        if pull["state"] == "open"
+        and pull["head"]["sha"] == commit
+        and pull["base"]["ref"] == main
     ]
 
 
 def comment(event: dict) -> str:
     if event["state"] == "merged":
         at = f" as {event['merged']}" if event.get("merged") else ""
-        return f"bay merged this into main{at}."
+        return f"bay merged this into {event['main']}{at}."
     files = "".join(f"\n- `{path}`" for path in event.get("conflicts") or [])
     return f"bay did not merge this: {event['line']}{files}\n\nNext: {event['next']}"
 
@@ -68,7 +71,7 @@ def main() -> int:
     )
     if state == "pending":
         return code
-    for number in pulls(commit):
+    for number in pulls(commit, event["main"]):
         code = api(f"issues/{number}/comments", f"body={comment(event)}") or code
         if state == "success":
             code = api(f"pulls/{number}", "state=closed", method="PATCH") or code

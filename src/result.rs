@@ -2055,6 +2055,10 @@ fn sent_say(detail: &Value) -> Option<&'static str> {
     Some(match detail.get("work_sent")?.as_str()? {
         "nothing_new" => "Nothing to add: main has all of this work.",
         "no" => "Nothing of this work is sent yet; bay merge sends it.",
+        "not_here" => {
+            "The branch holds work sent from here that this checkout lacks, and it is not merged."
+        }
+        "unread" => "Sent, but bay could not read the answer. Run bay status in a minute.",
         "no_runner" => {
             "Sent, but no runner works on this project now, so it waits until one does: tell the user."
         }

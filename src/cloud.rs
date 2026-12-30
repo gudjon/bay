@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::branches::{self, Answer, State};
 use crate::git::Git;
 use crate::names::BRANCH;
-use crate::repo::{Fetch, Repo};
+use crate::repo::{Bootstrap, BootstrapError, Fetch, Repo};
 use crate::result::{BayResult, Decision, Reason};
 
 /// The environment variable that turns the mode on.
@@ -29,6 +29,11 @@ const WAIT: Duration = Duration::from_secs(90);
 
 /// How long a bare `--wait` waits: the most such a session lets a command run is about ten minutes.
 pub const WAIT_MOST: Duration = Duration::from_secs(540);
+
+/// How long past its wait a command may still talk to the remote, and the least it may at all:
+/// inside the two and ten minutes such a session gives a command.
+const MARGIN: Duration = Duration::from_secs(20);
+const LEAST: Duration = Duration::from_secs(80);
 
 /// How often a wait asks the remote for the answer.
 const ASK_EVERY: Duration = Duration::from_secs(5);
@@ -76,7 +81,29 @@ fn failed(error: impl Into<String>) -> Stop {
     Box::new(BayResult::failed(error))
 }
 
+/// Names main in a clone that holds one other branch alone: Git wrote no default branch there.
+fn name_main(dir: &Path) -> Result<(), Stop> {
+    if !matches!(Bootstrap::of(dir), Some(Err(BootstrapError::Missing(_)))) {
+        return Ok(());
+    }
+    let git = Git::new(dir);
+    let run = |args: &[&str]| git.run(args).map_err(|error| failed(error.message()));
+    let listed = run(&["ls-remote", "--symref", "origin", "HEAD"])?;
+    let main = listed.lines().find_map(|line| {
+        line.strip_prefix("ref: refs/heads/")?
+            .strip_suffix("\tHEAD")
+    });
+    // With no name there either, the open below says what to do.
+    let Some(main) = main else {
+        return Ok(());
+    };
+    let refspec = format!("+refs/heads/{main}:refs/remotes/origin/{main}");
+    run(&["fetch", "-q", "--no-tags", "origin", &refspec])?;
+    run(&["remote", "set-head", "origin", main]).map(drop)
+}
+
 fn open(dir: &Path) -> Result<Work, Stop> {
+    name_main(dir)?;
     let repo = Repo::open_with(dir, Fetch::First).map_err(|error| Box::new(error.into_result()))?;
     let git = Git::new(dir);
     let patterns = repo.config.merge_branches();
@@ -97,14 +124,15 @@ fn open(dir: &Path) -> Result<Work, Stop> {
             &format!("`git switch -c {name}`, then `bay merge` again."),
         ));
     }
-    // A name the runners do not take keeps its own: the same work goes to one they do.
+    // A name the runners do not take keeps its own: the same work goes to one they do. Two dashes,
+    // so `a/b` and `a-b` stay two branches.
     let branch = if patterns
         .iter()
         .any(|pattern| branches::names(pattern, here))
     {
         here.to_owned()
     } else {
-        first.replace('*', &here.replace('/', "-"))
+        first.replace('*', &here.replace('/', "--"))
     };
     let tip = head(&git)?;
     Ok(Work {
@@ -128,12 +156,24 @@ pub fn merge(dir: &Path, message: Option<&str>, wait: Option<Duration>) -> BayRe
 }
 
 fn merged(dir: &Path, message: Option<&str>, wait: Option<Duration>) -> Result<BayResult, Stop> {
+    let began = Instant::now();
+    let until = began + wait.unwrap_or(WAIT);
+    crate::deadline::set(until.max(began + LEAST) + MARGIN);
     let mut work = open(dir)?;
-    let edits = work
-        .git
-        .run(&["status", "--porcelain"])
-        .map_err(|error| failed(error.message()))?;
-    if !edits.trim().is_empty() {
+    let read = |args: &[&str]| work.git.run(args).map_err(|error| failed(error.message()));
+    // `git add` would call each of them settled, its conflict marks in it.
+    let unsettled = read(&["diff", "--name-only", "--diff-filter=U"])?;
+    if !unsettled.trim().is_empty() {
+        let files = unsettled.trim().replace('\n', ", ");
+        return Err(stop(
+            &format!("a merge in this checkout is not settled: {files}"),
+            "Settle those files and `git add` them, then `bay merge -m \"<what you did>\"`.",
+        ));
+    }
+    let edits = read(&["status", "--porcelain"])?;
+    // A merge that is settled and not committed is work too, even when it changes no file.
+    let merging = read(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok();
+    if merging || !edits.trim().is_empty() {
         let Some(message) = message else {
             return Err(stop(
                 "this checkout holds edits that are in no commit",
@@ -158,6 +198,9 @@ fn merged(dir: &Path, message: Option<&str>, wait: Option<Duration>) -> Result<B
         .read_trunk()
         .map_err(|error| failed(error.message()))?;
     if work.git.is_ancestor(&work.tip, &trunk).map_err(failed)? {
+        if left_behind(&work, &trunk)? {
+            return Err(not_here(&work));
+        }
         let mut result = BayResult::ok(json!({"commit": work.tip, "work_sent": "nothing_new"}));
         result.state = Some("no_effect".to_owned());
         result.human = Some(format!(
@@ -172,15 +215,27 @@ fn merged(dir: &Path, message: Option<&str>, wait: Option<Duration>) -> Result<B
     if wait.is_none() && runner_gone(&work).is_some() {
         return Ok(unanswered(&work));
     }
-    let until = Instant::now() + wait.unwrap_or(WAIT);
     loop {
-        let answer = answer(&work)?;
+        // The work is sent: a read that fails now is tried again, and never hides that.
+        let (answer, unread) = match answer(&work) {
+            Ok(answer) => (answer, None),
+            Err(error) => (
+                None,
+                error
+                    .detail
+                    .map(|why| why.as_str().map_or_else(|| why.to_string(), str::to_owned)),
+            ),
+        };
         if let Some(answer) = answer.as_ref().filter(|answer| stands(answer)) {
             return Ok(told(&work, answer));
         }
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Ok(answer.map_or_else(|| unanswered(&work), |answer| told(&work, &answer)));
+            return Ok(match (answer, unread) {
+                (Some(answer), _) => told(&work, &answer),
+                (None, None) => unanswered(&work),
+                (None, Some(why)) => unread_yet(&work, &why),
+            });
         }
         std::thread::sleep(ASK_EVERY.min(left));
     }
@@ -193,13 +248,7 @@ fn push(work: &Work) -> Result<(), Stop> {
     };
     let why = error.message();
     if why.contains("non-fast-forward") || why.contains("fetch first") {
-        let next = format!(
-            "`git fetch {remote} {branch} && git merge FETCH_HEAD`, then `bay merge` again.",
-            remote = work.repo.remote(),
-            branch = work.branch
-        );
-        let why = format!("{} has work this checkout lacks", work.branch);
-        return Err(stop(&why, &next));
+        return Err(not_here(work));
     }
     Err(failed(format!(
         "{} could not be pushed: {why}",
@@ -207,10 +256,46 @@ fn push(work: &Work) -> Result<(), Stop> {
     )))
 }
 
+/// The refusal while the branch holds work this checkout lacks: this session's own from before it
+/// started anew, or another's.
+fn not_here(work: &Work) -> Stop {
+    let why = format!("{} has work this checkout lacks", work.branch);
+    stop(&why, &not_here_next(work))
+}
+
+fn not_here_next(work: &Work) -> String {
+    format!(
+        "Is it this session's own (`git fetch {remote} {branch} && git log FETCH_HEAD`)? Then `git merge FETCH_HEAD` and `bay merge`. If not, `git switch -c <another name>` and `bay merge`.",
+        remote = work.repo.remote(),
+        branch = work.branch
+    )
+}
+
+/// Whether the branch on the remote holds work that neither this checkout nor main has, and that
+/// no runner merged. A hosted session that starts again gets a fresh clone, which may lack it.
+fn left_behind(work: &Work, trunk: &str) -> Result<bool, Stop> {
+    let name = format!("refs/heads/{}", work.branch);
+    let Some(sent) = listed(work, &name)?.filter(|sent| *sent != work.tip) else {
+        return Ok(false);
+    };
+    if answer_to(work, &sent)?.is_some_and(|answer| answer.state == State::Merged) {
+        return Ok(false);
+    }
+    if !work.repo.git.exists(&sent) {
+        work.repo
+            .git
+            .run(&["fetch", "-q", "--no-tags", work.repo.remote(), &name])
+            .map_err(|error| failed(error.message()))?;
+    }
+    let held = |by: &str| work.repo.git.is_ancestor(&sent, by).map_err(failed);
+    Ok(!held(&work.tip)? && !held(trunk)?)
+}
+
 /// `bay status`: what a runner made of this checkout's work so far.
 #[must_use]
 pub fn status(dir: &Path) -> BayResult {
     let shown = || -> Result<BayResult, Stop> {
+        crate::deadline::set(Instant::now() + LEAST + MARGIN);
         let work = open(dir)?;
         if let Some(answer) = answer(&work)? {
             return Ok(told(&work, &answer));
@@ -219,11 +304,20 @@ pub fn status(dir: &Path) -> BayResult {
         if listed(&work, &name)?.as_deref() == Some(&work.tip) {
             return Ok(unanswered(&work));
         }
+        let trunk = work
+            .repo
+            .read_trunk()
+            .map_err(|error| failed(error.message()))?;
+        let (sent, next) = if left_behind(&work, &trunk)? {
+            ("not_here", not_here_next(&work))
+        } else {
+            let next = "`bay merge` sends this work; nothing of it is sent yet.";
+            ("no", next.to_owned())
+        };
         let mut result =
-            BayResult::ok(json!({"branch": work.branch, "commit": work.tip, "work_sent": "no"}));
-        let next = "`bay merge` sends this work; nothing of it is sent yet.";
-        result.next = Some(next.to_owned());
-        result.human = Some(next.to_owned());
+            BayResult::ok(json!({"branch": work.branch, "commit": work.tip, "work_sent": sent}));
+        result.next = Some(next.clone());
+        result.human = Some(next);
         Ok(result)
     };
     shown().unwrap_or_else(|stopped| *stopped)
@@ -245,6 +339,10 @@ fn listed(work: &Work, name: &str) -> Result<Option<String>, Stop> {
 
 /// The runner's answer to this very commit; one to an older push of the branch is none.
 fn answer(work: &Work) -> Result<Option<Answer>, Stop> {
+    answer_to(work, &work.tip)
+}
+
+fn answer_to(work: &Work, tip: &str) -> Result<Option<Answer>, Stop> {
     let name = format!("{BRANCH}{}", work.branch);
     let Some(commit) = listed(work, &name)? else {
         return Ok(None);
@@ -255,7 +353,7 @@ fn answer(work: &Work) -> Result<Option<Answer>, Stop> {
             .run(&["fetch", "-q", "--no-tags", work.repo.remote(), &name])
             .map_err(|error| failed(error.message()))?;
     }
-    Ok(branches::answer_at(&work.repo, &commit).filter(|answer| answer.commit == work.tip))
+    Ok(branches::answer_at(&work.repo, &commit).filter(|answer| answer.commit == tip))
 }
 
 const fn ended(answer: &Answer) -> bool {
@@ -283,8 +381,13 @@ fn told(work: &Work, answer: &Answer) -> BayResult {
         State::Refused if reason == Some(Reason::MergeConflict) => format!(
             "`git fetch {remote} && git merge {remote}/{trunk}`, settle the files named here, commit, then `bay merge` again."
         ),
-        // bay itself failed on it, over and over: its own words say whom to ask.
-        State::Refused if reason.is_none() => answer.next.clone(),
+        // Nothing here to mend, and an answered commit is not taken again.
+        State::Refused if reason.is_none() || branches::of_bays_own(answer.reason.as_deref()) => {
+            format!(
+                "bay failed on it {} times, not this work: tell the user. To ask again: `git commit --allow-empty -m \"again\"`, then `bay merge`.",
+                answer.tries
+            )
+        }
         State::Refused => {
             "Fix it in this checkout, then `bay merge -m \"<what you did>\"` again.".to_owned()
         }
@@ -316,8 +419,23 @@ fn told(work: &Work, answer: &Answer) -> BayResult {
 
 /// The warning that no runner of this project was seen lately; `None` too when nobody can tell.
 fn runner_gone(work: &Work) -> Option<Value> {
-    let fetched = crate::presence::fetch(&work.repo);
-    crate::presence::no_live_executor(&work.repo, 1).filter(|_| fetched)
+    if !crate::fleet::fetch(&work.repo) {
+        return None;
+    }
+    crate::presence::no_live_executor(&work.repo, 1)
+}
+
+/// The result when the work is sent and the last read of its answer failed.
+fn unread_yet(work: &Work, why: &str) -> BayResult {
+    let next = "`bay status` reads the answer in a minute.";
+    let detail =
+        json!({"branch": work.branch, "commit": work.tip, "work_sent": "unread", "why": why});
+    let mut result = BayResult::new(Decision::Queued).with_detail(detail);
+    result.next = Some(next.to_owned());
+    result.human = Some(format!(
+        "It is sent, but its answer could not be read: {why}.\nNext: {next}"
+    ));
+    result
 }
 
 /// The result while no runner said a word of this work: with no runner alive, nobody will.

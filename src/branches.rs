@@ -487,7 +487,7 @@ fn for_the_session(retry_when: &Value) -> bool {
 
 /// Whether a change stopped for `outcome` stopped for what bay met in the line, with nothing in
 /// the branch to mend: the same commit goes again.
-fn of_bays_own(outcome: Option<&str>) -> bool {
+pub(crate) fn of_bays_own(outcome: Option<&str>) -> bool {
     outcome.and_then(Reason::from_code).is_some_and(|reason| {
         matches!(
             reason,
@@ -779,6 +779,7 @@ fn tell(
         "line": answer.say,
         "next": answer.next,
         "conflicts": answer.conflicts,
+        "main": repo.trunk(),
     });
     if crate::log::append_event(repo, &answer.by, signer, &event)? {
         let _ = crate::notify::notify(repo, &event);

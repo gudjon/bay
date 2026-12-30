@@ -1569,7 +1569,32 @@ fn in_cloud(cli: &Cli) -> Option<BayResult> {
         Command::Reject { .. } => refused("reject"),
         Command::Talk(_) => refused("talk"),
         Command::Runner { .. } => refused("runner"),
-        _ => return None,
+        Command::Prune { .. } => refused("prune"),
+        Command::Enrol(_) => refused("enrol"),
+        Command::Evidence {
+            action: EvidenceAction::Record { .. },
+        } => refused("evidence record"),
+        Command::Live { .. } => refused("live"),
+        Command::Sweep { .. } => refused("sweep"),
+        // Named one by one, so a new command is judged here before it compiles.
+        Command::Waiting
+        | Command::Status { .. }
+        | Command::Queue { .. }
+        | Command::Follow { .. }
+        | Command::Look { .. }
+        | Command::Doctor { .. }
+        | Command::Setup(_)
+        | Command::Install(_)
+        | Command::Host(_)
+        | Command::Tidy
+        | Command::VirtualTree { .. }
+        | Command::Evidence { .. }
+        | Command::Update { .. }
+        | Command::Assets { .. }
+        | Command::Objects { .. }
+        | Command::Plugin { .. }
+        | Command::Hook { .. }
+        | Command::Help { .. } => return None,
     })
 }
 

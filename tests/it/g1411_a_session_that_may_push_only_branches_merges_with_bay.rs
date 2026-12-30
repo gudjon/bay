@@ -13,6 +13,12 @@
 //!   the first `answer` (a refused commit waits for a second answer that never comes).
 //! - `src/cloud.rs` `unanswered`: `none` always `None` (nobody hears that no runner is alive).
 //! - `src/cloud.rs` `push`: drop the refusal (a branch another session moved is told as a fault).
+//! - `src/cloud.rs` `runner_gone`: `presence::fetch` for `fleet::fetch` (a live runner reads as none).
+//! - `src/cloud.rs` `left_behind`: `false` always (work sent before a fresh clone is "all merged").
+//! - `src/cloud.rs` `merged`: drop the `unsettled` stop (conflict marks merge), or `merging` (a merge
+//!   settled to this side is left out unsaid).
+//! - `src/cloud.rs` `told`: drop `of_bays_own` (a session is told to fix what bay broke).
+//! - `src/cloud.rs` `name_main`: return at once (a clone of one branch cannot find main).
 
 #![cfg(unix)]
 
@@ -97,7 +103,7 @@ fn one_command_merges_the_work_of_a_session_that_may_push_only_branches() {
     // A branch of the host's own naming, which no runner merges under that name.
     let dir = team.session("one", "hosted/task-1");
     // Another branch whose name only ends in this one's says nothing of it.
-    let other = "HEAD:refs/heads/refs/heads/merge/hosted-task-1";
+    let other = "HEAD:refs/heads/refs/heads/merge/hosted--task-1";
     team.test_box.git_ok(&dir, &["push", "-q", "origin", other]);
     let (_, status) = team.cloud(&dir, &["status"]);
     assert_eq!(status["detail"]["work_sent"], "no", "{status}");
@@ -115,7 +121,7 @@ fn one_command_merges_the_work_of_a_session_that_may_push_only_branches() {
     assert!(said.contains("no runner works on this project"), "{sent}");
     let warned = &sent["detail"]["warnings"][0]["code"];
     assert_eq!(warned, "no_live_runner", "{sent}");
-    assert_eq!(sent["detail"]["branch"], "merge/hosted-task-1", "{sent}");
+    assert_eq!(sent["detail"]["branch"], "merge/hosted--task-1", "{sent}");
     team.pass();
     // THEN the same command, asked again, gives the answer, and so does a read.
     let (code, merged) = team.cloud(&dir, &["merge"]);
@@ -207,7 +213,16 @@ fn a_conflict_names_its_files_and_the_commands_that_settle_it() {
 fn what_such_a_session_cannot_do_is_said_before_anything_is_done() {
     let team = team(MERGES);
     let dir = team.session("one", "merge/one");
-    let asked: [&[&str]; 6] = [
+    let asked: [&[&str]; 9] = [
+        &["prune"],
+        &["live", "push"],
+        &[
+            "evidence",
+            "record",
+            "--kind=review",
+            "--verdict=pass",
+            "--commit=HEAD",
+        ],
         &["start", "b", "--paths", "src"],
         &["save", "b"],
         &["talk", "somebody", "a word"],
@@ -251,4 +266,149 @@ fn a_branch_another_session_moved_and_a_main_that_merges_none_are_said_plainly()
     assert_eq!((code, &refused["reason"]), (10, &"CLOUD_REFUSED".into()));
     let next = refused["next_step"].as_str().unwrap();
     assert!(next.contains("merge_branches"), "{refused}");
+}
+
+#[test]
+fn work_sent_before_a_fresh_clone_is_named_and_a_live_runner_is_seen() {
+    let team = team(MERGES);
+    team.pass();
+    let dir = team.session("one", "hosted/task");
+    std::fs::write(dir.join("src/c.rs"), "broken\n").unwrap();
+    // WHEN a runner passed a moment ago, THEN a fresh clone says it is sent, not that none works.
+    let (_, sent) = team.cloud(&dir, &["merge", "-m", "c", "--wait=0"]);
+    assert_eq!(sent["detail"]["work_sent"], "unanswered", "{sent}");
+    team.pass();
+    // The machine starts again: a clone in which the branch is at main.
+    let again = team.session("again", "hosted/task");
+    let (_, status) = team.cloud(&again, &["status"]);
+    assert_eq!(status["detail"]["work_sent"], "not_here", "{status}");
+    let (code, refused) = team.cloud(&again, &["merge"]);
+    assert_eq!((code, &refused["reason"]), (10, &"CLOUD_REFUSED".into()));
+    let next = refused["next_step"].as_str().unwrap();
+    assert!(next.contains("git merge FETCH_HEAD"), "{refused}");
+    let fetch = ["fetch", "-q", "origin", "merge/hosted--task"];
+    team.test_box.git_ok(&again, &fetch);
+    let merge = ["merge", "-q", "FETCH_HEAD"];
+    team.test_box.git_ok(&again, &merge);
+    let (_, refused) = team.cloud(&again, &["merge"]);
+    assert_eq!(refused["reason"], "CHECK_FAILED", "{refused}");
+}
+
+#[test]
+fn a_merge_that_is_not_settled_is_never_sent() {
+    let team = team(MERGES);
+    let dir = team.session("one", "merge/one");
+    let git = |args: &[&str]| team.test_box.git_ok(&dir, args);
+    std::fs::write(dir.join("src/a.rs"), "mine\n").unwrap();
+    git(&["commit", "-qam", "mine"]);
+    git(&["switch", "-q", "-c", "theirs", "origin/main"]);
+    std::fs::write(dir.join("src/a.rs"), "theirs\n").unwrap();
+    git(&["commit", "-qam", "theirs"]);
+    git(&["switch", "-q", "merge/one"]);
+    let mut merge = team.test_box.git(&dir);
+    assert!(
+        !merge
+            .args(["merge", "-q", "theirs"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (code, refused) = team.cloud(&dir, &["merge", "-m", "x", "--wait=0"]);
+    assert_eq!((code, &refused["reason"]), (10, &"CLOUD_REFUSED".into()));
+    assert!(refused.to_string().contains("src/a.rs"), "{refused}");
+    // Settled to this side it changes no file, and is still a merge in no commit.
+    std::fs::write(dir.join("src/a.rs"), "mine\n").unwrap();
+    git(&["add", "src/a.rs"]);
+    let (code, refused) = team.cloud(&dir, &["merge", "--wait=0"]);
+    assert_eq!((code, &refused["reason"]), (10, &"CLOUD_REFUSED".into()));
+    let (_, sent) = team.cloud(&dir, &["merge", "-m", "settled", "--wait=0"]);
+    assert_eq!(sent["decision"], "queued", "{sent}");
+    git(&["merge-base", "--is-ancestor", "theirs", "HEAD"]);
+}
+
+#[test]
+fn a_refusal_of_bays_own_asks_for_a_person_and_a_new_commit_goes_again() {
+    let team = team(MERGES);
+    let dir = team.session("one", "merge/one");
+    std::fs::write(dir.join("src/b.rs"), "two\n").unwrap();
+    team.cloud(&dir, &["merge", "-m", "b", "--wait=0"]);
+    let tip = team.test_box.git_ok(&dir, &["rev-parse", "HEAD"]);
+    // The answer a runner writes once bay failed on the commit five times.
+    let answer = serde_json::json!({"branch": "merge/one", "commit": tip.trim(),
+        "state": "refused", "say": "The line took too long.", "next": "ask", "tries": 5,
+        "reason": "QUEUE_DEADLINE_EXCEEDED", "schema": "bay.branch/1", "by": "runner"});
+    let file = team.test_box.path().join("answer.json");
+    std::fs::write(&file, answer.to_string()).unwrap();
+    let git = |args: &[&str]| team.test_box.git_ok(&team.repo, args).trim().to_owned();
+    let blob = git(&["hash-object", "-w", file.to_str().unwrap()]);
+    git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{blob},answer.json"),
+    ]);
+    let tree = git(&["write-tree"]);
+    git(&["update-index", "--force-remove", "answer.json"]);
+    let only = git(&["ls-tree", &tree, "answer.json"]);
+    assert!(only.contains(&blob), "{only}");
+    let commit = git(&["commit-tree", &tree, "-m", "answer"]);
+    let to = format!("{commit}:refs/bay/branch/merge/one");
+    git(&["push", "-q", "origin", &to]);
+    let (code, refused) = team.cloud(&dir, &["merge"]);
+    assert_eq!(code, 10, "{refused}");
+    let next = refused["next_step"].as_str().unwrap();
+    assert!(next.contains("tell the user"), "{refused}");
+    assert!(next.contains("--allow-empty"), "{refused}");
+    let empty = ["commit", "-q", "--allow-empty", "-m", "again"];
+    team.test_box.git_ok(&dir, &empty);
+    team.cloud(&dir, &["merge", "--wait=0"]);
+    team.pass();
+    let (_, merged) = team.cloud(&dir, &["merge"]);
+    assert_eq!(merged["decision"], "merged", "{merged}");
+}
+
+#[test]
+fn a_clone_of_one_branch_finds_main() {
+    let team = team(MERGES);
+    let first = team.session("one", "merge/one");
+    std::fs::write(first.join("src/b.rs"), "two\n").unwrap();
+    team.cloud(&first, &["merge", "-m", "b", "--wait=0"]);
+    let url = format!("file://{}", team.remote.display());
+    let clone = [
+        "clone",
+        "-q",
+        "--single-branch",
+        "--branch=merge/one",
+        &url,
+        "only",
+    ];
+    team.test_box.git_ok(team.test_box.path(), &clone);
+    let only = team.test_box.path().join("only");
+    let (code, status) = team.cloud(&only, &["status"]);
+    assert_eq!(code, 0, "{status}");
+    assert_eq!(status["detail"]["branch"], "merge/one", "{status}");
+}
+
+#[test]
+fn work_that_is_sent_is_never_called_failed_when_the_answer_cannot_be_read() {
+    let team = team(MERGES);
+    let dir = team.session("one", "merge/one");
+    std::fs::write(dir.join("src/b.rs"), "two\n").unwrap();
+    let mut bay = team.test_box.bay_process(&dir);
+    bay.env("BAY_CLOUD", "1");
+    bay.args(["--json", "merge", "-m", "b", "--wait=6"]);
+    let mut child = bay.stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let pushed = ["for-each-ref", "refs/heads/merge/one"];
+    while team.test_box.git_bare(&team.remote, &pushed).is_empty() {
+        assert!(child.try_wait().unwrap().is_none(), "no push");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // The push may still be ending: its report comes after the ref.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    std::fs::rename(&team.remote, team.test_box.path().join("away")).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let sent: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(sent["decision"], "queued", "{sent}");
+    assert_eq!(sent["detail"]["work_sent"], "unread", "{sent}");
+    assert!(sent["say"].as_str().unwrap().starts_with("Sent"), "{sent}");
 }
