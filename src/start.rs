@@ -114,8 +114,12 @@ pub fn start(dir: &Path, request: &StartRequest) -> BayResult {
 /// G1041: why the idle wait's refresh stopped when a write reached the view since its checkpoint.
 pub const WRITE_DURING_REFRESH: &str = "the view holds a write made during the refresh";
 
-/// G1403: why the idle wait's refresh leaves a view that holds an ignored file where main adds one.
-pub const IGNORED_IN_THE_WAY: &str = "the view holds an ignored file where main adds one";
+/// G1403: why the idle wait's refresh leaves a view that holds an untracked file where main adds one.
+pub const IN_THE_WAY: &str = "the view holds an untracked file where main adds one";
+
+/// What a start says that a write of the same moment stopped.
+const CHANGED_SINCE: &str = "a file of the view was written while main came in, and it is kept; \
+    run the command again";
 
 /// G1397: why a checkpoint or the idle wait's refresh leaves a view that is behind its change.
 const NEWER_DRAFT: &str = "the change has a newer draft from another machine or session: \
@@ -3375,43 +3379,15 @@ fn bring_in_trunk(
         .unwrap_or_else(|| "resume onto trunk".to_owned());
     let rebased = crate::change::commit_on_by(&repo.git, &tree, trunk, &message, draft)
         .map_err(|error| error.message())?;
-    // G1403: a file Git ignores where main adds one is nobody's draft, so the move must not take it.
     let view_path = repo.view_path(&record.id);
-    let view = Git::new(&view_path);
-    let manifest = |paths: &Vec<String>| paths.iter().any(|file| file == crate::assets::MANIFEST);
-    let filled = if conflicts.as_ref().is_some_and(manifest) {
-        trunk
-    } else {
-        rebased.as_str()
-    };
-    let mut in_the_way = crate::behind::in_the_way((&view, &view_path), draft, &rebased, filled)?;
-    // Main's files outside the declared paths are not written into the view.
-    in_the_way.retain(|file| {
-        let meets = |path: &String| inputs::within(path, file) || inputs::within(file, path);
-        declared.is_empty() || declared.iter().any(meets)
-    });
-    if !in_the_way.is_empty() {
-        if busy.is_some() {
-            return Err(IGNORED_IN_THE_WAY.to_owned());
-        }
-        return Ok(Err(BayResult::blocked(Reason::MergeConflict)
-            .with_change(record.id.clone())
-            .with_detail(json!({
-                "conflicts": in_the_way,
-                "trunk": trunk,
-                "base": old_base,
-                "view": view_path.display().to_string(),
-                "next": "main adds the listed files, and the view holds ignored files of the same \
-                    names: move them out of the view, then run the command again",
-            }))));
-    }
     // G1041: the idle wait's refresh moves the view only when no write reached it since its
     // checkpoint and its session has not started a turn; else nothing moves and nothing is
     // appended. A turn records its start before its agent can call a tool, so no write of that
     // turn reaches the view while it moves.
     if let Some(busy) = busy {
         test_write_during_refresh(&view_path);
-        let now = freeze_draft(&view, &old_base, "checkpoint").map_err(|error| error.message())?;
+        let now = freeze_draft(&Git::new(&view_path), &old_base, "checkpoint")
+            .map_err(|error| error.message())?;
         if !crate::change::same_draft(&repo.git, &now, draft).map_err(|error| error.message())? {
             return Err(WRITE_DURING_REFRESH.to_owned());
         }
@@ -3422,7 +3398,25 @@ fn bring_in_trunk(
         test_write_during_refresh(&view_path);
     }
     // G212: the sparse checkout fetches only the declared files it writes.
-    crate::behind::move_view(&view_path, draft, &rebased)?;
+    let stopped = match move_onto_main(&view_path, draft, &rebased)? {
+        Moved::Yes => None,
+        Moved::ChangedSince if busy.is_some() => return Err(WRITE_DURING_REFRESH.to_owned()),
+        Moved::ChangedSince => return Err(CHANGED_SINCE.to_owned()),
+        Moved::InTheWay(_) if busy.is_some() => return Err(IN_THE_WAY.to_owned()),
+        Moved::InTheWay(files) => Some(files),
+    };
+    if let Some(files) = stopped {
+        return Ok(Err(BayResult::blocked(Reason::MergeConflict)
+            .with_change(record.id.clone())
+            .with_detail(json!({
+                "conflicts": files,
+                "trunk": trunk,
+                "base": old_base,
+                "view": view_path.display().to_string(),
+                "next": "main adds the listed files, and the view holds files of the same names \
+                    that Git does not track: move them out of the view, then run the command again",
+            }))));
+    }
     // A conflict moves the view onto trunk too, with the conflict markers in the
     // listed paths, so the repair is made against main (as `bay undo` leaves its view). The
     // view's base is trunk now (G416 reads it at the next freeze); the chain keeps the last
@@ -3449,6 +3443,52 @@ fn bring_in_trunk(
         .map_err(|error| error.message())?;
     view::set_draft(repo, &record.id, &rebased)?;
     Ok(Ok(changed))
+}
+
+/// How [`move_onto_main`] ended. Only `Yes` moved a file.
+enum Moved {
+    Yes,
+    /// Files Git does not track stand where main adds one.
+    InTheWay(Vec<String>),
+    /// A file main changes was written since the view was saved.
+    ChangedSince,
+}
+
+/// G1403: moves the view at `path`, saved as commit `draft`, onto commit `rebased`, and writes over
+/// no file: neither one changed since, nor one Git ignores, which no draft holds.
+fn move_onto_main(path: &Path, draft: &str, rebased: &str) -> Result<Moved, String> {
+    // Looked for here: in a sparse view, Git 2.56 writes over such a file despite the flag below.
+    let files = crate::behind::in_the_way((&Git::new(path), path), draft, rebased, None)?;
+    if !files.is_empty() {
+        return Ok(Moved::InTheWay(files));
+    }
+    let writes = Git::new(path).fetching().writing_tree();
+    // The index holds `draft`, so from there the files, the index and `HEAD` move in one command.
+    writes
+        .run(&["update-ref", "--no-deref", "HEAD", draft])
+        .map_err(|error| error.message())?;
+    let args = [
+        "checkout",
+        "-q",
+        "--detach",
+        "--no-overwrite-ignore",
+        rebased,
+    ];
+    let (code, _, said) = writes.run_status(&args).map_err(|error| error.message())?;
+    if code == 0 {
+        return Ok(Moved::Yes);
+    }
+    if said.contains("Your local changes to the following files") || said.contains("not uptodate") {
+        return Ok(Moved::ChangedSince);
+    }
+    let files: Vec<String> = said
+        .lines()
+        .filter_map(|line| line.strip_prefix('\t').map(str::to_owned))
+        .collect();
+    if files.is_empty() {
+        return Err(format!("git checkout of main failed: {said}"));
+    }
+    Ok(Moved::InTheWay(files))
 }
 
 /// G1041: in a test build, `BAY_TEST_REFRESH_WRITE` names a file of the view that gets one more

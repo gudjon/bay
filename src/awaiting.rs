@@ -456,7 +456,7 @@ fn refreshed_line(change: &str, result: &BayResult) -> String {
                     [
                         TURN_STARTED,
                         crate::start::WRITE_DURING_REFRESH,
-                        crate::start::IGNORED_IN_THE_WAY,
+                        crate::start::IN_THE_WAY,
                     ]
                     .contains(why)
                 })

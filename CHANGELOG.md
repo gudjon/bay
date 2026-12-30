@@ -2,7 +2,7 @@
 
 ## 0.7.210
 
-- `bay start` onto a newer main writes over no file that Git ignores. It names the file.
+- `bay start` onto a newer main writes over no file that Git does not track. It names the file.
 - An edit made while `bay start` takes main in is kept. It was written over with no word.
 
 ## 0.7.209

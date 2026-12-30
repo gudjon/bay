@@ -150,32 +150,6 @@ fn unshared(repo: &Repo, id: &str, mine: &str, newest: &str) -> Result<Vec<Strin
     Ok(paths)
 }
 
-/// What a move that a write of the same moment stopped says.
-const CHANGED_SINCE: &str = "a file of the view was written while bay moved the view, and it is \
-    kept; run the command again";
-
-/// Moves the view at `path`, saved as commit `saved`, onto commit `to`. Not forced (G1403): the index
-/// holds `saved`, so Git writes over no file changed since, and moves nothing then.
-///
-/// # Errors
-///
-/// A file changed since, or a git fault.
-pub fn move_view(path: &std::path::Path, saved: &str, to: &str) -> Result<(), String> {
-    let writes = Git::new(path).fetching().writing_tree();
-    writes
-        .run(&["read-tree", "-m", "-u", saved, to])
-        .and_then(|_| writes.run(&["update-ref", "--no-deref", "HEAD", to]))
-        .map(|_| ())
-        .map_err(|error| {
-            let said = error.message();
-            if said.contains("not uptodate") {
-                format!("{CHANGED_SINCE}: {said}")
-            } else {
-                said
-            }
-        })
-}
-
 /// Whether something other than a folder stands at `path` of the view, or on the way to it, or a
 /// folder does at `path` itself.
 fn taken(view: &std::path::Path, path: &str) -> bool {
@@ -186,9 +160,24 @@ fn taken(view: &std::path::Path, path: &str) -> bool {
     }) || at.is_dir()
 }
 
+/// Those of `paths` that Git writes into the view, whose sparse set may hold more than the declared
+/// paths. All of them when Git cannot say: a full view, or a Git before 2.41.
+fn written(view: &Git, paths: Vec<String>) -> Vec<String> {
+    let sparse = view.run(&["config", "--bool", "core.sparseCheckout"]);
+    if sparse.is_ok_and(|sparse| sparse == "true") {
+        let args = ["sparse-checkout", "check-rules", "-z"];
+        if let Ok(held) = view.run_with(&args, &[], Some(paths.join("\0").as_bytes())) {
+            let held = held.split('\0').filter(|path| !path.is_empty());
+            return held.map(str::to_owned).collect();
+        }
+    }
+    paths
+}
+
 /// The ignored files of the view `view` that a move from commit `mine` to `caught` would write over
-/// or delete: one at the path of a file it adds, or in the place of a folder of one. The large files
-/// are those of commit `filled`. Git takes such a file for one nobody needs; every other file is in `mine`.
+/// or delete: one at the path of a file it adds, or in the place of a folder of one. With `filled`,
+/// the large files of that commit are written too, and so is a file outside the view's sparse set.
+/// Git takes such a file for one nobody needs; every other file is in `mine`.
 ///
 /// # Errors
 ///
@@ -197,7 +186,7 @@ pub fn in_the_way(
     view: (&Git, &std::path::Path),
     mine: &str,
     caught: &str,
-    filled: &str,
+    filled: Option<&str>,
 ) -> Result<Vec<String>, String> {
     let (view, root) = view;
     let list = |args: &[&str]| -> Result<Vec<String>, String> {
@@ -209,14 +198,19 @@ pub fn in_the_way(
     let mut added = list(&[&["diff", "--name-only", "--no-renames"], &range[..]].concat())?;
     // The files the manifest of large files adds are written too.
     let held = assets::manifest_at(view, mine)?;
-    added.extend(
-        assets::manifest_at(view, filled)?
-            .into_iter()
-            .map(|entry| entry.path)
-            .filter(|path| !held.iter().any(|entry| entry.path == *path)),
-    );
+    if let Some(filled) = filled {
+        added.extend(
+            assets::manifest_at(view, filled)?
+                .into_iter()
+                .map(|entry| entry.path)
+                .filter(|path| !held.iter().any(|entry| entry.path == *path)),
+        );
+    }
     // Most often nothing stands there, and the ignored files, which can be many, are not listed.
     added.retain(|path| taken(root, path));
+    if filled.is_none() && !added.is_empty() {
+        added = written(view, added);
+    }
     if added.is_empty() {
         return Ok(Vec::new());
     }
@@ -351,7 +345,7 @@ pub fn catch_up(
     } else {
         &caught
     };
-    let in_the_way = in_the_way((&view, &path), &mine, &caught, filled)?;
+    let in_the_way = in_the_way((&view, &path), &mine, &caught, Some(filled))?;
     if !in_the_way.is_empty() {
         return Ok(Err(BayResult::blocked(Reason::MergeConflict)
             .with_change(id.clone())
@@ -376,7 +370,12 @@ pub fn catch_up(
             .map_err(|error| error.message())?;
     }
     let old = stood_on(&view, &newest).unwrap_or_else(|_| base.clone());
-    move_view(&path, &mine, &caught)?;
+    // Not forced: the index holds `mine`, so Git refuses to write over a file changed since.
+    let writes = Git::new(&path).fetching().writing_tree();
+    writes
+        .run(&["read-tree", "-m", "-u", &mine, &caught])
+        .and_then(|_| writes.run(&["update-ref", "--no-deref", "HEAD", &caught]))
+        .map_err(|error| error.message())?;
     let declared = inputs::paths(&record.declared_inputs);
     view::show_conflicts(
         repo,

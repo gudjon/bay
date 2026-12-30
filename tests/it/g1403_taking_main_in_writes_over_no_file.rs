@@ -2,9 +2,11 @@
 //! forced checkout. An ignored file where main adds one was written over with no word, and so was an
 //! edit made between the checkpoint and the move.
 //!
-//! Guards to mutate: `src/start.rs` `bring_in_trunk`, no `in_the_way` (the ignored file is lost);
-//! `src/behind.rs` `move_view`, `checkout -f` (the late edit is lost), and `in_the_way`, `taken` that
-//! looks at the file's own path alone (an ignored link to a folder is written through).
+//! Guards to mutate: `src/start.rs` `move_onto_main`, no `in_the_way` (the ignored file is lost),
+//! `-f` (the late edit is lost), no `update-ref` (Git compares with a commit the index does not
+//! hold, and the late edit's case is red); `src/behind.rs`, `taken` that looks at the file's own
+//! path alone (an ignored link to a folder is lost), and no `written` (a file main never writes into
+//! the view stops the start).
 #![cfg(unix)]
 
 use crate::g1389_merge_from_takes_the_branchs_newer_commits::Machines;
@@ -109,4 +111,43 @@ fn an_ignored_file_outside_the_declared_paths_stops_nothing() {
     team.test_box.bay_ok(&team.first, &["start", &change]);
     let kept = std::fs::read_to_string(view.join("notes/local.rs")).unwrap();
     assert_eq!(kept, "mine\n");
+}
+
+#[test]
+fn an_ignored_file_in_a_folder_added_to_the_view_by_hand_is_kept() {
+    // GIVEN a view with a folder more than its declared paths
+    let (team, change, view) = main_moved(Some("notes/local.rs"));
+    team.test_box
+        .git_ok(&view, &["sparse-checkout", "add", "/notes/"]);
+    std::fs::write(team.first.join(".git/info/exclude"), "local.rs\n").unwrap();
+    std::fs::create_dir_all(view.join("notes")).unwrap();
+    std::fs::write(view.join("notes/local.rs"), "mine\n").unwrap();
+
+    let (_, refused) = result_json(team.test_box.bay(&team.first).args(["start", &change]));
+    let conflicts = &refused["detail"]["conflicts"];
+    assert_eq!(*conflicts, json!(["notes/local.rs"]), "{refused}");
+    let kept = std::fs::read_to_string(view.join("notes/local.rs")).unwrap();
+    assert_eq!(kept, "mine\n");
+}
+
+#[test]
+fn an_edit_and_an_unfinished_git_merge_come_onto_main() {
+    // GIVEN an edit in the view, and the mark of a merge that an agent never ended
+    let (team, change, view) = main_moved(None);
+    std::fs::write(view.join("src/a.rs"), "edited here\n").unwrap();
+    let git = |args: &[&str]| team.test_box.git_ok(&view, args);
+    let mark = git(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "MERGE_HEAD",
+    ]);
+    std::fs::write(&mark, format!("{}\n", git(&["rev-parse", "HEAD"]))).unwrap();
+
+    // WHEN main comes in, THEN both are there and the merge is over
+    team.test_box.bay_ok(&team.first, &["start", &change]);
+    let text = |file: &str| std::fs::read_to_string(view.join(file)).unwrap();
+    assert_eq!(text("src/a.rs"), "edited here\n");
+    assert_eq!(text("src/b.rs"), "main moved\n");
+    assert!(!std::path::Path::new(&mark).exists());
 }
