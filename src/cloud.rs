@@ -267,8 +267,8 @@ const OWN_BRANCH_MOST: Duration = Duration::from_secs(15);
 /// G1412: brings the session's own branch on the remote to this commit when the runners merge
 /// another name. A pull request is made of that branch: without the last commit it shows older work,
 /// and stays open. Only a branch that ends in a commit this very clone made, and no target: any
-/// other may be shared, and the session decides. The warning when it stays behind, which stops no
-/// merge.
+/// other may be shared, and the session decides. The warning when it stays behind, or came too late
+/// for the merge, which stops no merge.
 fn own_branch(work: &Work) -> Option<Value> {
     let name = format!("refs/heads/{}", work.here);
     // A target moves by a promotion alone, whoever pushed it before, and is no pull request.
@@ -288,7 +288,11 @@ fn own_branch(work: &Work) -> Option<Value> {
         let refspec = format!("{}:{name}", work.tip);
         let push = ["push", "-q", remote, &refspec];
         match work.git.run_status_for(&push, OWN_BRANCH_MOST) {
-            Ok((0, ..)) => return None,
+            Ok((0, ..)) => {
+                // G1414: a runner may have merged the work while this push ran.
+                let merged = matches!(answer(work), Ok(Some(told)) if told.state == State::Merged);
+                return merged.then(|| still_open(work));
+            }
             Ok((_, _, said)) => said.trim().to_owned(),
             Err(error) => error.message(),
         }
@@ -305,10 +309,10 @@ fn behind(work: &Work, why: &str, note: &str) -> Value {
     json!({"code": "own_branch_behind", "branch": work.here, "why": why, "note": note})
 }
 
-/// The warning once the work is merged and the session's own branch lacks its last commit.
+/// The warning once the work is merged and the session's own branch lacked its last commit then.
 fn still_open(work: &Work) -> Value {
     let note = format!(
-        "bay merged the work, and {} there lacks its last commit: a pull request of it may still be open. Close it.",
+        "bay merged the work before {} had its last commit there: a pull request of it may still be open. Close it.",
         work.here
     );
     behind(work, "the work merged first", &note)

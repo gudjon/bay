@@ -7,6 +7,8 @@
 //! - `own_branch`: `None` always (the pull request stays open).
 //! - `own_branch`: drop the targets or `made_here` (work nobody checked moves a branch others use).
 //! - `is_older`: `true` always (a branch with another's newer work is called behind, or to be closed).
+//! - `own_branch`: the answer read after its push left out (G1414, a merge in that moment is silent).
+//! - `sent`: `behind` not mapped to `still_open` once merged (a push is advised that closes nothing).
 //! - `own_branch_there`: `Some` when the branch is not there (a branch nobody asked for).
 //! - `sent`: `own_branch` before `push` (a slow push of it takes the time the work needs), or drop a
 //!   warning (nobody hears that the pull request shows older work, or is still open).
@@ -239,4 +241,50 @@ fn a_slow_push_of_the_own_branch_takes_nothing_from_the_work() {
     let pushes = std::fs::read_to_string(&pushes).unwrap();
     let first = pushes.lines().next().unwrap();
     assert!(first.contains("refs/heads/merge/hosted--one"), "{pushes}");
+}
+
+/// G1414: the runner's answer went out before the own branch had the last commit, so it closed no pull
+/// request; the session hears so, whether its late push then arrived (`ends` 0) or not.
+fn merged_while_the_own_branch_is_pushed(ends: u8) {
+    let team = team();
+    let dir = team.session("hosted/one");
+    team.git(&dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    team.git(&dir, &["push", "-q", "origin", "hosted/one"]);
+    let (begun, merged) = (
+        team.test_box.path().join("begun"),
+        team.test_box.path().join("merged"),
+    );
+    write_executable(
+        &dir.join(".git/hooks/pre-push"),
+        &format!(
+            "#!/bin/sh\nread -r line\ncase \"$line\" in *refs/heads/hosted/*) ;; *) exit 0 ;; esac\ntouch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.1; done\nexit {ends}\n",
+            begun.display(),
+            merged.display()
+        ),
+    );
+    std::fs::write(dir.join("src/b.rs"), "two\n").unwrap();
+    let sent = std::thread::scope(|scope| {
+        let sent = scope.spawn(|| team.merge(&dir));
+        while !begun.exists() {
+            assert!(!sent.is_finished(), "the own branch was not pushed");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        team.test_box
+            .bay_ok(&team.repo, &["runner", "run", "--once"]);
+        std::fs::write(&merged, "").unwrap();
+        sent.join().unwrap()
+    });
+    assert_eq!(sent["decision"], "merged", "{sent}");
+    let warned = sent["detail"]["warnings"].to_string();
+    assert!(warned.contains("Close it"), "{sent}");
+}
+
+#[test]
+fn a_pull_request_the_merge_left_behind_is_told_when_its_branch_came_too_late() {
+    merged_while_the_own_branch_is_pushed(0);
+}
+
+#[test]
+fn a_pull_request_the_merge_left_behind_is_told_when_its_branch_never_came() {
+    merged_while_the_own_branch_is_pushed(1);
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.221
+
+- With `BAY_CLOUD=1`, a merge that came before the pull request had its last commit says to close it.
+
 ## 0.7.220
 
 - By default an idle runner pushes its presence half as often; a stopped runner is noticed as soon as before.
