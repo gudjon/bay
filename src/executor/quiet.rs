@@ -102,13 +102,14 @@ fn listed(repo: &Repo) -> Option<String> {
     let mut ours = vec![format!("refs/heads/{}", repo.trunk()), REGISTRY.to_owned()];
     ours.extend([CHANGES, REQUESTS, QUEUE, QUEUE_DONE].map(|prefix| format!("{prefix}*")));
     let mut held = list(&ours)?;
-    let branches: Vec<String> = repo
+    let mut branches: Vec<String> = repo
         .config
         .merge_branches()
         .iter()
         .map(|pattern| format!("refs/heads/{pattern}"))
         .collect();
     if !branches.is_empty() {
+        branches.push(format!("refs/heads/{}*", crate::cloud_talk::HEADS));
         held.push('\n');
         held.push_str(&list(&branches)?);
     }

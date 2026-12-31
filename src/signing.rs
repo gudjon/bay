@@ -247,7 +247,8 @@ fn verify_commit_by_git(
     }
     let text = format!("{stdout}\n{stderr}");
     Ok(text.lines().find_map(|line| {
-        let rest = line.split(" signature for ").nth(1)?;
+        // Git's own words for an SSH signature: a name in an OpenPGP one may hold any text.
+        let rest = line.strip_prefix("Good \"git\" signature for ")?;
         let (principal, key) = rest.split_once(" with ")?;
         let fingerprint = key.rsplit(' ').next().unwrap_or_default();
         Some((principal.to_owned(), fingerprint.to_owned()))
@@ -344,7 +345,7 @@ pub fn verify_data(
     verified
 }
 
-fn tempdir() -> std::io::Result<PathBuf> {
+pub(crate) fn tempdir() -> std::io::Result<PathBuf> {
     let id = crate::ids::new_change_id()?;
     let dir = std::env::temp_dir().join(format!("bay-verify-{id}"));
     std::fs::create_dir_all(&dir)?;

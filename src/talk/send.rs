@@ -580,6 +580,12 @@ pub(super) fn plan(
     if let Some(open) = open_same(&talks, &body, &sender.name) {
         return held(open, &body, follow_up_given);
     }
+    if let Some(talk) = tried(&talks, &body, &sender.name) {
+        return Ok(Plan::Held {
+            body: talk.body.clone(),
+            talk: Box::new(talk.clone()),
+        });
+    }
     let body = past_closed(&talks, body)?;
     let id = body["id"].as_str().unwrap_or_default().to_owned();
     if let Some(talk) = talks.iter().find(|talk| talk.id == id) {
@@ -696,6 +702,19 @@ fn held(open: &Talk, body: &Value, follow_up_given: bool) -> Result<Plan, Stop> 
         body: open.body.clone(),
         talk: Box::new(open.clone()),
     })
+}
+
+/// G1419: the ended talk that this very send already made. A runner that speaks for a hosted session and
+/// died before it wrote that down tries again, and says when it first tried
+/// ([`crate::cloud_talk::SINCE`]): the same ask sent since then is that try, though it ended meanwhile.
+fn tried<'a>(talks: &'a [Talk], body: &Value, sender: &str) -> Option<&'a Talk> {
+    let since: u64 = std::env::var(crate::cloud_talk::SINCE).ok()?.parse().ok()?;
+    talks
+        .iter()
+        .filter(|talk| talk.from_name() == sender && talk.closed() && talk.sent() >= since)
+        .find(|talk| {
+            super::same_ask(&talk.body, body) && talk.body.get("no_reply") == body.get("no_reply")
+        })
 }
 
 /// T15: a closed talk does not hold its ask. While `body`'s id names a closed talk among
@@ -950,6 +969,10 @@ fn resend(repo: &Repo, body: &Value, existing: &Talk, dry_run: bool) -> Result<B
         detail["dry_run"] = json!(true);
         return Ok(BayResult::ok(detail));
     }
+    // Put away once it ended: the host had it, and gets no ref of it back.
+    if existing.kept.is_some() {
+        return Ok(sent_result(detail, "already_sent", None));
+    }
     // It may not be on the host yet; a host that holds more of the chain holds the talk.
     let refspecs = with_predecessor(
         repo,
@@ -1083,6 +1106,8 @@ fn answerer(
     me: Actor,
 ) -> Result<(Option<PathBuf>, Actor, bool), Stop> {
     let person = match trust {
+        // G1419: a runner speaks for a hosted session; the person's key on its machine never does.
+        _ if crate::cloud_talk::is_session(&me.name) => None,
         Trust::Keys(registry) => approver_key(&repo.caller().git, registry)
             .filter(|(_, name)| super::asks_a_person(&talk.body) || talk.party(name)),
         Trust::Names if super::asks_a_person(&talk.body) => {

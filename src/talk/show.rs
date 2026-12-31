@@ -66,7 +66,11 @@ fn show_talk(dir: &Path, id: &str) -> Result<BayResult, Stop> {
         return Err(refused(format!("{id:?} is not a talk id")));
     }
     let repo = Repo::open(dir)?;
-    let accept = super::poll::command(&repo, crate::live::unix_now());
+    let accept = if crate::cloud_talk::is_session(&crate::change::talk_actor_name()) {
+        super::accept::receive_one(&repo, id)
+    } else {
+        super::poll::command(&repo, crate::live::unix_now())
+    };
     let repo = super::send::holding(super::home::mailbox(repo)?, id)?;
     let pattern = format!("{TALK_PREFIX}*/{id}");
     super::send::fetch_matching(&repo, &pattern);

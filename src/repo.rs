@@ -1607,6 +1607,10 @@ pub fn origin_route(
     bootstrap: &Bootstrap,
     config: Option<&Config>,
 ) -> Result<Option<crate::git::Route>, String> {
+    // G1417: a hosted session reaches the hosted remote alone, which its origin keeps current.
+    if crate::cloud::on() {
+        return Ok(None);
+    }
     let named = git
         .config_get_local(ORIGIN_KEY)
         .map_err(|error| error.message())?

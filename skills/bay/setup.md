@@ -56,7 +56,15 @@ What you do decides the speed for every agent:
     `bay merge -m "<what changed>"` commits, pushes the branch, waits (90 s; `--wait` alone waits 9 minutes) and
     gives the runner's answer. `queued` is not merged: run `bay merge` again to go on waiting, or `bay status` to
     look. Refused: do its `next_step`, then merge again. Start the next work from the new main.
-    The commands that need more than a branch (`start`, `undo`, `talk`) say so.
+    The commands that need more than a branch (`start`, `undo`) say so.
+  - It talks too: `bay talk <agent> "<what>"`, `bay talk --show <id>`, `bay talk --answer <id> "<answer>"`. A runner
+    sends it as `cloud-<branch>-<16 digits>`, never as an agent of a machine or with a person's key. The session signs
+    what it says with a key it makes in its clone (this needs `ssh-keygen`), and its name ends in that key's digest:
+    nobody else speaks as it, and a new clone is a new session. The replies to it are on the hosted remote for all who
+    read there, and whoever may write `refs/bay/*` there could change them. With
+    `signing = "all"` it is refused: no key is enrolled for such a name.
+    `bay status` lists the replies and the talks to it. Nothing wakes the session: it reads them when it runs `bay status`.
+    An agent can write to it once it said something. Leave `bay-talk/*` out of the host's own checks and previews.
   - Without bay, push `merge/<name>`, then read the answer:
     `git fetch -q origin refs/bay/branch/merge/<name> && git log -1 --format=%B FETCH_HEAD`. `FETCH_HEAD:answer.json`
     is the same as JSON (`state`; `commit`: the tip it answers). No ref yet, or another `commit`: read again in a minute.
@@ -72,11 +80,17 @@ What you do decides the speed for every agent:
     and decides. Do its `next_step`. Say merged only when the result says `merged`. Never merge the pull request
     yourself." When a person must approve each merge, use a check with `kind = "approval"` (below): bay
     holds it, also when a session forgets.
+  - A repository whose main moves on its own bay origin (`[origin]`) needs nothing more: the session talks to the
+    hosted remote alone, and `bay host serve` on the origin takes its branch in and sends the answer back.
   - The changes' actor is `bay-branches`; where requests are signed it is `bay-branches@<name>`, signed with the
     runner machine's enrolled agent key (`bay.agentKey`), and a machine without one takes no branch.
   - Each answer is also an event of kind `branch` for `[plugin.notify]`. bay's `examples/notify/github-status` shows
     it as a commit status on GitHub, comments a refusal on the pull request, and closes it once merged. bay deletes no
     branch, and an answer goes once its branch is deleted.
+- **Threads on your own machine keep all of bay** (views, hooks, talk). Start the server in the repository with a name
+  for each thread: `BAY_ACTOR='<you>-*' claude remote-control --spawn worktree`. Each acts as `<you>-` and six digits
+  of its session, in its hooks and its shell. Without the `-*` all threads are one actor and may write in each
+  other's views. Give each thread paths of its own.
 - **Mark the lists everybody adds to** (`tasks.md merge=union` in `.gitattributes` on main): two changes that each
   add a line then both merge. `bay setup` names them (`detail.shared_lists`). Only for lists of single lines: Git
   then never asks, and can put two longer blocks into each other.

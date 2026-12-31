@@ -244,7 +244,10 @@ pub(crate) fn take(repo: &Repo) -> Option<Value> {
     if patterns.is_empty() {
         return None;
     }
-    noted(taken(repo, patterns))
+    noted(taken(repo, patterns).and_then(|mut rows| {
+        rows.extend(crate::cloud_talk::take(repo)?);
+        Ok(rows)
+    }))
 }
 
 /// Brings the answer of each branch whose change waited up to what became of it, at a pass's end.
@@ -269,7 +272,10 @@ fn noted(answered: Result<Vec<Value>, String>) -> Option<Value> {
 fn taken(repo: &Repo, patterns: &[String]) -> Result<Vec<Value>, String> {
     fetch(repo, patterns)?;
     // The store keeps the tips a config of before named: no runner acts on those.
-    let named = |branch: &String| patterns.iter().any(|pattern| names(pattern, branch));
+    let named = |branch: &String| {
+        !crate::cloud_talk::is_mailbox(branch)
+            && patterns.iter().any(|pattern| names(pattern, branch))
+    };
     let mut tips = refs(repo, BRANCH_TIP)?;
     tips.retain(|branch, _| named(branch));
     let answers = refs(repo, BRANCH)?;
@@ -552,7 +558,7 @@ fn settled(repo: &Repo) -> Result<Vec<Value>, String> {
     let began = Instant::now();
     let mut rows = Vec::new();
     for (branch, commit) in &refs(repo, BRANCH)? {
-        if merged.contains_key(branch) {
+        if merged.contains_key(branch) || crate::cloud_talk::is_mailbox(branch) {
             continue;
         }
         if began.elapsed() >= PASS_BOUND {
@@ -662,8 +668,10 @@ fn row(answer: &Answer) -> Value {
 /// Brings the tips of the branches and the answers from the remote, and drops this store's copy
 /// of each one that is gone there.
 fn fetch(repo: &Repo, patterns: &[String]) -> Result<(), String> {
+    let mailboxes = format!("{}*", crate::cloud_talk::HEADS);
     let mut specs: Vec<String> = patterns
         .iter()
+        .chain([&mailboxes])
         .map(|pattern| format!("+refs/heads/{pattern}:{BRANCH_TIP}{pattern}"))
         .collect();
     specs.push(format!("+{BRANCH}*:{BRANCH}*"));
@@ -676,7 +684,7 @@ fn fetch(repo: &Repo, patterns: &[String]) -> Result<(), String> {
 }
 
 /// The refs under `prefix` in this store, by the branch each names.
-fn refs(repo: &Repo, prefix: &str) -> Result<BTreeMap<String, String>, String> {
+pub(crate) fn refs(repo: &Repo, prefix: &str) -> Result<BTreeMap<String, String>, String> {
     let listed = repo
         .git
         .run(&["for-each-ref", "--format=%(objectname) %(refname)", prefix])
@@ -798,7 +806,7 @@ fn tell(
 
 /// Removes the answer `commit` of a branch the remote no longer has. Best effort: the next pass
 /// reads it again.
-fn forget(repo: &Repo, branch: &str, commit: &str) {
+pub(crate) fn forget(repo: &Repo, branch: &str, commit: &str) {
     let name = format!("{BRANCH}{branch}");
     let lease = format!("--force-with-lease={name}:{commit}");
     let gone = format!(":{name}");

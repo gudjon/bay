@@ -118,7 +118,9 @@ pub fn act_as_kept(session: &SessionId) {
     if crate::change::actor_source() == crate::change::ActorSource::Env {
         return;
     }
-    if let Some(name) = kept_actor(session) {
+    // G1418: a server's one `BAY_ACTOR` names each of its sessions apart.
+    let named = || crate::change::name_of_session(session.as_str());
+    if let Some(name) = kept_actor(session).or_else(named) {
         crate::change::act_for_session(name);
     }
 }

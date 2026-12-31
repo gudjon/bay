@@ -1566,7 +1566,7 @@ fn in_cloud(cli: &Cli) -> Option<BayResult> {
         Command::Pause { .. } => refused("pause"),
         Command::Approve { .. } => refused("approve"),
         Command::Reject { .. } => refused("reject"),
-        Command::Talk(_) => refused("talk"),
+        Command::Talk(args) => cloud_talk(&cli.dir, args),
         Command::Runner { .. } => refused("runner"),
         Command::Prune { .. } => refused("prune"),
         Command::Enrol(_) => refused("enrol"),
@@ -1595,6 +1595,73 @@ fn in_cloud(cli: &Cli) -> Option<BayResult> {
         | Command::Hook { .. }
         | Command::Help { .. } => return None,
     })
+}
+
+/// G1419: `bay talk` where bay may push branches only: a plain talk, a reply, or a read of one.
+fn cloud_talk(dir: &std::path::Path, args: &TalkArgs) -> BayResult {
+    use bay::cloud_talk::{Words, show, talk};
+    if let Some(id) = &args.show {
+        return show(dir, id);
+    }
+    let more = args.kind.is_some()
+        || args.follow_up.is_some()
+        || args.decides.is_some()
+        || args.context.is_some()
+        || args.evidence.is_some()
+        || args.supersedes.is_some()
+        || args.expires.is_some()
+        || args.target.is_some()
+        || args.forecast.is_some()
+        || args.commitment.is_some()
+        || args.owns.is_some()
+        || args.promises.is_some()
+        || args.needs.is_some()
+        || args.promise_evidence.is_some()
+        || args.outcome.is_some()
+        || args.first_step.is_some()
+        || args.unclear.is_some()
+        || args.reason.is_some()
+        || args.to_change.is_some()
+        || args.round.is_some()
+        || args.pass.is_some()
+        || args.to_live
+        || args.urgent
+        || args.first_time
+        || args.dry_run;
+    let lists = [
+        &args.to,
+        &args.change,
+        &args.artifact,
+        &args.decision,
+        &args.check,
+        &args.option,
+        &args.waiting,
+    ];
+    let words = match (&args.answer, &args.backbrief, &args.actor, &args.what) {
+        (Some(id), None, value, None) => {
+            args.value
+                .as_ref()
+                .or(value.as_ref())
+                .map(|value| Words::Answer {
+                    talk: id.clone(),
+                    value: value.clone(),
+                })
+        }
+        (None, Some(id), Some(status), None) => Some(Words::Backbrief {
+            talk: id.clone(),
+            status: status.clone(),
+        }),
+        (None, None, Some(to), Some(what)) => Some(Words::Talk {
+            to: to.clone(),
+            what: what.clone(),
+            no_reply: args.no_reply,
+        }),
+        _ => None,
+    };
+    match words {
+        Some(words) if !more && lists.iter().all(|list| list.is_empty()) => talk(dir, &words),
+        _ => bay::cloud_talk::unknown(),
+    }
 }
 
 /// G1386: a looping runner's clone is mended before anything here reads its config.

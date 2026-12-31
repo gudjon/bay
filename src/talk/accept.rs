@@ -65,13 +65,15 @@ pub fn receive(repo: &Repo) -> Option<Value> {
 
 /// Who reads the talks.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Reader {
+enum Reader<'a> {
     /// A command that fetches (`bay status`).
     Command,
     /// A live session's poll.
     Session,
     /// The wait of an idle session, which each talk it accepts wakes.
     Idle,
+    /// A hosted session that read this one talk (G1419).
+    One(&'a str),
 }
 
 /// [`receive`] for a session's poll ([`super::poll`]): under `all`, a clone that holds no
@@ -89,9 +91,15 @@ pub fn receive_idle(repo: &Repo) -> Option<Value> {
     receive_with(repo, Reader::Idle)
 }
 
+/// G1419: accepts the talk `id` alone. A hosted session reads its talks one by one, and says which.
+#[must_use]
+pub fn receive_one(repo: &Repo, id: &str) -> Option<Value> {
+    receive_with(repo, Reader::One(id))
+}
+
 /// G1318: in the talk home when the repository names one, and in the repository itself while a
 /// talk of the time before is open there ([`super::home::old_due`]).
-fn receive_with(repo: &Repo, reader: Reader) -> Option<Value> {
+fn receive_with(repo: &Repo, reader: Reader<'_>) -> Option<Value> {
     let home = match super::home::polled(repo) {
         Ok(Some(home)) => home,
         Ok(None) => return receive_in(repo, reader),
@@ -131,7 +139,7 @@ fn both(mut new: Value, old: &Value) -> Value {
     new
 }
 
-fn receive_in(repo: &Repo, reader: Reader) -> Option<Value> {
+fn receive_in(repo: &Repo, reader: Reader<'_>) -> Option<Value> {
     let trust = match Trust::current(&repo.git) {
         Ok(Some(trust)) => trust,
         Ok(None)
@@ -256,7 +264,7 @@ fn remote_tips(repo: &Repo, prefix: &str) -> Option<(BTreeMap<String, String>, O
     Some((tips, registry))
 }
 
-fn accept(repo: &Repo, trust: &Trust, reader: Reader) -> Result<Outcome, String> {
+fn accept(repo: &Repo, trust: &Trust, reader: Reader<'_>) -> Result<Outcome, String> {
     let me = crate::change::talk_actor(&repo.caller().common_dir)?;
     if let Err(why) = crate::names::operator_name(&me.name) {
         return Ok(
@@ -315,6 +323,9 @@ fn accept(repo: &Repo, trust: &Trust, reader: Reader) -> Result<Outcome, String>
         // G903: a closed talk has nothing left to read, and the session that asked a person waits
         // for the answer in its own dialog: neither is acked here, so neither wakes this session.
         if talk.closed() || asked_here(&talk.body, &me) {
+            continue;
+        }
+        if matches!(reader, Reader::One(id) if id != talk.id) {
             continue;
         }
         if reader == Reader::Idle && super::wakes_no_one(&talk.body) {

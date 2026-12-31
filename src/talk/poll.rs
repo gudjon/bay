@@ -74,7 +74,7 @@ fn state_file(repo: &Repo) -> PathBuf {
 
 /// Whether what `path` records was last done `every` seconds or more before `now`, or `always`;
 /// when it is, `now` is recorded.
-pub(super) fn once_in(path: &Path, now: u64, every: u64, always: bool) -> bool {
+pub(crate) fn once_in(path: &Path, now: u64, every: u64, always: bool) -> bool {
     if !always && read_last(path).is_some_and(|last| now < last.saturating_add(every)) {
         return false;
     }

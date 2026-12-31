@@ -156,7 +156,7 @@ fn key_path(repo: &Repo, config: &str, default: &Path) -> PathBuf {
 
 /// Makes an ed25519 key at `path` when there is none, with no passphrase and mode 0600, and
 /// keeps one that exists. Whether it made one.
-fn ensure_key(path: &Path, label: &str) -> Result<bool, String> {
+pub(crate) fn ensure_key(path: &Path, label: &str) -> Result<bool, String> {
     let public = path.with_extension("pub");
     if path.exists() {
         if !public.exists() {

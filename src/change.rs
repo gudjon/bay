@@ -174,7 +174,8 @@ pub fn current_actor(common: &std::path::Path) -> Result<Actor, String> {
     Ok(Actor { name, session })
 }
 
-/// The acting identity's stable name: `BAY_ACTOR`, else the user name, else `agent`. A later
+/// The acting identity's stable name: `BAY_ACTOR` (G1418: `<name>-*` is a name for each session,
+/// [`name_of_session`]), else the user name, else `agent`. A later
 /// session of the same actor has this name and a session of its own.
 #[must_use]
 pub fn actor_name() -> String {
@@ -223,13 +224,37 @@ pub fn act_for_session(name: String) {
     let _ = SESSION_ACTOR.set(name);
 }
 
+/// G1418 (a person asked, 2026-12-31: one server starts many agent sessions, each with the server's
+/// own environment, so all of them were one actor): the name of `session` when `BAY_ACTOR` is
+/// `<name>-*`: `<name>-` and six digits of the session's id, the same each time it is resumed.
+#[must_use]
+pub fn name_of_session(session: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let named = std::env::var("BAY_ACTOR").ok()?;
+    let name = shared_name(&named)?;
+    let digest = crate::agent_settings::hex(&Sha256::digest(session.as_bytes()));
+    Some(format!("{name}-{}", &digest[..6]))
+}
+
+/// The `<name>` of a `BAY_ACTOR` that is `<name>-*`.
+fn shared_name(named: &str) -> Option<&str> {
+    named.strip_suffix("-*").filter(|name| !name.is_empty())
+}
+
 /// The actor's name and its source. An empty variable names no one.
 fn named_actor() -> (String, ActorSource) {
     let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-    if let Some(name) = var("BAY_ACTOR") {
+    let named = var("BAY_ACTOR");
+    let shared = named.as_deref().and_then(shared_name).map(str::to_owned);
+    if let Some(name) = named.filter(|_| shared.is_none()) {
         (name, ActorSource::Env)
     } else if let Some(name) = SESSION_ACTOR.get() {
         (name.clone(), ActorSource::Env)
+    } else if let Some(name) = var("BAY_SESSION").and_then(|session| name_of_session(&session)) {
+        (name, ActorSource::Env)
+    } else if let Some(name) = shared {
+        // No session is known, so the name is no one session's: a policy may refuse it (G152).
+        (name, ActorSource::Default)
     } else if let Some(name) = var("USER") {
         (name, ActorSource::UserDefault)
     } else {

@@ -48,7 +48,7 @@ Read with `SKILL.md`, whose "Read the result" names the fields every result carr
   its own change. Without `BAY_ACTOR`, it also hears that it acts as the user name. Run `bay status` before
   you read refs or logs by hand.
 - A session keeps the name it started with when it is resumed, even with no `BAY_ACTOR`. A resume that sets
-  `BAY_ACTOR` to another name changes it.
+  `BAY_ACTOR` to another name changes it. `BAY_ACTOR=<name>-*` names each session apart, and a resumed one keeps its name.
 - A plain `bay status` says in `say` who owes the next step of your open changes, and names those that need a
   fix or a person's yes, and the talks you owe a reply (`detail.talks_owed`). "Nothing needs you" means bay is
   moving the rest. Read talks this way, never from their refs.

@@ -415,6 +415,18 @@ pub(crate) fn as_runner(
     args: &[&str],
     bound: Duration,
 ) -> Result<Value, String> {
+    as_runner_with(repo, runner, purpose, args, &[], bound)
+}
+
+/// [`as_runner`], with `env` set besides.
+pub(crate) fn as_runner_with(
+    repo: &Repo,
+    runner: &str,
+    purpose: &str,
+    args: &[&str],
+    env: &[(&str, &str)],
+    bound: Duration,
+) -> Result<Value, String> {
     let program = crate::update::own_binary().ok_or("bay cannot find its program")?;
     let mut cmd = Command::new(program);
     cmd.arg("-C")
@@ -422,7 +434,8 @@ pub(crate) fn as_runner(
         .arg("--json")
         .args(args)
         .env("BAY_ACTOR", runner)
-        .env("BAY_SESSION", format!("{runner}-{purpose}"));
+        .env("BAY_SESSION", format!("{runner}-{purpose}"))
+        .envs(env.iter().copied());
     let ran = crate::run::captured(cmd, None, bound)
         .map_err(|fault| format!("bay {}: {fault}", args.join(" ")))?;
     serde_json::from_slice(&ran.stdout)

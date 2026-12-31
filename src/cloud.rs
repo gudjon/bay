@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::branches::{self, Answer, State};
 use crate::git::Git;
-use crate::names::BRANCH;
+use crate::names::{BRANCH, ORIGIN_TRUNK};
 use crate::repo::{Bootstrap, BootstrapError, Fetch, Repo};
 use crate::result::{BayResult, Decision, Reason};
 
@@ -154,6 +154,11 @@ fn open(dir: &Path) -> Result<Work, Stop> {
         branch,
         tip,
     })
+}
+
+/// The repository of this checkout and the branch it is on, for a session that talks (G1419).
+pub(crate) fn opened(dir: &Path) -> Result<(Repo, String), Stop> {
+    open(dir).map(|work| (work.repo, work.here))
 }
 
 fn head(git: &Git) -> Result<String, Stop> {
@@ -509,7 +514,14 @@ pub fn status(dir: &Path) -> BayResult {
         result.human = Some(next);
         Ok(result)
     };
-    shown().unwrap_or_else(|stopped| *stopped)
+    let mut result = shown().unwrap_or_else(|stopped| *stopped);
+    if let Some((talks, text)) = crate::cloud_talk::open_talks(dir) {
+        let mut detail = result.detail.take().unwrap_or_else(|| json!({}));
+        detail["talk"] = talks;
+        result.detail = Some(detail);
+        result.human = result.human.map(|human| human + &text);
+    }
+    result
 }
 
 /// What the ref `name` holds on the remote now.
@@ -614,7 +626,10 @@ fn runner_gone(work: &Work) -> Option<Value> {
     if !crate::fleet::fetch(&work.repo) {
         return None;
     }
-    crate::presence::no_live_executor(&work.repo, 1)
+    let gone = crate::presence::no_live_executor(&work.repo, 1)?;
+    // G1417: an origin in `main` mode shows no runner there, alive or not.
+    let hidden = !matches!(listed(work, ORIGIN_TRUNK), Ok(None));
+    (!hidden).then_some(gone)
 }
 
 /// The result when the work is sent and the last read of its answer failed.

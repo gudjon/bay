@@ -35,9 +35,9 @@
 //!   [`MIRROR_LAG`] holds how far the hosted trunk lags, and (G1028) the serve publishes it at
 //!   [`names::ORIGIN_LAG`], which the tail never sends, so a clone's `bay status` shows it as
 //!   `detail.origin.main`.
-//! - `main` (G1192): as `mirror`, but the hosted remote holds none of bay's refs and notes. The
-//!   tail sends the trunk alone, and deletes each of bay's refs there once the origin holds what
-//!   it holds ([`trunk`]). The tags and every other branch go as in `mirror` mode.
+//! - `main` (G1192): as `mirror`, but the hosted remote holds none of bay's refs and notes, but
+//!   the answers to branches pushed there (G1417). The tail sends the trunk and those, and deletes
+//!   each other of bay's refs there once the origin holds what it holds ([`trunk`]). The tags and every other branch go as in `mirror` mode.
 //!
 //! A fleet starts in `through` mode, which is safe while a peer that does not read `[origin]`
 //! still writes to the hosted remote, and moves to `tail` when `bay host serve` has mirrored no
@@ -1882,9 +1882,15 @@ fn refused_whole(batch: &[Update], pushed: &Pushed) -> bool {
             .any(|(_, why)| crate::git::ref_moved(why))
 }
 
+/// Whether the hosted remote keeps `name`. G1417: without `records`, of bay's own refs it keeps
+/// only the answer to a branch that was pushed there: that session reads no other remote.
+fn kept_there(name: &str, records: bool) -> bool {
+    records || !tailed(name) || name.starts_with(names::BRANCH)
+}
+
 /// The updates that bring `state` to `origin`, leaving the refs in `refused`. G1192: without
 /// `records` the hosted remote keeps none of bay's records, so they bring each tailed ref there to
-/// none.
+/// none, but what [`kept_there`] names.
 fn differences(
     origin: &BTreeMap<String, String>,
     state: &BTreeMap<String, String>,
@@ -1896,7 +1902,7 @@ fn differences(
         .into_iter()
         .filter(|name| !refused.contains_key(*name))
         .filter_map(|name| {
-            let new = origin.get(name).filter(|_| records || !tailed(name));
+            let new = origin.get(name).filter(|_| kept_there(name, records));
             let old = state.get(name);
             (new != old).then(|| Update {
                 name: name.clone(),

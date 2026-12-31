@@ -248,7 +248,7 @@ fn what_such_a_session_cannot_do_is_said_before_anything_is_done() {
         ],
         &["start", "b", "--paths", "src"],
         &["save", "b"],
-        &["talk", "somebody", "a word"],
+        &["talk", "somebody", "a word", "--urgent"],
         &["runner", "run", "--once"],
         &["merge", "abcd2345"],
         &["merge", "--from=merge/one"],
