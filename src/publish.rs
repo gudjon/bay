@@ -15003,6 +15003,10 @@ pub const ANSWERED_ON: &str = "answered_on";
 /// one (G495, `[runner] bisect_post`) can say it failed. At most [`crate::red::DEFAULT_REACH`]
 /// newer landings are read, a few at first, as the first record is near.
 ///
+/// A failure on a landing that changed the check, whose run of the new check passed
+/// ([`crate::red::new_check_passed`]), reads `pass` and names the failure in [`OLD_CHECK`] (seen
+/// 2026-12-31: such a change said its checks failed for good, while main was not red).
+///
 /// # Errors
 ///
 /// A git fault, or an unreadable note.
@@ -15013,6 +15017,17 @@ pub fn post_checks_on_trunk(
     registry: Option<&crate::registry::Registry>,
 ) -> Result<Vec<serde_json::Value>, String> {
     let mut rows = post_checks(git, commit, registry)?;
+    if rows.iter().any(|row| row["state"] == "product_failure") {
+        let tree = tree_of(git, commit)?;
+        for row in &mut rows {
+            if row["state"] == "product_failure"
+                && crate::red::new_check_passed(git, (commit, &tree), registry, row)?
+            {
+                row["state"] = json!("pass");
+                row[OLD_CHECK] = json!("product_failure");
+            }
+        }
+    }
     let mut open: Vec<usize> = (0..rows.len())
         .filter(|at| unanswered(&rows[*at]))
         .collect();
@@ -15046,10 +15061,11 @@ pub fn post_checks_on_trunk(
     let (mut from, mut take) = (0, 8);
     while !open.is_empty() && from < newer.len() {
         let read = &newer[from..newer.len().min(from + take)];
-        for ((landing, _), answers) in read
+        for ((landing, tree), answers) in read
             .iter()
             .zip(post_answers_many(git, read, registry, true)?)
         {
+            let mut fault = None;
             open.retain(|at| {
                 let row = &mut rows[*at];
                 let Some(theirs) = answers.iter().find(|answer| {
@@ -15066,12 +15082,25 @@ pub fn post_checks_on_trunk(
                         row["state"] = json!(state);
                         row[ANSWERED_ON] = json!(landing);
                     }
-                    Some("product_failure") => row[FAILED_ON] = json!(landing),
+                    Some("product_failure") => {
+                        match crate::red::new_check_passed(git, (landing, tree), registry, theirs) {
+                            Ok(true) => {
+                                row["state"] = json!("pass");
+                                row[ANSWERED_ON] = json!(landing);
+                                row[OLD_CHECK] = json!("product_failure");
+                            }
+                            Ok(false) => row[FAILED_ON] = json!(landing),
+                            Err(why) => fault = Some(why),
+                        }
+                    }
                     // A failure that waits for its rerun: the next read takes the rerun's answer.
                     _ => {}
                 }
                 false
             });
+            if let Some(why) = fault {
+                return Err(why);
+            }
         }
         from += read.len();
         take *= 2;
@@ -15083,6 +15112,10 @@ pub fn post_checks_on_trunk(
 /// landing is a failure: that landing's commit. The failure names the range up to it, so the row
 /// keeps its state and says what it waits on.
 pub const FAILED_ON: &str = "failed_on";
+
+/// The answer row field of a post check that a landing changed: what the old check answered there,
+/// where a run of the new check passed.
+pub const OLD_CHECK: &str = "old_check";
 
 /// The `state` of a post answer row whose landing's diff did not require the check and whose
 /// tree holds no run of it.

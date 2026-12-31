@@ -9,7 +9,13 @@
 //! The post check `suite` fails a tree with `src/bad.rs` while its adapter file
 //! `scripts/suite-mode` says `strict`, and a tree with `src/d.rs` while it says `lenient`.
 //!
-//! Guards to mutate: in `src/red.rs`, `decide` keeps the failure of a newest answer whose new
+//! (Seen 2026-12-31: a merge that changed its check read as failed in its own `bay status` for
+//! good, while main was not red.) The change's own row, and the row of an older merge that reads
+//! its answer there, say `pass` too, and what the old check answered.
+//!
+//! Guards to mutate: in `src/publish.rs`, `post_checks_on_trunk` reads no run of the new check on
+//! the landing (the fix's row says it failed) or on a newer one (the older merge's row names a
+//! failure); in `src/red.rs`, `decide` keeps the failure of a newest answer whose new
 //! check passed (the red stays), and `green_at` keeps it too (the green tip stays below the fix);
 //! in `src/bisect.rs`, `bisect` skips the run of the new check (no run of it, and the red stays).
 
@@ -114,6 +120,25 @@ impl Line {
         written: &[(&str, &str)],
         fixes: Option<&str>,
     ) -> String {
+        let (_, tip) = self.merge(name, paths, written, fixes);
+        let mut ran = Vec::new();
+        for _ in 0..3 {
+            if !records(&self.test_box, &self.remote, "suite", &tip).is_empty() {
+                return tip;
+            }
+            ran.push(self.pass());
+        }
+        panic!("no run of suite on {name}'s tip: {ran:?}");
+    }
+
+    /// [`Self::land`] with no runner pass after the merge: the change and its landing.
+    fn merge(
+        &self,
+        name: &str,
+        paths: &[&str],
+        written: &[(&str, &str)],
+        fixes: Option<&str>,
+    ) -> (String, String) {
         let mut args = vec!["start", name, "--paths"];
         args.extend(paths);
         if let Some(fixes) = fixes {
@@ -136,20 +161,16 @@ impl Line {
             .git_bare(&self.remote, &["rev-parse", "main"])
             .trim()
             .to_owned();
-        let mut ran = Vec::new();
-        for _ in 0..3 {
-            if !records(&self.test_box, &self.remote, "suite", &tip).is_empty() {
-                return tip;
-            }
-            let (code, pass) = result_json(
-                self.test_box
-                    .bay(&self.repo)
-                    .args(["runner", "run", "--once"]),
-            );
-            assert_eq!(code, 0, "{pass}");
-            ran.push(pass);
-        }
-        panic!("no run of suite on {name}'s tip: {ran:?}");
+        (id, tip)
+    }
+
+    /// The row of `suite` in `bay status <change>`.
+    fn row(&self, change: &str) -> Value {
+        let status = self.test_box.bay_ok(&self.repo, &["status", change]);
+        status["detail"]["changes"][0]["post_checks"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["check"] == "suite").cloned())
+            .unwrap_or_else(|| panic!("no row of suite: {status}"))
     }
 
     /// The commit `status --green-tip` names.
@@ -260,6 +281,44 @@ fn a_fix_that_changed_its_check_clears_the_red_by_one_run_of_the_new_check() {
         .to_owned();
     assert_eq!(tip, fix, "no merge after the fix");
     line.green_tip_is(&fix);
+}
+
+#[test]
+fn a_change_that_changed_its_check_reads_the_new_checks_pass_in_its_own_status() {
+    // GIVEN `bad`, merged with no post run on it, and its fix, which changes the check and whose
+    // own post run fails under the old one.
+    let line = Line::new();
+    let (bad, _) = line.merge("bad", &["src/"], &[("src/bad.rs", "x\n")], None);
+    let revised = policy(2);
+    let (fix, tip) = line.merge(
+        "fix",
+        &[".bay/policy.toml", "scripts/suite-mode"],
+        &[
+            (".bay/policy.toml", revised.as_str()),
+            ("scripts/suite-mode", "lenient\n"),
+        ],
+        None,
+    );
+
+    // WHEN runner passes run the old check on the fix, then the new one.
+    for _ in 0..6 {
+        if line.verdicts(&tip).iter().any(|verdict| verdict == "pass") {
+            break;
+        }
+        line.pass();
+    }
+    assert_eq!(line.verdicts(&tip), ["product_failure", "pass"]);
+    assert_eq!(line.red(), json!([]));
+
+    // THEN the fix's own row says it passed, and what the old check said; and so does the row of
+    // the merge below it, which names the fix's landing.
+    let own = line.row(&fix);
+    assert_eq!(own["state"], "pass", "{own}");
+    assert_eq!(own["old_check"], "product_failure", "{own}");
+    let older = line.row(&bad);
+    assert_eq!(older["state"], "pass", "{older}");
+    assert_eq!(older["answered_on"], tip.as_str(), "{older}");
+    assert!(older.get("failed_on").is_none(), "{older}");
 }
 
 #[test]

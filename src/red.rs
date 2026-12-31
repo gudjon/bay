@@ -1824,6 +1824,37 @@ fn changed_check(git: &Git, landing: &str, post: &crate::policy::ManifestEntry) 
     }
 }
 
+/// Whether landed `(commit, tree)` changed post check `check` in `environment`
+/// ([`changed_check`]) and a run of the new check on it passed, so a failure of its post run,
+/// which its first parent's check judged (G91), is no failure of the check main has now. The one
+/// rule for a red ([`Answers::new_check`]) and for the rows of the change itself
+/// ([`crate::publish::post_checks_on_trunk`]).
+///
+/// # Errors
+///
+/// A git fault, or an unreadable note.
+pub(crate) fn new_check_passed(
+    git: &Git,
+    (commit, tree): (&str, &str),
+    registry: Option<&crate::registry::Registry>,
+    row: &Value,
+) -> Result<bool, String> {
+    let Some(policy) = crate::policy::load_at(git, commit).ok().flatten() else {
+        return Ok(false);
+    };
+    let post = policy
+        .post
+        .iter()
+        .find(|post| row["check"] == post.id && row["environment"] == post.environment);
+    if !post.is_some_and(|post| changed_check(git, commit, post)) {
+        return Ok(false);
+    }
+    Ok(crate::publish::own_answers(git, commit, tree, registry)?
+        .iter()
+        .find(|own| own["check"] == row["check"] && own["environment"] == row["environment"])
+        .is_some_and(|own| decided(own["state"].as_str()) == Some(false)))
+}
+
 /// `commit`'s first parent, when it has one.
 fn first_parent(git: &Git, commit: &str) -> Option<String> {
     git.run(&["rev-parse", "--verify", "--quiet", &format!("{commit}^1")])

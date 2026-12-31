@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.222
+
+- `bay status <change>` says a check the change itself changed passed, once the new check passed on it.
+
 ## 0.7.221
 
 - With `BAY_CLOUD=1`, a merge that came before the pull request had its last commit says to close it.
