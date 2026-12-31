@@ -282,6 +282,20 @@ fn write(state_dir: &Path, cursor: &Cursor) -> std::io::Result<()> {
     })
 }
 
+/// G1420: begins the place of `session` in the logs of the repository at `common`, which a command
+/// in `dir` works in, unless it has one. In a repository where no hook of the session runs, this is
+/// where its wait reads on from ([`MainReds`]).
+pub(crate) fn follow(dir: &Path, common: &Path, session: &str) {
+    let Some(session) = crate::session::SessionId::parse(session) else {
+        return;
+    };
+    if !cursor_path(&crate::session::state_dir_in(common, &session)).exists()
+        && let Ok(repo) = Repo::open_quick(dir)
+    {
+        begin(&repo, &crate::session::state_dir(&repo, &session), None);
+    }
+}
+
 /// At the session's start: the cursor begins at the tips this repository holds and the early
 /// conflict notes on the view's `change`, unless the session already has one (a resumed or
 /// compacted session keeps what it was told).
@@ -324,7 +338,7 @@ pub fn deliver(repo: &Repo, scope: Scope<'_>, state_dir: &Path) -> Delivery {
         delivery = tell_events(
             repo,
             scope,
-            state_dir,
+            (state_dir, &[]),
             &mut cursor,
             &read.events,
             budget,
@@ -382,10 +396,11 @@ pub fn deliver(repo: &Repo, scope: Scope<'_>, state_dir: &Path) -> Delivery {
 }
 
 /// The notices of `events`, read from the runner logs, for `scope`: the session's of `state_dir`.
+/// The sessions `also_live` are live too, in another repository of this machine.
 fn tell_events(
     repo: &Repo,
     scope: Scope<'_>,
-    state_dir: &Path,
+    (state_dir, also_live): (&Path, &[String]),
     cursor: &mut Cursor,
     events: &[Value],
     budget: u64,
@@ -396,7 +411,8 @@ fn tell_events(
     // change of the actor is told only to the session that holds it while that session is
     // live on this machine; to any session of the actor once it is not.
     let me = state_dir.file_name().and_then(|name| name.to_str());
-    let live = live_sessions(repo);
+    let mut live = live_sessions(repo);
+    live.extend_from_slice(also_live);
     let owns = |id: &str| {
         chain.read(id).is_ok_and(|(_, change)| {
             change.actor.name == scope.actor
@@ -438,6 +454,18 @@ impl Reds {
     /// The lines of the reds of `session`, of `actor`, written since the last call. The hour's
     /// budget withholds none: a red holds the changes on its paths until it is fixed.
     pub fn hear(&mut self, repo: &Repo, actor: &str, session: &str) -> String {
+        self.hear_from(repo, actor, session, None)
+    }
+
+    /// [`Self::hear`]; with `home`, the repository the session works in, `repo` is another one: no
+    /// hook reads its logs, so this moves the session's place in them (G1420).
+    fn hear_from(
+        &mut self,
+        repo: &Repo,
+        actor: &str,
+        session: &str,
+        home: Option<&Repo>,
+    ) -> String {
         let Some(session) = crate::session::SessionId::parse(session) else {
             return String::new();
         };
@@ -456,6 +484,9 @@ impl Reds {
         let Ok(found) = crate::log::events_since(&repo.git, from, &tips, MAX_READ) else {
             return String::new();
         };
+        if home.is_some() {
+            cursor.logs.clone_from(&found.tips);
+        }
         self.logs = Some(found.tips);
         let reds: Vec<Value> = found
             .events
@@ -467,23 +498,82 @@ impl Reds {
             })
             .collect();
         if reds.is_empty() {
+            if home.is_some() {
+                let _ = write(&state_dir, &cursor);
+            }
             return String::new();
         }
         let scope = Scope::new(None, actor);
+        let also_live = home.map(live_sessions).unwrap_or_default();
         let told = tell_events(
             repo,
             scope,
-            &state_dir,
+            (&state_dir, &also_live),
             &mut cursor,
             &reds,
             u64::MAX,
             now_s(),
         );
         // A cursor that cannot be written leaves the red to the next hook, which tells it.
-        if told.text.is_empty() || write(&state_dir, &cursor).is_err() {
+        if (told.text.is_empty() && home.is_none()) || write(&state_dir, &cursor).is_err() {
             return String::new();
         }
         told.text
+    }
+}
+
+/// G1420 (seen 2026-12-31: a session at work in one repository broke main in another; the runner
+/// wrote it a `red_owner` event, and nothing read that for 20 minutes, as a session's hooks and
+/// its wait read the logs of the repository they run in): the reds of this box's other
+/// repositories that the session's changes own. A command of the session there named the
+/// repository (`crate::awaiting`) and began the session's place in its logs ([`follow`]).
+#[derive(Debug, Default)]
+pub struct MainReds {
+    /// The session's own repository; none before its first read.
+    here: Option<Reds>,
+    /// The others, by their git common directory.
+    elsewhere: BTreeMap<PathBuf, Reds>,
+}
+
+impl MainReds {
+    /// The lines of the reds the session's changes own in `home`, then in the others.
+    pub fn hear(&mut self, home: &Repo, actor: &str, session: &str, now: u64) -> String {
+        let mut lines = String::new();
+        if crate::talk::poll::logs(home, now) | self.here.is_none() {
+            let reds = self.here.get_or_insert_default();
+            lines.push_str(&reds.hear(home, actor, session));
+        }
+        lines.push_str(&self.hear_elsewhere(home, actor, session, now));
+        lines
+    }
+
+    /// [`Reds::hear`] in each repository but `home` where `session` has a place in the logs, each
+    /// line with the repository it is about. One that does not open is left for the next poll.
+    fn hear_elsewhere(&mut self, home: &Repo, actor: &str, session: &str, now: u64) -> String {
+        let mut lines = String::new();
+        let Some(id) = crate::session::SessionId::parse(session) else {
+            return lines;
+        };
+        for common in crate::awaiting::others(home, actor) {
+            if !cursor_path(&crate::session::state_dir_in(&common, &id)).exists() {
+                continue;
+            }
+            let Some(root) = common.parent() else {
+                continue;
+            };
+            let Ok(repo) = Repo::open_quick(root) else {
+                continue;
+            };
+            let first = !self.elsewhere.contains_key(&common);
+            if !(crate::talk::poll::logs(&repo, now) | first) {
+                continue;
+            }
+            let reds = self.elsewhere.entry(common.clone()).or_default();
+            for line in reds.hear_from(&repo, actor, session, Some(home)).lines() {
+                let _ = writeln!(lines, "{line} (in the repository {})", root.display());
+            }
+        }
+        lines
     }
 }
 

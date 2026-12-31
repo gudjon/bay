@@ -6,6 +6,7 @@
 - With `BAY_CLOUD=1`, `bay talk` works: a hosted session asks an agent, reads the reply and answers.
 - `BAY_ACTOR=<name>-*` names each session of one `claude remote-control` server apart; before, all were one actor.
 - `bay status <change>` says a check the change itself changed passed, once the new check passed on it.
+- A session that broke main in another repository on its machine is woken and told, as in its own.
 
 ## 0.7.221
 

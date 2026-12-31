@@ -34,6 +34,11 @@
 //! `<state>/awaiting/<actor>/<repository key>`, and the wait reads its actor's markers in each
 //! repository named there ([`hear_elsewhere`]).
 //!
+//! G1420 (seen 2026-12-31: a session at work in one repository broke main in another, whose runner
+//! wrote it a notice that nothing read for 20 minutes): `bay start` and every answer for an
+//! operation name the repository too, and begin the session's place in its logs, so the wait also
+//! hears the reds of main there that the session's changes own (`crate::notice::MainReds`).
+//!
 //! A line is bay's own words, as a notice is: the change and operation ids, a reason
 //! code bay knows, and a commit id; never text from the record.
 
@@ -127,13 +132,41 @@ fn caller_session(common: &Path) -> Option<String> {
         .filter(|session| crate::session::SessionId::parse(session).is_some())
 }
 
+/// The git common directories of this box's repositories, but for `home`, in which a command of
+/// `actor` started a change or answered for an operation.
+pub(crate) fn others(home: &Repo, actor: &str) -> Vec<PathBuf> {
+    let Some(named) = repositories_dir(actor).and_then(|dir| std::fs::read_dir(dir).ok()) else {
+        return Vec::new();
+    };
+    let here = std::fs::canonicalize(&home.common_dir).ok();
+    let mut others: Vec<PathBuf> = named
+        .flatten()
+        .filter(|entry| entry.path().extension().is_none())
+        .filter_map(|entry| {
+            std::fs::read_to_string(entry.path())
+                .ok()
+                .map(PathBuf::from)
+        })
+        .filter(|common| common.is_absolute() && Some(common) != here.as_ref())
+        .collect();
+    others.sort();
+    others
+}
+
 /// After a command in `dir`: a `queued` answer for an operation leaves its marker when an
 /// agent's session ran the command; any other answer for it removes the marker. Best effort: a
-/// marker that cannot be written leaves the session as it was before G873.
+/// marker that cannot be written leaves the session as it was before G873. That answer, and the
+/// one that names a change's view, make the session's wait hear the reds of this repository (G1420).
 pub fn note(dir: &Path, result: &BayResult) {
-    let Some(op) = result.op_id.as_deref().filter(|op| change_of(op).is_some()) else {
-        return;
+    let op = result.op_id.as_deref().filter(|op| change_of(op).is_some());
+    let names_a_view = || {
+        let detail = result.detail.as_ref();
+        detail.is_some_and(|detail| detail["view"].is_string())
     };
+    if op.is_none() && !names_a_view() {
+        return;
+    }
+    let at = dir;
     let git = crate::git::Git::new(dir);
     let Some(common) = git
         .common_dir_on_disk()
@@ -145,13 +178,21 @@ pub fn note(dir: &Path, result: &BayResult) {
     if crate::names::operator_name(&crate::names::talk_name(&actor)).is_err() {
         return;
     }
+    let session = caller_session(&common);
+    if let Some(session) = &session {
+        name_repository(&common, &actor);
+        crate::notice::follow(at, &common, session);
+    }
+    let Some(op) = op else {
+        return;
+    };
     let dir = actor_dir(&common, &actor);
     let path = dir.join(op);
     if result.decision != Decision::Queued {
         let _ = std::fs::remove_file(&path);
         return;
     }
-    let Some(session) = caller_session(&common) else {
+    let Some(session) = session else {
         return;
     };
     if std::fs::create_dir_all(&dir).is_err() {
@@ -164,9 +205,7 @@ pub fn note(dir: &Path, result: &BayResult) {
         && crate::durable::rename(&part, &path).is_err()
     {
         let _ = std::fs::remove_file(&part);
-        return;
     }
-    name_repository(&common, &actor);
 }
 
 /// One poll of the wait of `session`, an agent's session of `actor`, in `repo` and in this box's
@@ -185,19 +224,8 @@ pub fn hear(repo: &Repo, actor: &str, session: Option<&str>) -> Heard {
 /// for the next poll.
 fn hear_elsewhere(home: &Repo, actor: &str, session: Option<&str>) -> Heard {
     let mut heard = Heard::default();
-    let Some(named) = repositories_dir(actor).and_then(|dir| std::fs::read_dir(dir).ok()) else {
-        return heard;
-    };
-    let here = std::fs::canonicalize(&home.common_dir).ok();
-    let mut others: Vec<PathBuf> = named
-        .flatten()
-        .filter(|entry| entry.path().extension().is_none())
-        .filter_map(|entry| {
-            std::fs::read_to_string(entry.path())
-                .ok()
-                .map(PathBuf::from)
-        })
-        .filter(|common| common.is_absolute() && Some(common) != here.as_ref())
+    let others: Vec<PathBuf> = others(home, actor)
+        .into_iter()
         .filter(|common| {
             std::fs::read_dir(actor_dir(common, actor))
                 .is_ok_and(|mut markers| markers.next().is_some())
@@ -206,7 +234,6 @@ fn hear_elsewhere(home: &Repo, actor: &str, session: Option<&str>) -> Heard {
     if others.is_empty() {
         return heard;
     }
-    others.sort();
     let live = crate::notice::live_sessions(home);
     for common in others {
         let Some(Ok(repo)) = common.parent().map(Repo::open) else {

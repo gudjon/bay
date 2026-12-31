@@ -1122,7 +1122,7 @@ fn talk_wait(dir: &Path, input: &str) -> Outcome {
     };
     let began = std::time::Instant::now();
     let mut binary = crate::executor::OwnBinary::now("talk-wait");
-    let (mut reds, mut first) = (crate::notice::Reds::default(), true);
+    let mut reds = crate::notice::MainReds::default();
     let mut heard = |read: bool| {
         // The payload on stdin is read once, so the new bay takes the session from its environment.
         let mut carried = vec![(WAITED, (waited + began.elapsed().as_secs()).to_string())];
@@ -1151,10 +1151,9 @@ fn talk_wait(dir: &Path, input: &str) -> Outcome {
                 .push_str(&crate::talk::replies::wake(&repo, actor, now));
         }
         // G1315: and the reds of main its changes own, found on any machine.
-        if let Some(session) = &session
-            && (crate::talk::poll::logs(&repo, now) | std::mem::take(&mut first))
-        {
-            heard.lines.push_str(&reds.hear(&repo, actor, session));
+        // G1420: here, and in the other repositories it merges in.
+        if let Some(session) = &session {
+            heard.lines.push_str(&reds.hear(&repo, actor, session, now));
         }
         heard
     };

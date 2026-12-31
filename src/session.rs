@@ -612,7 +612,12 @@ pub fn prune_records(repo: &Repo) -> usize {
 }
 
 pub(crate) fn state_dir(repo: &Repo, session: &SessionId) -> PathBuf {
-    repo.common_dir
+    state_dir_in(&repo.common_dir, session)
+}
+
+/// [`state_dir`] in the repository whose git common directory is `common`.
+pub(crate) fn state_dir_in(common: &Path, session: &SessionId) -> PathBuf {
+    common
         .join("bay")
         .join("session-state")
         .join(session.as_str())

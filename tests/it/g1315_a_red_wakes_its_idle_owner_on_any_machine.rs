@@ -20,7 +20,7 @@ use serde_json::json;
 use crate::g630_a_red_that_fails_on_a_new_unit_tells_the_merge_on_its_paths::Suite;
 
 /// `bay hook <event>` of session `session` in `dir`.
-fn hook(suite: &Suite, dir: &Path, event: &str, session: &str) -> Output {
+pub(crate) fn hook(suite: &Suite, dir: &Path, event: &str, session: &str) -> Output {
     let named = match event {
         "session.start" => "SessionStart",
         "turn.start" => "UserPromptSubmit",
