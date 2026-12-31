@@ -498,7 +498,7 @@ fn wait_land(
             // repository is gone, and then answers as `merge --wait=<s>` does: the run continues.
             let deadline = repo.config.progress_deadline();
             let watch = Instant::now();
-            if !watch_until_done(repo, id, &op_id, watch + deadline) {
+            if !watch_until_done(repo, id, &op_id, watch + deadline, None) {
                 return Ok(still_running(repo, id, op_id, deadline, watch));
             }
             return submit_land(repo, id, step, false, (None, draft))
@@ -635,12 +635,12 @@ fn observe_land(
         .stderr(std::process::Stdio::null());
     // On Windows the run is a detached process, so it outlives a caller that closes its console.
     crate::platform::detach_windows(&mut run);
-    crate::platform::reap(
+    let run_ended = crate::platform::reaped(
         run.spawn()
             .map_err(|error| format!("the run could not be started: {error}"))?,
     );
     let watch = Instant::now();
-    if watch_until_done(repo, id, &op_id, until) {
+    if watch_until_done(repo, id, &op_id, until, Some(&run_ended)) {
         // The outcome is in the chain; reading it again returns the same result the run did.
         return submit_land(repo, id, step, false, (None, draft))
             .map(|result| checked_elsewhere(repo, id, &op_id, result));
@@ -722,7 +722,18 @@ fn unserved_whole(repo: &Repo, id: &str, op_id: &str) -> Option<Needed> {
 /// operation this clone's own run does not hold, one that waits in the line or one a runner
 /// claimed, is also read from the remote once a heartbeat. A runner writes the chain in its own
 /// clone. The local read stays once a second, so an own run that claims it is seen at once.
-fn watch_until_done(repo: &Repo, id: &str, op_id: &str, until: Instant) -> bool {
+///
+/// G1415 (seen 2026-12-31: a `merge --wait=1800` answered 7 minutes and 40 seconds after a runner
+/// merged its change): `run_ended` says that the run this wait started has ended. A run that
+/// failed under its own claim leaves the chain here naming this clone as the holder, and no
+/// process here writes it again, so the chain is read from the remote from then on.
+fn watch_until_done(
+    repo: &Repo,
+    id: &str,
+    op_id: &str,
+    until: Instant,
+    run_ended: Option<&std::sync::atomic::AtomicBool>,
+) -> bool {
     let chain = Chain::new(&repo.git);
     let machine = crate::live::machine(&repo.git).ok();
     let own = Keys::load(&repo.git).executor_name;
@@ -745,7 +756,8 @@ fn watch_until_done(repo: &Repo, id: &str, op_id: &str, until: Instant) -> bool 
         if !repo.git.dir().is_dir() || common.as_ref().is_some_and(|dir| !dir.is_dir()) {
             return false;
         }
-        if handed || (elsewhere && fetched.elapsed() >= heartbeat) {
+        let alone = run_ended.is_some_and(|run| run.load(std::sync::atomic::Ordering::Acquire));
+        if handed || ((elsewhere || alone) && fetched.elapsed() >= heartbeat) {
             let _ = repo.remote_chain(id);
             fetched = Instant::now();
         }
@@ -13225,10 +13237,14 @@ fn bay_message(
 /// G900: a ref lock another process holds on the remote is waited out and the push tried again,
 /// up to [`PUBLISH_RETRY_LIMIT`] tries; it is never read as a collision, and bay never unlinks it
 /// (G128). A lock held through every try fails the push and says so.
-fn push_evidence(repo: &Repo, producer: &str) -> Result<(), String> {
+///
+/// G1416: a ref another program wound back is mended once ([`evidence::put_back`]) and pushed
+/// again; it is no collision either.
+pub(crate) fn push_evidence(repo: &Repo, producer: &str) -> Result<(), String> {
     let notes = evidence::notes_ref(producer);
     let spec = format!("{notes}:{notes}");
     let mut tries = 0;
+    let mut mended = false;
     loop {
         // #123: no post piece writes the notes between the read of the local ref and the push.
         let writing = evidence::writing(&repo.git);
@@ -13261,6 +13277,10 @@ fn push_evidence(repo: &Repo, producer: &str) -> Result<(), String> {
             || message.contains("fetch first")
             || message.contains("rejected")
         {
+            if !mended && evidence::put_back(&repo.git, repo.remote(), producer)? {
+                mended = true;
+                continue;
+            }
             // One producer name used by two executors is a collision.
             return Err(format!(
                 "producer {producer} collides with another runner: the remote's {notes} holds records this runner never wrote; give each runner its own bay.producerName"

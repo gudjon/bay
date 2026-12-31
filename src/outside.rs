@@ -147,15 +147,9 @@ fn run(dir: &Path, request: &Record) -> Result<BayResult, String> {
         }
     }
     let notes = evidence::notes_ref(&name);
-    let _writing = evidence::writing(git);
     // Pushed on every run, so a record an earlier run wrote but could not push goes too.
-    git.run(&["push", "-q", repo.remote(), &format!("{notes}:{notes}")])
-        .map_err(|error| {
-            format!(
-                "the records are written here but not pushed: {}",
-                error.message()
-            )
-        })?;
+    crate::publish::push_evidence(&repo, &name)
+        .map_err(|error| format!("the records are written here but not pushed: {error}"))?;
     let ids: Vec<&str> = built.iter().map(|(record, _)| record.id.as_str()).collect();
     let mut result = BayResult::ok(json!({
         "records": ids,

@@ -127,10 +127,20 @@ pub fn detach_windows(cmd: &mut Command) {
 /// Waits for `child` on a thread of its own, so a long-running parent keeps no exited child
 /// (G575, seen 2026-10-29: a runner held 32 zombies, one for each hourly
 /// `bay update` it started). A short-lived parent exits first and leaves the child to init.
-pub fn reap(mut child: Child) {
+pub fn reap(child: Child) {
+    drop(reaped(child));
+}
+
+/// [`reap`], for a parent that must know when: true once the child has ended (G1415).
+#[must_use]
+pub fn reaped(mut child: Child) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let tell = std::sync::Arc::clone(&ended);
     std::thread::spawn(move || {
         let _ = child.wait();
+        tell.store(true, std::sync::atomic::Ordering::Release);
     });
+    ended
 }
 
 /// A search path from `dirs`, joined with this platform's separator: `;` on Windows, where a

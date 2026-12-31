@@ -735,16 +735,18 @@ pub fn unused_id(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<S
 /// A git fault, or an existing record with the same id and different content.
 pub fn append(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<(), String> {
     let _writing = writing(git);
+    append_held(git, producer, record)
+}
+
+/// [`append`] for a caller that holds [`writing`].
+fn append_held(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<(), String> {
     let tree = &record.subject.tree;
     let mut records = producer_records(git, producer, tree)?;
     if let Some(existing) = records.iter().find(|existing| existing.id == record.id) {
         if existing == record {
             return Ok(());
         }
-        return Err(format!(
-            "two different records under one evidence id {}",
-            record.id
-        ));
+        return Err(format!("{TWO_UNDER_ONE_ID} {}", record.id));
     }
     records.push(record.clone());
     // Compact, one line. Every store fetches every note, and pretty printing added
@@ -790,6 +792,95 @@ pub fn restore(git: &Git, producer: &str, records: &[EvidenceRecord]) -> Result<
     }
     Ok(())
 }
+
+/// G1416 (seen 2026-12-31: a script's `git fetch +refs/notes/bay/*` in a clone that merges put the
+/// remote's older copy over two records this clone wrote seconds before and was pushing. The next
+/// records grew from the older copy, and from then on every push of the clone was refused as a
+/// collision with another runner): when `remote`'s tip of `producer`'s notes is a commit this
+/// clone wrote itself, as its own reflog says, the notes go back to that tip and the records
+/// written since go on top. Whether it did; it did nothing for a tip another clone wrote, which
+/// is a collision, nor when both hold different records under one id.
+///
+/// # Errors
+///
+/// A git fault, or an unreadable note. The notes are then as they were.
+pub fn put_back(git: &Git, remote: &str, producer: &str) -> Result<bool, String> {
+    let _writing = writing(git);
+    let notes = notes_ref(producer);
+    let run = |args: &[&str]| git.run(args).map_err(|error| error.message());
+    let listed = run(&["ls-remote", remote, &notes])?;
+    let Some(there) = listed.split_whitespace().next() else {
+        return Ok(false);
+    };
+    let Some(here) = git.ref_target(&notes).map_err(|error| error.message())? else {
+        return Ok(false);
+    };
+    if !wrote(git, &notes, there) || git.is_ancestor(there, &here)? {
+        return Ok(false);
+    }
+    // A note's path is its tree's id, with a `/` for each level the notes tree is fanned out.
+    let changed = match git.run(&["merge-base", there, &here]) {
+        Ok(since) => run(&[
+            "diff-tree",
+            "-r",
+            "--name-only",
+            "--no-renames",
+            &since,
+            &here,
+        ])?,
+        Err(_) => run(&["ls-tree", "-r", "--name-only", &here])?,
+    };
+    let mut trees: Vec<String> = changed.lines().map(|path| path.replace('/', "")).collect();
+    trees.sort();
+    trees.dedup();
+    let mut kept = Vec::new();
+    for tree in &trees {
+        kept.extend(producer_records(git, producer, tree)?);
+    }
+    let why = "bay: the records this clone wrote and pushed are put back";
+    run(&[
+        "update-ref",
+        "--create-reflog",
+        "-m",
+        why,
+        &notes,
+        there,
+        &here,
+    ])?;
+    let added = kept
+        .iter()
+        .try_for_each(|record| append_held(git, producer, record));
+    if let Err(error) = added {
+        let now = git.ref_target(&notes).map_err(|error| error.message())?;
+        run(&[
+            "update-ref",
+            "-m",
+            why,
+            &notes,
+            &here,
+            now.as_deref().unwrap_or(there),
+        ])?;
+        if error.starts_with(TWO_UNDER_ONE_ID) {
+            return Ok(false);
+        }
+        return Err(error);
+    }
+    Ok(true)
+}
+
+/// Whether this clone made the notes commit `commit`: Git's log of the ref `notes` says a
+/// `git notes` here wrote it. A commit that came with a fetch is another clone's.
+fn wrote(git: &Git, notes: &str, commit: &str) -> bool {
+    git.run(&["reflog", "show", "--format=%H %gs", notes])
+        .is_ok_and(|log| {
+            log.lines()
+                .filter_map(|line| line.split_once(' '))
+                .any(|(made, how)| made == commit && how.starts_with("notes:"))
+        })
+}
+
+/// How the refusal of [`append`] starts when one id names two records.
+const TWO_UNDER_ONE_ID: &str = "two different records under one evidence id";
 
 /// G1290: the author of a notes commit that adds a `running` record. `git notes` takes no
 /// message, and a week's notes hold gigabytes of check records, so [`running_since`] finds the

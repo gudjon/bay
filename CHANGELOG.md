@@ -3,6 +3,8 @@
 ## 0.7.221
 
 - With `BAY_CLOUD=1`, a merge that came before the pull request had its last commit says to close it.
+- A timed `bay merge --wait` whose own run failed answers soon after a runner merges the change.
+- A clone whose evidence notes another program's fetch wound back puts them back, and merges on.
 
 ## 0.7.220
 

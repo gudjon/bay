@@ -2907,16 +2907,9 @@ fn answered(
         return Ok(Err("the check wrote no record".to_owned()));
     };
     note_unavailable(repo, id, None);
-    let notes = evidence::notes_ref(&writer.name);
-    let _writing = evidence::writing(&repo.git);
-    repo.git
-        .run(&["push", "-q", repo.remote(), &format!("{notes}:{notes}")])
-        .map_err(|error| {
-            format!(
-                "the post check's record is written here but not pushed: {}",
-                error.message()
-            )
-        })?;
+    crate::publish::push_evidence(repo, &writer.name).map_err(|error| {
+        format!("the post check's record is written here but not pushed: {error}")
+    })?;
     Ok(Ok(answer))
 }
 
