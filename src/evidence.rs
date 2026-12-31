@@ -642,7 +642,11 @@ pub fn producer_records(
     producer: &str,
     tree: &str,
 ) -> Result<Vec<EvidenceRecord>, String> {
-    let notes = notes_ref(producer);
+    records_in(git, &notes_ref(producer), tree)
+}
+
+/// [`producer_records`], on the notes ref `notes`.
+fn records_in(git: &Git, notes: &str, tree: &str) -> Result<Vec<EvidenceRecord>, String> {
     match git.run(&["notes", &format!("--ref={notes}"), "show", tree]) {
         Ok(text) => {
             serde_json::from_str(&text).map_err(|error| format!("{notes} on {tree}: {error}"))
@@ -714,15 +718,20 @@ pub struct Writing {
 /// A git fault or an unreadable note.
 pub fn unused_id(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<String, String> {
     let held = producer_records(git, producer, &record.subject.tree)?;
+    Ok(free_id(&held, &record.id))
+}
+
+/// `id`, or the first `<id>-again-<n>` that no record of `held` has.
+fn free_id(held: &[EvidenceRecord], id: &str) -> String {
     let taken = |id: &str| held.iter().any(|existing| existing.id == id);
-    if !taken(&record.id) {
-        return Ok(record.id.clone());
+    if !taken(id) {
+        return id.to_owned();
     }
     let mut again = 1u32;
     loop {
-        let id = format!("{}-again-{again}", record.id);
-        if !taken(&id) {
-            return Ok(id);
+        let next = format!("{id}-again-{again}");
+        if !taken(&next) {
+            return next;
         }
         again = again.saturating_add(1);
     }
@@ -735,18 +744,21 @@ pub fn unused_id(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<S
 /// A git fault, or an existing record with the same id and different content.
 pub fn append(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<(), String> {
     let _writing = writing(git);
-    append_held(git, producer, record)
+    append_on(git, &notes_ref(producer), record)
 }
 
-/// [`append`] for a caller that holds [`writing`].
-fn append_held(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<(), String> {
+/// [`append`] on the notes ref `notes`, for a caller that holds [`writing`].
+fn append_on(git: &Git, notes: &str, record: &EvidenceRecord) -> Result<(), String> {
     let tree = &record.subject.tree;
-    let mut records = producer_records(git, producer, tree)?;
+    let mut records = records_in(git, notes, tree)?;
     if let Some(existing) = records.iter().find(|existing| existing.id == record.id) {
         if existing == record {
             return Ok(());
         }
-        return Err(format!("{TWO_UNDER_ONE_ID} {}", record.id));
+        return Err(format!(
+            "two different records under one evidence id {}",
+            record.id
+        ));
     }
     records.push(record.clone());
     // Compact, one line. Every store fetches every note, and pretty printing added
@@ -761,7 +773,7 @@ fn append_held(git: &Git, producer: &str, record: &EvidenceRecord) -> Result<(),
     git.run_with(
         &[
             "notes",
-            &format!("--ref={}", notes_ref(producer)),
+            &format!("--ref={notes}"),
             "add",
             "-f",
             "-F",
@@ -793,30 +805,52 @@ pub fn restore(git: &Git, producer: &str, records: &[EvidenceRecord]) -> Result<
     Ok(())
 }
 
+/// What [`put_back`] found on the remote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PutBack {
+    /// The notes here were wound back; they hold the remote's records again, and their own.
+    Done,
+    /// The notes here hold all the remote's do: whatever refused a push, it was no other writer.
+    Holds,
+    /// Another clone wrote the remote's tip.
+    Another,
+}
+
+/// The local ref a put-back is built on, one per producer, deleted once done.
+const MEND: &str = "refs/notes/bay-mend/";
+
 /// G1416 (seen 2026-12-31: a script's `git fetch +refs/notes/bay/*` in a clone that merges put the
 /// remote's older copy over two records this clone wrote seconds before and was pushing. The next
 /// records grew from the older copy, and from then on every push of the clone was refused as a
 /// collision with another runner): when `remote`'s tip of `producer`'s notes is a commit this
-/// clone wrote itself, as its own reflog says, the notes go back to that tip and the records
-/// written since go on top. Whether it did; it did nothing for a tip another clone wrote, which
-/// is a collision, nor when both hold different records under one id.
+/// clone wrote itself, as its own reflog says, the notes go back to that tip with the records
+/// written since on top. They are built beside the ref and take its place in one step, so a
+/// process killed on the way loses none and no reader sees them without one.
+///
+/// A run that counted its records on the older copy may have named a new record as one it had
+/// pushed: that record takes the next free id, signed again.
 ///
 /// # Errors
 ///
-/// A git fault, or an unreadable note. The notes are then as they were.
-pub fn put_back(git: &Git, remote: &str, producer: &str) -> Result<bool, String> {
+/// A git fault, an unreadable note, or a signed record whose key is not here. The notes are then
+/// as they were.
+pub fn put_back(git: &Git, remote: &str, producer: &str) -> Result<PutBack, String> {
     let _writing = writing(git);
     let notes = notes_ref(producer);
     let run = |args: &[&str]| git.run(args).map_err(|error| error.message());
     let listed = run(&["ls-remote", remote, &notes])?;
-    let Some(there) = listed.split_whitespace().next() else {
-        return Ok(false);
+    let here = git.ref_target(&notes).map_err(|error| error.message())?;
+    let (Some(there), Some(here)) = (listed.split_whitespace().next(), here) else {
+        return Ok(PutBack::Holds);
     };
-    let Some(here) = git.ref_target(&notes).map_err(|error| error.message())? else {
-        return Ok(false);
-    };
-    if !wrote(git, &notes, there) || git.is_ancestor(there, &here)? {
-        return Ok(false);
+    if !git.exists(there) {
+        return Ok(PutBack::Another);
+    }
+    if git.is_ancestor(there, &here)? {
+        return Ok(PutBack::Holds);
+    }
+    if !wrote(git, &notes, there) {
+        return Ok(PutBack::Another);
     }
     // A note's path is its tree's id, with a `/` for each level the notes tree is fanned out.
     let changed = match git.run(&["merge-base", there, &here]) {
@@ -833,39 +867,44 @@ pub fn put_back(git: &Git, remote: &str, producer: &str) -> Result<bool, String>
     let mut trees: Vec<String> = changed.lines().map(|path| path.replace('/', "")).collect();
     trees.sort();
     trees.dedup();
-    let mut kept = Vec::new();
-    for tree in &trees {
-        kept.extend(producer_records(git, producer, tree)?);
-    }
-    let why = "bay: the records this clone wrote and pushed are put back";
-    run(&[
-        "update-ref",
-        "--create-reflog",
-        "-m",
-        why,
-        &notes,
-        there,
-        &here,
-    ])?;
-    let added = kept
+    let mend = format!("{MEND}{producer}");
+    run(&["update-ref", &mend, there])?;
+    let built = trees
         .iter()
-        .try_for_each(|record| append_held(git, producer, record));
-    if let Err(error) = added {
-        let now = git.ref_target(&notes).map_err(|error| error.message())?;
-        run(&[
-            "update-ref",
-            "-m",
-            why,
-            &notes,
-            &here,
-            now.as_deref().unwrap_or(there),
-        ])?;
-        if error.starts_with(TWO_UNDER_ONE_ID) {
-            return Ok(false);
+        .try_for_each(|tree| join(git, producer, (&notes, &mend), tree));
+    // The reflog's words are those of `git notes`: this commit is one this clone wrote ([`wrote`]).
+    let why = "notes: bay put back the records this clone wrote";
+    let moved = built.and_then(|()| run(&["update-ref", "-m", why, &notes, &mend, &here]));
+    let _ = git.run(&["update-ref", "-d", &mend]);
+    moved.map(|_| PutBack::Done)
+}
+
+/// Appends to `into` each record that `producer`'s notes `from` hold on `tree` and `into` lacks.
+fn join(git: &Git, producer: &str, (from, into): (&str, &str), tree: &str) -> Result<(), String> {
+    let mut held = records_in(git, into, tree)?;
+    for mut record in records_in(git, from, tree)? {
+        if held.contains(&record) {
+            continue;
         }
-        return Err(error);
+        let id = free_id(&held, &record.id);
+        if id != record.id {
+            record.id = id;
+            if record.signature.is_some() {
+                let signer = crate::signing::Keys::load(git)
+                    .producer
+                    .filter(|signer| signer.name == producer)
+                    .ok_or_else(|| {
+                        format!(
+                            "{from} holds two different signed records under one id on {tree}, and {producer}'s key is not here to sign the second under its own"
+                        )
+                    })?;
+                record.sign(&signer.key)?;
+            }
+        }
+        append_on(git, into, &record)?;
+        held.push(record);
     }
-    Ok(true)
+    Ok(())
 }
 
 /// Whether this clone made the notes commit `commit`: Git's log of the ref `notes` says a
@@ -878,9 +917,6 @@ fn wrote(git: &Git, notes: &str, commit: &str) -> bool {
                 .any(|(made, how)| made == commit && how.starts_with("notes:"))
         })
 }
-
-/// How the refusal of [`append`] starts when one id names two records.
-const TWO_UNDER_ONE_ID: &str = "two different records under one evidence id";
 
 /// G1290: the author of a notes commit that adds a `running` record. `git notes` takes no
 /// message, and a week's notes hold gigabytes of check records, so [`running_since`] finds the

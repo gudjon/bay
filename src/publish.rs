@@ -13238,8 +13238,9 @@ fn bay_message(
 /// up to [`PUBLISH_RETRY_LIMIT`] tries; it is never read as a collision, and bay never unlinks it
 /// (G128). A lock held through every try fails the push and says so.
 ///
-/// G1416: a ref another program wound back is mended once ([`evidence::put_back`]) and pushed
-/// again; it is no collision either.
+/// G1416: a ref another program wound back is mended ([`evidence::put_back`]), and a refused push
+/// is tried once more; a second refusal is said in the remote's own words. Only notes another
+/// clone wrote are a collision.
 pub(crate) fn push_evidence(repo: &Repo, producer: &str) -> Result<(), String> {
     let notes = evidence::notes_ref(producer);
     let spec = format!("{notes}:{notes}");
@@ -13277,14 +13278,19 @@ pub(crate) fn push_evidence(repo: &Repo, producer: &str) -> Result<(), String> {
             || message.contains("fetch first")
             || message.contains("rejected")
         {
-            if !mended && evidence::put_back(&repo.git, repo.remote(), producer)? {
-                mended = true;
-                continue;
+            if mended {
+                return Err(format!("evidence could not be pushed: {message}"));
             }
-            // One producer name used by two executors is a collision.
-            return Err(format!(
-                "producer {producer} collides with another runner: the remote's {notes} holds records this runner never wrote; give each runner its own bay.producerName"
-            ));
+            match evidence::put_back(&repo.git, repo.remote(), producer)? {
+                evidence::PutBack::Done | evidence::PutBack::Holds => mended = true,
+                // One producer name used by two executors is a collision.
+                evidence::PutBack::Another => {
+                    return Err(format!(
+                        "producer {producer} collides with another runner: the remote's {notes} holds records this runner never wrote; give each runner its own bay.producerName"
+                    ));
+                }
+            }
+            continue;
         }
         return Err(format!("evidence could not be pushed: {message}"));
     }

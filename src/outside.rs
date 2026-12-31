@@ -250,6 +250,10 @@ fn refresh_own(repo: &Repo, name: &str) -> Result<(), String> {
         return Ok(());
     }
     if !git.is_ancestor(&local, &remote)? {
+        // G1416: another program's fetch wound this clone's own notes back.
+        if evidence::put_back(git, repo.remote(), name)? == evidence::PutBack::Done {
+            return Ok(());
+        }
         return Err(format!(
             "{own} has diverged: here it is {local}, on the remote {remote}, and each holds records the other lacks (another box records as {name}); nothing is written and neither is changed"
         ));

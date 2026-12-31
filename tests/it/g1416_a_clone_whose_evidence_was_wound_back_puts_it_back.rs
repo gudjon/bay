@@ -5,8 +5,11 @@
 //! itself goes back to them and puts the records written since on top. Notes that another clone
 //! wrote under the same name are still a collision.
 //!
-//! Guard to mutate: in `src/publish.rs` `push_evidence`, the call of `evidence::put_back` (the
-//! first test), and in `src/evidence.rs` `put_back`, the call of `wrote` (the second).
+//! Guards to mutate: in `src/publish.rs` `push_evidence`, the call of `evidence::put_back` (the
+//! first test); in `src/evidence.rs` `put_back`, the call of `wrote` (the second) and the ref the
+//! notes are built on (the fourth); in `join`, the call of `free_id` (the third); in
+//! `src/outside.rs` `refresh_own`, the call of `put_back` (the third); and in `push_evidence`,
+//! what a second refusal answers (the fifth).
 
 #![cfg(unix)]
 
@@ -106,4 +109,108 @@ fn notes_another_clone_wrote_under_the_same_name_are_still_a_collision() {
         failed.to_string().contains("collides with another runner"),
         "{failed}"
     );
+}
+
+/// Winds the notes back to `before` and writes there, as a rerun that counted its records on the
+/// older copy does, a record under an id that is on the remote. Returns the tree and the id.
+fn rerun_on_the_older_copy(
+    test_box: &TestBox,
+    (repo, name, before): (&Path, &str, &str),
+    signature: Option<&str>,
+) -> (String, String) {
+    let main = "refs/remotes/origin/main^{tree}";
+    let tree = tip(test_box, repo, main);
+    let notes = format!("--ref={name}");
+    let held = test_box.git_ok(repo, &["notes", &notes, "show", &tree]);
+    let mut records: serde_json::Value = serde_json::from_str(&held).unwrap();
+    let id = records[0]["id"].as_str().unwrap().to_owned();
+    records[0]["why"] = "the rerun".into();
+    if let Some(signature) = signature {
+        records[0]["signature"] = signature.into();
+    }
+    let one = serde_json::json!([records[0]]).to_string();
+    test_box.git_ok(repo, &["update-ref", "-m", "fetch", name, before]);
+    test_box.git_ok(repo, &["notes", &notes, "add", "-f", "-m", &one, &tree]);
+    (tree, id)
+}
+
+const RUNNING: [&str; 8] = [
+    "evidence",
+    "record",
+    "--kind",
+    "running",
+    "--environment",
+    "place",
+    "--verdict",
+    "pass",
+];
+
+fn record_running(test_box: &TestBox, repo: &Path) -> (i32, serde_json::Value) {
+    let commit = tip(test_box, repo, "refs/remotes/origin/main");
+    result_json(test_box.bay(repo).args(RUNNING).args(["--commit", &commit]))
+}
+
+#[test]
+fn a_rerun_under_an_id_the_remote_holds_keeps_both_records() {
+    // GIVEN notes that were wound back, and a rerun there that took a pushed record's id
+    let test_box = TestBox::new();
+    let (repo, name, before) = merged_once(&test_box);
+    let (tree, id) = rerun_on_the_older_copy(&test_box, (&repo, &name, &before), None);
+
+    // WHEN the clone records one more
+    let (code, recorded) = record_running(&test_box, &repo);
+
+    // THEN it is pushed, and the remote holds both runs, each under an id of its own
+    assert_eq!(code, 0, "{recorded}");
+    let remote = test_box.path().join("repo-remote.git");
+    let notes = format!("--ref={name}");
+    let held = test_box.git_bare(&remote, &["notes", &notes, "show", &tree]);
+    let held: serde_json::Value = serde_json::from_str(&held).unwrap();
+    let has = |id: &str, rerun: bool| {
+        held.as_array()
+            .unwrap()
+            .iter()
+            .any(|record| record["id"] == id && (record["why"] == "the rerun") == rerun)
+    };
+    assert!(has(&id, false), "{held}");
+    assert!(has(&format!("{id}-again-1"), true), "{held}");
+}
+
+#[test]
+fn a_put_back_that_fails_leaves_the_notes_as_they_were() {
+    // GIVEN a rerun that took a pushed record's id, signed with a key that is not here
+    let test_box = TestBox::new();
+    let (repo, name, before) = merged_once(&test_box);
+    rerun_on_the_older_copy(&test_box, (&repo, &name, &before), Some("a signature"));
+    let here = tip(&test_box, &repo, &name);
+
+    // WHEN the clone records one more
+    let (code, refused) = record_running(&test_box, &repo);
+
+    // THEN it says why, and no record left the notes
+    assert_ne!(code, 0, "{refused}");
+    assert!(refused.to_string().contains("key is not here"), "{refused}");
+    assert_eq!(tip(&test_box, &repo, &name), here);
+}
+
+#[test]
+fn a_push_the_remote_refuses_is_no_collision() {
+    // GIVEN a remote that refuses evidence
+    use std::os::unix::fs::PermissionsExt;
+    let test_box = TestBox::new();
+    let (repo, _, _) = merged_once(&test_box);
+    let hooks = test_box.path().join("repo-remote.git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-receive");
+    std::fs::write(&hook, "#!/bin/sh\necho not today >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // WHEN the clone records one
+    let (code, refused) = record_running(&test_box, &repo);
+
+    // THEN the answer gives the remote's reason
+    assert_ne!(code, 0, "{refused}");
+    let said = refused.to_string();
+    assert!(said.contains("pre-receive hook declined"), "{said}");
+    assert!(!said.contains("collides"), "{said}");
 }
