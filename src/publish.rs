@@ -13231,6 +13231,20 @@ fn bay_message(
     )
 }
 
+/// [`push_evidence`] for `records`, just written here: one that another program's fetch took off
+/// the notes before the push read them is put back and pushed (G1416).
+pub(crate) fn push_written(
+    repo: &Repo,
+    producer: &str,
+    records: &[evidence::EvidenceRecord],
+) -> Result<(), String> {
+    push_evidence(repo, producer)?;
+    if evidence::restore(&repo.git, producer, records)? {
+        push_evidence(repo, producer)?;
+    }
+    Ok(())
+}
+
 /// Pushes the producer's notes ref. A push the remote took holds exactly that commit: Git reports
 /// a ref update only once the remote made it, so nothing is read back.
 ///

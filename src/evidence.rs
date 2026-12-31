@@ -791,18 +791,21 @@ fn append_on(git: &Git, notes: &str, record: &EvidenceRecord) -> Result<(), Stri
 /// from put the remote's copy over a pass written two seconds before, and the change was blocked
 /// `CHECK_UNKNOWN` with no why): appends each of `records`, one run's own, whose id `producer`'s
 /// notes no longer hold. The run still knows what it saw, so another program's fetch loses nothing.
+/// The answer is whether one was missing.
 ///
 /// # Errors
 ///
 /// As [`append`].
-pub fn restore(git: &Git, producer: &str, records: &[EvidenceRecord]) -> Result<(), String> {
+pub fn restore(git: &Git, producer: &str, records: &[EvidenceRecord]) -> Result<bool, String> {
+    let mut missing = false;
     for record in records {
         let kept = producer_records(git, producer, &record.subject.tree)?;
         if kept.iter().all(|kept| kept.id != record.id) {
             append(git, producer, record)?;
+            missing = true;
         }
     }
-    Ok(())
+    Ok(missing)
 }
 
 /// What [`put_back`] found on the remote.
@@ -828,7 +831,7 @@ const MEND: &str = "refs/notes/bay-mend/";
 /// process killed on the way loses none and no reader sees them without one.
 ///
 /// A run that counted its records on the older copy may have named a new record as one it had
-/// pushed: that record takes the next free id, signed again.
+/// pushed: that record takes the next free id, signed again, and its retry names that id.
 ///
 /// # Errors
 ///
@@ -882,12 +885,20 @@ pub fn put_back(git: &Git, remote: &str, producer: &str) -> Result<PutBack, Stri
 /// Appends to `into` each record that `producer`'s notes `from` hold on `tree` and `into` lacks.
 fn join(git: &Git, producer: &str, (from, into): (&str, &str), tree: &str) -> Result<(), String> {
     let mut held = records_in(git, into, tree)?;
+    let mut renamed = std::collections::BTreeMap::new();
     for mut record in records_in(git, from, tree)? {
         if held.contains(&record) {
             continue;
         }
         let id = free_id(&held, &record.id);
-        if id != record.id {
+        // A retry comes after the run it retries.
+        let retried = record.unknown.get(RETRY_OF).and_then(|of| of.as_str());
+        let retried = retried.and_then(|of| renamed.get(of)).cloned();
+        if id != record.id || retried.is_some() {
+            if let Some(retried) = retried {
+                record.unknown.insert(RETRY_OF.to_owned(), retried);
+            }
+            renamed.insert(record.id.clone(), serde_json::json!(id));
             record.id = id;
             if record.signature.is_some() {
                 let signer = crate::signing::Keys::load(git)

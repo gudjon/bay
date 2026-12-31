@@ -148,7 +148,8 @@ fn run(dir: &Path, request: &Record) -> Result<BayResult, String> {
     }
     let notes = evidence::notes_ref(&name);
     // Pushed on every run, so a record an earlier run wrote but could not push goes too.
-    crate::publish::push_evidence(&repo, &name)
+    let records: Vec<_> = built.iter().map(|(record, _)| record.clone()).collect();
+    crate::publish::push_written(&repo, &name, &records)
         .map_err(|error| format!("the records are written here but not pushed: {error}"))?;
     let ids: Vec<&str> = built.iter().map(|(record, _)| record.id.as_str()).collect();
     let mut result = BayResult::ok(json!({
@@ -251,7 +252,7 @@ fn refresh_own(repo: &Repo, name: &str) -> Result<(), String> {
     }
     if !git.is_ancestor(&local, &remote)? {
         // G1416: another program's fetch wound this clone's own notes back.
-        if evidence::put_back(git, repo.remote(), name)? == evidence::PutBack::Done {
+        if evidence::put_back(git, repo.remote(), name)? != evidence::PutBack::Another {
             return Ok(());
         }
         return Err(format!(

@@ -8,8 +8,9 @@
 //! Guards to mutate: in `src/publish.rs` `push_evidence`, the call of `evidence::put_back` (the
 //! first test); in `src/evidence.rs` `put_back`, the call of `wrote` (the second) and the ref the
 //! notes are built on (the fourth); in `join`, the call of `free_id` (the third); in
-//! `src/outside.rs` `refresh_own`, the call of `put_back` (the third); and in `push_evidence`,
-//! what a second refusal answers (the fifth).
+//! `src/outside.rs` `refresh_own`, the call of `put_back` (the third); in `push_evidence`,
+//! what a second refusal answers (the fifth); and in `push_written`, the call of
+//! `evidence::restore` (the last).
 
 #![cfg(unix)]
 
@@ -128,7 +129,10 @@ fn rerun_on_the_older_copy(
     if let Some(signature) = signature {
         records[0]["signature"] = signature.into();
     }
-    let one = serde_json::json!([records[0]]).to_string();
+    let mut retry = records[0].clone();
+    retry["id"] = format!("{id}-rerun-1").into();
+    retry["retry_of"] = id.clone().into();
+    let one = serde_json::json!([records[0], retry]).to_string();
     test_box.git_ok(repo, &["update-ref", "-m", "fetch", name, before]);
     test_box.git_ok(repo, &["notes", &notes, "add", "-f", "-m", &one, &tree]);
     (tree, id)
@@ -160,7 +164,8 @@ fn a_rerun_under_an_id_the_remote_holds_keeps_both_records() {
     // WHEN the clone records one more
     let (code, recorded) = record_running(&test_box, &repo);
 
-    // THEN it is pushed, and the remote holds both runs, each under an id of its own
+    // THEN it is pushed, the remote holds both runs, each under an id of its own, and the
+    // rerun's retry names the rerun
     assert_eq!(code, 0, "{recorded}");
     let remote = test_box.path().join("repo-remote.git");
     let notes = format!("--ref={name}");
@@ -174,6 +179,9 @@ fn a_rerun_under_an_id_the_remote_holds_keeps_both_records() {
     };
     assert!(has(&id, false), "{held}");
     assert!(has(&format!("{id}-again-1"), true), "{held}");
+    let mut held = held.as_array().unwrap().iter();
+    let retry = held.find(|record| record["id"] == format!("{id}-rerun-1"));
+    assert_eq!(retry.unwrap()["retry_of"], format!("{id}-again-1"));
 }
 
 #[test]
@@ -213,4 +221,34 @@ fn a_push_the_remote_refuses_is_no_collision() {
     let said = refused.to_string();
     assert!(said.contains("pre-receive hook declined"), "{said}");
     assert!(!said.contains("collides"), "{said}");
+}
+
+#[test]
+fn a_record_taken_off_before_its_push_is_pushed_all_the_same() {
+    // GIVEN another program that winds the notes back the moment a record is written
+    use std::os::unix::fs::PermissionsExt;
+    let test_box = TestBox::new();
+    let (repo, name, before) = merged_once(&test_box);
+    let done = test_box.path().join("wound-back");
+    let hook = repo.join(".git/hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nlines=$(cat)\n[ \"$1\" = committed ] || exit 0\ncase \"$lines\" in *{name}*) ;; *) exit 0;; esac\n[ -e '{done}' ] && exit 0\n: > '{done}'\ngit update-ref -m fetch {name} {before}\n",
+        done = done.display()
+    );
+    std::fs::write(&hook, script).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // WHEN the clone records one
+    let (code, recorded) = record_running(&test_box, &repo);
+
+    // THEN the remote holds it
+    assert_eq!(code, 0, "{recorded}");
+    assert!(done.exists(), "nothing wound the notes back");
+    let remote = test_box.path().join("repo-remote.git");
+    let tree = tip(&test_box, &repo, "refs/remotes/origin/main^{tree}");
+    let notes = format!("--ref={name}");
+    let held = test_box.git_bare(&remote, &["notes", &notes, "show", &tree]);
+    let id = recorded["detail"]["records"][0].as_str().unwrap();
+    assert!(held.contains(id), "{held}");
 }

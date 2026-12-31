@@ -2907,7 +2907,7 @@ fn answered(
         return Ok(Err("the check wrote no record".to_owned()));
     };
     note_unavailable(repo, id, None);
-    crate::publish::push_evidence(repo, &writer.name).map_err(|error| {
+    crate::publish::push_written(repo, &writer.name, &ran.records).map_err(|error| {
         format!("the post check's record is written here but not pushed: {error}")
     })?;
     Ok(Ok(answer))
