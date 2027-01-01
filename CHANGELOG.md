@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.226
+
+- A runner that reads a merge before the new main says merged, not `CHANGE_SUPERSEDED`.
+- After a plain `bay status`, an unedited view of a cut change opened again no longer reads as a conflict.
+
 ## 0.7.225
 
 - A post check whose policy entry alone changed is asked about the landing that last woke it, and answers.

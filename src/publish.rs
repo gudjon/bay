@@ -522,6 +522,23 @@ fn wait_land(
     }
 }
 
+/// G1426: a runner's visit of operation `op_id`, which the chain says merged and the main this
+/// visit read does not hold: another runner merged it after the pass read main. Main is read
+/// again, and the merge is answered from there. One that main still lacks is an unknown outcome:
+/// never superseded, which says that its work is not on main.
+fn merged_since(ctx: &mut Ctx, op_id: &str, revision: &str) -> Result<BayResult, String> {
+    if let Ok(main) = ctx.repo.refetch_trunk()
+        && let Some(merged) = scanned(ctx, &main, revision)?
+    {
+        return Ok(existing(merged));
+    }
+    let recorded = ctx.op(op_id).attempts.last().map(|last| &last.commit);
+    Ok(BayResult::blocked(Reason::PublishOutcomeUnknown)
+        .with_detail(json!({"recorded_merged": recorded, "on_main": false}))
+        .with_change(ctx.id.clone())
+        .with_op(op_id))
+}
+
 /// G811: set on the run a watching `merge --wait=<s>` starts ([`observe_land`]): its watcher
 /// reports the outcome, so the run never watches the chain itself.
 const OBSERVED_RUN: &str = "BAY_OBSERVED_RUN";
@@ -2485,6 +2502,9 @@ fn execute_once(
     let op = ctx.op(op_id);
     if op.state == OpState::Superseded {
         return Ok(superseded(id, op_id, op.epoch, op.owner.as_ref()));
+    }
+    if op.state == OpState::Published {
+        return merged_since(&mut ctx, op_id, &revision);
     }
     if op.state.is_terminal() {
         let visited = BayResult::new(Decision::Ok).with_op(op_id);

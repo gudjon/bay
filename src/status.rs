@@ -673,7 +673,13 @@ fn settle_held(repo: &Repo, swept: &Swept, settled: &[String]) -> Vec<sweep::Upd
     let records = Chain::new(&repo.git).records_at(&heads).unwrap_or_default();
     for (at, (id, old, new)) in forced.into_iter().enumerate() {
         match records.get(at) {
-            Some(Some(record)) if record.retention_cut && record.id == id => {
+            // G1427: with a view here, [`Repo::settle_chain`] sets the chain aside: its drafts say
+            // what that view changed.
+            Some(Some(record))
+                if record.retention_cut
+                    && record.id == id
+                    && crate::view::held(repo, id).is_empty() =>
+            {
                 updates.push((change_ref(id), Some(old.to_owned()), Some(new.to_owned())));
             }
             _ => {

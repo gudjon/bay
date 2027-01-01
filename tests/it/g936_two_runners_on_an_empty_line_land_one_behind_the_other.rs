@@ -22,6 +22,9 @@
 //! `execute` (keep the reads: the merged change is reported as superseded; begin no new visit: a
 //! released place is reported as failed) and of `run_own` (drop it: `bay merge --wait` says
 //! failed).
+//!
+//! G1426: a pass that read main before another runner merged a change, and the change's record
+//! after, said `CHANGE_SUPERSEDED` of the merged change. Guard to mutate: `merged_since`.
 
 #![cfg(unix)]
 
@@ -351,4 +354,26 @@ fn a_merge_that_waits_reports_the_merge_another_runner_made_from_its_place() {
     // THEN the merge says that one is merged
     let said = finished(merge);
     assert_eq!(said["decision"], "merged", "{said}");
+}
+
+#[test]
+fn a_visit_that_reads_a_merge_before_main_says_merged() {
+    // GIVEN two live runners, and a pass of A that read main and stopped before it visits one
+    let (held, a, b) = two_runners();
+    let _ = held.pass(&b);
+    held.go();
+    let one = submitted(&held, "one", "ui");
+    let (runner, release) = stopped_at(&held, &a, "visit-begins");
+    // WHEN B merges one, and the record of one reaches A's store before the new main does
+    let _ = held.pass(&b);
+    assert!(held.test_box.trunk_change_ids(&held.remote).contains(&one));
+    let chains = "+refs/bay/changes/*:refs/bay/changes/*";
+    held.test_box
+        .git_ok(&a, &["fetch", "-q", "--no-tags", "origin", chains]);
+    std::fs::write(release, "go").unwrap();
+    // THEN A says that one is merged, not that another change took its place
+    let ran = finished(runner);
+    let said = support::queued::ran_for(&ran, &one);
+    assert_eq!(said["decision"], "merged", "{ran}");
+    assert!(!ran.to_string().contains("CHANGE_SUPERSEDED"), "{ran}");
 }

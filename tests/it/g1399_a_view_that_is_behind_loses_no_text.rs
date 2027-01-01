@@ -14,7 +14,8 @@
 //! (each: a text taken back here returns), or
 //! `Chain::joined_from`, never `linked_since_cut` (so for a change opened by `bay start`), or
 //! `linked_since_cut`, no `retention_cut` (a state is given as a draft); `before_parting`, no `newer`
-//! (a conflict where nobody here changed a thing); `src/change.rs` `is_cut`, only the mark (one an older bay
+//! (a conflict where nobody here changed a thing); G1427: `src/status.rs` `settle_held`, no `view::held`
+//! (the same, after a list read the end and then the cut); `src/change.rs` `is_cut`, only the mark (one an older bay
 //! opened again shows a state as its draft); `src/publish.rs` `abandoned_keeps`, the head's draft (the
 //! cut drops the newest one).
 #![cfg(unix)]
@@ -341,6 +342,8 @@ enum Seen {
     Nothing,
     Draft,
     Cut,
+    /// Its end, and then its cut, each in a list of every change.
+    EndThenCut,
 }
 
 /// The second machine's draft of `change`, its end there and its cut, and `there` in it opened again.
@@ -355,11 +358,17 @@ fn cut_there(team: &Machines, change: &str, seen: Seen, there: impl Fn(&Path)) {
         team.test_box.bay_ok(&team.first, &["status", change]);
     }
     on_second(&["abandon", change]);
+    if seen == Seen::EndThenCut {
+        team.test_box.bay_ok(&team.first, &["status"]);
+    }
     let runner = team.test_box.clone_of(&team.remote, "runner");
     let ran = team.test_box.bay_ok(&runner, &["runner", "run", "--once"]);
     assert!(ran.to_string().contains("retention_cut"), "{ran}");
     if seen == Seen::Cut {
         team.test_box.bay_ok(&team.first, &["status", change]);
+    }
+    if seen == Seen::EndThenCut {
+        team.test_box.bay_ok(&team.first, &["status"]);
     }
     let started = on_second(&["start", change]);
     there(Path::new(started["detail"]["view"].as_str().unwrap()));
@@ -608,10 +617,12 @@ fn a_view_with_no_edit_since_a_draft_the_cut_one_came_after_is_in_no_conflict() 
     let here = |view: &Path| std::fs::write(view.join("src/a.rs"), "first text\n").unwrap();
     let there = |view: &Path| std::fs::write(view.join("src/a.rs"), "newer\n").unwrap();
     let nobody = |_: &Machines, _: &str, _: &Path| ();
-    let (team, change, _) = cut_and_opened_again_after(here, (nobody, Seen::Draft), there);
-    let (code, merged) = merge(&team, &change);
-    assert_eq!(code, 0, "{merged}");
-    assert_eq!(on_main(&team), "newer", "{merged}");
+    for seen in [Seen::Draft, Seen::EndThenCut] {
+        let (team, change, _) = cut_and_opened_again_after(here, (nobody, seen), there);
+        let (code, merged) = merge(&team, &change);
+        assert_eq!(code, 0, "{merged}");
+        assert_eq!(on_main(&team), "newer", "{merged}");
+    }
 }
 
 #[test]
