@@ -2345,7 +2345,8 @@ impl Cpus<'_> {
 /// installs (G49), and (G319) the copy in every other Claude config directory on the
 /// machine (`skill::config_dirs`), each listed in `dirs`. A consumer repository's skills are
 /// never this copy. A mismatch is red on every box; a missing copy is red only where the Claude
-/// adapter is configured. `mismatched` names each config directory that makes the row red.
+/// adapter is configured, and the one Codex reads only where the Codex adapter is (G1432).
+/// `mismatched` names each config directory that makes the row red.
 fn skill_row(git: &Git, config: &Config, report: &mut Report) -> Result<(), String> {
     let home =
         crate::platform::home().ok_or("HOME is not set; doctor cannot name the skill path")?;
@@ -2355,12 +2356,20 @@ fn skill_row(git: &Git, config: &Config, report: &mut Report) -> Result<(), Stri
     let mut mismatched = Vec::new();
     let (mut missing, mut differs) = (false, false);
     let mut differing: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let codex = skill::codex_dir(Path::new(&home));
     for dir in skill::config_dirs(Path::new(&home), git) {
         let state = match skill::compare(&dir.join("skills").join("bay"))? {
             skill::Installed::Matches => "green",
             skill::Installed::Missing => {
-                missing = true;
-                if required {
+                let for_codex = codex.as_ref() == Some(&dir);
+                // G1432: a project of Claude Code does not need the copy Codex reads.
+                missing |= !for_codex;
+                let needed = if for_codex {
+                    config.codex_adapter()
+                } else {
+                    required
+                };
+                if needed {
                     mismatched.push(dir.display().to_string());
                 }
                 "missing"

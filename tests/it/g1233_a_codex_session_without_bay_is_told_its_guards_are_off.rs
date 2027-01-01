@@ -38,6 +38,11 @@ fn installed(test_box: &TestBox) -> std::path::PathBuf {
     let repo = test_box.repo_any("repo");
     test_box.seed_trunk(&repo, &[("src/a.rs", "fn a() {}\n")]);
     test_box.commit_config(&repo, CODEX_ADAPTER);
+    // The doctor is red where the configured agent is absent, whatever this host holds.
+    write_executable(
+        &test_box.fakebin.join("codex"),
+        "#!/bin/sh\necho codex-cli 0.153.2\n",
+    );
     let result = test_box.bay_ok(&repo, &["install"]);
     assert!(
         result["detail"]["trust_note"]

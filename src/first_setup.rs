@@ -198,7 +198,7 @@ fn planned(git: &Git, plan: &Plan, files: &[(String, String)], ask: &Ask) -> Bay
         String::new()
     } else {
         format!(
-            "\nIt also installs bay for you, as `bay install` does: the program in ~/.local/bin and its guide for Claude Code in {}.",
+            "\nIt also installs bay for you, as `bay install` does: the program in ~/.local/bin and its guide for your agent in {}.",
             guides.join(" ")
         )
     };

@@ -3,6 +3,7 @@
 ## 0.7.230
 
 - A repair of a red post check is checked by a free runner while another runner still bisects the red.
+- `bay install` and `bay setup` put bay's guide where Codex reads it too, when you use Codex.
 
 ## 0.7.229
 

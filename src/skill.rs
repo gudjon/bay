@@ -3,8 +3,9 @@
 //! The files are embedded at build time, so a released binary installs the skill of its own
 //! version. `install` copies them to `$HOME/.claude/skills/bay/`, or to
 //! `$CLAUDE_CONFIG_DIR/skills/bay/` when that is set (G65), and into every other
-//! Claude config directory [`config_dirs`] finds on the machine (G319); doctor compares each
-//! copy with them (G49). Nothing else under a skills directory is read or written.
+//! Claude config directory [`config_dirs`] finds on the machine (G319), and, where Codex is
+//! used, into `$HOME/.agents/skills/bay/` (G1432); doctor compares each copy with them (G49).
+//! Nothing else under a skills directory is read or written.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -74,7 +75,7 @@ const CONFIG_MARKERS: &[&str] = &["settings.json", ".claude.json", "projects", "
 /// `$HOME/.claude`; each `$HOME/.claude-*` that looks like a config directory
 /// ([`CONFIG_MARKERS`]); on Linux, the `CLAUDE_CONFIG_DIR` of each running `claude` of this
 /// user under this `HOME`; and each value of [`CONFIG_DIRS_KEY`]. Deduplicated by real path.
-/// Reads only.
+/// G1432: and the directory Codex reads ([`codex_dir`]), last. Reads only.
 #[must_use]
 pub fn config_dirs(home: &Path, git: &Git) -> Vec<PathBuf> {
     let mut found = vec![own_config_dir(home, config_dir().as_deref())];
@@ -83,9 +84,18 @@ pub fn config_dirs(home: &Path, git: &Git) -> Vec<PathBuf> {
     others.extend(running_config_dirs(home));
     others.extend(named_config_dirs(home, git));
     found.extend(others.into_iter().filter(|dir| dir.is_dir()));
+    found.extend(codex_dir(home));
     let mut seen = BTreeSet::new();
     found.retain(|dir| seen.insert(dir.canonicalize().unwrap_or_else(|_| dir.clone())));
     found
+}
+
+/// G1432 (a first-use walk, 2027-01-01: `bay setup` for Codex wrote bay's guide only where Claude
+/// Code reads it, so Codex never had it): `$HOME/.agents`, whose `skills/` Codex reads for every
+/// project of this user, when this user has run Codex here: `$HOME/.codex` exists.
+#[must_use]
+pub fn codex_dir(home: &Path) -> Option<PathBuf> {
+    home.join(".codex").is_dir().then(|| home.join(".agents"))
 }
 
 /// Writes the skill to `<dir>/skills/bay` for each of `dirs` ([`config_dirs`]), and returns

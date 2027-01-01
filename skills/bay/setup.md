@@ -427,7 +427,8 @@ still waits while the origin sends it to the hosted remote; in `tail` mode only 
 The order, learned in a fleet rollout:
 1. On every machine: `bay update` (its `detail.changes` lists what each newer release brings; it runs
    `bay install --machine` itself). That writes only the bay program and its guide, in
-   every Claude config directory it finds (`bay.claudeConfigDirs` names others). It never writes hook entries, a
+   every Claude config directory it finds (`bay.claudeConfigDirs` names others) and, when you use Codex, in
+   `~/.agents/skills`. It never writes hook entries, a
    repository's settings or its Git config, so it is safe to run on a busy machine. A pin (`bay.updateVersion`) is the
    oldest version a machine runs: it follows every newer release, and an install by a bay below the pin or never
    released is refused `UPDATE_PINNED`, so tests and other agents never move a shared runner. An image that must
