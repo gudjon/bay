@@ -178,9 +178,10 @@ fn trusted(repo: Repo) -> Result<(Repo, Trust, Actor), Stop> {
     }
     let trust = Trust::current(&repo.git)?.ok_or_else(|| {
         Refusal::invalid(format!(
-            "under [policy] signing = \"all\" a talk needs the repository's key registry ({}): the sender and `who` are registry actors",
+            "under [policy] signing = \"all\" a talk needs the repository's key registry ({}): the sender and `who` are registry actors. With `signing = \"approvals\"` under [policy] in .bay/policy.toml on main, a talk goes unsigned",
             crate::names::REGISTRY
         ))
+        .with("talk_keys", json!(true))
     })?;
     let actor = crate::change::talk_actor(&repo.caller().common_dir)?;
     Ok((repo, trust, actor))
@@ -205,7 +206,18 @@ fn allowed(repo: &Repo, body: Option<&Value>) -> Result<(), Refusal> {
     match refusal()? {
         None => Ok(()),
         Some((off, why)) => {
-            Err(Refusal::new(Reason::TalkRefused, why).with("talk_off", json!(off)))
+            let refused = Refusal::new(Reason::TalkRefused, why).with("talk_off", json!(off));
+            // G1429: both lines are told at once, never one a merge later than the other.
+            if crate::registry::signing_mode(&repo.git)
+                .is_ok_and(|mode| mode == crate::policy::Signing::All)
+            {
+                repo.fetch_registry();
+            }
+            Err(if matches!(Trust::current(&repo.git), Ok(None)) {
+                refused.with("talk_keys", json!(true))
+            } else {
+                refused
+            })
         }
     }
 }

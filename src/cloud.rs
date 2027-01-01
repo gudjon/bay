@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::branches::{self, Answer, State};
 use crate::git::Git;
-use crate::names::{BRANCH, ORIGIN_TRUNK};
+use crate::names::BRANCH;
 use crate::repo::{Bootstrap, BootstrapError, Fetch, Repo};
 use crate::result::{BayResult, Decision, Reason};
 
@@ -376,7 +376,7 @@ fn with_warning(mut result: BayResult, warning: Option<Value>) -> BayResult {
 fn awaited(work: &Work, asked: bool, until: Instant) -> BayResult {
     // With no runner alive the answer comes to nobody who waits a minute: said at once, unless the
     // session named how long it waits (a runner may start for this very push).
-    if !asked && runner_gone(work).is_some() {
+    if !asked && crate::presence::runner_gone(&work.repo).is_some() {
         return unanswered(work);
     }
     loop {
@@ -621,17 +621,6 @@ fn told(work: &Work, answer: &Answer) -> BayResult {
     result.with_detail(detail)
 }
 
-/// The warning that no runner of this project was seen lately; `None` too when nobody can tell.
-fn runner_gone(work: &Work) -> Option<Value> {
-    if !crate::fleet::fetch(&work.repo) {
-        return None;
-    }
-    let gone = crate::presence::no_live_executor(&work.repo, 1)?;
-    // G1417: an origin in `main` mode shows no runner there, alive or not.
-    let hidden = !matches!(listed(work, ORIGIN_TRUNK), Ok(None));
-    (!hidden).then_some(gone)
-}
-
 /// The result when the work is sent and the last read of its answer failed.
 fn unread_yet(work: &Work, why: &str) -> BayResult {
     let next = "`bay status` reads the answer in a minute.";
@@ -648,7 +637,7 @@ fn unread_yet(work: &Work, why: &str) -> BayResult {
 /// The result while no runner said a word of this work: with no runner alive, nobody will.
 fn unanswered(work: &Work) -> BayResult {
     let mut detail = json!({"branch": work.branch, "commit": work.tip, "work_sent": "unanswered"});
-    let (said, next) = if let Some(warning) = runner_gone(work) {
+    let (said, next) = if let Some(warning) = crate::presence::runner_gone(&work.repo) {
         detail["work_sent"] = json!("no_runner");
         detail["warnings"] = json!([warning]);
         (

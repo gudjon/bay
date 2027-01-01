@@ -84,7 +84,7 @@ fn run(dir: &Path, ask: &Ask) -> Result<BayResult, String> {
     let files = files(&plan);
     let lists = crate::shared_lists::find(&git);
     if !ask.yes {
-        return Ok(naming(planned(&plan, &files, ask), &lists));
+        return Ok(naming(planned(&git, &plan, &files, ask), &lists));
     }
     let tried = adapter::try_on(&root, &files)?;
     if !tried.passed {
@@ -161,7 +161,7 @@ fn main_of(git: &Git, branch: Option<&str>) -> String {
         .unwrap_or_else(|| "main".to_owned())
 }
 
-fn planned(plan: &Plan, files: &[(String, String)], ask: &Ask) -> BayResult {
+fn planned(git: &Git, plan: &Plan, files: &[(String, String)], ask: &Ask) -> BayResult {
     let mut again = "bay setup --yes".to_owned();
     if let Some(check) = &ask.check {
         again = format!("bay setup --check \"{check}\" --yes");
@@ -178,11 +178,30 @@ fn planned(plan: &Plan, files: &[(String, String)], ask: &Ask) -> BayResult {
     } else {
         ""
     };
+    // G1429: each file it writes in the project is in the plan, the hooks' too, and the install
+    // it makes for this user is named.
+    let hooks = crate::install::hooks_path(plan.agent == "codex");
+    let mut writes: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+    writes.push(hooks);
+    let guides: Vec<String> = crate::platform::home().map_or_else(Vec::new, |home| {
+        crate::skill::config_dirs(Path::new(&home), git)
+            .iter()
+            .map(|dir| dir.join("skills").join("bay").display().to_string())
+            .collect()
+    });
+    let agents_told = if guides.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nIt also installs bay for you, as `bay install` does: the program in ~/.local/bin and its guide for agents in {}.",
+            guides.join(" ")
+        )
+    };
     let mut result = BayResult::ok(json!({"setup": "planned", "check": plan.command,
         "network": plan.network, "agent": plan.agent, "path": plan.path,
-        "would_write": files.iter().map(|(path, _)| path).collect::<Vec<_>>(), "next": again}));
+        "would_write": writes, "guides": guides, "next": again}));
     result.human = Some(format!(
-        "bay would check each change with: {}{network}\nIt would add {} and turn on bay's hooks for {}.\nNothing is written yet.\n\nTo run the check once and write the files: {again}\nFor another test command: bay setup --check \"<command>\"",
+        "bay would check each change with: {}{network}\nIt would add {} and {hooks}, which turns on bay's hooks for {}.{agents_told}\nNothing is written yet.\n\nTo run the check once and write the files: {again}\nFor another test command: bay setup --check \"<command>\"",
         plan.command,
         files_named(files),
         plan.agent

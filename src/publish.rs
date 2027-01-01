@@ -437,7 +437,8 @@ pub fn land_with(
                 (expedite, draft),
             ),
             None if wait => wait_land(&repo, &id, &step, (expedite, draft)),
-            None => submit_land(&repo, &id, &step, false, (expedite, draft)),
+            None => submit_land(&repo, &id, &step, false, (expedite, draft))
+                .map(|sent| left_to_nobody(&repo, sent)),
         };
         if result.as_ref().is_err_and(|why| why == CHAIN_MOVED) {
             continue;
@@ -663,6 +664,37 @@ fn observe_land(
             .map(|result| checked_elsewhere(repo, id, &op_id, result));
     }
     Ok(still_running(repo, id, op_id, timeout, watch))
+}
+
+/// G1429: `sent`, the answer of a merge command that leaves, with the warning that no runner was
+/// seen lately and what to run. A command that waits runs the change itself, so it never asks.
+fn left_to_nobody(repo: &Repo, mut sent: BayResult) -> BayResult {
+    if sent.decision != Decision::Queued
+        || sent.reason.is_some()
+        || sent.state.as_deref() != Some("submitted")
+        || sent.waiting_for.as_deref() != Some("executor")
+    {
+        return sent;
+    }
+    let Some(gone) = crate::presence::runner_gone(repo) else {
+        return sent;
+    };
+    // Under `signing = "all"` a machine with no runner key merges nothing itself.
+    let here = Registry::current(&repo.git)
+        .is_ok_and(|registry| Registry::signing(registry.as_ref()).is_none())
+        || Keys::load(&repo.git).executor.is_some();
+    let id = sent.change.clone().unwrap_or_default();
+    sent.next = Some(if here {
+        format!(
+            "If no runner starts here by itself, run `bay runner run`, or `bay merge {id} --wait=600` to merge it from here."
+        )
+    } else {
+        "If no runner starts by itself, run `bay runner run` on a machine with a runner key."
+            .to_owned()
+    });
+    let detail = sent.detail.get_or_insert_with(|| json!({}));
+    detail["warnings"] = json!([gone]);
+    sent
 }
 
 /// The answer of a wait that ended, after watching since `watch` for at most `timeout`, before

@@ -191,7 +191,12 @@ fn a_live_runner_is_never_reported_missing_from_an_old_record() {
     std::thread::sleep(std::time::Duration::from_secs(22));
     pass();
     let passed = std::time::Instant::now();
+    // G1429: the merge itself reads the presences again when they are old. Put the old record back:
+    // this case is the prompt's own fetch.
+    let record = repo.join(".git/bay/fleet/fetched.json");
+    let aged = std::fs::read(&record).unwrap();
     queue_one(&test_box, &repo);
+    std::fs::write(&record, aged).unwrap();
     let old = fetched_at(&repo);
     let told = prompt(&test_box, &repo, "s-1", 0);
     assert!(

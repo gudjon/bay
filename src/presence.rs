@@ -1183,6 +1183,34 @@ pub fn no_live_executor(repo: &Repo, queued: usize) -> Option<Value> {
     }))
 }
 
+/// G1411, G1429 (seen 2027-01-01: a first `bay merge` with no runner said "adds it to main next"):
+/// the warning that no runner of this project was seen lately, for one request just sent. Main's
+/// presences are fetched only when this store's copy shows none alive. `None` too when nobody can
+/// tell.
+#[must_use]
+pub fn runner_gone(repo: &Repo) -> Option<Value> {
+    if let Ok(Some(rows)) = crate::fleet::executors(repo)
+        && any_fresh(&rows)
+    {
+        return None;
+    }
+    if !crate::fleet::fetch(repo) {
+        return None;
+    }
+    // A record that cannot be read may be a live runner's.
+    let rows = crate::fleet::executors(repo).ok()??;
+    if rows.iter().any(|row| row["readable"] != true) {
+        return None;
+    }
+    let gone = no_live_executor(repo, 1)?;
+    // G1417: an origin in `main` mode shows no runner there, alive or not.
+    let listed = repo
+        .git
+        .run(&["ls-remote", repo.remote(), crate::names::ORIGIN_TRUNK])
+        .ok()?;
+    listed.trim().is_empty().then_some(gone)
+}
+
 /// Seen (2026-10-25): an `unserved_environment` warning when operations are queued
 /// and live runners answer, but no live runner serves an environment a check of the policy at
 /// `trunk` runs in. Those checks answer `unavailable` until a box declares it

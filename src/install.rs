@@ -97,13 +97,22 @@ fn blocks_on_failure(settings: &serde_json::Map<String, Value>) -> bool {
 /// Writes bay's hook entries for the agent `bay setup` chose, before main holds a config, and
 /// returns the settings file's path in the project.
 pub(crate) fn hooks_for(git: &Git, root: &Path, codex: bool) -> Result<&'static str, String> {
-    let (adapter, path) = if codex {
-        (Adapter::Codex, ".codex/hooks.json")
+    let adapter = if codex {
+        Adapter::Codex
     } else {
-        (Adapter::Claude, ".claude/settings.json")
+        Adapter::Claude
     };
     write_hooks(git, root, adapter, &mut json!({}))?;
-    Ok(path)
+    Ok(hooks_path(codex))
+}
+
+/// The project's file that holds the hook entries [`hooks_for`] writes.
+pub(crate) const fn hooks_path(codex: bool) -> &'static str {
+    if codex {
+        ".codex/hooks.json"
+    } else {
+        ".claude/settings.json"
+    }
 }
 
 /// The agent adapter whose hook entries install writes.

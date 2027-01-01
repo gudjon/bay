@@ -1434,7 +1434,7 @@ impl Reason {
             }
             Self::CloudRefused => "Read `detail.why`, put it right, then `bay merge` again.",
             Self::TalkRefused => {
-                "Read `detail.why`, correct or supersede the talk as it says, then `bay talk` again."
+                "Read `detail.why`, put right what it names, then `bay talk` again."
             }
             Self::UnattributedLanding => {
                 "Do not retry: that commit did not merge through bay, so it names no author bay knows. Ask whoever made it."
@@ -1647,7 +1647,7 @@ impl Reason {
             }
             Self::CloudRefused => "Not done: read why in the detail, put it right, then try again.",
             Self::TalkRefused => {
-                "Not sent: read why in the detail, fix the message, then send it again."
+                "Not sent: read why in the detail, put it right, then send it again."
             }
             Self::UnattributedLanding => {
                 "Not through bay: that change reached main another way, so bay cannot say who made it."
@@ -1715,11 +1715,25 @@ impl Reason {
                 "Saved, but no live runner's machine serves {environments} together, so its checks wait until one does{moved}: tell the user."
             );
         }
+        // G1429: `bay doctor` in a folder outside a project never blames the network.
+        if self == Self::RemoteUnreachable
+            && detail.and_then(|detail| detail.get("repository")) == Some(&Value::Null)
+        {
+            return "This folder is not in a Git project, so bay looked at this computer alone. Run it again inside a project.".to_owned();
+        }
+        let no_keys = detail.and_then(|detail| detail.get("talk_keys")) == Some(&Value::Bool(true));
         // T7, T12: talk is off unless main's policy turns it on; the sentence names the line.
         if self == Self::TalkRefused
             && detail.and_then(|detail| detail.get("talk_off")) == Some(&Value::Bool(true))
         {
+            if no_keys {
+                return "Not sent: talk is off in this project. In main's policy, `[talk] enabled = true` turns it on, and `signing = \"approvals\"` under `[policy]` sends it without keys.".to_owned();
+            }
             return "Not sent: talk is off in this project; `[talk] enabled = true` in main's policy turns it on.".to_owned();
+        }
+        // G1429: with no key registry, `signing = "all"` (the default) lets no talk go.
+        if self == Self::TalkRefused && no_keys {
+            return "Not sent: this project has no keys to sign a talk with. `signing = \"approvals\"` under `[policy]` in main's policy sends it without one.".to_owned();
         }
         // G1320: the name nobody knows, and the nearest ones, each shown only as a name.
         if self == Self::TalkRefused
@@ -2011,6 +2025,17 @@ impl BayResult {
                 named(waived(detail))
             ),
             Decision::Landed => "Saved and checked; it is now on main.".to_owned(),
+            // G1429: with no runner alive, never that bay adds it next.
+            Decision::Queued if no_runner(detail) => match (
+                detail.and_then(|detail| detail["place"].as_u64()),
+                detail.and_then(|detail| detail["in_line"].as_u64()),
+            ) {
+                (Some(place), Some(in_line)) if in_line > 1 => format!(
+                    "Saved as {place} of {in_line} in line, but no runner of this project was seen lately, so it waits until one runs."
+                ),
+                _ => "Saved, but no runner of this project was seen lately, so it waits until one runs."
+                    .to_owned(),
+            },
             Decision::Queued if self.waiting_for.as_deref() == Some("remote") => {
                 "Saved here; it is sent and checked once main can be reached.".to_owned()
             }
@@ -2057,9 +2082,9 @@ impl BayResult {
             ) {
                 (Some(said), Some(stale)) => format!("{said} {stale}"),
                 (None, Some(stale)) => format!("Nothing to report yet. {stale}"),
-                (said, None) => {
-                    said.unwrap_or_else(|| in_folder(ok_say(self), self.detail.as_ref()))
-                }
+                (said, None) => said
+                    .or_else(|| last_merged_say(self))
+                    .unwrap_or_else(|| in_folder(ok_say(self), self.detail.as_ref())),
             },
             Decision::Blocked => {
                 "Not done yet; read the detail for what is needed, then try again.".to_owned()
@@ -3270,6 +3295,29 @@ fn setup_say(detail: Option<&Value>) -> Option<&'static str> {
     }
 }
 
+/// Whether `detail` warns that no runner of this project was seen lately.
+fn no_runner(detail: Option<&Value>) -> bool {
+    detail
+        .and_then(|detail| detail["warnings"].as_array())
+        .is_some_and(|all| all.iter().any(|one| one["code"] == "no_live_executor"))
+}
+
+/// G1429 (seen 2027-01-01: after five merges a status said only "Done", and an undo needs the
+/// change's name): a status with nothing to tell names the last merge and how to take it back.
+fn last_merged_say(result: &BayResult) -> Option<String> {
+    let last = result.detail.as_ref()?.get("last_merged")?;
+    let change = last["change"].as_str()?;
+    let age = crate::live::unix_now().saturating_sub(last["at"].as_u64()?);
+    let age = match age {
+        0..172_800 => long(age),
+        _ => format!("{} days", age / 86400),
+    };
+    Some(format!(
+        "{} Change {change} was merged last, {age} ago; `bay undo {change}` takes it back.",
+        ok_say(result)
+    ))
+}
+
 /// The sentence of an `ok` result with no reason, by what it carries.
 fn ok_say(result: &BayResult) -> &'static str {
     let detail = result.detail.as_ref();
@@ -4062,6 +4110,28 @@ mod tests {
             result.to_json().unwrap(),
             include_str!("../tests/golden/queued_land.json")
         );
+    }
+
+    /// Seen (2026-10-26: a change in 34th place was told "adds it to main next") and G1429: a
+    /// change in line is told its place, and never that its turn comes when no runner was seen.
+    #[test]
+    fn a_place_in_line_promises_a_turn_only_with_a_runner() {
+        let said = |detail: serde_json::Value| {
+            BayResult::new(Decision::Queued)
+                .with_detail(detail)
+                .to_json()
+                .unwrap()
+        };
+        let place = json!({"place": 2, "in_line": 3});
+        assert!(
+            said(place.clone())
+                .contains("Saved. It is place 2 of 3 in line; bay checks it when its turn comes.")
+        );
+        let mut alone = place;
+        alone["warnings"] = json!([{"code": "no_live_executor"}]);
+        assert!(said(alone).contains(
+            "Saved as 2 of 3 in line, but no runner of this project was seen lately, so it waits until one runs."
+        ));
     }
 
     #[test]

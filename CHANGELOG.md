@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.228
+
+- `bay merge` with no runner alive says so and names the command to run, not "adds it to main next".
+- After `bay start` puts a conflict in the view, `next_step` says to resolve it there, not to start again.
+- A refused talk names the `signing` line too when the project has no keys.
+- `bay setup` lists the hooks file too, and says it installs bay and its guide for you.
+- `bay status` with nothing to tell names the last merge and its undo.
+- `bay doctor` outside a project says so, and blames no network.
+
 ## 0.7.227
 
 - A compaction push another runner outran says so in one line, also where the origin has a peer.

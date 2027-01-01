@@ -202,6 +202,16 @@ fn repo_here(git: &Git) -> Result<Option<RepoInfo>, String> {
     }
 }
 
+/// The red answer for `reason`. G1429: `outside` a project, a red that is not the machine's own
+/// says to run it again inside one.
+fn red_for(reason: Reason, outside: bool) -> BayResult {
+    let mut result = BayResult::blocked(reason);
+    if outside && reason == Reason::RemoteUnreachable {
+        result.next = Some("Run `bay doctor` again inside a Git project.".to_owned());
+    }
+    result
+}
+
 fn probe(dir: &Path, executor: bool) -> Result<BayResult, String> {
     let git = Git::new(dir);
     let git_line = git.version().map_err(|error| error.message())?;
@@ -312,7 +322,7 @@ fn probe(dir: &Path, executor: bool) -> Result<BayResult, String> {
     }
     let mut result = match report.first_red {
         None => BayResult::new(Decision::Ok),
-        Some(reason) => BayResult::blocked(reason),
+        Some(reason) => red_for(reason, info.is_none()),
     }
     .with_detail(detail);
     result.human = Some(line);

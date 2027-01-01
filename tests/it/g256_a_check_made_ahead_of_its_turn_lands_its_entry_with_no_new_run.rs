@@ -221,7 +221,8 @@ fn a_queued_change_is_told_its_place_in_line() {
     assert_eq!(again["detail"]["place"], 2, "{again}");
     assert_eq!(again["detail"]["in_line"], 3, "{again}");
     assert_eq!(
-        again["say"], "Saved. It is place 2 of 3 in line; bay checks it when its turn comes.",
+        again["say"],
+        "Saved as 2 of 3 in line, but no runner of this project was seen lately, so it waits until one runs.",
         "{again}"
     );
 }

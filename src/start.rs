@@ -3339,7 +3339,7 @@ fn checkpoint_here(repo: &Repo, id: &str) -> Result<BayResult, String> {
 /// G990: `MERGE_CONFLICT` when a start finds the view of change `id` still holding the
 /// conflict markers a refresh wrote in `paths`: nothing is frozen, and the view stays as it is.
 fn markers_left(repo: &Repo, id: &str, paths: &[String], trunk: &str) -> BayResult {
-    BayResult::blocked(Reason::MergeConflict)
+    let mut left = BayResult::blocked(Reason::MergeConflict)
         .with_change(id)
         .with_detail(json!({
             "conflicts": paths,
@@ -3347,8 +3347,15 @@ fn markers_left(repo: &Repo, id: &str, paths: &[String], trunk: &str) -> BayResu
             "view": repo.view_path(id).display().to_string(),
             "next": "the view still holds conflict markers in the listed paths: resolve them \
                 there, then bay start or bay merge",
-        }))
+        }));
+    left.next = Some(IN_THE_VIEW.to_owned());
+    left
 }
+
+/// G1429 (seen 2027-01-01, a first use from the public text alone): the next step once the view
+/// holds the conflict. The reason's own step names `bay start`, the command that just ran.
+const IN_THE_VIEW: &str =
+    "Resolve the listed paths in the view `detail` names, then `bay merge` again.";
 
 /// Merges the draft onto the newer trunk, moves the view there and records the new base.
 /// Returns the declared paths trunk changed, or the `MERGE_CONFLICT` refusal, with the view on
@@ -3437,7 +3444,7 @@ fn bring_in_trunk(
     if let Some(paths) = conflicts {
         view::show_conflicts(repo, &record.id, &declared, &paths)
             .map_err(|error| error.message())?;
-        return Ok(Err(BayResult::blocked(Reason::MergeConflict)
+        let mut shown = BayResult::blocked(Reason::MergeConflict)
             .with_change(record.id.clone())
             .with_detail(json!({
                 "conflicts": paths,
@@ -3446,7 +3453,9 @@ fn bring_in_trunk(
                 "view": repo.view_path(&record.id).display().to_string(),
                 "next": "the view is on main now, with conflict markers in the listed paths: \
                     resolve them there, then bay merge",
-            }))));
+            }));
+        shown.next = Some(IN_THE_VIEW.to_owned());
+        return Ok(Err(shown));
     }
     trunk.clone_into(&mut record.base);
     trunk.clone_into(&mut record.observed_remote);

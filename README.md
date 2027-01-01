@@ -95,6 +95,9 @@ cd <that folder>                                           # edit the files ther
 bay merge --wait=600                                       # check and merge; wait up to 600 s
 ```
 
+The change is on main at your Git server now. `git pull` brings it to your own folder, and `bay undo <change>` takes it
+back.
+
 To let an agent leave right after `bay merge`, keep a [runner](https://getbay.io/docs/runners) going with
 `bay runner run`. Set `BAY_ACTOR` to name each agent. The [Quickstart](https://getbay.io/docs/quickstart) has
 each step in full.

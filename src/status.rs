@@ -1788,6 +1788,7 @@ fn listing(
     if let (Some(detail), Some(accept)) = (result.detail.as_mut(), talk_accept) {
         detail["talk_accept"] = accept;
     }
+    name_last_merged(&mut result, &repo.git, trunk.as_str(), named);
     if let (Some(detail), Some(hold)) = (result.detail.as_mut(), sections.hold) {
         detail["hold"] = hold.to_json();
     }
@@ -1946,10 +1947,26 @@ fn target_rows(repo: &Repo, trunk: &str, fetched: bool, read: &Read) -> Value {
     }
 }
 
-/// G244: the post checks trunk is red on, each owned by the landing that broke it and naming
-/// its suspect range; and (NEW-6) those no landing in the window answers, `red_pending`, never
-/// clear. A judgement bay cannot make (a policy, config or registry it cannot read, G104b)
-/// lists none in either and says why: an unread trunk is never read as not red.
+/// Names in `result` the change main's newest commit was merged from, when bay merged that one:
+/// its id, its commit and its time. G1429: an undo needs the id, and a status with nothing left
+/// to do names no other. A read that `named` its change names none.
+fn name_last_merged(result: &mut BayResult, git: &crate::git::Git, trunk: &str, named: bool) {
+    if named {
+        return;
+    }
+    let format = "--format=%(trailers:key=Change-Id,valueonly,separator=%x2c)%x1f%ct";
+    let Ok(read) = git.run(&["log", "-1", format, trunk]) else {
+        return;
+    };
+    if let Some((change, at)) = read.trim().split_once('\x1f')
+        && crate::ids::is_change_id(change)
+        && let Ok(at) = at.parse::<u64>()
+        && let Some(detail) = result.detail.as_mut()
+    {
+        detail["last_merged"] = json!({"change": change, "commit": trunk, "at": at});
+    }
+}
+
 /// G742 (a request of a status panel, 2026-11-15: it showed "main is red" to every agent, whose
 /// change mostly touched none of the red check's paths, and could not tell which without
 /// matching globs of its own): each live change row names `red_on_paths`, main's red checks its
@@ -2000,6 +2017,10 @@ fn red_on_paths(repo: &Repo, trunk: &str, changes: &mut [Value]) {
     }
 }
 
+/// G244: the post checks trunk is red on, each owned by the landing that broke it and naming
+/// its suspect range; and (NEW-6) those no landing in the window answers, `red_pending`, never
+/// clear. A judgement bay cannot make (a policy, config or registry it cannot read, G104b)
+/// lists none in either and says why: an unread trunk is never read as not red.
 fn red_rows(repo: &Repo, trunk: &str) -> (Value, Value) {
     crate::registry::Registry::current(&repo.git)
         .and_then(|registry| crate::red::shown(&repo.git, trunk, registry.as_ref()))
