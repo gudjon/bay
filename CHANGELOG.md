@@ -3,6 +3,7 @@
 ## 0.7.225
 
 - A post check whose policy entry alone changed is asked about the landing that last woke it, and answers.
+- `bay start` names an edit hidden by `git update-index --assume-unchanged`, and the command that shows it.
 
 ## 0.7.224
 

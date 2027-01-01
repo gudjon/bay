@@ -16,7 +16,7 @@ use serde_json::json;
 use std::path::PathBuf;
 
 /// A change with a view on the first machine, and then main with `src/b.rs` changed and `more` new.
-fn main_moved(more: Option<&str>) -> (Machines, String, PathBuf) {
+pub fn main_moved(more: Option<&str>) -> (Machines, String, PathBuf) {
     let team = Machines::new();
     team.push_main("main\n");
     team.push("pushed\n");
@@ -91,6 +91,7 @@ fn an_edit_made_while_main_comes_in_is_kept() {
     assert_ne!(refused["decision"], "ok", "{refused} {before}");
     let said = refused["detail"].as_str().unwrap();
     assert!(said.contains("run the command again"), "{refused}");
+    assert!(!said.contains("update-index"), "{refused}");
     let kept = std::fs::read_to_string(view.join("src/b.rs")).unwrap();
     assert!(kept.contains("written during the refresh"), "{kept}");
 

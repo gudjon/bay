@@ -121,6 +121,15 @@ pub const IN_THE_WAY: &str = "the view holds an untracked file where main adds o
 const CHANGED_SINCE: &str = "a file of the view was written while main came in, and it is kept; \
     run the command again";
 
+/// G1425: what a start says of edits Git was told not to see, which no run of it gets past.
+fn unseen_edits(files: &[String]) -> String {
+    format!(
+        "the view holds edits that Git was told not to see, so no draft holds them, and main changes \
+         the same files: run git update-index --no-assume-unchanged -- {}, then run the command again",
+        files.join(" ")
+    )
+}
+
 /// G1397: why a checkpoint or the idle wait's refresh leaves a view that is behind its change.
 const NEWER_DRAFT: &str = "the change has a newer draft from another machine or session: \
     bay start brings it into the view";
@@ -3402,6 +3411,7 @@ fn bring_in_trunk(
         Moved::Yes => None,
         Moved::ChangedSince if busy.is_some() => return Err(WRITE_DURING_REFRESH.to_owned()),
         Moved::ChangedSince => return Err(CHANGED_SINCE.to_owned()),
+        Moved::Unseen(files) => return Err(unseen_edits(&files)),
         Moved::InTheWay(_) if busy.is_some() => return Err(IN_THE_WAY.to_owned()),
         Moved::InTheWay(files) => Some(files),
     };
@@ -3452,6 +3462,8 @@ enum Moved {
     InTheWay(Vec<String>),
     /// A file main changes was written since the view was saved.
     ChangedSince,
+    /// G1425: files main changes that hold edits under `git update-index --assume-unchanged`.
+    Unseen(Vec<String>),
 }
 
 /// G1403: moves the view at `path`, saved as commit `draft`, onto commit `rebased`, and writes over
@@ -3479,7 +3491,22 @@ fn move_onto_main(path: &Path, draft: &str, rebased: &str) -> Result<Moved, Stri
         return Ok(Moved::Yes);
     }
     if said.contains("Your local changes to the following files") || said.contains("not uptodate") {
-        return Ok(Moved::ChangedSince);
+        // Git tags such a file with a small letter.
+        let tagged = writes
+            .run(&["-c", "core.quotePath=false", "ls-files", "-v"])
+            .map_err(|error| error.message())?;
+        let unseen: Vec<String> = tagged
+            .lines()
+            .filter(|line| line.starts_with(|tag: char| tag.is_ascii_lowercase()))
+            .filter_map(|line| line.get(2..))
+            .filter(|file| said.contains(*file))
+            .map(str::to_owned)
+            .collect();
+        return Ok(if unseen.is_empty() {
+            Moved::ChangedSince
+        } else {
+            Moved::Unseen(unseen)
+        });
     }
     let files: Vec<String> = said
         .lines()
