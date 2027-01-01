@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.223
+
+- A post check that a landing changed is now asked about that landing's own paths too.
+- A post check is told every path changed since its last answer, also one a later landing put back.
+
 ## 0.7.222
 
 - With `BAY_CLOUD=1`, a session merges in a repository whose bay origin it cannot reach, through the hosted remote.

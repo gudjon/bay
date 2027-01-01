@@ -101,6 +101,8 @@ struct TipRun {
     id: CheckId,
     tip: String,
     since: String,
+    /// G1421: where the paths the run is asked about start ([`range_start`]).
+    from: String,
     post: Value,
     rerun: Vec<String>,
 }
@@ -143,6 +145,7 @@ impl Piece {
                     id,
                     tip,
                     since,
+                    from,
                     post,
                     rerun,
                 } = *run;
@@ -152,7 +155,7 @@ impl Piece {
                     &keys,
                     &writer,
                     (&id, ("post", post)),
-                    (&tip, Some(&since), &rerun),
+                    (&tip, Some((&since, &from)), &rerun),
                     Under::FirstParent,
                 ) {
                     Ok(Ok(answer)) => answer.word(),
@@ -504,6 +507,7 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
                 continue;
             }
         }
+        let from = range_start(git, &policy, entry, (&since, diffs()));
         let (post, rerun) = post_request(failing.units, &tip);
         // One post check an environment a pass: the next pass plans the next (#123).
         pieces.push(Piece {
@@ -513,6 +517,7 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
                 id,
                 tip: tip.clone(),
                 since,
+                from,
                 post,
                 rerun,
             })),
@@ -521,6 +526,49 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
         });
     }
     Ok((Vec::new(), pieces))
+}
+
+/// G1421: the commit from which a post run of `entry` is asked what changed, when it last answered
+/// on `since`: `since` itself, or its first parent when that landing changed the check. The answer
+/// there is the old check's ([`crate::policy::Policy::waits`]), so the new check is asked about that
+/// landing too: the path that wakes it is in no later landing.
+fn range_start(
+    git: &Git,
+    policy: &crate::policy::Policy,
+    entry: &crate::policy::CheckEntry,
+    (since, line): (&str, &[crate::policy::Landed]),
+) -> String {
+    line.iter()
+        .find(|landed| landed.commit == since)
+        .filter(|landed| policy.redefines(git, entry, landed))
+        .and_then(|landed| landed.parent.clone())
+        .unwrap_or_else(|| since.to_owned())
+}
+
+/// G1421: each path a landing of main after `from`, up to `tip`, changed, sorted. A path one landing
+/// changed and a later one put back is in it: each landing owes the check its run
+/// ([`crate::policy::Policy::waits`]), and the two ends show no change.
+fn changed_since(git: &Git, from: &str, tip: &str) -> Result<Vec<String>, String> {
+    let line = git
+        .run(&[
+            "log",
+            "--first-parent",
+            "--format=%H %P",
+            &format!("{from}..{tip}"),
+        ])
+        .map_err(|error| error.message())?;
+    let pairs: Vec<(&str, &str)> = line
+        .lines()
+        .filter_map(|row| {
+            let mut ids = row.split(' ');
+            Some((ids.next()?, ids.next()?))
+        })
+        .collect();
+    let paths: BTreeSet<String> = check::changed_paths_many(git, &pairs)?
+        .into_iter()
+        .flatten()
+        .collect();
+    Ok(paths.into_iter().collect())
 }
 
 /// What a post run of `id` on `tip` is asked: the landing it asks what changed since, and the
@@ -663,13 +711,10 @@ pub fn named(repo: &Repo, check: &str, tip: Option<&str>) -> Result<Piece, Strin
         .iter()
         .find(|red| red.check == entry.id && red.environment == entry.environment);
     let id = CheckId::new(&entry.id, &entry.environment);
-    let (since, failing) = asked(
-        git,
-        registry.as_ref(),
-        red,
-        (None, &main_line(git, registry.as_ref(), &tip)),
-        (&tip, &id),
-    )?;
+    let line = main_line(git, registry.as_ref(), &tip);
+    let (since, failing) = asked(git, registry.as_ref(), red, (None, &line), (&tip, &id))?;
+    let diffs = landed_line(git, &tip, &line);
+    let from = range_start(git, &policy, entry, (&since, &diffs));
     let (post, rerun) = post_request(failing.units, &tip);
     Ok(Piece {
         environment: entry.environment.clone(),
@@ -678,6 +723,7 @@ pub fn named(repo: &Repo, check: &str, tip: Option<&str>) -> Result<Piece, Strin
             id,
             tip,
             since,
+            from,
             post,
             rerun,
         })),
@@ -2706,7 +2752,7 @@ fn run_at(
     keys: &Keys,
     writer: &Writer,
     (id, why): (&CheckId, (&'static str, Value)),
-    (commit, since, rerun): (&str, Option<&str>, &[String]),
+    (commit, since, rerun): (&str, Option<(&str, &str)>, &[String]),
     under: Under,
 ) -> Result<Result<Answer, String>, String> {
     let (field, mut body) = why;
@@ -2749,9 +2795,12 @@ fn run_at(
             entry.retry_on_failure = 0;
         }
     }
-    // A post run on the tip names what changed since `since` (G439); a bisect step names its
-    // landing's own change, which is what it judges.
-    let changed = check::changed_paths(git, since.unwrap_or(&base), commit)?;
+    // A post run on the tip names what changed since `since` (G439, G1421); a bisect step names
+    // its landing's own change, which is what it judges.
+    let changed = match since {
+        Some((_, from)) => changed_since(git, from, commit)?,
+        None => check::changed_paths(git, &base, commit)?,
+    };
     let run = writer.records(git, &tree, id)? + 1;
     let short = commit.get(..12).unwrap_or(commit);
     // Seen (2026-10-27): the id named no check, so the second post check on a tip
@@ -2819,7 +2868,7 @@ fn run_at(
     // last ran on (`since`); a bisect step and a warm run judge their commit whole.
     let reusable = if field == "post" && only.checks.iter().any(|entry| entry.reuse.is_some()) {
         let mut trees = vec![base_tree.clone()];
-        if let Some(since) = since {
+        if let Some((since, _)) = since {
             let since_tree = tree_of(git, since)?;
             if !trees.contains(&since_tree) {
                 trees.push(since_tree);

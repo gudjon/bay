@@ -1279,6 +1279,17 @@ impl Policy {
             .any(|landed| !same_post(git, entry, (was, &landed.commit)))
     }
 
+    /// G1421: whether landing `landed` changed the definition of post check `entry`, so that its run
+    /// there was of the check as it was before ([`Policy::waits`]).
+    #[must_use]
+    pub fn redefines(&self, git: &Git, entry: &CheckEntry, landed: &Landed) -> bool {
+        any_covers(&self.paths(), &landed.changed)
+            && landed
+                .parent
+                .as_deref()
+                .is_some_and(|parent| !same_post(git, entry, (parent, &landed.commit)))
+    }
+
     /// Whether `changed` holds a path this policy is made of ([`Policy::paths`]).
     pub(crate) fn policy_change(&self, changed: &[String]) -> bool {
         any_covers(&self.paths(), changed)
