@@ -1803,6 +1803,24 @@ pub fn passed_units(
         .collect()
 }
 
+/// G1422: whether unit `unit` passed in a run of `check` among `records`, the ones of one tree, and
+/// failed in none: a unit that one run passed and another failed passed nothing.
+#[must_use]
+pub fn unit_passed(records: &[EvidenceRecord], check: &CheckId, unit: &str) -> bool {
+    let of_check = || {
+        records
+            .iter()
+            .filter(|record| record.kind == KIND_CHECK && &record.check == check)
+    };
+    let failed = |record: &EvidenceRecord| {
+        record
+            .units
+            .iter()
+            .any(|failed| failed.id == unit && failed.verdict == Verdict::ProductFailure)
+    };
+    of_check().any(|record| record.passed_unit(unit)) && !of_check().any(failed)
+}
+
 /// G1014: the producers whose records answer `check` (as [`combine`] reads them) with
 /// `verdict`, by name, each once, in order.
 #[must_use]
@@ -1871,8 +1889,32 @@ pub fn without_conflicts(records: Vec<EvidenceRecord>) -> Vec<EvidenceRecord> {
 mod tests {
     use super::{
         COMPACT_ABOVE, CheckId, Combined, EvidenceRecord, Key, PASSED, Producer, SLOWEST_KEPT,
-        Subject, Unit, Verdict, answer, combine, failed_units, without_conflicts,
+        Subject, Unit, Verdict, answer, combine, failed_units, unit_passed, without_conflicts,
     };
+
+    /// G1422: a unit passed on a tree when a run of the check passed it and none failed it.
+    #[test]
+    fn a_unit_that_one_run_passed_and_another_failed_passed_nothing() {
+        let ran = |verdict| {
+            let mut ran = record("ci/1", "local", "c", verdict);
+            ran.units = vec![Unit {
+                id: "t".to_owned(),
+                verdict,
+                seconds: None,
+                reason: None,
+                unknown: serde_json::Map::new(),
+            }];
+            ran
+        };
+        let passed = [ran(Verdict::Pass)];
+        let failed = ran(Verdict::ProductFailure);
+        let id = passed[0].check.clone();
+        assert!(unit_passed(&passed, &id, "t"));
+        assert!(!unit_passed(&passed, &id, "other"));
+        assert!(!unit_passed(&passed, &CheckId::new("lint", "local"), "t"));
+        let [passed] = passed;
+        assert!(!unit_passed(&[passed, failed], &id, "t"));
+    }
 
     fn record(id: &str, environment: &str, commit: &str, verdict: Verdict) -> EvidenceRecord {
         EvidenceRecord {

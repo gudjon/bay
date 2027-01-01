@@ -990,6 +990,7 @@ fn failed_unit(detail: Option<&Value>) -> Option<String> {
     let Some(line) = failing_line(&lines).filter(|line| !line.starts_with("> ")) else {
         return Some(format!(": {unit}"));
     };
+    let line = unittest_error(text, line).unwrap_or(line);
     let mut line: String = line.trim_end_matches('.').chars().take(160).collect();
     if line.chars().count() == 160 {
         line.push('…');
@@ -1050,6 +1051,38 @@ fn failing_line<'a>(lines: &[&'a str]) -> Option<&'a str> {
         })
         .or_else(|| lines.first())
         .copied()
+}
+
+/// G1423 (seen 2026-12-24: a newcomer's check said `ERROR: tests.test_shop (…)`, and not that the
+/// module `shop` is missing): the exception of the first error Python's unittest reports in
+/// `text`, when `line`, the one `text` would be quoted by, is that error's heading (`ERROR: <test>
+/// (…)` above a rule) or its progress line (`<test> (…) ... ERROR`). It is the first line of the
+/// last traceback that is not indented, as its frames and their source are.
+fn unittest_error<'a>(text: &'a str, line: &str) -> Option<&'a str> {
+    let lines: Vec<&str> = text.lines().collect();
+    let head = (0..lines.len()).find(|at| {
+        lines[*at].starts_with("ERROR: ")
+            && lines
+                .get(at + 1)
+                .is_some_and(|rule| rule.starts_with("-----"))
+    })?;
+    if line != lines[head].trim() && !line.ends_with("... ERROR") {
+        return None;
+    }
+    let block = &lines[head + 2..];
+    let end = block
+        .iter()
+        .position(|line| line.starts_with("=====") || line.starts_with("-----"))
+        .unwrap_or(block.len());
+    let last = block[..end]
+        .iter()
+        .rposition(|line| line.starts_with("Traceback ("))?;
+    block[last + 1..end]
+        .iter()
+        .find(|line| !line.is_empty() && !line.starts_with([' ', '\t']))
+        .map(|line| line.trim())
+        // A text that lost its indentation: its frames cannot be told from its exception.
+        .filter(|line| !line.starts_with("File \""))
 }
 
 /// G698: what a check that gave no clear answer said of itself, as `<check>: <why>`: the first
@@ -1799,7 +1832,7 @@ impl Reason {
                     failed_unit(detail).unwrap_or_default()
                 ),
                 None => format!(
-                    "Nothing was added: a check{} did not pass{}. Fix it, then save again.",
+                    "Nothing was added: a check{} did not pass{}. Fix it, then run the same command again.",
                     check(),
                     failed_unit(detail).unwrap_or_default()
                 ),
@@ -4079,7 +4112,7 @@ mod tests {
             .with_detail(json!({"checks": [{"check": "tests", "verdict": "product_failure"}]}));
         assert_eq!(
             failed.say(),
-            "Nothing was added: a check (tests) did not pass. Fix it, then save again."
+            "Nothing was added: a check (tests) did not pass. Fix it, then run the same command again."
         );
         let conflict = BayResult::blocked(Reason::MergeConflict)
             .with_detail(json!({"conflicts": ["src/a.rs", "src/b.rs", "src/c.rs"]}));
@@ -4349,6 +4382,33 @@ mod tests {
             (
                 "Traceback (most recent call last):\n  File \"/w/test_errors.py\", line 3, in <module>\n    import shop\nModuleNotFoundError: No module named 'shop'",
                 ": test: ModuleNotFoundError: No module named 'shop'",
+            ),
+            // G1423: unittest heads an error with the test; the exception is what to fix.
+            (
+                "E\n======================================================================\nERROR: tests.test_shop (unittest.loader._FailedTest.tests.test_shop)\n----------------------------------------------------------------------\nImportError: Failed to import test module: tests.test_shop\nTraceback (most recent call last):\n  File \"/w/tests/test_shop.py\", line 1, in <module>\n    from shop import total\nModuleNotFoundError: No module named 'shop'\n\n\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nFAILED (errors=1)",
+                ": test: ModuleNotFoundError: No module named 'shop'",
+            ),
+            // Under `-v`, an exception raised while another was handled, and printed output.
+            (
+                "test_a (tests.T.test_a) ... ERROR\n\n=====\nERROR: test_a (tests.T.test_a)\n-----\nTraceback (most recent call last):\n  File \"/w/shop.py\", line 3, in price\n    return PRICES[name]\n           ~~~~~~^^^^^^\nKeyError: 'tea'\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"/w/shop.py\", line 5, in price\n    raise NotFound(name)\nshop.NotFound: tea\n\nStdout:\nlogged: ValueError\n\n-----\nRan 1 test",
+                ": test: shop.NotFound: tea",
+            ),
+            (
+                "ERROR: test_a (tests.T)\n-----\nno exception here\n-----\nValueError: of the next",
+                ": test: ERROR: test_a (tests.T)",
+            ),
+            // A source line that reads as an exception, and an exception with no text.
+            (
+                "ERROR: test_a (tests.T)\n-----\nTraceback (most recent call last):\n  File \"/w/shop.py\", line 1, in total\n    total: int = next(rows)\n                 ^^^^^^^^^^\nStopIteration\n\nStdout:\nINFO: started",
+                ": test: StopIteration",
+            ),
+            (
+                "ERROR: test_a (tests.T)\n-----\nTraceback (most recent call last):\nFile \"/w/shop.py\", line 1, in total\nnext(rows)\nStopIteration",
+                ": test: ERROR: test_a (tests.T)",
+            ),
+            (
+                "ERROR: no matching distribution\nValueError: x",
+                ": test: ERROR: no matching distribution",
             ),
         ] {
             let said = super::failed_unit(Some(&detail(reason)));

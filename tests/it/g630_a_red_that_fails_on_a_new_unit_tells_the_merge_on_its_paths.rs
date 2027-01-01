@@ -174,6 +174,14 @@ impl Suite {
         ran
     }
 
+    /// One runner pass with `var` set to `value`.
+    pub(crate) fn run_with(&self, var: &str, value: &str) {
+        let mut command = self.test_box.bay(&self.repo);
+        command.args(["runner", "run", "--once"]).env(var, value);
+        let (code, ran) = result_json(&mut command);
+        assert_eq!(code, 0, "{ran}");
+    }
+
     /// The `red` wake requests the adapter was given, oldest first.
     pub(crate) fn red_wakes(&self) -> Vec<Value> {
         std::fs::read_to_string(&self.woken)

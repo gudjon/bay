@@ -66,8 +66,16 @@
 //! with a fix of its own to run): a red is told once to a session, for one of the changes it
 //! names; the events of its other changes are written with `told_with`, the change that was told,
 //! and wake no one ([`leads`]). A culprit is told whatever else its session was told.
+//!
+//! G1422 (seen 2027-01-01: a merge moved a folder and named the new one in its check's policy
+//! entry; its own run, judged by the entry from before it, failed, and seven merges were told of
+//! the red, which the next run cleared): while the newest failure of a red is a run of the old
+//! check on the merge that changed it, and the changed check has not failed there, that merge
+//! alone is told of what failed first in that run, and no session is woken. It is the rule
+//! `crate::red_undo` has (G1060). The range is told once the changed check fails, or half
+//! an hour later.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
@@ -116,8 +124,13 @@ fn told(repo: &Repo, trunk: &str) -> Result<Vec<Value>, String> {
         if teller(red, &keys.executor_name, &live) != keys.executor_name {
             continue;
         }
+        // A change whose record cannot be read is told nothing, so its range is.
+        let old = old_check_run(git, red, &held).filter(|mark| {
+            let change = mark.change.as_ref();
+            change.is_some_and(|change| chain.read(change).is_ok())
+        });
         // A fault reading the range leaves the red's own owner told.
-        let mut owners = match range_owners(git, red) {
+        let mut owners = match range_owners(git, red, old) {
             Ok(Some(owners)) => owners,
             Ok(None) => red_owner(red),
             Err(error) => {
@@ -126,7 +139,7 @@ fn told(repo: &Repo, trunk: &str) -> Result<Vec<Value>, String> {
             }
         };
         // A fault reading the units leaves the red's own owner told.
-        match unit_owners(git, registry.as_ref(), red) {
+        match unit_owners(git, registry.as_ref(), red, old) {
             Ok(more) => owners.extend(more),
             Err(error) => {
                 notes.push(json!({"red_owner": null, "check": red.check, "error": error}));
@@ -159,10 +172,9 @@ fn told(repo: &Repo, trunk: &str) -> Result<Vec<Value>, String> {
     let one_of: Vec<_> = told
         .iter()
         .map(|(red, owns, _, record)| {
-            let proven = **owns == Owns::Red && red.culprit().is_some();
-            let named = matches!(owns, Owns::Red | Owns::Changed { .. });
             let session = (&red.check, &red.environment, &record.actor);
-            (!proven).then_some((session, named))
+            let named = shares_a_session(owns, red.culprit().is_some())?;
+            Some((session, named))
         })
         .collect();
     let leads = leads(&one_of);
@@ -190,6 +202,18 @@ enum With<'a> {
     Told { more: usize },
     /// The session is told by the event of this change.
     Other(&'a str),
+}
+
+/// G1268: whether the line of an event that `owns` names its change alone; `None` for one that is
+/// told whatever else its session is told: a culprit's, and (G1422) the one of an old check's run,
+/// which wakes no one, so it stands for no other event either.
+const fn shares_a_session(owns: &Owns, culprit: bool) -> Option<bool> {
+    match owns {
+        Owns::OldCheck => None,
+        Owns::Red if culprit => None,
+        Owns::Red | Owns::Changed { .. } => Some(true),
+        _ => Some(false),
+    }
 }
 
 /// G1268: for each event to tell, the place of the one that tells its session. `events` holds,
@@ -253,7 +277,8 @@ fn told_one(
             return crate::log::append(repo, &keys.executor_name, signer, &event).map(|_| ());
         }
     }
-    if crate::talk::wake::configured(repo) {
+    // G1422: the next run of the changed check decides, so there is nothing to wake for yet.
+    if *owns != Owns::OldCheck && crate::talk::wake::configured(repo) {
         event["wake"] = crate::talk::wake::wake_red(
             repo,
             &crate::talk::wake::RedOwner {
@@ -292,6 +317,47 @@ enum Owns {
     /// its first failure; `among` is 0 when none was and that merge has no change (G1077), and
     /// the change is that failure.
     SinceChange { among: usize },
+    /// G1422: the red, whose newest failure is a run of the old check on the change, which
+    /// changed the check.
+    OldCheck,
+}
+
+/// G1422: how long a red of the old check is told only to the merge that changed it, from that
+/// event: a run of the changed check that never answers, or that no runner starts, hides the red
+/// from its range no longer.
+const NEW_CHECK_WAIT: std::time::Duration = std::time::Duration::from_mins(30);
+
+/// G1422: the merge that changed `red`'s check and whose own run, judged by the check from before
+/// it (G91), is the red's newest failure, while no run of the changed check on it failed and its
+/// event of that is not older than [`NEW_CHECK_WAIT`] (a test build honours
+/// `BAY_TEST_NEW_CHECK_WAIT_S`, a release build never does). `None` also when that merge names no
+/// change or the event cannot be read: the range is then told, so that someone hears of the red.
+fn old_check_run<'a>(git: &Git, red: &'a Red, held: &BTreeSet<String>) -> Option<&'a Mark> {
+    if !red.changed_check || red.new_check_failed {
+        return None;
+    }
+    let newest = &red.suspect.as_ref()?.newest_failed;
+    let id = event_id(red, newest.change.as_ref()?, &Owns::OldCheck).ok()?;
+    if !held.contains(&id) {
+        return Some(newest);
+    }
+    let told = crate::log::event(git, &id).ok()??;
+    let told = told["at"].as_str().and_then(crate::clock::unix_of)?;
+    let wait = std::env::var("BAY_TEST_NEW_CHECK_WAIT_S")
+        .ok()
+        .filter(|_| crate::version::TEST_HOOKS)
+        .and_then(|secs| secs.parse().ok())
+        .unwrap_or(NEW_CHECK_WAIT.as_secs());
+    let now = crate::clock::unix_of(&crate::clock::now_rfc3339())?;
+    // Another machine's clock may be ahead of this one's: by a little, or so far that only the
+    // distance ends the wait.
+    (now.abs_diff(told) < wait).then_some(newest)
+}
+
+/// G1422: `mark`'s change, told of `old`'s run alone, when `mark` is that merge.
+fn old_check_owner(old: Option<&Mark>, mark: &Mark) -> Option<(String, Owns)> {
+    let old = old.filter(|old| old.landing == mark.landing)?;
+    Some((old.change.clone()?, Owns::OldCheck))
 }
 
 /// The change [`Red::fixes`] names, told that it owns `red`.
@@ -307,12 +373,19 @@ fn red_owner(red: &Red) -> Vec<(String, Owns)> {
 /// when none was on its paths. `None` when [`Red::fixes`] names the owner: the evidence pins a
 /// culprit or the landing that added the check, or found no pass, and the range then runs to the
 /// oldest landing read (B5).
-fn range_owners(git: &Git, red: &Red) -> Result<Option<Vec<(String, Owns)>>, String> {
+fn range_owners(
+    git: &Git,
+    red: &Red,
+    old: Option<&Mark>,
+) -> Result<Option<Vec<(String, Owns)>>, String> {
     let Some(suspect) = &red.suspect else {
         return Ok(None);
     };
     if suspect.culprit.is_some() {
         return Ok(None);
+    }
+    if let Some(changer) = old_check_owner(old, &suspect.failed) {
+        return Ok(Some(vec![changer]));
     }
     if suspect.changed {
         return changed_owners(git, red, suspect);
@@ -461,6 +534,7 @@ fn unit_owners(
     git: &Git,
     registry: Option<&Registry>,
     red: &Red,
+    old: Option<&Mark>,
 ) -> Result<Vec<(String, Owns)>, String> {
     let Some(suspect) = &red.suspect else {
         return Ok(Vec::new());
@@ -482,37 +556,30 @@ fn unit_owners(
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     let (trees, parents) = ids.split_at(marks.len());
     let id = CheckId::new(&red.check, &red.environment);
-    let mut failed = Vec::with_capacity(marks.len());
+    let mut runs = Vec::with_capacity(marks.len());
     for records in evidence::records_for_many(git, trees)? {
-        failed.push(failed_units(
-            &evidence::counted(git, records, registry)?,
-            &id,
-        ));
+        runs.push(evidence::counted(git, records, registry)?);
     }
-    let Some(Some(first)) = failed.first() else {
+    let failed: Vec<Option<Vec<String>>> = runs
+        .iter()
+        .map(|records| failed_units(records, &id))
+        .collect();
+    let fresh = new_units(&failed, |at, unit| {
+        evidence::unit_passed(&runs[at], &id, unit)
+    });
+    if fresh.is_empty() {
         return Ok(Vec::new());
-    };
+    }
     let pairs: Vec<(&str, &str)> = marks[1..]
         .iter()
         .zip(parents)
         .map(|(mark, parent)| (mark.landing.as_str(), *parent))
         .collect();
     let changed = crate::check::changed_paths_many(git, &pairs)?;
-    let mut known: BTreeSet<String> = first.iter().cloned().collect();
     let mut owners = Vec::new();
-    let mut before = 0;
-    for (at, units) in failed.iter().enumerate().skip(1) {
-        let Some(units) = units else {
-            continue;
-        };
-        let new: Vec<String> = units
-            .iter()
-            .filter(|unit| !known.contains(*unit))
-            .cloned()
-            .collect();
-        let since = before;
-        before = at;
-        if new.is_empty() {
+    for NewUnits { since, at, units } in fresh {
+        if let Some(changer) = old_check_owner(old, marks[at]) {
+            owners.push(changer);
             continue;
         }
         // `changed[n]` is the paths of `marks[n + 1]`.
@@ -525,18 +592,83 @@ fn unit_owners(
             if let Some(change) = &mark.change
                 && Some(change) != red.fixes()
             {
-                owners.push((
-                    change.clone(),
-                    Owns::Units {
-                        units: new.clone(),
-                        among,
-                    },
-                ));
+                add_units(&mut owners, change, &units, among);
             }
         }
-        known.extend(new);
     }
     Ok(owners)
+}
+
+/// Tells `change` of `units`, in the one event it has of a red's new units: with the units `owners`
+/// already names it for, and the wider of the two ranges.
+fn add_units(owners: &mut Vec<(String, Owns)>, change: &str, units: &[String], among: usize) {
+    for (owner, owns) in owners.iter_mut() {
+        if let Owns::Units {
+            units: held,
+            among: widest,
+        } = owns
+            && owner == change
+        {
+            held.extend_from_slice(units);
+            held.sort();
+            held.dedup();
+            *widest = among.max(*widest);
+            return;
+        }
+    }
+    let units = units.to_vec();
+    owners.push((change.to_owned(), Owns::Units { units, among }));
+}
+
+/// The units that failed first at landing `at` of a red, after landing `since`.
+#[derive(Debug, PartialEq, Eq)]
+struct NewUnits {
+    since: usize,
+    at: usize,
+    units: Vec<String>,
+}
+
+/// G630: the units each run of `failed` (the units that failed at each landing of a red, oldest
+/// first; `None` where the check did not fail) failed and no run before it did, since the failing
+/// run before.
+///
+/// G1422 (seen 2027-01-01: a red told six merges of a unit that a fix had passed 50 minutes
+/// before, since the red's own units were not run between): a unit that `passed(landing, unit)` at
+/// a later landing is no part of the red. One that fails again after it is new again, since that
+/// pass.
+fn new_units(
+    failed: &[Option<Vec<String>>],
+    passed: impl Fn(usize, &str) -> bool,
+) -> Vec<NewUnits> {
+    let Some(Some(first)) = failed.first() else {
+        return Vec::new();
+    };
+    let mut known: BTreeSet<&str> = first.iter().map(String::as_str).collect();
+    let mut since = 0;
+    let mut fresh = Vec::new();
+    for (at, units) in failed.iter().enumerate().skip(1) {
+        known.retain(|unit| !passed(at, unit));
+        let Some(units) = units else {
+            continue;
+        };
+        let mut new: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+        for unit in units {
+            if known.contains(unit.as_str()) || (at + 1..failed.len()).any(|at| passed(at, unit)) {
+                continue;
+            }
+            let mended = (since + 1..at).rev().find(|&at| passed(at, unit));
+            new.entry(mended.unwrap_or(since))
+                .or_default()
+                .push(unit.clone());
+        }
+        known.extend(units.iter().map(String::as_str));
+        fresh.extend(
+            new.into_iter()
+                .map(|(since, units)| NewUnits { since, at, units }),
+        );
+        since = at;
+    }
+    fresh
 }
 
 /// The units the newest `product_failure` record of `id` among `records` failed, sorted, once
@@ -575,6 +707,8 @@ fn event_id(red: &Red, owner: &str, owns: &Owns) -> Result<String, String> {
     });
     match owns {
         Owns::Units { .. } => fields["owns"] = json!("units"),
+        // Its own id, so the change is still told of the red when the changed check fails.
+        Owns::OldCheck => fields["owns"] = json!("old_check"),
         Owns::Red if red.culprit().is_some() => fields["owns"] = json!("culprit"),
         // G1051: the merge that changed the check keeps the id it had as the red's own owner, so
         // a red told before is not told to it again.
@@ -608,7 +742,11 @@ fn event(id: &str, red: &Red, owns: &Owns, record: &ChangeRecord) -> Value {
         "landing": red.landing,
         "culprit": *owns == Owns::Red && red.culprit().is_some(),
         "fix": fix_command(record),
-        "line": with_fix(&said(red, owns, record), &fix_command(record)),
+        "line": match owns {
+            // G1422: no fix is due yet.
+            Owns::OldCheck => said(red, owns, record),
+            _ => with_fix(&said(red, owns, record), &fix_command(record)),
+        },
         "detail": red.to_json(),
         "recurrence_key": format!("{KIND}/{}/{}", red.check, red.environment),
     });
@@ -625,6 +763,7 @@ fn event(id: &str, red: &Red, owns: &Owns, record: &ChangeRecord) -> Value {
             event["since_change"] = json!(true);
         }
         Owns::Changed { failed } => event["first_failure"] = json!(failed),
+        Owns::OldCheck => event["old_check"] = json!(true),
         Owns::Units { units, among } => {
             event["units"] = json!(units);
             event["among"] = json!(among);
@@ -678,6 +817,11 @@ fn said(red: &Red, owns: &Owns, record: &ChangeRecord) -> String {
              not a proven cause",
             failed.get(..12).unwrap_or(failed)
         ),
+        Owns::OldCheck => {
+            "changed the check, and its own run, judged by the check from before it, \
+            failed: the next run of the changed check decides, and a fix is due only if that fails"
+                .to_owned()
+        }
         Owns::SinceChange { among: 0 } => "is where it was first seen failing after another merge \
             changed the check, not a proven cause"
             .to_owned(),
@@ -711,6 +855,49 @@ fn said(red: &Red, owns: &Owns, record: &ChangeRecord) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// G1422: a change whose new units count from two landings is told of them all in one event.
+    #[test]
+    fn a_change_is_told_of_all_its_new_units_in_one_event() {
+        let mut owners = vec![("b".to_owned(), Owns::Red)];
+        add_units(&mut owners, "b", &["c".to_owned()], 3);
+        add_units(&mut owners, "a", &["a".to_owned()], 1);
+        add_units(&mut owners, "b", &["a".to_owned()], 2);
+        let units = |units: &[&str], among| Owns::Units {
+            units: units.iter().map(|&unit| unit.to_owned()).collect(),
+            among,
+        };
+        let told = [
+            ("b".to_owned(), Owns::Red),
+            ("b".to_owned(), units(&["a", "c"], 3)),
+            ("a".to_owned(), units(&["a"], 1)),
+        ];
+        assert_eq!(owners, told);
+    }
+
+    /// G1422: only the merge whose own run was the old check's is told of that run alone: a merge
+    /// whose run failed before it is told of its new units as before.
+    #[test]
+    fn an_old_check_s_run_speaks_for_its_own_merge_alone() {
+        let old = mark("b");
+        let told = Some(("b".to_owned(), Owns::OldCheck));
+        assert_eq!(old_check_owner(Some(&old), &mark("b")), told);
+        assert_eq!(old_check_owner(Some(&old), &mark("a")), None);
+        assert_eq!(old_check_owner(None, &mark("b")), None);
+    }
+
+    /// G1422: the event of an old check's run, which wakes no one, stands for no other event of
+    /// its session, and is hidden by none.
+    #[test]
+    fn an_old_check_s_event_shares_no_session() {
+        assert_eq!(shares_a_session(&Owns::OldCheck, false), None);
+        assert_eq!(shares_a_session(&Owns::Red, true), None);
+        assert_eq!(shares_a_session(&Owns::Red, false), Some(true));
+        assert_eq!(
+            shares_a_session(&Owns::Range { among: 2 }, true),
+            Some(false)
+        );
+    }
 
     fn mark(landing: &str) -> Mark {
         Mark {
@@ -751,6 +938,35 @@ mod tests {
         ];
         let told = on_paths(&red, marks.iter().zip(&off), &marks[2]);
         assert_eq!(told, (vec![&marks[2]], 0));
+    }
+
+    /// G630, G1422: a unit the first failure did not fail is new at its first failure, since the
+    /// failing run before; one that passed at a later landing is not told, and is new again when it
+    /// fails after that.
+    #[test]
+    fn a_unit_that_passed_since_is_no_new_unit() {
+        let units = |names: &[&str]| Some(names.iter().map(|&name| name.to_owned()).collect());
+        let new = |since, at, names: &[&str]| NewUnits {
+            since,
+            at,
+            units: names.iter().map(|&name| name.to_owned()).collect(),
+        };
+        let failed: Vec<Option<Vec<String>>> =
+            vec![units(&["a"]), units(&["b"]), None, units(&["a", "c"])];
+        assert_eq!(
+            new_units(&failed, |_, _| false),
+            [new(0, 1, &["b"]), new(1, 3, &["c"])]
+        );
+        // `b` passed at landing 2: only `c` is told.
+        assert_eq!(
+            new_units(&failed, |at, unit| at == 2 && unit == "b"),
+            [new(1, 3, &["c"])]
+        );
+        // `a` passed at landing 2 and failed again at 3.
+        assert_eq!(
+            new_units(&failed, |at, unit| at == 2 && unit == "a"),
+            [new(0, 1, &["b"]), new(1, 3, &["c"]), new(2, 3, &["a"])]
+        );
     }
 
     /// G1051: after a merge that changed the check, that merge is told it changed it, with the

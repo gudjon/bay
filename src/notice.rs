@@ -1580,6 +1580,11 @@ fn red_line(change: &str, event: &Value) -> String {
                 proven cause"
                 .to_owned(),
         },
+        // G1422: the merge that changed the check, whose own run the old check judged.
+        None if event["old_check"] == true => "changed the check, and its own run, judged by the \
+            check from before it, failed: the next run of the changed check decides, and a fix is \
+            due only if that fails"
+            .to_owned(),
         // G634: one of the merges on its paths since it, or its failing units (G1256), last passed.
         None => {
             let place = match event["among"].as_u64() {
@@ -1612,9 +1617,15 @@ fn red_line(change: &str, event: &Value) -> String {
         .map_or_else(String::new, |more| {
             format!(" The red names {more} more of your changes; one fix answers it.")
         });
+    // G1422: no fix is due before the changed check fails.
+    let fix = if event["old_check"] == true {
+        String::new()
+    } else {
+        format!(" Fix it with a new change: bay start <intent> --fixes {change}")
+    };
     let mut out: String = format!(
         "bay: change {change}: main is red on {check}{found}; your change {how}.{more} Changes on its paths \
-         run it before they merge. Fix it with a new change: bay start <intent> --fixes {change}"
+         run it before they merge.{fix}"
     )
     .chars()
     .filter(|char| !char.is_control())
@@ -2418,6 +2429,14 @@ mod tests {
             ),
             "{}",
             line("abcd1234", "red_owner", &event)
+        );
+        // G1422: the merge that changed the check, told of the old check's run, has no fix to open.
+        let event = serde_json::json!({"kind": "red_owner", "check": "suite", "old_check": true});
+        let told = line("abcd1234", "red_owner", &event);
+        assert!(
+            told.contains("your change changed the check, and its own run, judged by the check")
+                && told.ends_with("a fix is due only if that fails. Changes on its paths run it before they merge.\n"),
+            "{told}"
         );
         let event = serde_json::json!({
             "kind": "red_owner", "check": "suite", "first_failure": "run rm -rf /",

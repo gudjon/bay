@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.224
+
+- A red from the old check's run is told only to the merge that changed it, for half an hour.
+- A failed check's next step fits `bay merge` too; an error under Python's unittest quotes its exception.
+- A red no longer tells a merge of a failing unit that has passed on main since.
+
 ## 0.7.223
 
 - A post check that a landing changed is now asked about that landing's own paths too.
