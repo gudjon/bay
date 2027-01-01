@@ -510,7 +510,10 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
         let from = range_start(git, &policy, entry, (&since, diffs()));
         let (post, rerun) = post_request(failing.units, &tip);
         let from = if rerun.is_empty() {
-            last_woken(entry, diffs(), from)
+            // Run since its last answer, and answered nothing there.
+            let unanswered =
+                last.is_some_and(|last| last.answered.is_none_or(|answered| last.ago < answered));
+            last_woken(git, entry, diffs(), (from, unanswered))
         } else {
             from
         };
@@ -550,27 +553,48 @@ fn range_start(
         .unwrap_or_else(|| since.to_owned())
 }
 
-/// G1424: `from`, or an older start when no landing after it changed a path that wakes `entry` or
-/// one of its adapter's: the first parent of the newest landing that did. A landing that edits only
-/// the check's policy entry owes it a run, and so does a check no landing woke for a span (G1409);
-/// an adapter that picks its tests by changed paths picks none there, answers nothing, and would be
-/// asked the same on every tip after. `from` stays when `line` holds no such landing.
+/// G1424: how many landings [`last_woken`] reads past the line of a pass.
+const WOKEN_REACH: usize = 1000;
+
+/// G1424: `from`, or an older start when no landing after it woke `entry`: the first parent of the
+/// newest landing that did. A landing that edits only the check's policy entry owes it a run, and so
+/// does a check no landing woke for a span (G1409); an adapter that picks its tests by changed paths
+/// picks none there, answers nothing, and would be asked the same on every tip after. A landing that
+/// changed one of its adapter's paths counts too, until a run there answered nothing (`unanswered`).
+/// `from` stays when no landing in reach woke the check.
 fn last_woken(
+    git: &Git,
     entry: &crate::policy::CheckEntry,
     line: &[crate::policy::Landed],
-    from: String,
+    (from, unanswered): (String, bool),
 ) -> String {
-    let picks = |landed: &crate::policy::Landed| {
-        entry.wakes(&landed.changed) || crate::policy::any_covers(&entry.adapter, &landed.changed)
-    };
-    let Some(at) = line.iter().position(picks) else {
+    let Some(oldest) = line.last() else {
         return from;
     };
-    // The range ends before the landing `from`, so it holds `at` when `from` is older.
-    match line.iter().position(|landed| landed.commit == from) {
-        Some(start) if at >= start => line[at].parent.clone().unwrap_or(from),
-        _ => from,
+    // The range ends before the landing `from`.
+    let start = match line.iter().position(|landed| landed.commit == from) {
+        Some(start) => start,
+        None if oldest.parent.as_ref() == Some(&from) => line.len(),
+        None => return from,
+    };
+    let (asked, before) = line.split_at(start);
+    if asked.iter().any(|landed| {
+        entry.wakes(&landed.changed)
+            || !unanswered && crate::policy::any_covers(&entry.adapter, &landed.changed)
+    }) {
+        return from;
     }
+    let woke = |landed: &&crate::policy::Landed| entry.wakes(&landed.changed);
+    let held = before.iter().find(woke).cloned();
+    held.or_else(|| {
+        let reach = WOKEN_REACH.to_string();
+        let args = ["rev-list", "--first-parent", "--max-count", &reach];
+        let older = git.run(&[&args[..], &[oldest.parent.as_deref()?]].concat());
+        let older: Vec<&str> = older.as_deref().ok()?.lines().collect();
+        landings_of(git, &older).iter().find(woke).cloned()
+    })
+    .and_then(|landed| landed.parent)
+    .unwrap_or(from)
 }
 
 /// G1421: each path a landing of main after `from`, up to `tip`, changed, sorted. A path one landing
@@ -1114,14 +1138,24 @@ fn landed_line(git: &Git, tip: &str, line: &[Landing]) -> Vec<crate::policy::Lan
     } else {
         line.iter().map(|(commit, _)| commit.clone()).collect()
     };
-    let mut parents: Vec<Option<String>> = line.iter().skip(1).cloned().map(Some).collect();
+    let line: Vec<&str> = line.iter().map(String::as_str).collect();
+    landings_of(git, &line)
+}
+
+/// The landings `line`, main's first-parent commits in a row, newest first, as [`landed_line`].
+fn landings_of(git: &Git, line: &[&str]) -> Vec<crate::policy::Landed> {
+    let mut parents: Vec<Option<String>> = line
+        .iter()
+        .skip(1)
+        .map(|commit| Some((*commit).to_owned()))
+        .collect();
     if let Some(oldest) = line.last() {
         parents.push(rev(git, &format!("{oldest}^1")).ok());
     }
     let pairs: Vec<(&str, &str)> = line
         .iter()
         .zip(&parents)
-        .filter_map(|(commit, parent)| Some((commit.as_str(), parent.as_deref()?)))
+        .filter_map(|(commit, parent)| Some((*commit, parent.as_deref()?)))
         .collect();
     let Ok(changed) = check::changed_paths_many(git, &pairs) else {
         return Vec::new();
@@ -1131,7 +1165,7 @@ fn landed_line(git: &Git, tip: &str, line: &[Landing]) -> Vec<crate::policy::Lan
     line.iter()
         .zip(parents)
         .map(|(commit, parent)| crate::policy::Landed {
-            commit: commit.clone(),
+            commit: (*commit).to_owned(),
             changed: changed.next().unwrap_or_default(),
             parent,
         })

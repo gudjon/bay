@@ -6,7 +6,8 @@
 //! after: the check had no verdict until someone touched its paths.
 //!
 //! The guard to mutate: `last_woken` in `src/bisect.rs`, always `from`: the check answers nothing.
-//! Without the `rerun` test: a red check is asked its culprit's paths again on every tip (G629).
+//! No older landings read: a check no landing woke in 64 is red. An adapter path that always counts: the
+//! adapter case is red. Without the `rerun` test: a red check is asked its culprit's paths again on every tip (G629).
 
 // Each case runs a shell adapter, so these run on Unix only.
 #![cfg(unix)]
@@ -152,6 +153,43 @@ fn a_check_whose_policy_entry_alone_changed_is_asked_what_last_woke_it() {
     );
     land(&test_box, &repo, "docs/a.md", "3\n");
     assert_eq!(answers(&test_box, &repo), Vec::<String>::new());
+}
+
+/// Pushes `count` commits to main that each change `docs/far.md` alone.
+fn push_docs(test_box: &TestBox, repo: &Path, count: usize) {
+    test_box.git_ok(repo, &["fetch", "-q", "origin", "main"]);
+    test_box.git_ok(repo, &["checkout", "-q", "--detach", "FETCH_HEAD"]);
+    std::fs::create_dir_all(repo.join("docs")).unwrap();
+    for at in 0..count {
+        std::fs::write(repo.join("docs/far.md"), format!("{at}\n")).unwrap();
+        test_box.git_ok(repo, &["add", "docs/far.md"]);
+        test_box.git_ok(repo, &["commit", "-qm", "docs"]);
+    }
+    test_box.git_ok(repo, &["push", "-q", "origin", "HEAD:main"]);
+}
+
+#[test]
+fn a_check_last_woken_before_the_line_of_a_pass_is_asked_that_landing() {
+    let (test_box, repo) = trunk();
+    push_docs(&test_box, &repo, 70);
+    land_limit(&test_box, &repo, 90);
+    assert_eq!(answers(&test_box, &repo), ["pass: edge/first.py"]);
+}
+
+#[test]
+fn an_adapter_that_picks_nothing_for_its_own_edit_is_asked_further_back_next() {
+    let (test_box, repo) = trunk();
+    let remote = test_box.path().join("repo-remote.git");
+    let adapter = test_box.git_bare(&remote, &["show", "main:scripts/bay-check"]);
+    land(
+        &test_box,
+        &repo,
+        "scripts/bay-check",
+        &format!("{adapter}\n# edited\n"),
+    );
+    assert!(!answers(&test_box, &repo).contains(&"pass: edge/first.py".to_owned()));
+    land(&test_box, &repo, "docs/a.md", "1\n");
+    assert_eq!(answers(&test_box, &repo), ["pass: edge/first.py"]);
 }
 
 #[test]
