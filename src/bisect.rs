@@ -561,7 +561,9 @@ const WOKEN_REACH: usize = 1000;
 /// does a check no landing woke for a span (G1409); an adapter that picks its tests by changed paths
 /// picks none there, answers nothing, and would be asked the same on every tip after. A landing that
 /// changed one of its adapter's paths counts too, until a run there answered nothing (`unanswered`).
-/// `from` stays when no landing in reach woke the check.
+/// After such a run the whole line is asked, when a landing of it woke the check: the newest may
+/// have changed a path the adapter has no test for. `from` stays when no landing in reach woke the
+/// check.
 fn last_woken(
     git: &Git,
     entry: &crate::policy::CheckEntry,
@@ -585,16 +587,20 @@ fn last_woken(
         return from;
     }
     let woke = |landed: &&crate::policy::Landed| entry.wakes(&landed.changed);
-    let held = before.iter().find(woke).cloned();
-    held.or_else(|| {
-        let reach = WOKEN_REACH.to_string();
-        let args = ["rev-list", "--first-parent", "--max-count", &reach];
-        let older = git.run(&[&args[..], &[oldest.parent.as_deref()?]].concat());
-        let older: Vec<&str> = older.as_deref().ok()?.lines().collect();
-        landings_of(git, &older).iter().find(woke).cloned()
-    })
-    .and_then(|landed| landed.parent)
-    .unwrap_or(from)
+    let held = before.iter().find(woke);
+    if held.is_some() && unanswered {
+        return oldest.parent.as_ref().unwrap_or(&oldest.commit).clone();
+    }
+    held.cloned()
+        .or_else(|| {
+            let reach = WOKEN_REACH.to_string();
+            let args = ["rev-list", "--first-parent", "--max-count", &reach];
+            let older = git.run(&[&args[..], &[oldest.parent.as_deref()?]].concat());
+            let older: Vec<&str> = older.as_deref().ok()?.lines().collect();
+            landings_of(git, &older).iter().find(woke).cloned()
+        })
+        .and_then(|landed| landed.parent)
+        .unwrap_or(from)
 }
 
 /// G1421: each path a landing of main after `from`, up to `tip`, changed, sorted. A path one landing

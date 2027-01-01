@@ -122,10 +122,13 @@ const CHANGED_SINCE: &str = "a file of the view was written while main came in, 
     run the command again";
 
 /// G1425: what a start says of edits Git was told not to see, which no run of it gets past.
-fn unseen_edits(files: &[String]) -> String {
+fn unseen_edits(view: &Path, files: &[String]) -> String {
+    let quoted = |word: &str| format!("'{}'", word.replace('\'', r"'\''"));
+    let files: Vec<String> = files.iter().map(|file| quoted(file)).collect();
     format!(
         "the view holds edits that Git was told not to see, so no draft holds them, and main changes \
-         the same files: run git update-index --no-assume-unchanged -- {}, then run the command again",
+         the same files: run git -C {} update-index --no-assume-unchanged -- {}, then run the command again",
+        quoted(&view.display().to_string()),
         files.join(" ")
     )
 }
@@ -3411,7 +3414,7 @@ fn bring_in_trunk(
         Moved::Yes => None,
         Moved::ChangedSince if busy.is_some() => return Err(WRITE_DURING_REFRESH.to_owned()),
         Moved::ChangedSince => return Err(CHANGED_SINCE.to_owned()),
-        Moved::Unseen(files) => return Err(unseen_edits(&files)),
+        Moved::Unseen(files) => return Err(unseen_edits(&view_path, &files)),
         Moved::InTheWay(_) if busy.is_some() => return Err(IN_THE_WAY.to_owned()),
         Moved::InTheWay(files) => Some(files),
     };
@@ -3493,13 +3496,19 @@ fn move_onto_main(path: &Path, draft: &str, rebased: &str) -> Result<Moved, Stri
     if said.contains("Your local changes to the following files") || said.contains("not uptodate") {
         // Git tags such a file with a small letter.
         let tagged = writes
-            .run(&["-c", "core.quotePath=false", "ls-files", "-v"])
+            .run(&["ls-files", "-v", "-z"])
             .map_err(|error| error.message())?;
+        // One form of the message lists the files, the other names one in its sentence.
+        let names = |file: &str| {
+            said.lines()
+                .any(|line| line.strip_prefix('\t') == Some(file))
+                || said.contains(&format!("Entry '{file}' not uptodate"))
+        };
         let unseen: Vec<String> = tagged
-            .lines()
-            .filter(|line| line.starts_with(|tag: char| tag.is_ascii_lowercase()))
-            .filter_map(|line| line.get(2..))
-            .filter(|file| said.contains(*file))
+            .split('\0')
+            .filter(|row| row.starts_with(|tag: char| tag.is_ascii_lowercase()))
+            .filter_map(|row| row.get(2..))
+            .filter(|file| names(file))
             .map(str::to_owned)
             .collect();
         return Ok(if unseen.is_empty() {

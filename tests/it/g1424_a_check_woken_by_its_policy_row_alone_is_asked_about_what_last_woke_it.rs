@@ -32,7 +32,7 @@ fn trunk() -> (TestBox, PathBuf) {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
     let suite = format!(
-        r#"if [ "$1" = suite ]; then units=$(printf '%s' "$req" | grep -oE '"(changed_paths|rerun)":\[[^]]*\]' | grep -oE '"(edge/[^"]*|suite.txt)"' | tr -d '"' | sort -u); {RESULT}; exit 0; fi"#
+        r#"if [ "$1" = suite ]; then units=$(printf '%s' "$req" | grep -oE '"(changed_paths|rerun)":\[[^]]*\]' | grep -oE '"(edge/[^"]*[.]py|suite.txt)"' | tr -d '"' | sort -u); {RESULT}; exit 0; fi"#
     );
     let mut files = check_files(&suite, &passing_result(1), 1, 60);
     for (path, text) in &mut files {
@@ -190,6 +190,22 @@ fn an_adapter_that_picks_nothing_for_its_own_edit_is_asked_further_back_next() {
     assert!(!answers(&test_box, &repo).contains(&"pass: edge/first.py".to_owned()));
     land(&test_box, &repo, "docs/a.md", "1\n");
     assert_eq!(answers(&test_box, &repo), ["pass: edge/first.py"]);
+}
+
+#[test]
+fn a_check_last_woken_by_a_path_with_no_test_is_asked_the_whole_line_next() {
+    let (test_box, repo) = trunk();
+    land(&test_box, &repo, "edge/second.py", "1\n");
+    land(&test_box, &repo, "edge/notes.md", "1\n");
+    assert_eq!(answers(&test_box, &repo), ["pass: edge/second.py"]);
+    land_limit(&test_box, &repo, 90);
+    assert!(
+        !answers(&test_box, &repo)
+            .iter()
+            .any(|answer| answer.starts_with("pass"))
+    );
+    land(&test_box, &repo, "docs/a.md", "1\n");
+    assert!(answers(&test_box, &repo)[0].contains("edge/second.py"));
 }
 
 #[test]

@@ -24,8 +24,11 @@ fn a_start_names_an_edit_git_was_told_not_to_see_and_the_way_past_it() {
     // WHEN the view takes main in, THEN the answer names the file and the command
     let refused = start();
     let said = refused["detail"].as_str().unwrap();
-    let way = "git update-index --no-assume-unchanged -- src/b.rs";
-    assert!(said.contains(way), "{refused}");
+    let way = format!(
+        "git -C '{}' update-index --no-assume-unchanged -- 'src/b.rs',",
+        view.display()
+    );
+    assert!(said.contains(&way), "{refused}");
     let kept = std::fs::read_to_string(view.join("src/b.rs")).unwrap();
     assert_eq!(kept, "my own longer text\n");
 
