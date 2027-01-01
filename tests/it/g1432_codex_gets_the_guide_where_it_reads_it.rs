@@ -1,21 +1,32 @@
 //! G1432 (a first-use walk, 2027-01-01: `bay setup` for Codex wrote bay's guide only where Claude
-//! Code reads it, so Codex never had it). Where this user has run Codex, `bay install` writes the
-//! guide to `$HOME/.agents/skills/bay/` too, which Codex reads, and `bay doctor` of a project of
-//! Codex is red when it is gone. A computer with no Codex gets no such folder.
+//! Code reads it, so Codex never had it). In a project of Codex, and where this user has run Codex,
+//! `bay setup` and `bay install` write the guide to `$HOME/.agents/skills/bay/` too, which Codex
+//! reads, and `bay doctor` of a project of Codex is red when it is gone. Anybody else gets no such
+//! folder, and a `$HOME/.agents` bay cannot use stops nothing for them.
 //!
-//! Guards to mutate: in `skill::codex_dir` (`src/skill.rs`), the `.codex` test (drop it, and every
-//! computer gets the folder); in `doctor::skill_row` (`src/doctor.rs`), `config.codex_adapter()`
-//! (read `true`, and a project of Claude Code is red for it; read `false`, and Codex's is green).
+//! Guards to mutate: in `skill::codex_dir` (`src/skill.rs`), `project ||` (drop it, and a first
+//! setup of Codex writes none) and the `.codex` test (read `true`, and everybody gets the folder);
+//! in `install::codex_guide` (`src/install.rs`), the `Err` arm (fail there, and install stops);
+//! in `doctor::skill_row` (`src/doctor.rs`), `if for_codex && let Err` (drop it, and doctor
+//! stops) and `missing |= !for_codex`.
 
 // The fake agents on PATH are shell scripts, so these run on Unix only.
 #![cfg(unix)]
 
 use crate::support;
 
+use std::path::Path;
 use support::{TestBox, result_json, row, write_executable};
 
+fn fake_codex(test_box: &TestBox) {
+    write_executable(
+        &test_box.fakebin.join("codex"),
+        "#!/bin/sh\necho codex-cli 0.153.2\n",
+    );
+}
+
 /// The guide's state in `bay doctor`, and the folders it names as wrong.
-fn guide(test_box: &TestBox, repo: &std::path::Path) -> (String, String) {
+fn guide(test_box: &TestBox, repo: &Path) -> (String, String) {
     let (_, told) = result_json(test_box.bay(repo).arg("doctor"));
     let skill = row(&told, "skill");
     (
@@ -25,30 +36,60 @@ fn guide(test_box: &TestBox, repo: &std::path::Path) -> (String, String) {
 }
 
 #[test]
-fn codex_gets_the_guide_and_its_project_says_when_it_is_gone() {
+fn a_first_setup_of_codex_writes_the_guide_codex_reads() {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
-    write_executable(
-        &test_box.fakebin.join("codex"),
-        "#!/bin/sh\necho codex-cli 0.153.2\n",
+    std::fs::remove_dir_all(repo.join(".bay")).unwrap();
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    test_box.git_ok(&repo, &["add", "a.txt"]);
+    test_box.git_ok(&repo, &["commit", "-q", "-m", "the project"]);
+    fake_codex(&test_box);
+    let guide_dir = test_box.home.join(".agents/skills/bay");
+    let named = serde_json::json!(guide_dir.display().to_string());
+    // GIVEN a user who never ran Codex here THEN a project of Claude Code is told of no such folder
+    let plan = |agent: &str| {
+        let (code, told) = result_json(
+            test_box
+                .bay(&repo)
+                .args(["setup", "--check", "true", "--agent", agent]),
+        );
+        assert_eq!(code, 0, "{told}");
+        told["detail"]["guides"].as_array().unwrap().clone()
+    };
+    assert!(!plan("claude").contains(&named));
+    // WHEN it is a project of Codex THEN the plan names it, and setup writes it
+    assert!(plan("codex").contains(&named));
+    let (_, ready) = result_json(
+        test_box
+            .bay(&repo)
+            .args(["setup", "--check", "true", "--agent", "codex", "--yes"]),
     );
+    assert_eq!(ready["detail"]["setup"], "ready", "{ready}");
+    assert!(guide_dir.join("SKILL.md").is_file(), "{ready}");
+}
+
+#[test]
+fn a_project_of_codex_says_when_the_guide_is_gone() {
+    let test_box = TestBox::new();
+    let codex = test_box.repo_any("codex");
+    let claude = test_box.repo_any("claude");
+    fake_codex(&test_box);
     test_box.fake_claude(Some("2.1.302"));
-    test_box.commit_config(&repo, "[agent]\nproduct = \"codex\"\n");
+    test_box.commit_config(&codex, "[agent]\nproduct = \"codex\"\n");
+    test_box.commit_config(&claude, "[agent]\nproduct = \"claude\"\n");
     let agents = test_box.home.join(".agents");
-    let guide_file = agents.join("skills/bay/SKILL.md");
+    let only = serde_json::json!([agents]).to_string();
 
-    // GIVEN a user who never ran Codex here THEN install makes no folder for it
-    let (code, installed) = result_json(test_box.bay(&repo).arg("install"));
-    assert_eq!(code, 0, "{installed}");
-    assert!(!agents.exists(), "{installed}");
+    // GIVEN a user of Claude Code alone THEN install makes no folder for Codex
+    test_box.bay_ok(&claude, &["install"]);
+    assert!(!agents.exists());
+    assert_eq!(guide(&test_box, &claude).0, "green");
+    assert_eq!(guide(&test_box, &codex), ("red".to_owned(), only.clone()));
 
-    // WHEN the user has run Codex THEN install writes the guide there, and says so
-    std::fs::create_dir_all(test_box.home.join(".codex")).unwrap();
-    assert_eq!(guide(&test_box, &repo).0, "red");
-    let (code, installed) = result_json(test_box.bay(&repo).args(["install", "--machine"]));
-    assert_eq!(code, 0, "{installed}");
+    // WHEN install runs in a project of Codex THEN it writes the same guide there, and says so
+    let installed = test_box.bay_ok(&codex, &["install"]);
     assert_eq!(
-        std::fs::read(&guide_file).unwrap(),
+        std::fs::read(agents.join("skills/bay/SKILL.md")).unwrap(),
         std::fs::read(test_box.home.join(".claude/skills/bay/SKILL.md")).unwrap()
     );
     let folder = agents.join("skills/bay").display().to_string();
@@ -59,16 +100,27 @@ fn codex_gets_the_guide_and_its_project_says_when_it_is_gone() {
             .contains(&serde_json::json!(folder)),
         "{installed}"
     );
-    assert_eq!(guide(&test_box, &repo).0, "green");
+    assert_eq!(guide(&test_box, &codex).0, "green");
 
-    // WHEN it is gone THEN the project of Codex is red, and names that folder alone
+    // WHEN the user has run Codex and the guide is gone THEN only the project of Codex is red
+    std::fs::create_dir_all(test_box.home.join(".codex")).unwrap();
     std::fs::remove_dir_all(&agents).unwrap();
-    let (state, wrong) = guide(&test_box, &repo);
-    assert_eq!(state, "red");
-    assert_eq!(wrong, serde_json::json!([agents]).to_string());
+    assert_eq!(guide(&test_box, &codex), ("red".to_owned(), only.clone()));
+    assert_eq!(guide(&test_box, &claude).0, "green");
 
-    // AND a project of Claude Code does not need it
-    let other = test_box.repo_any("other");
-    test_box.commit_config(&other, "[agent]\nproduct = \"claude\"\n");
-    assert_eq!(guide(&test_box, &other).0, "green");
+    // AND an install of the whole computer, as an update makes it, writes it again
+    test_box.bay_ok(&claude, &["install", "--machine"]);
+    assert_eq!(guide(&test_box, &codex).0, "green");
+
+    // WHEN bay cannot use the folder THEN install goes on and says so, and only Codex's is red
+    std::fs::remove_dir_all(&agents).unwrap();
+    std::fs::write(&agents, "a file").unwrap();
+    let installed = test_box.bay_ok(&claude, &["install"]);
+    assert!(
+        installed["detail"]["codex_guide"]["missing"].is_string(),
+        "{installed}"
+    );
+    assert!(installed["detail"]["hooks"].is_string(), "{installed}");
+    assert_eq!(guide(&test_box, &claude).0, "green");
+    assert_eq!(guide(&test_box, &codex), ("red".to_owned(), only));
 }

@@ -100,6 +100,11 @@ fn run(dir: &Path, ask: &Ask) -> Result<BayResult, String> {
     let on_machine = installed.decision == Decision::Ok;
     if !on_machine {
         detail["install"] = json!(installed.detail);
+    } else if plan.agent == "codex"
+        && let Some(home) = crate::platform::home()
+    {
+        // Main holds no config yet, so install did not know that this project is one of Codex.
+        crate::install::codex_guide(Path::new(&home), true, &mut detail);
     }
     let hooks = crate::install::hooks_for(&git, &root, plan.agent == "codex")?;
     let remote = git.run(&["remote"]).is_ok_and(|out| !out.trim().is_empty());
@@ -190,7 +195,11 @@ fn planned(git: &Git, plan: &Plan, files: &[(String, String)], ask: &Ask) -> Bay
     writes.push(hooks);
     let guides: Vec<String> = crate::platform::home().map_or_else(Vec::new, |home| {
         crate::skill::config_dirs(Path::new(&home), git)
-            .iter()
+            .into_iter()
+            .chain(crate::skill::codex_dir(
+                Path::new(&home),
+                plan.agent == "codex",
+            ))
             .map(|dir| dir.join("skills").join("bay").display().to_string())
             .collect()
     });

@@ -2356,19 +2356,30 @@ fn skill_row(git: &Git, config: &Config, report: &mut Report) -> Result<(), Stri
     let mut mismatched = Vec::new();
     let (mut missing, mut differs) = (false, false);
     let mut differing: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let codex = skill::codex_dir(Path::new(&home));
-    for dir in skill::config_dirs(Path::new(&home), git) {
-        let state = match skill::compare(&dir.join("skills").join("bay"))? {
+    let mut unreadable = false;
+    // G1432: a project of Claude Code does not need the copy Codex reads, nor Codex's the others.
+    let copies = skill::config_dirs(Path::new(&home), git)
+        .into_iter()
+        .map(|dir| (dir, false, required));
+    let codex = skill::codex_dir(Path::new(&home), config.codex_adapter())
+        .map(|dir| (dir, true, config.codex_adapter()));
+    for (dir, for_codex, needed) in copies.chain(codex) {
+        let compared = skill::compare(&dir.join("skills").join("bay"));
+        if for_codex && let Err(why) = &compared {
+            if needed {
+                unreadable = true;
+                mismatched.push(dir.display().to_string());
+            }
+            dirs.push(
+                json!({"dir": dir.display().to_string(), "state": "unreadable",
+                "why": why}),
+            );
+            continue;
+        }
+        let state = match compared? {
             skill::Installed::Matches => "green",
             skill::Installed::Missing => {
-                let for_codex = codex.as_ref() == Some(&dir);
-                // G1432: a project of Claude Code does not need the copy Codex reads.
                 missing |= !for_codex;
-                let needed = if for_codex {
-                    config.codex_adapter()
-                } else {
-                    required
-                };
                 if needed {
                     mismatched.push(dir.display().to_string());
                 }
@@ -2402,7 +2413,11 @@ fn skill_row(git: &Git, config: &Config, report: &mut Report) -> Result<(), Stri
         row["state"] = json!("red");
         row["note"] = json!(note);
         row["mismatched"] = json!(mismatched);
-        row["recovery"] = json!("run install again");
+        row["recovery"] = json!(if unreadable {
+            "make the named directory one you can read and write, then run install again"
+        } else {
+            "run install again"
+        });
         report.red(
             Reason::SkillMismatch,
             Some(if differs {

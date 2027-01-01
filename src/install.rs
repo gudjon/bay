@@ -174,6 +174,7 @@ fn run(dir: &Path, machine: bool, trunk: &Trunk) -> Result<BayResult, String> {
     if !moved.is_empty() {
         detail["renamed_keys"] = json!(moved);
     }
+    codex_guide(&home, false, &mut detail);
     if machine {
         // G320: what this install writes, and what it never does, said on its result.
         detail["scope"] = json!("machine");
@@ -202,6 +203,9 @@ fn run(dir: &Path, machine: bool, trunk: &Trunk) -> Result<BayResult, String> {
             Err(error) => return Err(error.message()),
         };
         if let Some(adapter) = adapter {
+            if matches!(adapter, Adapter::Codex) {
+                codex_guide(&home, true, &mut detail);
+            }
             write_hooks(&git, root, adapter, &mut detail)?;
         }
         // A clone gets the files its main keeps outside Git.
@@ -232,6 +236,24 @@ fn run(dir: &Path, machine: bool, trunk: &Trunk) -> Result<BayResult, String> {
         }
     }
     Ok(BayResult::ok(detail))
+}
+
+/// G1432: writes the guide where Codex reads it ([`skill::codex_dir`]) and adds it to
+/// `detail.skills`. A folder that cannot be written is said in `detail.codex_guide` and stops
+/// nothing: it may be no folder this user's agent reads.
+pub(crate) fn codex_guide(home: &Path, project: bool, detail: &mut serde_json::Value) {
+    let Some(dir) = skill::codex_dir(home, project) else {
+        return;
+    };
+    match skill::install_all(&[dir]) {
+        Ok(written) => {
+            let mut skills = detail["skills"].as_array().cloned().unwrap_or_default();
+            skills.extend(written.iter().map(|path| json!(path.display().to_string())));
+            skills.dedup();
+            detail["skills"] = json!(skills);
+        }
+        Err(why) => detail["codex_guide"] = json!({"missing": why}),
+    }
 }
 
 /// Moves each renamed Git config key (`crate::signing::RENAMED_KEYS`) set in `scope`
