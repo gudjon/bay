@@ -5,9 +5,9 @@
 //! check goes to a runner free there; the runner that runs a check keeps it. G1122: a runner
 //! stands while its piece is younger than its live window, so the check waits that long first.
 //!
-//! Guards to mutate: in `bisect::owner_of` (`src/bisect.rs`), the `busy_in` filter (the other
-//! runner leaves `suite` to its busy owner) and the `runs` return (the other runner runs `slow`
-//! beside the owner that runs it); in `bisect::busy_in`, the live-window test (the other runner
+//! Guards to mutate: in `bisect::owner_among` (`src/bisect.rs`), the `busy_for` filter (the other
+//! runner leaves `suite` to its busy owner) and the `keeps` return (the other runner runs `slow`
+//! beside the owner that runs it); in `bisect::busy_for`, the live-window test (the other runner
 //! takes `suite` from an owner a few seconds into its piece).
 
 // Each case runs shell scripts (adapters), so these run on Unix only.
@@ -31,7 +31,7 @@ fn weight(check: &str, runner: &str) -> u64 {
 }
 
 /// Of the two runners, the one `check` weighs most with.
-fn owner_of(check: &str) -> &'static str {
+pub(crate) fn owner_of(check: &str) -> &'static str {
     if weight(check, EXECUTOR) > weight(check, "other") {
         EXECUTOR
     } else {
@@ -40,7 +40,7 @@ fn owner_of(check: &str) -> &'static str {
 }
 
 /// A child killed when the test ends, so a failed assertion never leaves it running.
-struct Reaped(std::process::Child);
+pub(crate) struct Reaped(pub(crate) std::process::Child);
 
 impl Drop for Reaped {
     fn drop(&mut self) {
@@ -50,7 +50,7 @@ impl Drop for Reaped {
 }
 
 /// Lets `slow` go when it is dropped, so a failed assertion never leaves it waiting.
-struct Release(PathBuf);
+pub(crate) struct Release(pub(crate) PathBuf);
 
 impl Drop for Release {
     fn drop(&mut self) {
@@ -59,7 +59,7 @@ impl Drop for Release {
 }
 
 /// Whether `done` holds within `limit`.
-fn within(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+pub(crate) fn within(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     let start = Instant::now();
     while !done() {
         if start.elapsed() >= limit {
@@ -71,7 +71,7 @@ fn within(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
 }
 
 /// How many runs of `check` the file `runs` names.
-fn runs_of(runs: &Path, check: &str) -> usize {
+pub(crate) fn runs_of(runs: &Path, check: &str) -> usize {
     std::fs::read_to_string(runs)
         .unwrap_or_default()
         .lines()

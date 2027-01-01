@@ -1324,6 +1324,11 @@ struct LastRun {
 /// An owner whose presence says it runs the check now ([`runs_within`]) keeps it, whatever
 /// answered it, until that run ends; the runner cuts a run at the check's timeout.
 ///
+/// G1431 (seen 2027-01-01: the repair of a red post check landed while one runner bisected the
+/// red for 657 s; the other runner of the environment ran nothing, and the check never ran on
+/// the repair): a bisect runs the check on older landings, so it says nothing of main's tip. A
+/// runner that bisects the check is busy in its environment here, at once ([`busy_for`]).
+///
 /// G1409: a check no landing wakes goes to its owner before its last answer leaves the span
 /// ([`own_turn`]), and to any runner once it has left it and the landing the owner's turn began on
 /// is as old as the check's timeout (`late`). Main's tip may never be that old in a busy fleet.
@@ -1334,7 +1339,7 @@ fn left_to(
     (landed, now): (Option<u64>, u64),
     (overdue, late): (impl FnOnce() -> bool, impl FnOnce() -> bool),
 ) -> Option<String> {
-    let owner = owner_among(entry, me, live, slow);
+    let owner = owner_among(entry, me, (live, slow), runs_on_tip);
     if owner == me {
         return None;
     }
@@ -1404,7 +1409,7 @@ fn overdue<'a>(
 /// G822: the runner that runs `entry`: of `me` and the runners whose presence reads live
 /// (`live`) and serves the check's environment, and whose producer the check lists when it lists
 /// any, the one whose name weighs most with it ([`weight`]). G857 elects the runner that
-/// bisects a red of the check by it too ([`bisected_by`]).
+/// bisects a red of the check by the same rule ([`bisected_by`]).
 ///
 /// G981 (seen 2026-11-29: a runner ran a post check for 2,683 s, and
 /// a sibling check of its environment, elected to it, wrote no record for 110 min while the
@@ -1421,17 +1426,18 @@ fn overdue<'a>(
 /// piece is younger, by the runner's own clock, than its live window
 /// ([`crate::presence::live_window_s`]), so only a long piece hands its checks on. A piece that
 /// says no start does not stand, as before.
-fn owner_of<'a>(entry: &crate::policy::CheckEntry, me: &'a str, live: &'a [Value]) -> &'a str {
-    owner_among(entry, me, live, &BTreeSet::new())
-}
-
-/// [`owner_of`], with the runners `slow` names behind every other that stands (G1265): one of
-/// them runs the check only when no other runner is free for it.
+///
+/// The runners `slow` names stand behind every other (G1265): one of them runs the check only
+/// when no other runner is free for it.
+///
+/// G1431: a runner whose presence `keeps` says has the work keeps it: [`runs_on_tip`] when the
+/// work is the run on main's tip, [`bisects_now`] when it is the bisect of a red. So while one
+/// runner bisects a check, another may run it on main's tip.
 fn owner_among<'a>(
     entry: &crate::policy::CheckEntry,
     me: &'a str,
-    live: &'a [Value],
-    slow: &BTreeSet<String>,
+    (live, slow): (&'a [Value], &BTreeSet<String>),
+    keeps: fn(&Value, &crate::policy::CheckEntry) -> bool,
 ) -> &'a str {
     let others: Vec<&Value> = live
         .iter()
@@ -1445,7 +1451,7 @@ fn owner_among<'a>(
         entry,
         others
             .iter()
-            .filter(|record| runs(record, entry))
+            .filter(|record| keeps(record, entry))
             .filter_map(|record| record["executor"].as_str()),
     ) {
         return running;
@@ -1453,7 +1459,7 @@ fn owner_among<'a>(
     let free = || {
         others
             .iter()
-            .filter(|record| !busy_in(record, &entry.environment))
+            .filter(|record| !busy_for(record, entry))
             .filter_map(|record| record["executor"].as_str())
             .chain([me])
     };
@@ -1559,17 +1565,22 @@ fn posting(record: &Value) -> impl Iterator<Item = &Value> {
     record["posting"].as_array().into_iter().flatten()
 }
 
-/// G981: presence `record` says its runner runs a post piece in `environment`. G1122: one that
-/// has run its live window or longer by the presence's own `at`, or that says no start.
-fn busy_in(record: &Value, environment: &str) -> bool {
+/// G981: presence `record` says its runner runs a post piece in `entry`'s environment. G1122: one
+/// that has run its live window or longer by the presence's own `at`, or that says no start.
+/// G1431: or a bisect of `entry`, however young: each of its steps runs the check, so main's tip
+/// would wait about one such run or longer. A bisect that ends as another runner takes the tip
+/// may cost a second run there.
+fn busy_for(record: &Value, entry: &crate::policy::CheckEntry) -> bool {
     let at = record["at"].as_str().and_then(crate::clock::unix_of);
     let window = crate::presence::live_window_s(record);
     posting(record)
-        .filter(|piece| piece["environment"] == environment)
+        .filter(|piece| piece["environment"] == entry.environment.as_str())
         .any(|piece| {
             let since = piece["since"].as_str().and_then(crate::clock::unix_of);
-            at.zip(since)
-                .is_none_or(|(at, since)| at.saturating_sub(since) >= window)
+            bisects(piece, entry)
+                || at
+                    .zip(since)
+                    .is_none_or(|(at, since)| at.saturating_sub(since) >= window)
         })
 }
 
@@ -1578,13 +1589,34 @@ fn runs(record: &Value, entry: &crate::policy::CheckEntry) -> bool {
     posting(record).any(|piece| piece_runs(piece, entry))
 }
 
-/// G1176: presence `record` says its runner runs `entry` now, for less than the check's
-/// timeout by the presence's own `at`: the runner cuts a run at that timeout, so an older piece
-/// is a run that ended. A piece that says no start, or a presence with no `at`, runs it.
+/// G1431: presence `record` says its runner runs `entry` on main's tip now, so not to bisect it.
+fn runs_on_tip(record: &Value, entry: &crate::policy::CheckEntry) -> bool {
+    posting(record).any(|piece| tip_runs(piece, entry))
+}
+
+/// G1431: post piece `piece` runs `entry` ([`piece_runs`]), and is no bisect of it.
+fn tip_runs(piece: &Value, entry: &crate::policy::CheckEntry) -> bool {
+    piece_runs(piece, entry) && !bisects(piece, entry)
+}
+
+/// G1431: presence `record` says its runner bisects a red of `entry` now.
+fn bisects_now(record: &Value, entry: &crate::policy::CheckEntry) -> bool {
+    posting(record).any(|piece| bisects(piece, entry))
+}
+
+/// G1431: post piece `piece` bisects a red of `entry`.
+fn bisects(piece: &Value, entry: &crate::policy::CheckEntry) -> bool {
+    piece["kind"] == "bisect" && piece_runs(piece, entry)
+}
+
+/// G1176: presence `record` says its runner runs `entry` on main's tip now ([`tip_runs`]), for
+/// less than the check's timeout by the presence's own `at`: the runner cuts a run at that
+/// timeout, so an older piece is a run that ended. A piece that says no start, or a presence with
+/// no `at`, runs it.
 fn runs_within(record: &Value, entry: &crate::policy::CheckEntry) -> bool {
     let at = record["at"].as_str().and_then(crate::clock::unix_of);
     posting(record)
-        .filter(|piece| piece_runs(piece, entry))
+        .filter(|piece| tip_runs(piece, entry))
         .any(|piece| {
             let since = piece["since"].as_str().and_then(crate::clock::unix_of);
             at.zip(since)
@@ -1649,7 +1681,7 @@ fn answers(record: &EvidenceRecord) -> bool {
 
 /// G951 (seen 2026-11-27): on one machine, a post check had a unit that could not
 /// load a native addon. That unit was an `infra_failure` on every run, and the check passed on
-/// the other machines. The election ([`owner_of`]) gave the check to a runner on that machine,
+/// the other machines. The election ([`owner_among`]) gave the check to a runner on that machine,
 /// so the other runners left the check to it, and main stayed without an answer for hours.
 ///
 /// Returns the machines that could not run `id` lately. For each such machine, its two newest
@@ -1709,7 +1741,7 @@ fn unable_machines(
         .collect()
 }
 
-/// G951: the runners that the election for `entry` weighs ([`owner_of`]): the live runners
+/// G951: the runners that the election for `entry` weighs ([`owner_among`]): the live runners
 /// (`live`) that are not on a machine in `unable`. Returns `None`, so this runner leaves the
 /// check, when this runner's machine (`machine`) is in `unable` and a live runner on another
 /// machine, not in `unable`, serves the check. When no such runner is live, the election uses
@@ -2136,8 +2168,10 @@ fn ran_on(
 /// G857 (seen 2026-11-22: two runners that served one environment each ran the same
 /// bisect runs of a red post check, about 40 % of its bisect runs in an afternoon): the other live
 /// runner that bisects `red` (its `suspect` range), if one does, so `me` does not. It is the
-/// runner that runs the check on main's tip ([`owner_of`], G822), so one red is bisected on one
-/// box while that box reads live, and moves only when it leaves.
+/// one that bisects the check now, else the one the rule of the run on main's tip elects
+/// ([`owner_among`], G822), so one red is bisected on one box while that box reads live. G1431: a
+/// runner that runs the check on main's tip does not bisect it: it stands by its weight only until
+/// that run is as old as its live window.
 ///
 /// `None`, so `me` bisects, when the policy at main has no entry for the check, or no producer
 /// answered the check on a landing of the range or after it for twice its timeout: one timeout for
@@ -2153,7 +2187,7 @@ fn bisected_by(
     let Some(entry) = entry else {
         return Ok(None);
     };
-    let owner = owner_of(entry, me, live);
+    let owner = owner_among(entry, me, (live, &BTreeSet::new()), bisects_now);
     if owner == me {
         return Ok(None);
     }
@@ -3187,6 +3221,11 @@ fn tree_of(git: &Git, commit: &str) -> Result<String, String> {
 mod tests {
     use super::*;
 
+    /// The runner that runs `entry` on main's tip, with no runner slow.
+    fn owner_of<'a>(entry: &crate::policy::CheckEntry, me: &'a str, live: &'a [Value]) -> &'a str {
+        owner_among(entry, me, (live, &BTreeSet::new()), runs_on_tip)
+    }
+
     /// G981: a post check stays with the runner that runs it, and leaves a runner that runs
     /// another piece in its environment for one free there.
     #[test]
@@ -3348,6 +3387,69 @@ mod tests {
             json!([{"environment": "lab", "kind": "post", "checks": ["slow"], "since": "2026-12-14T01:05:43Z"}]),
         );
         assert_eq!(ask(&[other]), None);
+    }
+
+    /// G1431: a runner that bisects a check leaves its run on main's tip to a runner free there
+    /// at once, and keeps the bisect itself.
+    #[test]
+    fn a_runner_that_bisects_a_check_leaves_its_run_on_the_tip_to_a_free_one() {
+        let entry: crate::policy::CheckEntry = toml::from_str(
+            "id = \"suite\"\nenvironment = \"lab\"\nstage = \"post\"\ncommand = \"c\"\n\
+             adapter = [\"c\"]\nexpected_minimum = 1\ntimeout_s = 3360\n",
+        )
+        .unwrap();
+        let names = ["runner-a", "runner-b"];
+        let heavy = *names
+            .iter()
+            .max_by_key(|runner| (weight(&entry, runner), **runner))
+            .unwrap();
+        let light = *names.iter().find(|it| **it != heavy).unwrap();
+        // Beaten with a cadence of 10 s: a live window of 60 s.
+        let running = |name: &str, kind: &str, since: &str| {
+            json!({
+                "executor": name,
+                "environments": {"source": "default"},
+                "at": "2027-01-01T21:53:00Z",
+                "cadence_s": 10,
+                "posting": [
+                    {"environment": "lab", "kind": kind, "checks": ["suite"], "since": since}
+                ],
+            })
+        };
+        let now = crate::clock::unix_of("2027-01-01T21:53:00Z").unwrap();
+        let tip = |me: &str, live: &[Value]| {
+            left_to(
+                &entry,
+                (me, live, &BTreeSet::new()),
+                None,
+                (Some(now - 60), now),
+                (|| false, || false),
+            )
+        };
+        let long = "2027-01-01T21:47:55Z";
+        // The fleet case: whichever runner bisects, the other runs the check on the tip.
+        assert_eq!(tip(light, &[running(heavy, "bisect", long)]), None);
+        assert_eq!(tip(heavy, &[running(light, "bisect", long)]), None);
+        // And the bisect stays with the runner that runs it, and waits for no long run on the tip.
+        let bisector = |me: &str, live: &[Value]| {
+            owner_among(&entry, me, (live, &BTreeSet::new()), bisects_now).to_owned()
+        };
+        assert_eq!(bisector(heavy, &[running(light, "bisect", long)]), light);
+        assert_eq!(bisector(light, &[running(heavy, "bisect", long)]), heavy);
+        assert_eq!(bisector(heavy, &[running(light, "post", long)]), heavy);
+        assert_eq!(bisector(light, &[running(heavy, "post", long)]), light);
+        // A bisect younger than the live window too: a tip run of that age still stands (G1122).
+        let young = "2027-01-01T21:52:55Z";
+        assert_eq!(tip(light, &[running(heavy, "bisect", young)]), None);
+        assert_eq!(
+            tip(light, &[running(heavy, "post", young)]).as_deref(),
+            Some(heavy)
+        );
+        // A run on the tip keeps the check, as before (G981).
+        assert_eq!(
+            tip(heavy, &[running(light, "post", long)]).as_deref(),
+            Some(light)
+        );
     }
 
     /// The heavier of `a` and `b` for `entry`, by hand.

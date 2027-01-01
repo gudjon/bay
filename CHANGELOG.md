@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.230
+
+- A repair of a red post check is checked by a free runner while another runner still bisects the red.
+
 ## 0.7.229
 
 - `bay setup` in a project with no agent folder chooses Codex on a computer that has only Codex.
