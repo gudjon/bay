@@ -182,8 +182,9 @@ fn released(release: &Path, limit: Duration, mut alive: impl FnMut() -> bool) ->
 
 /// G734: the reads of the remote a merge of `change` makes before it writes, started side by
 /// side: the listing of chains and requests the receipts' sync reads, this actor's talks, the
-/// change's chain and the registry. Each is taken by the call that makes it, in its place.
-fn read_ahead(repo: &Repo, change: Option<&str>) {
+/// change's chain and the registry; and when the command `leaves`, what tells whether a runner is
+/// there to take its work ([`left_to_nobody`]). Each is taken by the call that makes it, in its place.
+fn read_ahead(repo: &Repo, change: Option<&str>, leaves: bool) {
     let remote = repo.remote().to_owned();
     let fetch = |refspec: String| -> Vec<String> {
         vec![
@@ -212,6 +213,9 @@ fn read_ahead(repo: &Repo, change: Option<&str>) {
     // The chain is read as `Repo::remote_chain` reads it, so the chain read takes this one.
     if let Some(change) = change {
         calls.push(repo.chain_fetch(change));
+    }
+    if leaves {
+        calls.extend(crate::presence::runner_reads(repo));
     }
     repo.git.read_ahead(&calls);
 }
@@ -410,7 +414,7 @@ pub fn land_with(
         Err(error) => return error.into_result(),
     };
     let id = change.map(str::to_owned).or_else(|| repo.view_change(dir));
-    read_ahead(&repo, id.as_deref());
+    read_ahead(&repo, id.as_deref(), !wait && abandon.is_none());
     let _ = receipts::sync(&repo);
     let Some(id) = id else {
         return BayResult::failed("run bay merge in a change's view, or name the change");

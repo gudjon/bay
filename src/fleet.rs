@@ -182,14 +182,23 @@ pub fn fetched_age_s(repo: &Repo) -> Option<u64> {
 pub fn fetch(repo: &Repo) -> bool {
     let at = now_rfc3339();
     // One fetch and one listing for both namespaces (G67 adds no spawn).
-    let mut args = vec!["fetch", "-q", "--no-tags", "--prune", repo.remote()];
-    let refspecs = refspecs();
-    args.extend(refspecs.iter().map(String::as_str));
+    let args = fetch_args(repo);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let fetched = repo.git.run(&args).is_ok();
     if fetched {
         record(repo, &at);
     }
     fetched
+}
+
+/// The Git arguments of [`fetch`], for a caller that starts it early ([`crate::git::Git::read_ahead`]).
+#[must_use]
+pub fn fetch_args(repo: &Repo) -> Vec<String> {
+    ["fetch", "-q", "--no-tags", "--prune", repo.remote()]
+        .into_iter()
+        .map(str::to_owned)
+        .chain(refspecs())
+        .collect()
 }
 
 /// The refspecs of [`fetch`]: the live refs, the executors' presence, and (b) the

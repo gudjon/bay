@@ -1189,9 +1189,7 @@ pub fn no_live_executor(repo: &Repo, queued: usize) -> Option<Value> {
 /// tell.
 #[must_use]
 pub fn runner_gone(repo: &Repo) -> Option<Value> {
-    if let Ok(Some(rows)) = crate::fleet::executors(repo)
-        && any_fresh(&rows)
-    {
+    if seen_here(repo) {
         return None;
     }
     if !crate::fleet::fetch(repo) {
@@ -1204,11 +1202,30 @@ pub fn runner_gone(repo: &Repo) -> Option<Value> {
     }
     let gone = no_live_executor(repo, 1)?;
     // G1417: an origin in `main` mode shows no runner there, alive or not.
-    let listed = repo
-        .git
-        .run(&["ls-remote", repo.remote(), crate::names::ORIGIN_TRUNK])
-        .ok()?;
+    let listed = repo.git.run(&origin_trunk_args(repo)).ok()?;
     listed.trim().is_empty().then_some(gone)
+}
+
+/// Whether this store's copy of the presences shows a runner alive.
+fn seen_here(repo: &Repo) -> bool {
+    crate::fleet::executors(repo).is_ok_and(|rows| rows.is_some_and(|rows| any_fresh(&rows)))
+}
+
+fn origin_trunk_args(repo: &Repo) -> [&str; 3] {
+    ["ls-remote", repo.remote(), crate::names::ORIGIN_TRUNK]
+}
+
+/// The reads of the remote [`runner_gone`] would make now, to start side by side with a merge's
+/// others (G734): none while this store's copy shows a runner alive.
+#[must_use]
+pub fn runner_reads(repo: &Repo) -> Vec<Vec<String>> {
+    if seen_here(repo) {
+        return Vec::new();
+    }
+    vec![
+        crate::fleet::fetch_args(repo),
+        origin_trunk_args(repo).map(str::to_owned).to_vec(),
+    ]
 }
 
 /// Seen (2026-10-25): an `unserved_environment` warning when operations are queued
