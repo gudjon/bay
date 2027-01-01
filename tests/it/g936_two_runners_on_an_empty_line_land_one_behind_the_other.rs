@@ -237,6 +237,22 @@ fn command_stopped_at(
     (runner, release)
 }
 
+/// Releases the place of the change `id` in the line, read in `clone`. Returns its operation.
+fn released(held: &Held, clone: &Path, id: &str) -> String {
+    let opened = bay::repo::Repo::open(clone).unwrap();
+    let place = bay::queue::Queue::read(&opened)
+        .unwrap()
+        .of_change(id)
+        .cloned()
+        .unwrap();
+    let signer = bay::signing::Signer {
+        key: held.keys.executor.clone(),
+        name: EXECUTOR.to_owned(),
+    };
+    bay::queue::release(&opened, Some(&signer), place.seq, &place.op_id, "deadline").unwrap();
+    place.op_id
+}
+
 /// Lets the stopped runner A go on once `id` is on main: its pass, and its next one, report no
 /// failure, and nothing is checked again.
 fn goes_on_with_no_failure(
@@ -309,17 +325,7 @@ fn a_place_released_as_it_was_taken_is_taken_again_in_the_same_pass() {
     let one = submitted(&held, "one", "ui");
     let (runner, release) = stopped_at(&held, &a, "joined-empty-line");
     // WHEN that place is released, and one has not merged
-    let opened = bay::repo::Repo::open(&b).unwrap();
-    let place = bay::queue::Queue::read(&opened)
-        .unwrap()
-        .of_change(&one)
-        .cloned()
-        .unwrap();
-    let signer = bay::signing::Signer {
-        key: held.keys.executor.clone(),
-        name: EXECUTOR.to_owned(),
-    };
-    bay::queue::release(&opened, Some(&signer), place.seq, &place.op_id, "deadline").unwrap();
+    released(&held, &b, &one);
     std::fs::write(release, "go").unwrap();
     // THEN A takes another place, and merges one in that pass
     let ran = finished(runner);
@@ -354,6 +360,32 @@ fn a_merge_that_waits_reports_the_merge_another_runner_made_from_its_place() {
     // THEN the merge says that one is merged
     let said = finished(merge);
     assert_eq!(said["decision"], "merged", "{said}");
+}
+
+#[test]
+fn a_merge_whose_place_was_released_goes_on_with_the_same_operation() {
+    // GIVEN B live, and a waiting merge of one, stopped just after it took a place for it
+    let (held, _, b) = two_runners();
+    let _ = held.pass(&b);
+    held.go();
+    let one = submitted(&held, "one", "ui");
+    let presences = "+refs/bay/executor/*:refs/bay/executor/*";
+    held.test_box
+        .git_ok(&held.repo, &["fetch", "-q", "origin", presences]);
+    let (merge, release) = command_stopped_at(
+        &held,
+        &held.repo,
+        "joined-empty-line",
+        &["merge", &one, "--wait"],
+    );
+    // WHEN that place is released, and one has not merged
+    let place = released(&held, &b, &one);
+    std::fs::write(release, "go").unwrap();
+    // THEN the merge takes another place for the same operation, and merges it: a second submission
+    // would supersede a newer draft's, and lose the approvals of the first
+    let said = finished(merge);
+    assert_eq!(said["decision"], "merged", "{said}");
+    assert_eq!(said["op_id"], place, "{said}");
 }
 
 #[test]

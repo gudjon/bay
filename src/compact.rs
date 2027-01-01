@@ -2215,19 +2215,41 @@ fn fresh_of<'a>(
     Ok(fresh)
 }
 
-/// Whether a push was refused only because another runner moved one of its shards first: each
-/// rejected ref says `stale info`, or that the atomic push fell with it, and at least one says
-/// the first (seen 2026-12-24: two runners race about twice an hour, and each loss
-/// printed ten lines of Git errors).
+/// Whether a push was refused only because another runner moved one of its refs first: a word of
+/// the refusal says so, and each rejected ref says it too or fell with the whole push (seen
+/// 2026-12-24: two runners race about twice an hour, and each loss printed ten lines of Git
+/// errors). Git's client words that race `stale info` on the ref. G1428 (seen 2026-12-30 to
+/// 2027-01-01, 87 times on an origin with a peer): the host words it on a `remote:` line, its hook
+/// as a ref that moved on the peer and Git as a ref that is at another value than the push
+/// expected, and each ref then says only that the hook or the transaction failed.
 fn lost_race(refusal: &str) -> bool {
-    let mut rejected = refusal
+    let moved = |said: &&str| {
+        let inner = said.matches("rejected] ").count();
+        (said.contains(" moved on the peer (stale info)")
+            && !said.contains("cannot lock ref")
+            && inner == said.matches("rejected] (stale info)").count())
+            || (said.contains("cannot lock ref '") && said.contains(" but expected "))
+    };
+    // Git's client names each ref it could not push on a line of its own, ` ! [rejected] ...`. A
+    // line of the host may quote another Git's words for the same.
+    let (rejected, others): (Vec<&str>, Vec<&str>) = refusal
         .lines()
-        .filter(|line| line.contains("rejected]"))
-        .peekable();
-    rejected.peek().is_some()
-        && refusal.contains("(stale info)")
-        && rejected
-            .all(|line| line.ends_with("(stale info)") || line.ends_with("(atomic push failed)"))
+        .partition(|line| line.trim_start().starts_with("! ["));
+    let host: Vec<&str> = others
+        .iter()
+        .filter_map(|line| line.split_once("remote: ").map(|(_, said)| said))
+        .collect();
+    // Each fault the host names is that race: one of another kind beside it is told in full.
+    let raced = !host.is_empty() && host.iter().all(moved);
+    !rejected.is_empty()
+        && (raced || rejected.iter().any(|line| line.ends_with("(stale info)")))
+        && rejected.iter().all(|line| {
+            line.ends_with("(stale info)")
+                || line.ends_with("(atomic push failed)")
+                || (raced
+                    && (line.ends_with("(pre-receive hook declined)")
+                        || line.ends_with("(atomic transaction failed)")))
+        })
 }
 
 /// Whether `refusal` names only refs the remote no longer lists. G1395 (seen 2026-12-29 and -30 on
@@ -2750,6 +2772,58 @@ mod tests {
         let other = format!("{race}\n ! [remote rejected] c1 -> refs/bay/landed/aaaa (disk full)");
         assert!(said(&other).contains("disk full"));
         assert!(said("fatal: unable to access the host").contains("unable to access"));
+    }
+
+    /// G1428: a race the host words itself, in its hook or in Git's transaction, is the same race,
+    /// and a fault of another kind beside it is told in full. Guards to mutate, in `lost_race`:
+    /// `raced` saying `false`, `any` for its `all`, or a peer's line taken with any reason.
+    #[test]
+    fn a_race_the_host_words_itself_says_so_in_one_line() {
+        let moved = vec![("refs/bay/changes/aaaa".to_owned(), "a1".to_owned())];
+        let dir = tempfile::tempdir().unwrap();
+        let held_out = dir.path().join("refused");
+        let said =
+            |refusal: &str| refused_push(refusal, &moved, Duration::from_secs(1), Some(&held_out));
+        let peer = "git push -q --atomic origin :refs/bay/changes/aaaa failed: remote: bay: bay origin: \
+                    refs/bay/changes/aaaa moved on the peer (stale info), and another push moves it here";
+        let value = "git push -q --atomic origin :refs/bay/changes/aaaa failed: remote: error: cannot \
+                     lock ref 'refs/bay/changes/aaaa': is at b0ff02c4 but expected 7799c9b3";
+        let refs = |why: &str| {
+            format!(
+                "To ssh://host/store.git\n ! [remote rejected]  refs/bay/changes/aaaa ({why})\n \
+                 ! [remote rejected]  a1 -> refs/bay/landed-index/7 ({why})\n\
+                 error: failed to push some refs"
+            )
+        };
+        let again = "git push failed: remote: bay: bay origin: moved on the peer (stale info): \
+                     refs/bay/changes/aaaa [rejected] (stale info)";
+        for (words, why) in [
+            (peer, "pre-receive hook declined"),
+            (again, "pre-receive hook declined"),
+            (value, "atomic transaction failed"),
+        ] {
+            let line = said(&format!("{words}\n{}", refs(why)));
+            assert!(line.contains("nothing is lost"), "{line}");
+            assert_eq!(line.lines().count(), 1, "{line}");
+            // The name is not held out of the next pushes: it moved, the host can lock it.
+            assert!(!held_out.exists(), "{line}");
+            let beside = format!("{words}\nremote: bay: the disk is full\n{}", refs(why));
+            assert!(said(&beside).contains("the disk is full"));
+            let _ = std::fs::remove_file(&held_out);
+        }
+        // A peer that refuses a ref it cannot lock is at fault, whatever moved beside it.
+        let locked = format!(
+            "{}\n{}",
+            again.replace(
+                "[rejected] (stale info)",
+                "[remote rejected] (cannot lock ref 'refs/bay/changes/aaaa': File exists)"
+            ),
+            refs("pre-receive hook declined")
+        );
+        assert!(said(&locked).contains("File exists"));
+        // The hook's own refusal, with no ref that moved, keeps its words.
+        let hook = format!("remote: bay: no\n{}", refs("pre-receive hook declined"));
+        assert!(said(&hook).contains("remote: bay: no"));
     }
 
     use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

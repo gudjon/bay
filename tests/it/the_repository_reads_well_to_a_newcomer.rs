@@ -2,7 +2,8 @@
 //! examples that work as they stand, and no citation of a document they cannot read.
 //!
 //! Guards to mutate: a link in `README.md` to a file that is not there; `examples/first-check`
-//! with a check that reports no unit; a comment that cites a private document.
+//! with a check that reports no unit; a comment that cites a private document; the demo's check
+//! with an adapter that reads the request by a pattern (seen 2027-01-01: no change merged in it).
 
 #![cfg(unix)]
 
@@ -181,4 +182,55 @@ fn the_quick_start_runs_as_printed_and_merges_a_change() {
         (0, &"merged".into()),
         "{merged}"
     );
+}
+
+/// GIVEN the repository the README's demo builds, and its two agents, each with a service on port 8080
+/// WHEN the first merges, then the second, and the second moves its service and merges again
+/// THEN the second is refused once, for the port both use, and main holds both changes.
+#[test]
+fn the_demo_plays_as_the_readme_shows_it() {
+    let test_box = TestBox::new();
+    let demo = test_box.path().join("demo");
+    let bay = Path::new(env!("CARGO_BIN_EXE_bay")).parent().unwrap();
+    let git = test_box.git(test_box.path());
+    let mut setup = std::process::Command::new("/bin/sh");
+    setup.current_dir(test_box.path()).env_clear();
+    let mut path = vec![bay.to_path_buf()];
+    for (name, value) in git.get_envs() {
+        let Some(value) = value else { continue };
+        if name == "PATH" {
+            path.extend(std::env::split_paths(value));
+        } else {
+            setup.env(name, value);
+        }
+    }
+    let ran = setup
+        .env("PATH", std::env::join_paths(path).unwrap())
+        .arg(root().join(".github/demo/setup-two-agents.sh"))
+        .arg(&demo)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let app = demo.join("app");
+    let view = |card: &str, service: &str| {
+        let started = test_box.bay_ok(&app, &["start", card, "--paths", "services"]);
+        let view = PathBuf::from(started["detail"]["view"].as_str().unwrap());
+        std::fs::write(view.join("services").join(service), "port = 8080\n").unwrap();
+        view
+    };
+    let (a, b) = (view("CARD-1", "web.conf"), view("CARD-2", "api.conf"));
+    let merge = |view: &Path| result_json(test_box.bay(view).args(["merge", "--wait=60"])).1;
+
+    assert_eq!(merge(&a)["decision"], "merged");
+    let refused = merge(&b);
+    assert_eq!(refused["reason"], "CHECK_FAILED", "{refused}");
+    let said = refused["say"].as_str().unwrap();
+    assert!(said.contains("port 8080 is used twice"), "{said}");
+    std::fs::write(b.join("services/api.conf"), "port = 8081\n").unwrap();
+    let merged = merge(&b);
+    assert_eq!(merged["decision"], "merged", "{merged}");
 }

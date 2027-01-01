@@ -62,13 +62,18 @@ pub fn remember(common: &Path, session: &str) {
 /// process has ended and its pid was reused.
 #[must_use]
 pub fn session_of_caller(common: &Path) -> Option<String> {
-    let mut pid = std::process::id();
+    session_above(common, std::process::id())
+}
+
+/// [`session_of_caller`], for the process `caller`.
+fn session_above(common: &Path, caller: u32) -> Option<String> {
+    let mut pid = caller;
     for _ in 0..MAX_DEPTH {
         let process = process(pid)?;
         if MANAGERS.contains(&process.name.as_str()) {
             return None;
         }
-        if pid != std::process::id()
+        if pid != caller
             && let Some(session) = named(common, pid, &process.start)
         {
             return Some(session);
@@ -361,7 +366,7 @@ fn cwds() -> Option<Vec<(u32, PathBuf)>> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::others_in;
+    use super::{agent_of, others_in, session_above};
 
     /// A `sleep` in `dir`, stopped on drop.
     struct Sleep(u32);
@@ -425,5 +430,54 @@ mod tests {
         );
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    /// G1338: a program below the machine's service manager has no agent, and acts as no session,
+    /// even where an orphaned hook once named one against the manager. Below a program of any
+    /// other name both are found.
+    ///
+    /// Mutants: drop `MANAGERS` from `agent_of`, or from `session_above`.
+    #[test]
+    fn a_service_manager_is_no_agents_process() {
+        use std::io::BufRead as _;
+        let dir = tempfile::tempdir().unwrap();
+        let below = |name: &str| {
+            let program = dir.path().join(name);
+            // A child copies it: one this program wrote may be busy when it runs.
+            let copied = std::process::Command::new("cp")
+                .arg("/bin/sh")
+                .arg(&program)
+                .status()
+                .unwrap();
+            assert!(copied.success());
+            let mut parent = std::process::Command::new(&program)
+                .args(["-c", "sleep 60 & echo $!; wait"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(parent.stdout.take().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let child = Sleep(line.trim().parse().unwrap());
+            // What an orphaned hook below `parent` wrote.
+            let agents = super::dir(dir.path());
+            std::fs::create_dir_all(&agents).unwrap();
+            let start = super::process(parent.id()).unwrap().start;
+            std::fs::write(
+                agents.join(parent.id().to_string()),
+                format!("{start}\ns-old\n"),
+            )
+            .unwrap();
+            let found = (
+                agent_of(child.0).map(|(pid, _)| pid == parent.id()),
+                session_above(dir.path(), child.0),
+            );
+            drop(child);
+            let _ = parent.wait();
+            found
+        };
+        assert_eq!(below("product"), (Some(true), Some("s-old".to_owned())));
+        assert_eq!(below("systemd"), (None, None));
     }
 }

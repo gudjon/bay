@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.227
+
+- A compaction push another runner outran says so in one line, also where the origin has a peer.
+
 ## 0.7.226
 
 - A runner that reads a merge before the new main says merged, not `CHANGE_SUPERSEDED`.

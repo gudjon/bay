@@ -14,3 +14,4 @@ Thumbs.db
 # local agent state
 .claude/
 .github/demo/.demo-dir
+.github/demo/.demo-runner
