@@ -1941,8 +1941,8 @@ impl Reason {
             }
             .to_owned(),
             Self::ToolAbsent => match text_at(detail, &["/tool"]) {
-                Some("claude") => "Nothing was done: Claude Code is not installed here, but bay expects it. Install it.",
-                _ => "Nothing was done: the coding assistant bay expects is not installed here. Install it.",
+                Some("claude") => "This project uses Claude Code, but it is not installed here. Work still reaches main without it; install it to get its hooks.",
+                _ => "This project uses a coding assistant that is not installed here. Work still reaches main without it; install it to get its hooks.",
             }
             .to_owned(),
             _ => "Not done yet; read the detail for what is needed, then try again.".to_owned(),
@@ -3313,7 +3313,7 @@ fn last_merged_say(result: &BayResult) -> Option<String> {
         _ => format!("{} days", age / 86400),
     };
     Some(format!(
-        "{} Change {change} was merged last, {age} ago; `bay undo {change}` takes it back.",
+        "{} Change {change} was added to main last, {age} ago; `bay undo {change}` takes it back.",
         ok_say(result)
     ))
 }

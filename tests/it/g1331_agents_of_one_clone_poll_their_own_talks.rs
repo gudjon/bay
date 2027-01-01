@@ -20,7 +20,9 @@ fn step(case: &TalkCase, actor: &str) {
     assert!(out.status.code().is_some(), "{out:?}");
 }
 
-/// Sends a talk to `agent-b`, then ends a tool batch as `agent-b`; whether that hook acked it.
+/// Sends a talk to `agent-b`, then ends a tool batch as `agent-b`; whether that hook's poll acked
+/// it. The hook waits a bounded time and its poll goes on behind it, so on a loaded box (the gate of
+/// 2027-01-01, load 31) the ack comes after the hook ended. No later hook runs here to bring it.
 fn heard(case: &TalkCase) -> bool {
     let (code, sent) = case.talk(
         "agent",
@@ -34,12 +36,22 @@ fn heard(case: &TalkCase) -> bool {
     assert_eq!(code, 0, "{sent}");
     let id = sent["detail"]["talk"].as_str().unwrap().to_owned();
     step(case, "agent-b");
-    case.host_tip(&crate::support::talk::talk_ref("agent-b", &id))
-        .is_some_and(|tip| {
+    let name = crate::support::talk::talk_ref("agent-b", &id);
+    let acked = || {
+        case.host_tip(&name).is_some_and(|tip| {
             case.files(None, &tip)
                 .iter()
                 .any(|file| file.contains("-ack.json"))
         })
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !acked() {
+        if std::time::Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    true
 }
 
 #[test]

@@ -119,14 +119,19 @@ fn run(dir: &Path, ask: &Ask) -> Result<BayResult, String> {
         .expect("a list")
         .push(json!(hooks));
     detail["next"] = json!(next);
+    if plan.agent == "codex" {
+        detail["trust_note"] = json!(crate::agent_settings::CODEX_TRUST_NOTE);
+    }
     let mut result = BayResult::ok(detail);
-    result.human = Some(format!(
-        "The check passed on your last commit ({head}) in {} s: {}\nbay wrote {} {hooks}.\n\nNow run:\n  {}",
-        tried.seconds,
-        plan.command,
-        files_named(&files),
-        next.join("\n  ")
-    ));
+    result.human = Some(
+        format!(
+            "The check passed on your last commit ({head}) in {} s: {}\nbay wrote {} {hooks}.\n\nNow run:\n  {}",
+            tried.seconds,
+            plan.command,
+            files_named(&files),
+            next.join("\n  ")
+        ) + &trust(plan.agent),
+    );
     Ok(naming(result, &lists))
 }
 
@@ -193,19 +198,21 @@ fn planned(git: &Git, plan: &Plan, files: &[(String, String)], ask: &Ask) -> Bay
         String::new()
     } else {
         format!(
-            "\nIt also installs bay for you, as `bay install` does: the program in ~/.local/bin and its guide for agents in {}.",
+            "\nIt also installs bay for you, as `bay install` does: the program in ~/.local/bin and its guide for Claude Code in {}.",
             guides.join(" ")
         )
     };
     let mut result = BayResult::ok(json!({"setup": "planned", "check": plan.command,
         "network": plan.network, "agent": plan.agent, "path": plan.path,
         "would_write": writes, "guides": guides, "next": again}));
-    result.human = Some(format!(
-        "bay would check each change with: {}{network}\nIt would add {} and {hooks}, which turns on bay's hooks for {}.{agents_told}\nNothing is written yet.\n\nTo run the check once and write the files: {again}\nFor another test command: bay setup --check \"<command>\"",
-        plan.command,
-        files_named(files),
-        plan.agent
-    ));
+    result.human = Some(
+        format!(
+            "bay would check each change with: {}{network}\nIt would add {} and {hooks}, which turns on bay's hooks for {}.{agents_told}\nNothing is written yet.\n\nTo run the check once and write the files: {again}\nFor another test command: bay setup --check \"<command>\"",
+            plan.command,
+            files_named(files),
+            plan.agent
+        ) + &trust(plan.agent),
+    );
     result
 }
 
@@ -225,10 +232,33 @@ fn not_passed(plan: &Plan, tried: &Tried, head: &str) -> BayResult {
     result
 }
 
+/// Whether this computer has Claude Code: on `PATH`, as the caller, or used before by this user (an
+/// editor's or the desktop app's own copy is not on `PATH`).
+fn has_claude_code() -> bool {
+    crate::platform::on_path("claude")
+        || std::env::var_os("CLAUDECODE").is_some()
+        || crate::platform::home()
+            .is_some_and(|home| Path::new(&home).join(".claude").join("projects").is_dir())
+}
+
+/// What a person who uses `agent` does before its hooks run (G1233), for the end of a text.
+fn trust(agent: &str) -> String {
+    if agent == "codex" {
+        format!("\n\n{}", crate::agent_settings::CODEX_TRUST_NOTE)
+    } else {
+        String::new()
+    }
+}
+
 /// Reads the plan from the project's files and the command line.
 fn plan(root: &Path, ask: &Ask) -> Result<Plan, String> {
+    // G1430: a project with neither agent's folder gets the one agent this computer has.
     let codex = ask.agent.as_deref().map_or_else(
-        || root.join(".codex").is_dir() && !root.join(".claude").is_dir(),
+        || match (root.join(".codex").is_dir(), root.join(".claude").is_dir()) {
+            (_, true) => false,
+            (true, false) => true,
+            (false, false) => crate::platform::on_path("codex") && !has_claude_code(),
+        },
         |named| named == "codex",
     );
     let agent = if codex { "codex" } else { "claude" };

@@ -52,6 +52,21 @@ pub fn program(name: &str) -> PathBuf {
     }
 }
 
+/// Whether a program `name` is on this process's `PATH`, as [`program`] finds it.
+#[must_use]
+pub fn on_path(name: &str) -> bool {
+    let path = std::env::var_os("PATH");
+    if cfg!(windows) {
+        return resolve(
+            name,
+            path.as_deref(),
+            std::env::var_os("PATHEXT").as_deref(),
+        )
+        .is_some();
+    }
+    path.is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+}
+
 /// The Windows lookup of `name` on `path` with the extensions of `pathext` (`;`-separated,
 /// `.COM;.EXE;.BAT;.CMD` when unset): in each directory of `path` in order, the name as given
 /// when it already has an extension of `pathext`, else the name with each extension in turn.

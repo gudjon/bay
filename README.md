@@ -83,7 +83,7 @@ how to change one, and [`examples/first-check`](examples/first-check) has the fi
 **3. Push the files to main.** bay reads them from main, so a change cannot weaken the checks it is judged by.
 
 ```sh
-git add .bay .claude/settings.json
+git add .bay .claude/settings.json      # with Codex: .bay .codex/hooks.json
 git commit -m "Set up bay" && git push origin main
 ```
 

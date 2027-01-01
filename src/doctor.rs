@@ -29,6 +29,11 @@ pub const UNRELATED_HOOKS_KEY: &str = "bay.unrelated-hooks-digest";
 const CLAUDE_RECOVERY: &str =
     "upgrade Claude Code, or remove [agent] product = \"claude\" from the config";
 
+const CLAUDE_ABSENT: &str =
+    "install Claude Code, or remove [agent] product = \"claude\" from the config";
+
+const CODEX_ABSENT: &str = "install Codex, or remove [agent] product = \"codex\" from the config";
+
 const CODEX_RECOVERY: &str = "upgrade Codex or run without the Codex plugin";
 
 /// An agent product's program on this box, where its adapter is configured.
@@ -826,7 +831,7 @@ fn claude_row(claude: &Program, minimum: &Version, report: &mut Report) {
         Program::Absent => {
             report.red_tool(Reason::ToolAbsent, "claude", None);
             json!({"name": "claude", "state": "red", "floor": CLAUDE_HOOK_MINIMUM,
-                "note": "claude is absent", "recovery": CLAUDE_RECOVERY})
+                "note": "claude is absent", "recovery": CLAUDE_ABSENT})
         }
         Program::Found(version) if version < minimum => {
             report.red_tool(Reason::ToolBelowFloor, "claude", None);
@@ -867,7 +872,7 @@ fn codex_row(codex: &Program, report: &mut Report) {
         Program::Absent => {
             report.red_tool(Reason::ToolAbsent, "codex", Some("codex is absent"));
             json!({"name": "codex", "state": "red", "floor": CODEX_HOOK_MINIMUM,
-                "note": "codex is absent", "recovery": CODEX_RECOVERY})
+                "note": "codex is absent", "recovery": CODEX_ABSENT})
         }
         Program::Found(version) if *version < minimum => {
             report.red_tool(
@@ -2450,7 +2455,7 @@ fn status_line(
     };
     let claude_field = match claude {
         Program::NotConfigured => "Claude Code is not the configured agent product".to_owned(),
-        Program::Absent => format!("claude absent ({CLAUDE_RECOVERY})"),
+        Program::Absent => format!("claude absent ({CLAUDE_ABSENT})"),
         Program::Found(version) if version < minimum => {
             format!("claude {version} (floor {CLAUDE_HOOK_MINIMUM}, {CLAUDE_RECOVERY})")
         }

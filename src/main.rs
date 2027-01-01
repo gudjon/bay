@@ -495,7 +495,7 @@ struct SetupArgs {
     /// Let the check use the network (set by itself when a lockfile names packages)
     #[arg(long)]
     network: bool,
-    /// The agent whose hooks to turn on (default: codex when only .codex exists, else claude)
+    /// The agent whose hooks to turn on (default: the one the project or this computer has, else claude)
     #[arg(long, value_parser = ["claude", "codex"])]
     agent: Option<String>,
     /// Run the check once, then write the files if it passed

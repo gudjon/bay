@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.229
+
+- `bay setup` in a project with no agent folder chooses Codex on a computer that has only Codex.
+- `bay doctor` without the project's coding agent says merges do not need it, and how to get its hooks.
+- `bay setup` for Codex says that Codex runs no hook before you trust it.
+
 ## 0.7.228
 
 - `bay merge` with no runner alive says so and names the command to run, not "adds it to main next".
