@@ -509,6 +509,11 @@ fn tips(repo: &Repo, taken: &BTreeSet<String>, fresh: &mut Fresh) -> Result<Plan
         }
         let from = range_start(git, &policy, entry, (&since, diffs()));
         let (post, rerun) = post_request(failing.units, &tip);
+        let from = if rerun.is_empty() {
+            last_woken(entry, diffs(), from)
+        } else {
+            from
+        };
         // One post check an environment a pass: the next pass plans the next (#123).
         pieces.push(Piece {
             environment: entry.environment.clone(),
@@ -543,6 +548,29 @@ fn range_start(
         .filter(|landed| policy.redefines(git, entry, landed))
         .and_then(|landed| landed.parent.clone())
         .unwrap_or_else(|| since.to_owned())
+}
+
+/// G1424: `from`, or an older start when no landing after it changed a path that wakes `entry` or
+/// one of its adapter's: the first parent of the newest landing that did. A landing that edits only
+/// the check's policy entry owes it a run, and so does a check no landing woke for a span (G1409);
+/// an adapter that picks its tests by changed paths picks none there, answers nothing, and would be
+/// asked the same on every tip after. `from` stays when `line` holds no such landing.
+fn last_woken(
+    entry: &crate::policy::CheckEntry,
+    line: &[crate::policy::Landed],
+    from: String,
+) -> String {
+    let picks = |landed: &crate::policy::Landed| {
+        entry.wakes(&landed.changed) || crate::policy::any_covers(&entry.adapter, &landed.changed)
+    };
+    let Some(at) = line.iter().position(picks) else {
+        return from;
+    };
+    // The range ends before the landing `from`, so it holds `at` when `from` is older.
+    match line.iter().position(|landed| landed.commit == from) {
+        Some(start) if at >= start => line[at].parent.clone().unwrap_or(from),
+        _ => from,
+    }
 }
 
 /// G1421: each path a landing of main after `from`, up to `tip`, changed, sorted. A path one landing

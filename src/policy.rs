@@ -3273,7 +3273,7 @@ pub fn globs_match(globs: &[String], path: &str) -> bool {
 }
 
 /// Whether one of `paths` covers a file of `changed` ([`covers`]).
-fn any_covers(paths: &[String], changed: &[String]) -> bool {
+pub(crate) fn any_covers(paths: &[String], changed: &[String]) -> bool {
     changed
         .iter()
         .any(|file| paths.iter().any(|path| covers(path, file)))

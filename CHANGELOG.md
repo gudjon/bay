@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.225
+
+- A post check whose policy entry alone changed is asked about the landing that last woke it, and answers.
+
 ## 0.7.224
 
 - A red from the old check's run is told only to the merge that changed it, for half an hour.
