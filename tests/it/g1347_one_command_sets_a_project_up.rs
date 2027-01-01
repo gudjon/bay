@@ -42,6 +42,8 @@ fn a_project_with_one_test_command_reaches_its_first_merge() {
     let test_box = TestBox::new();
     let repo = project(&test_box, &[("test_first.py", PASSES)]);
     // WHEN setup runs without a yes THEN it shows the check and writes nothing
+    // The host of this test may hold only Codex (G1430).
+    test_box.fake_claude(Some("2.1.302"));
     let plan = test_box.bay_ok(&repo, &["setup"]);
     assert_eq!(plan["detail"]["setup"], "planned", "{plan}");
     assert_eq!(plan["detail"]["check"], "python3 -m unittest", "{plan}");

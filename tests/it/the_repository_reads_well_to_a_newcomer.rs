@@ -134,6 +134,8 @@ fn printed(step: &str) -> String {
 fn the_quick_start_runs_as_printed_and_merges_a_change() {
     let test_box = TestBox::new();
     let repo = test_box.repo_any("repo");
+    // The commands are printed for Claude Code; the host of this test may hold only Codex (G1430).
+    test_box.fake_claude(Some("2.1.302"));
     // Every test repository gets a bay config; a newcomer's project has none.
     std::fs::remove_dir_all(repo.join(".bay")).unwrap();
     std::fs::write(

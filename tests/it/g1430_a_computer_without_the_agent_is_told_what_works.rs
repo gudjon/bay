@@ -16,9 +16,25 @@ use std::path::Path;
 
 use support::{TestBox, result_json, row, write_executable};
 
-/// The agent `bay setup` plans for in a project that holds `folder`, if any.
+/// The agent `bay setup` plans for in `repo`. Its PATH holds this box's stubs and git alone: the
+/// host's own agents (one may have Codex in /usr/bin) say nothing here.
 fn planned(test_box: &TestBox, repo: &Path) -> String {
-    let plan = test_box.bay_ok(repo, &["setup", "--check", "true"]);
+    let tools = test_box.path().join("git-alone");
+    if !tools.exists() {
+        std::fs::create_dir(&tools).unwrap();
+        for tool in ["git", "sh"] {
+            let held = ["/usr/bin", "/bin"].map(|dir| Path::new(dir).join(tool));
+            let held = held.iter().find(|path| path.exists()).unwrap();
+            std::os::unix::fs::symlink(held, tools.join(tool)).unwrap();
+        }
+    }
+    let path = std::env::join_paths([test_box.fakebin.clone(), test_box.local_bin(), tools]);
+    let (_, plan) = result_json(
+        test_box
+            .bay(repo)
+            .env("PATH", path.unwrap())
+            .args(["setup", "--check", "true"]),
+    );
     plan["detail"]["agent"].as_str().unwrap().to_owned()
 }
 
@@ -43,7 +59,7 @@ fn setup_chooses_the_one_agent_this_computer_has() {
     let (_, ready) = result_json(
         test_box
             .bay(&repo)
-            .args(["setup", "--check", "true", "--yes"]),
+            .args(["setup", "--check", "true", "--agent", "codex", "--yes"]),
     );
     assert_eq!(ready["detail"]["setup"], "ready", "{ready}");
     assert!(ready["detail"]["trust_note"].is_string(), "{ready}");
