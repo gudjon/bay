@@ -620,6 +620,16 @@ pub const NO_SANDBOX: &str = "this machine has no check sandbox, so the check di
      to run checks without one, the box chooses it with git config --global \
      bay.runnerSandbox none (each record then says sandbox \"none\")";
 
+/// [`NO_SANDBOX`], or, where an agent's own sandbox is why, that one (G1435): never the setting
+/// that turns sandboxes off.
+fn no_sandbox() -> &'static str {
+    if crate::agent_sandbox::here() {
+        crate::agent_sandbox::NO_CHECK
+    } else {
+        NO_SANDBOX
+    }
+}
+
 /// The sandbox checks run in on this machine, and, where there is none and the box has not
 /// chosen `bay.runnerSandbox = none`, why no check runs: a check never runs
 /// unconfined unless the box chose that.
@@ -676,8 +686,8 @@ impl Sandbox {
         let refusal = if kind == "none" {
             match chosen {
                 Ok(true) => None,
-                Ok(false) => Some(NO_SANDBOX.to_owned()),
-                Err(why) => Some(format!("{why}; {NO_SANDBOX}")),
+                Ok(false) => Some(no_sandbox().to_owned()),
+                Err(why) => Some(format!("{why}; {}", no_sandbox())),
             }
         } else {
             None
@@ -4121,7 +4131,7 @@ fn make_writable(dir: &Path) {
 mod tests {
     #[cfg(unix)]
     use super::check_path;
-    use super::{NO_SANDBOX, Sandbox, masked};
+    use super::{Sandbox, masked, no_sandbox};
 
     /// GIVEN the evidence ids of a first run and of a rerun
     /// WHEN the candidate is read back from each (G1223)
@@ -4332,11 +4342,14 @@ mod tests {
         // R14 on every platform: no sandbox and no choice is refused.
         let refused = Sandbox::judge("none", Ok(false));
         assert_eq!(refused.kind, "none");
-        assert_eq!(refused.refusal.as_deref(), Some(NO_SANDBOX));
+        assert_eq!(refused.refusal.as_deref(), Some(no_sandbox()));
         // An unreadable or unknown choice is no choice, and the refusal says why.
         let unknown = Sandbox::judge("none", Err("bay.runnerSandbox = \"off\"".to_owned()));
         let why = unknown.refusal.unwrap();
-        assert!(why.contains("\"off\"") && why.contains(NO_SANDBOX), "{why}");
+        assert!(
+            why.contains("\"off\"") && why.contains(no_sandbox()),
+            "{why}"
+        );
         // The box's `bay.runnerSandbox = none` runs the check, recorded as `none`.
         assert!(Sandbox::judge("none", Ok(true)).refusal.is_none());
         // With a sandbox the choice does not matter.
@@ -4366,7 +4379,7 @@ mod tests {
 
         let refused = unix::run_under(Sandbox::judge("none", Ok(false)));
         assert_eq!(refused.verdict, crate::evidence::Verdict::InfraFailure);
-        assert_eq!(refused.why.as_deref(), Some(NO_SANDBOX));
+        assert_eq!(refused.why.as_deref(), Some(no_sandbox()));
         assert_eq!(refused.sandbox.as_deref(), Some("none"));
         assert_eq!(refused.units.len(), 0);
     }

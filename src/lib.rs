@@ -6,6 +6,7 @@ pub mod adapter;
 pub mod after;
 pub mod agent_hook;
 pub mod agent_pid;
+pub mod agent_sandbox;
 pub mod agent_settings;
 pub mod answered;
 pub mod approve;

@@ -562,6 +562,7 @@ mod tests {
             }),
             human: None,
             next: None,
+            told: None,
         };
         let value: Value = serde_json::from_str(&result.to_json().unwrap()).unwrap();
         let fields: Vec<&String> = value.as_object().unwrap().keys().collect();

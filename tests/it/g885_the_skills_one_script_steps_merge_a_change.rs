@@ -4,7 +4,7 @@
 //!
 //! G1168: the steps run no `git commit`; `bay merge --message` commits the view's edits.
 //!
-//! Guard to mutate: `skills/bay/SKILL.md`, step 3 back to `bay --json merge` with no change: the
+//! Guard to mutate: `skills/bay/SKILL.md`, step 3 back to `bay merge --json` with no change: the
 //! steps no longer name the commands this test runs.
 
 // The check runs a shell script, so this runs on Unix only.
@@ -29,10 +29,10 @@ fn the_skills_one_script_steps_merge_a_change() {
         .next()
         .unwrap();
     for named in [
-        "`bay --json start <intent> --paths <paths>`",
+        "`bay start <intent> --paths <paths> --json`",
         "`change` and `detail.view`",
-        "`bay --json merge <change> --message <message>`",
-        "`bay --json merge <change> --wait=3600` as a background task",
+        "`bay merge <change> --message <message> --json`",
+        "`bay merge <change> --wait=3600 --json` as a background task",
         "`next_step`",
     ] {
         assert!(

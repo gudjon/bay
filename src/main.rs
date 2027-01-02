@@ -1026,6 +1026,10 @@ fn config_refusal(cli: &Cli) -> Option<BayResult> {
     needs_config
         .then(|| bay::repo::Repo::config_missing(&cli.dir))
         .flatten()
+        .map(|mut refusal| {
+            bay::agent_sandbox::explain(&mut refusal);
+            refusal
+        })
 }
 
 /// `bay host`: the result of a host's creation or of an origin's service, or the exit code of
@@ -1780,11 +1784,17 @@ fn main() -> ExitCode {
         Command::Help { command } => return help(&command, cli.json),
         Command::Hook { event } => return hook(&cli.dir, event),
     };
+    after_command(&mut result, short.as_deref());
+    finish_as(&cli.dir, &result, cli.json, otlp.as_ref())
+}
+
+/// What follows each command before its result is shown.
+fn after_command(result: &mut BayResult, short: Option<&[String]>) {
     // A command that fetched trunk leaves the coordination cache the `tool.before` hook reads;
     // a hook never writes it.
     bay::coord::after_command();
-    bay::status::shorten(&mut result, short.as_deref());
-    finish_as(&cli.dir, &result, cli.json, otlp.as_ref())
+    bay::status::shorten(result, short);
+    bay::agent_sandbox::explain(result);
 }
 
 /// G1366: whose rows a plain `bay status` keeps, the reader's own and those of `--actor`, when

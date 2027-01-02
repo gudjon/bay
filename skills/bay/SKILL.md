@@ -23,6 +23,9 @@ Docs: https://getbay.io/docs (each page also reads as markdown: add `.md` to its
 2. `bay status` in the repository. `CONFIG_MISSING` means bay is not set up here: read `setup.md` in
    this skill, or ask the user.
 3. `bay doctor` names anything missing on this machine, each with its fix.
+4. In Codex, run bay commands outside Codex's sandbox, as the user approves: bay needs the remote, its own
+   folders and its own check sandbox. If the user wants no question each time, they can allow `bay start`,
+   `bay merge`, `bay status` and `bay talk`; never all of `bay`, as `bay plugin test` runs any program.
 
 ## The daily loop
 
@@ -75,11 +78,11 @@ notes on views, overlaps and questions: read `commands.md` in this skill when yo
 
 When you run commands from a script (a code mode), do the whole change in one script and end it:
 
-1. `bay --json start <intent> --paths <paths>`: read `change` and `detail.view` from stdout.
+1. `bay start <intent> --paths <paths> --json`: read `change` and `detail.view` from stdout.
 2. Edit the files under the view.
-3. `bay --json merge <change> --message <message>`: it returns at once. bay commits the view's edits with your
+3. `bay merge <change> --message <message> --json`: it returns at once. bay commits the view's edits with your
    message, so run no `git commit`, name no author and amend nothing, also after a start brought in newer main.
-4. Start `bay --json merge <change> --wait=3600` as a background task, and end the script: its result wakes you.
+4. Start `bay merge <change> --wait=3600 --json` as a background task, and end the script: its result wakes you.
 
 Stop at the first exit code that is not 0, and do that result's `next_step`.
 

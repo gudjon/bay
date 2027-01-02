@@ -364,6 +364,8 @@ pub struct BayResult {
     pub human: Option<String>,
     /// The next step of this very result, in place of its reason's (G1411).
     pub next: Option<String>,
+    /// The sentence of this very result, in place of the one made from its fields (G1435).
+    pub told: Option<String>,
 }
 
 /// `bay.result/1` as it is written: the fields of [`BayResult`] in their order, with `say` after
@@ -606,6 +608,7 @@ impl BayResult {
             freshness: None,
             human: None,
             next: None,
+            told: None,
         }
     }
 
@@ -701,7 +704,8 @@ impl BayResult {
             lines.push(format!("retry when: {retry_when}"));
         }
         if let Some(reason) = self.reason {
-            lines.push(format!("next step: {}", reason.next()));
+            let next = self.next.as_deref().unwrap_or_else(|| reason.next());
+            lines.push(format!("next step: {next}"));
         }
         lines.push(String::new());
         lines.join("\n")
@@ -2007,6 +2011,9 @@ impl BayResult {
     }
 
     fn say_core(&self) -> String {
+        if let Some(told) = &self.told {
+            return told.clone();
+        }
         let detail = self.detail.as_ref();
         if let Some(reason) = self.reason {
             return reason.say(detail);
