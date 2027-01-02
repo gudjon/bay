@@ -2398,9 +2398,11 @@ fn skill_row(git: &Git, config: &Config, report: &mut Report) -> Result<(), Stri
         dirs.push(json!({"dir": dir.display().to_string(), "state": state}));
     }
     let mut row = json!({"name": "skill", "path": path.display().to_string(),
-        "required": required, "dirs": dirs});
+        "required": required || config.codex_adapter(), "dirs": dirs});
     if mismatched.is_empty() {
-        row["state"] = json!(if missing { "missing" } else { "green" });
+        // G1434: with the copy its own agent reads in place, a project of Codex lacks nothing.
+        let lacks = missing && !config.codex_adapter();
+        row["state"] = json!(if lacks { "missing" } else { "green" });
     } else {
         let note = if !differs {
             "skill not installed".to_owned()

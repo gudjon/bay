@@ -8,7 +8,7 @@
 //! setup of Codex writes none) and the `.codex` test (read `true`, and everybody gets the folder);
 //! in `install::codex_guide` (`src/install.rs`), the `Err` arm (fail there, and install stops);
 //! in `doctor::skill_row` (`src/doctor.rs`), `if for_codex && let Err` (drop it, and doctor
-//! stops) and `missing |= !for_codex`.
+//! stops), `missing |= !for_codex`, and both `codex_adapter()` of the row (G1434).
 
 // The fake agents on PATH are shell scripts, so these run on Unix only.
 #![cfg(unix)]
@@ -101,6 +101,14 @@ fn a_project_of_codex_says_when_the_guide_is_gone() {
         "{installed}"
     );
     assert_eq!(guide(&test_box, &codex).0, "green");
+
+    // G1434: AND the row says a project of Codex needs the guide, and the one of Claude Code is no
+    // lack there
+    std::fs::remove_dir_all(test_box.home.join(".claude/skills/bay")).unwrap();
+    let (_, told) = result_json(test_box.bay(&codex).arg("doctor"));
+    assert_eq!(row(&told, "skill")["required"], true, "{told}");
+    assert_eq!(guide(&test_box, &codex).0, "green");
+    test_box.bay_ok(&claude, &["install"]);
 
     // WHEN the user has run Codex and the guide is gone THEN only the project of Codex is red
     std::fs::create_dir_all(test_box.home.join(".codex")).unwrap();

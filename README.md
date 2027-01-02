@@ -103,7 +103,8 @@ To let an agent leave right after `bay merge`, keep a [runner](https://getbay.io
 each step in full.
 
 **Teach your agent bay.** `bay install` copies the bay skill, [`skills/bay/`](skills/bay/), into each Claude
-config directory. For other agents, run `npx skills add gudjon/bay --skill bay -g`.
+config directory and, when you use Codex, into the folder where Codex reads skills. For other agents, run
+`npx skills add gudjon/bay --skill bay -g`.
 
 ## What you can count on
 
