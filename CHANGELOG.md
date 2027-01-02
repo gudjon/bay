@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.232
+
+- In Codex's own sandbox, bay names it as the cause, and asks to run the command outside it.
+- `bay doctor` says that a Codex project needs bay's guide.
+
 ## 0.7.231
 
 - A bisect of a red post check stops once the check passes on main again.
