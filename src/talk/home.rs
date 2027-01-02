@@ -415,7 +415,8 @@ mod tests {
         assert!(first.is_some());
         assert!(one_clone(&lock, Duration::ZERO).unwrap().is_none());
         drop(first);
-        assert!(one_clone(&lock, Duration::ZERO).unwrap().is_some());
+        // A child another test's thread forked holds the lock too, until it runs its program.
+        assert!(one_clone(&lock, Duration::from_secs(10)).unwrap().is_some());
     }
 
     #[test]

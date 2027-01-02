@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.231
+
+- A bisect of a red post check stops once the check passes on main again.
+- A start that shows a conflict says which side of the markers is main's text and which is yours.
+
 ## 0.7.230
 
 - A repair of a red post check is checked by a free runner while another runner still bisects the red.

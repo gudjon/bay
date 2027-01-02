@@ -4,8 +4,12 @@
 //! check on older landings. A runner that bisects a check does not hold its run on main's tip: a
 //! runner free in the environment runs it there at once.
 //!
-//! Guard to mutate: in `bisect::tip_runs` (`src/bisect.rs`), the `bisects` test; drop it and the
-//! free runner leaves the repair to the runner that bisects.
+//! G1433: once the check passed on the repair, the bisect stops before its next step. It names no
+//! culprit: the red is over.
+//!
+//! Guards to mutate, in `src/bisect.rs`: in `tip_runs`, the `bisects` test; drop it and the free
+//! runner leaves the repair to the runner that bisects. In `bisect`, each `over`; drop them and the
+//! bisect runs on. In `stands`, each list it reads (the unit test there).
 
 // Each case runs shell scripts (adapters), so these run on Unix only.
 #![cfg(unix)]
@@ -124,5 +128,14 @@ fn a_free_runner_checks_a_repair_while_another_bisects_the_red() {
     );
     // AND the one step of the bisect is still the owner's
     assert_eq!(runs_of(&runs, "suite"), 3, "{}", said());
+
+    // WHEN that step ends THEN the bisect ends with it: main's tip passes the check
     drop(release);
+    assert!(
+        within(Duration::from_secs(90), || said()
+            .contains("bisect suite: ended in 1 run")),
+        "the bisect of an ended red went on: {}",
+        said()
+    );
+    assert_eq!(runs_of(&runs, "suite"), 3, "{}", said());
 }

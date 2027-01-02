@@ -3452,7 +3452,8 @@ fn bring_in_trunk(
                 "base": old_base,
                 "view": repo.view_path(&record.id).display().to_string(),
                 "next": "the view is on main now, with conflict markers in the listed paths: \
-                    resolve them there, then bay merge",
+                    main's text is under <<<<<<<, yours is above >>>>>>>; resolve them there, \
+                    then bay merge",
             }));
         shown.next = Some(IN_THE_VIEW.to_owned());
         return Ok(Err(shown));

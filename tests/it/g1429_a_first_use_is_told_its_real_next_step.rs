@@ -83,13 +83,24 @@ fn a_start_that_shows_the_conflict_never_says_to_start_again() {
     assert_eq!(other["detail"]["last_merged"]["change"], *theirs, "{other}");
 
     // WHEN the start puts the conflict in the view, and again while the markers are there
-    for _ in 0..2 {
+    for round in 0..2 {
         let (code, refused) = result_json(test_box.bay(&repo).args(["start", &id]));
         assert_eq!(code, 10, "{refused}");
         assert_eq!(refused["reason"], "MERGE_CONFLICT", "{refused}");
         let next = refused["next_step"].as_str().unwrap();
         assert!(!next.contains("bay start"), "{refused}");
         assert!(next.contains("bay merge"), "{refused}");
+        // G1433: the first answer says whose text is on which side of the markers
+        if round == 0 {
+            let why = refused["detail"]["next"].as_str().unwrap();
+            assert!(
+                why.contains("main's text is under <<<<<<<, yours is above >>>>>>>"),
+                "{refused}"
+            );
+            let text = std::fs::read_to_string(view.join("tests/list.txt")).unwrap();
+            let (above, below) = text.split_once("=======").unwrap();
+            assert!(above.contains("theirs") && below.contains("mine"), "{text}");
+        }
     }
     assert!(
         std::fs::read_to_string(view.join("tests/list.txt"))

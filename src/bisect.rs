@@ -53,6 +53,11 @@
 //!   that runs the check on main's tip (G822). Another bisects it once that one's presence reads
 //!   stale, or no producer answered the check in the range for twice its timeout.
 //!
+//! - G1433 (seen 2027-01-01: a bisect of 657 s, while the repair of its red landed; 27 of the 84
+//!   bisects of that week ran over 60 s): before each step after its first, a bisect reads main and the
+//!   evidence again, and stops `ended` once main holds the red no more. It names no culprit: a
+//!   check that passes on main holds no merge and needs no undo.
+//!
 //! Nothing is stored but the evidence: the culprit is judged from the records on each read.
 //!
 //! #123: the runner's post work is planned here ([`plan`]) and run elsewhere (`crate::executor`)
@@ -75,6 +80,9 @@ use crate::signing::{Keys, Signer};
 
 /// A bisect's outcome when the range narrowed to one landing that failed twice.
 pub const CULPRIT: &str = "culprit";
+
+/// A bisect's outcome when main ended its red meanwhile (G1433).
+pub const ENDED: &str = "ended";
 
 /// The post work one pass plans ([`plan`]).
 pub struct Plan {
@@ -181,10 +189,16 @@ impl Piece {
                 }
             }
             Job::Bisect(reds) => {
-                for red in &reds {
+                for (at, red) in reds.iter().enumerate() {
                     let Some(suspect) = &red.suspect else {
                         continue;
                     };
+                    // G1433: the bisects before this one took their time.
+                    if at > 0 && over(repo, &keys, red) {
+                        reports.push(json!({"check": red.check, "environment": red.environment,
+                            "outcome": ENDED, "culprit": null, "tested": [], "runs": 0}));
+                        continue;
+                    }
                     match bisect(repo, &keys, &writer, red, suspect) {
                         Ok(report) => reports.push(report),
                         Err(why) => return json!({"error": why}),
@@ -2493,6 +2507,10 @@ fn bisect(
     let mut round = 0;
     let mut stopped = None;
     while range.len() > 1 && round < rounds {
+        if round > 0 && over(repo, keys, red) {
+            stopped = Some(ENDED);
+            break;
+        }
         round += 1;
         // The newest landing of the range already failed: the ones nearest the points that
         // split the others into `slots` + 1 parts that this box never ran.
@@ -2540,6 +2558,7 @@ fn bisect(
     let outcome = match stopped {
         Some(outcome) => outcome,
         None if range.len() > 1 => "bounded",
+        None if round > 0 && over(repo, keys, red) => ENDED,
         None => {
             // One rerun at the suspect rules out a flake before it is named.
             let mark = range[0].clone();
@@ -2566,6 +2585,38 @@ fn bisect(
         "rounds": round,
         "bound": bound,
     }))
+}
+
+/// G1433: whether main's tip, read again with every writer's evidence, no longer holds `red`
+/// ([`stands`]). A read that fails ends nothing, nor does a policy bay cannot read: the bisect
+/// goes on, as before it.
+fn over(repo: &Repo, keys: &Keys, red: &Red) -> bool {
+    let mut fresh = Fresh::default();
+    let Ok(trunk) = fresh.tip(repo) else {
+        return false;
+    };
+    if !matches!(crate::policy::load_at(&repo.git, &trunk), Ok(Some(_))) {
+        return false;
+    }
+    fresh.registry(repo);
+    fresh.evidence(repo, keys, false);
+    Registry::current(&repo.git)
+        .and_then(|registry| crate::red::judged(&repo.git, &trunk, registry.as_ref()))
+        .is_ok_and(|now| !stands(&now, red))
+}
+
+/// G1433: whether `now` still holds `red`, or cannot tell that it ended: a repair that has not
+/// run yet may still fail, and a check with no answer in the window has not passed.
+fn stands(now: &crate::red::Judgement, red: &Red) -> bool {
+    let same =
+        |check: &str, environment: &str| check == red.check && environment == red.environment;
+    now.red
+        .iter()
+        .chain(&now.fixing)
+        .any(|held| same(&held.check, &held.environment))
+        || now.pending.iter().any(|held| {
+            held.state == crate::red::PENDING_BEYOND_WINDOW && same(&held.check, &held.environment)
+        })
 }
 
 /// G1014: the record field of a run at a red's pass by a producer that failed the first failure
@@ -3220,6 +3271,39 @@ fn tree_of(git: &Git, commit: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// G1433: only a check that answered since ends a bisect: not a red, a repair that has not
+    /// run, or an answer older than the window. Another environment's red is another red.
+    #[test]
+    fn a_bisect_ends_only_when_its_red_did() {
+        let red = |environment: &str| -> Red {
+            serde_json::from_value(json!({"check": "suite", "environment": environment,
+                "paths": null, "landing": "1", "change": null}))
+            .unwrap()
+        };
+        let pending = |state| crate::red::Pending {
+            check: "suite".to_owned(),
+            environment: "lab".to_owned(),
+            paths: None,
+            state,
+            window: 1,
+            oldest: None,
+            fix: None,
+        };
+        let mut now = crate::red::Judgement::default();
+        assert!(!stands(&now, &red("lab")));
+        now.red = vec![red("lab")];
+        assert!(stands(&now, &red("lab")));
+        assert!(!stands(&now, &red("desk")));
+        now.fixing = std::mem::take(&mut now.red);
+        assert!(stands(&now, &red("lab")));
+        now.fixing.clear();
+        now.pending = vec![pending(crate::red::PENDING_BEYOND_WINDOW)];
+        assert!(stands(&now, &red("lab")));
+        // A newer landing whose run has not come yet takes nothing from the pass below it.
+        now.pending = vec![pending(crate::red::PENDING)];
+        assert!(!stands(&now, &red("lab")));
+    }
 
     /// The runner that runs `entry` on main's tip, with no runner slow.
     fn owner_of<'a>(entry: &crate::policy::CheckEntry, me: &'a str, live: &'a [Value]) -> &'a str {
