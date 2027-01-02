@@ -57,9 +57,13 @@ fn held() -> bool {
 /// Puts the sandbox's own way out in `result`, in an agent's sandbox, when the sandbox stopped it.
 pub fn explain(result: &mut BayResult) {
     if stopped(result) && here() {
+        result.next = Some(NEXT.to_owned());
+        // Work saved here is not lost, so its own sentence stays.
+        if result.decision == Decision::Queued {
+            return;
+        }
         result.human = result.human.take().map(|human| format!("{SAY}\n\n{human}"));
         result.told = Some(SAY.to_owned());
-        result.next = Some(NEXT.to_owned());
     }
 }
 
@@ -75,13 +79,26 @@ fn stopped(result: &BayResult) -> bool {
     match result.reason {
         Some(Reason::SandboxAbsent) => true,
         Some(Reason::RemoteUnreachable) => !detail.is_some_and(remote_not_set),
-        Some(_) => own_words(detail, |text| text.contains(NO_CHECK) || away(text)),
+        Some(_) => {
+            own_words(detail, |text| text.contains(NO_CHECK) || away(text))
+                || detail.is_some_and(no_check_ran)
+        }
         None => own_words(detail, |text| {
             text.contains(NO_CHECK)
                 || away(text)
                 || DENIED.iter().any(|denied| text.contains(denied))
         }),
     }
+}
+
+/// Whether a check of a merge did not run for want of a sandbox: each names its own reason.
+fn no_check_ran(detail: &Value) -> bool {
+    detail["checks"].as_array().is_some_and(|checks| {
+        checks
+            .iter()
+            .filter_map(|check| check["why"].as_str())
+            .any(|why| why.contains(NO_CHECK))
+    })
 }
 
 fn away(text: &str) -> bool {
@@ -96,7 +113,7 @@ fn remote_not_set(detail: &Value) -> bool {
     })
 }
 
-/// Whether `holds` is true of what bay itself says in `detail`, never of a check's own output.
+/// Whether `holds` is true of the reason `detail` gives, never of a check's `output`.
 fn own_words(detail: Option<&Value>, holds: impl Fn(&str) -> bool) -> bool {
     detail.is_some_and(|detail| {
         detail.as_str().is_some_and(&holds)
@@ -122,7 +139,8 @@ mod tests {
             BayResult::failed("git fetch failed: fatal: Could not resolve host: h"),
             BayResult::blocked(Reason::ConfigMissing)
                 .with_detail(json!({"fetch_error": "ssh: Could not resolve hostname h"})),
-            BayResult::blocked(Reason::CheckUnknown).with_detail(json!({"why": NO_CHECK})),
+            BayResult::blocked(Reason::CheckUnknown)
+                .with_detail(json!({"checks": [{"id": "suite", "why": NO_CHECK}]})),
         ] {
             assert!(stopped(&theirs), "{theirs:?}");
         }

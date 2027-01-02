@@ -553,7 +553,11 @@ pub fn hidden_for(repo: &crate::repo::Repo, keys: &crate::signing::Keys) -> Vec<
 /// The sandbox a check ran in: `sandbox-exec` on macOS, `bwrap` on Linux, or none when this
 /// machine has neither (the evidence record says so).
 pub(crate) fn sandbox_kind() -> &'static str {
-    if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
+    if cfg!(target_os = "macos")
+        && Path::new("/usr/bin/sandbox-exec").exists()
+        // It starts nothing inside another of its own, which Codex's sandbox is (G1435).
+        && !crate::agent_sandbox::here()
+    {
         "sandbox-exec"
     } else if cfg!(target_os = "linux")
         // The probe is the sandbox a check gets, so a `bwrap` that cannot unshare the network
